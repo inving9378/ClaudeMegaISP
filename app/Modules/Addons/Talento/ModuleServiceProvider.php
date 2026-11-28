@@ -32,6 +32,7 @@ class ModuleServiceProvider extends BaseModuleServiceProvider
 
         // UNI-T B6 (#875): middleware de cuenta activa + revocar tokens al inactivar users.estado.
         $this->app['router']->aliasMiddleware('talento.cuenta_activa', \App\Modules\Addons\Talento\Middleware\CuentaActivaMiddleware::class);
+        $this->app['router']->aliasMiddleware('talento.idempotente', \App\Modules\Addons\Talento\Middleware\IdempotenciaAppMiddleware::class);
         \App\Models\User::updated(function (\App\Models\User $user) {
             if (config('unificacion.interruptores.cuenta_activa') && $user->wasChanged('estado') && $user->isNotActive()) {
                 $user->tokens()->delete();
@@ -61,12 +62,15 @@ class ModuleServiceProvider extends BaseModuleServiceProvider
                 SyncColaboradoresCommand::class,
                 NormalizarDepartamentosCommand::class,
                 \App\Modules\Addons\Talento\Console\MarcarOrdenesPruebaCommand::class,
+                \App\Modules\Addons\Talento\Console\RellenarProyectoTiposCommand::class,
                 ConciliarComisionesVendedorCommand::class,
                 ReconciliarComisionesEspejoCommand::class,
                 RegenerarDocumentosCommand::class,
                 EvaluarReglasSemanalesCommand::class,
+                \App\Modules\Addons\Talento\Console\LiquidarSemanaCommand::class,
                 SimularAislamientoReglasCommand::class,
                 CerrarEncuestasCommand::class,
+                \App\Modules\Addons\Talento\Console\EncuestasAtencionCommand::class,
                 \App\Modules\Addons\Talento\Console\SimularCajaNivel2Command::class,
             ]);
         }

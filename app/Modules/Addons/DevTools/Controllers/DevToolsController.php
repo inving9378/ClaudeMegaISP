@@ -341,6 +341,7 @@ class DevToolsController extends Controller
 
     private function isAuthorized(): bool
     {
+        // «Solo lectura» queda fuera (16-nov-2026): sin DevTools ni terminal hasta que el servidor tenga socat.
         return Auth::check() && Auth::user()->hasAnyRole(['DESARROLLADOR', 'super-administrator']);
     }
 

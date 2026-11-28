@@ -199,6 +199,12 @@
             </q-card-actions>
         </q-card>
     </q-dialog>
+    <dialog-confirm
+        :show="confirmar"
+        :message="MENSAJE_QUITAR_DROP"
+        @yes="destroy"
+        @no="confirmar = false"
+    />
 </template>
 
 <script setup>
@@ -208,6 +214,8 @@ import { errorValidation, message } from "../../../../../helpers/toastMsg";
 import { rules } from "../../../../../helpers/validations";
 import { hideLoading, showLoading } from "../../../../../helpers/loading";
 import axios from "axios";
+import DialogConfirm from "./DialogConfirm.vue";
+import { MENSAJE_QUITAR_DROP } from "../../helper/derivacionCaja";
 
 defineOptions({
     name: "FormDisconnectClient",
@@ -324,14 +332,17 @@ const onShowDialog = () => {
 const save = () => {
     form.value.validate().then((success) => {
         if (success) {
-            destroy();
+            confirmar.value = true;
         } else {
             errorValidation();
         }
     });
 };
 
+// #2058 — eliminar siempre pregunta antes de escribir.
+const confirmar = ref(false);
 const destroy = async () => {
+    confirmar.value = false;
     showLoading();
     const result = await removeClientFromServiceBox(
         props.object.id,

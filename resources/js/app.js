@@ -116,6 +116,7 @@ import PagosCuentas from "./components/module/portalpago/PagosCuentas.vue";
 import PagosLinks from "./components/module/portalpago/PagosLinks.vue";
 // Portal Cliente — Configuración → Portal Cliente (addon-portal-cliente)
 import PortalClienteApariencia from "./components/module/portal-cliente/PortalClienteApariencia.vue";
+import PortalClientePromociones from "./components/module/portal-cliente/PortalClientePromociones.vue";
 // Documentación Corporativa (addon-documentacion-corporativa)
 import DcExpediente from "./components/module/documentacion-corporativa/DcExpediente.vue";
 import DcConcesiones from "./components/module/documentacion-corporativa/DcConcesiones.vue";
@@ -196,6 +197,7 @@ import TalentoCampo from "./components/module/talento/TalentoCampo.vue";
 import TalentoCajas from "./components/module/talento/TalentoCajas.vue";
 import TalentoRutas from "./components/module/talento/TalentoRutas.vue";
 import TalentoRecorridos from "./components/module/talento/TalentoRecorridos.vue";
+import TalentoEncuestasAtencion from "./components/module/talento/TalentoEncuestasAtencion.vue";
 import TalentoProyectos from "./components/module/talento/TalentoProyectos.vue";
 import TalentoCalidad from "./components/module/talento/TalentoCalidad.vue";
 import TalentoPenalizaciones from "./components/module/talento/TalentoPenalizaciones.vue";
@@ -210,6 +212,7 @@ import TalentoVentas from "./components/module/talento/TalentoVentas.vue";
 import TalentoVentasRanking from "./components/module/talento/TalentoVentasRanking.vue";
 import TalentoEvidenciaConfig from "./components/module/talento/TalentoEvidenciaConfig.vue";
 import TalentoPlantillasOrden from "./components/module/talento/plantillas/TalentoPlantillasOrden.vue"; // #1200 Fase C
+import TalentoEquipos from "./components/module/talento/equipos/TalentoEquipos.vue"; // #1200 Fase E2
 import TalentoPaqueteDocumentos from "./components/module/talento/TalentoPaqueteDocumentos.vue";
 import TalentoExpedienteDocumentos from "./components/module/talento/TalentoExpedienteDocumentos.vue";
 import TalentoArticulosVendedor from "./components/module/talento/TalentoArticulosVendedor.vue";
@@ -222,6 +225,9 @@ import GoogleMap from "./components/base/googlemap/GoogleMap";
 import LeafletMap from "./components/module/maps/LeafletMap.vue";
 import LeafletMapRed from "./components/module/mapared/LeafletMapRed.vue";
 import MapaRedCatalogos from "./components/module/mapared/MapaRedCatalogos.vue";
+import FichaCajaMovil from "./components/module/mapared/FichaCajaMovil.vue";
+import SupervisionEquipos from "./components/module/supervision/SupervisionEquipos.vue";
+import MapaRedEquiposCatalogo from "./components/module/mapared/MapaRedEquiposCatalogo.vue";
 
 //Ticket
 import DashboardTicket from "./components/module/tickets/DashboardTicket";
@@ -363,6 +369,7 @@ import {
     QStepper,
     QStep,
     QUploader,
+    QPopupEdit,
     ClosePopup,
 } from "./../../public/plugins/quasar/js/quasar.umd.prod";
 import PaymentListar from "./components/module/finance/payment/PaymentListar.vue";
@@ -555,6 +562,9 @@ const app = createApp({
         LeafletMap,
         LeafletMapRed,
         MapaRedCatalogos,
+        FichaCajaMovil,
+        MapaRedEquiposCatalogo,
+        SupervisionEquipos,
 
         CatalogoApiPanel,
         MonitoreoDedicadosConfig,
@@ -680,6 +690,7 @@ const app = createApp({
         'talento-cajas': TalentoCajas,
         'talento-rutas': TalentoRutas,
         'talento-recorridos': TalentoRecorridos,
+        'talento-encuestas-atencion': TalentoEncuestasAtencion,
         'talento-proyectos': TalentoProyectos,
         'talento-calidad': TalentoCalidad,
         'talento-penalizaciones': TalentoPenalizaciones,
@@ -694,6 +705,7 @@ const app = createApp({
         'talento-ventas-ranking': TalentoVentasRanking,
         'talento-evidencia-config': TalentoEvidenciaConfig,
         'talento-plantillas-orden': TalentoPlantillasOrden,
+        'talento-equipos': TalentoEquipos,
         'talento-paquete-documentos': TalentoPaqueteDocumentos,
         'talento-articulos-vendedor': TalentoArticulosVendedor,
         'talento-caja-vendedor': TalentoCajaVendedor,
@@ -859,6 +871,7 @@ const app = createApp({
         'pagos-cuentas': PagosCuentas,
         'pagos-links': PagosLinks,
         'portal-cliente-apariencia': PortalClienteApariencia,
+        'portal-cliente-promociones': PortalClientePromociones,
         // Documentación Corporativa (addon-documentacion-corporativa)
         'dc-expediente': DcExpediente,
         'dc-concesiones': DcConcesiones,
@@ -952,6 +965,9 @@ app.use(Quasar, {
         QBtnToggle,
         QColor,
         QPopupProxy,
+        // #1331 — la capacidad del rack se edita con q-popup-edit; sin registrarlo, su slot se dibuja
+        // sin scope y el render del site truena (pantalla oscurecida que no se quita).
+        QPopupEdit,
         QScrollArea,
         QToolbar,
         QToolbarTitle,

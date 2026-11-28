@@ -7,6 +7,7 @@ use App\Modules\Addons\Roadmap\Models\RoadmapItemReport;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Foundation\Testing\TestCase;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Queue;
 use Tests\CreatesApplication;
 
 /**
@@ -20,7 +21,7 @@ use Tests\CreatesApplication;
  */
 class RoadmapExternalCreateTest extends TestCase
 {
-    use CreatesApplication, DatabaseTransactions;
+    use CreatesApplication, DatabaseTransactions, RegistraRutasRoadmapExterno;
 
     private const CREATE_TOKEN = 'test-create-tok-9990949';
     private const WRITE_TOKEN = 'test-write-tok-9990949';
@@ -38,6 +39,8 @@ class RoadmapExternalCreateTest extends TestCase
         // Se limpia aquí (aislado a storage/framework/cache/data de ESTE worktree, no al de
         // /var/www/megaisp) para que cada test arranque con la cuota completa.
         Cache::flush();
+        Queue::fake();
+        $this->registrarRutasExternas();
 
         // Tokens DISTINTOS a propósito: create_token cae a write_token si no se define
         // explícito (config/roadmap_externo.php), así que hay que fijar los tres para que la
@@ -68,30 +71,28 @@ class RoadmapExternalCreateTest extends TestCase
     }
 
     /**
-     * Caso 2 — estado_aprobacion / excluir_pool_automatico en el body de creación se IGNORAN.
-     * Confirmado en el código: `writeNewItem()` valida con `Validator::make($request->all(),
-     * $rules)->validated()`, y ninguno de los dos campos está en `$rules` → Laravel los descarta
-     * EN SILENCIO del array validado (no dispara 422).
-     *
-     * Decisión (regla de oro): eso YA satisface el "deben ignorarse/rechazarse" del spec del
-     * item — el comportamiento real y ya vivo en dev no es un 422 explícito sino un descarte
-     * silencioso de campos fuera de la allowlist, y es aditivo/reversible endurecerlo a un 422
-     * si algún día se decide lo contrario. El test verifica el RESULTADO (el item nace con los
-     * defaults de siempre, sin que el body pueda fijarlos), no la forma del rechazo.
+     * Caso 2 — pedir un estado ya aprobado se RECHAZA (#2099) y no crea nada;
+     * `excluir_pool_automatico` sigue fuera de la allowlist y se ignora.
      */
-    public function test_estado_aprobacion_y_excluir_pool_automatico_en_body_se_ignoran(): void
+    public function test_estado_no_permitido_se_rechaza_y_excluir_pool_automatico_se_ignora(): void
     {
+        $titulo = 'Item intento de bypass '.uniqid();
+        foreach (['aprobado_claude', 'aprobado_irving', 'en_progreso'] as $estado) {
+            $this->postJson('/api/roadmap-externo/'.self::CREATE_TOKEN.'/item', [
+                'title' => $titulo, 'description' => 'x', 'estado_aprobacion' => $estado,
+            ])->assertStatus(422);
+        }
+        $this->assertDatabaseMissing('roadmap_items', ['title' => $titulo]);
+
         $resp = $this->postJson('/api/roadmap-externo/'.self::CREATE_TOKEN.'/item', [
-            'title' => 'Item intento de bypass '.uniqid(),
-            'estado_aprobacion' => 'aprobado_claude',
+            'title' => $titulo,
+            'description' => 'Descripción de prueba',
             'excluir_pool_automatico' => true,
         ]);
 
         $resp->assertStatus(201);
-
-        $id = $resp->json('item.id');
         $this->assertDatabaseHas('roadmap_items', [
-            'id' => $id,
+            'id' => $resp->json('item.id'),
             'estado_aprobacion' => 'pendiente_revision',
             'excluir_pool_automatico' => 0,
         ]);
@@ -173,6 +174,7 @@ class RoadmapExternalCreateTest extends TestCase
         for ($i = 0; $i < $limite; $i++) {
             $resp = $this->postJson('/api/roadmap-externo/'.self::CREATE_TOKEN.'/item', [
                 'title' => 'Rate limit '.$i.' '.uniqid(),
+                'description' => 'x',
             ]);
             $this->assertSame(201, $resp->getStatusCode(), "Petición #{$i} debía pasar (cuota={$limite})");
         }
@@ -194,6 +196,7 @@ class RoadmapExternalCreateTest extends TestCase
 
         $r1 = $this->postJson('/api/roadmap-externo/'.self::CREATE_TOKEN.'/item', [
             'title' => 'Idempotencia CIRC-05 '.uniqid(),
+            'description' => 'x',
             'clave_externa' => $clave,
         ]);
         $r1->assertStatus(201);
@@ -201,6 +204,7 @@ class RoadmapExternalCreateTest extends TestCase
 
         $r2 = $this->postJson('/api/roadmap-externo/'.self::CREATE_TOKEN.'/item', [
             'title' => 'Idempotencia CIRC-05 (reintento con otro título)',
+            'description' => 'x',
             'clave_externa' => $clave,
         ]);
         $r2->assertStatus(200);

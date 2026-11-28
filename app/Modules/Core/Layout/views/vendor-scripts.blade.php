@@ -124,8 +124,11 @@
             // Limpiar marcas previas (necesario en navegación SPA)
             $('#sidebar-menu a.active').removeClass('active');
             $('#sidebar-menu li.active').removeClass('active');
+            var ruta = new URL(cur, window.location.href).pathname;
             $('#sidebar-menu a').each(function () {
-                if (this.href === cur) {
+                // #2090: data-activo-en = otras rutas (y sus subrutas) que pertenecen a esta entrada.
+                var tambien = this.getAttribute('data-activo-en');
+                if (this.href === cur || (tambien && (ruta + '/').indexOf(tambien + '/') === 0)) {
                     $(this).addClass('active');                            // el link
                     $(this).parent().addClass('active');                   // su <li>
                     $(this).parent().parent().prev().addClass('active');   // header del grupo padre

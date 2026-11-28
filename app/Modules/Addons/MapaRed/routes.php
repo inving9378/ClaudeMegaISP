@@ -3,11 +3,21 @@
 use App\Modules\Addons\MapaRed\Controllers\BusquedaController;
 use App\Modules\Addons\MapaRed\Controllers\CableAltaRapidaController;
 use App\Modules\Addons\MapaRed\Controllers\CatalogosController;
+use App\Modules\Addons\MapaRed\Controllers\EquiposCatalogoController;
 use App\Modules\Addons\MapaRed\Controllers\CoberturaController;
 use App\Modules\Addons\MapaRed\Controllers\CoberturaExternaController;
 use App\Modules\Addons\MapaRed\Controllers\CoberturaDeclaradaController;
 use App\Modules\Addons\MapaRed\Controllers\ConnectionsController;
+use App\Modules\Addons\MapaRed\Controllers\ConvertirRedPrincipalController;
 use App\Modules\Addons\MapaRed\Controllers\DevicesController;
+use App\Modules\Addons\MapaRed\Controllers\DisposicionController;
+use App\Modules\Addons\MapaRed\Controllers\ReconfigurarDisposicionController;
+use App\Modules\Addons\MapaRed\Controllers\UnidadesLibresController;
+use App\Modules\Addons\MapaRed\Controllers\SiteInfoController;
+use App\Modules\Addons\MapaRed\Controllers\SiteRejillasController;
+use App\Modules\Addons\MapaRed\Controllers\SiteAsignacionesController;
+use App\Modules\Addons\MapaRed\Controllers\SiteTroncalesController;
+use App\Modules\Addons\MapaRed\Controllers\EntradasOdfController;
 use App\Modules\Addons\MapaRed\Controllers\DropAltaRapidaController;
 use App\Modules\Addons\MapaRed\Controllers\EmpalmesController;
 use App\Modules\Addons\MapaRed\Controllers\EnlacesController;
@@ -19,6 +29,7 @@ use App\Modules\Addons\MapaRed\Controllers\ImportadorController;
 use App\Modules\Addons\MapaRed\Controllers\KMZController;
 use App\Modules\Addons\MapaRed\Controllers\LayersController;
 use App\Modules\Addons\MapaRed\Controllers\MapaRedController;
+use App\Modules\Addons\MapaRed\Controllers\MaterialSiteController;
 use App\Modules\Addons\MapaRed\Controllers\NapAltaRapidaController;
 use App\Modules\Addons\MapaRed\Controllers\NapOcupacionController;
 use App\Modules\Addons\MapaRed\Controllers\NapSaludController;
@@ -32,11 +43,26 @@ Route::middleware(['web', 'auth', 'check_route_permission'])
     ->get('/mapa-red', [MapaRedController::class, 'index'])
     ->name('mapa-red.index');
 
+// Item #1649 (cajas F-E) — QR por caja: la ficha va CON LOGIN (nunca pública). Redirige al mapa enfocando la caja.
+Route::middleware(['web', 'auth', 'check_route_permission'])
+    ->get('/mapa-red/c/{codigo}', [\App\Modules\Addons\MapaRed\Controllers\CajaQrController::class, 'ficha'])
+    ->name('mapa-red.caja-qr');
+
+// Item #1652 (cajas F-E2) — etiquetas imprimibles (QR + nombre + código) de las cajas con código de un site.
+Route::middleware(['web', 'auth', 'check_route_permission'])
+    ->get('/mapa-red/cajas/etiquetas', [\App\Modules\Addons\MapaRed\Controllers\CajaQrController::class, 'etiquetas'])
+    ->name('mapa-red.cajas-etiquetas');
+
 // MR-08 Fase 3 (item #9990534) — página dedicada de administración de catálogos,
 // separada del mapa (decisión ya tomada por Irving en el item padre #9990505, q1).
 Route::middleware(['web', 'auth', 'check_route_permission'])
     ->get('/mapa-red/catalogos', [MapaRedController::class, 'catalogos'])
     ->name('mapa-red.catalogos');
+
+// #1405 (M-S3 F3) — pantalla de administración del catálogo de equipos.
+Route::middleware(['web', 'auth', 'check_route_permission'])
+    ->get('/mapa-red/equipos-catalogo', [MapaRedController::class, 'equiposCatalogo'])
+    ->name('mapa-red.equipos-catalogo');
 
 // MR-19 Fase 1 (item #9990565) — export PDF de la carta de empalme, fuera del prefix api
 // porque sirve el binario directo (download), no JSON.
@@ -53,6 +79,11 @@ Route::middleware(['web', 'auth', 'check_route_permission'])
  *
  * MR-06a-4 (item #9990336) suma el bloque de LayersController al mismo grupo.
  * `devicesFromRack` NO se porta: no existe en el controller original (ruta rota sin caller).
+ *
+ * Item #1336 — mapa_red_view sobre la URL no distingue verbo, así que cada ruta que escribe
+ * pide además `mapa_red.escribe:<grupo>` (permisos por grupo en Support\PermisoEscritura).
+ * Las que ya traían su propio permiso (catálogos, cobertura declarada, enlaces, fotos, órdenes)
+ * y los POST que solo consultan (configuration, avaiables-*, previews…) se quedan como estaban.
  */
 /*
 | Item #1159 — consulta PÚBLICA de cobertura para sistemas de fuera (el asistente Sofía, en Vercel).
@@ -69,64 +100,172 @@ Route::middleware([
 Route::middleware(['web', 'auth', 'check_route_permission'])->prefix('mapa-red/api')->group(function () {
     Route::get('/zones', [ConnectionsController::class, 'zones'])->name('mapa-red.api.zones');
 
-    Route::post('/connections', [ConnectionsController::class, 'store'])->name('mapa-red.api.connections.store');
-    Route::put('/connections/{connection}', [ConnectionsController::class, 'update'])->name('mapa-red.api.connections.update');
-    Route::delete('/connections/{connection}', [ConnectionsController::class, 'destroy'])->name('mapa-red.api.connections.destroy');
-    Route::post('/connections-multiple/{id}', [ConnectionsController::class, 'connectionsMultiple'])->name('mapa-red.api.connections-multiple');
-    Route::post('/connections/cut/{id}', [ConnectionsController::class, 'cutConnections'])->name('mapa-red.api.connections.cut');
+    Route::post('/connections', [ConnectionsController::class, 'store'])->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.connections.store');
+    Route::put('/connections/{connection}', [ConnectionsController::class, 'update'])->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.connections.update');
+    Route::delete('/connections/{connection}', [ConnectionsController::class, 'destroy'])->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.connections.destroy');
+    Route::post('/connections/{id}/restaurar', [ConnectionsController::class, 'restaurar'])->whereNumber('id')->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.connections.restaurar');
+    Route::post('/layers/{siteId}/connections/quitar-varias', [ConnectionsController::class, 'quitarVarias'])->whereNumber('siteId')->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.connections.quitar-varias');
+    Route::post('/layers/{siteId}/connections/restaurar-varias', [ConnectionsController::class, 'restaurarVarias'])->whereNumber('siteId')->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.connections.restaurar-varias');
+    Route::post('/connections-multiple/{id}', [ConnectionsController::class, 'connectionsMultiple'])->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.connections-multiple');
+    Route::post('/connections/cut/{id}', [ConnectionsController::class, 'cutConnections'])->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.connections.cut');
 
-    Route::post('/devices', [DevicesController::class, 'store'])->name('mapa-red.api.devices.store');
-    Route::put('/devices/{device}', [DevicesController::class, 'update'])->name('mapa-red.api.devices.update');
-    Route::delete('/devices/{device}', [DevicesController::class, 'destroy'])->name('mapa-red.api.devices.destroy');
-    Route::post('/devices/save-port/{id}', [DevicesController::class, 'savePort'])->name('mapa-red.api.devices.save-port');
-    Route::post('/devices/add-ports/{id}', [DevicesController::class, 'addPorts'])->name('mapa-red.api.devices.add-ports');
-    Route::post('/devices/change-card-olt-direction/{id}', [DevicesController::class, 'changeCardOLTDirection'])->name('mapa-red.api.devices.change-card-olt-direction');
+    Route::post('/devices', [DevicesController::class, 'store'])->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.devices.store');
+    Route::put('/devices/{device}', [DevicesController::class, 'update'])->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.devices.update');
+    Route::delete('/devices/{device}', [DevicesController::class, 'destroy'])->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.devices.destroy');
+    Route::post('/devices/save-port/{id}', [DevicesController::class, 'savePort'])->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.devices.save-port');
+    // #1582 (F3 de #1565) — lámpara de encendido del puerto (guardado inmediato; Deshacer = otro PUT).
+    Route::put('/device-ports/{portId}/encendido', [DevicesController::class, 'encenderPuerto'])->whereNumber('portId')->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.device-ports.encendido');
+    // #1608 — liga de un equipo OLT del mapa con el módulo OLTs (sugerencia por nombre + confirmación; nunca
+    // automática). Los datos de la OLT salen del contrato FuenteDatosOlt (hoy alimentado por SmartOLT).
+    Route::get('/devices/{id}/olt', [\App\Modules\Addons\MapaRed\Controllers\OltLigaController::class, 'show'])->whereNumber('id')->name('mapa-red.api.devices.olt');
+    Route::put('/devices/{id}/olt', [\App\Modules\Addons\MapaRed\Controllers\OltLigaController::class, 'ligar'])->whereNumber('id')->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.devices.olt.ligar');
+    // #1615 — zonas por puerto PON (código del site + prefijo + número), únicas por site; sin migración.
+    Route::put('/device-ports/{portId}/zona', [\App\Modules\Addons\MapaRed\Controllers\ZonasController::class, 'puerto'])->whereNumber('portId')->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.device-ports.zona');
+    Route::post('/layers/{siteId}/zonas', [\App\Modules\Addons\MapaRed\Controllers\ZonasController::class, 'lote'])->whereNumber('siteId')->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.layers.zonas');
+    Route::put('/layers/{siteId}/zonas-config', [\App\Modules\Addons\MapaRed\Controllers\ZonasController::class, 'config'])->whereNumber('siteId')->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.layers.zonas-config');
+    // #1625 — auditoría de solo lectura del número de caja por zona (sin patrón, repetidos, zona inexistente).
+    Route::get('/cajas/auditoria', [\App\Modules\Addons\MapaRed\Controllers\CajasZonaController::class, 'auditar'])->name('mapa-red.api.cajas.auditoria');
+    // #1650 (cajas F-A2) — pendientes de nombre de caja: propuesta por zona (solo lectura) y cambio de UN nombre.
+    Route::get('/cajas/pendientes-nombre', [\App\Modules\Addons\MapaRed\Controllers\CajasNombreController::class, 'pendientes'])->name('mapa-red.api.cajas.pendientes-nombre');
+    Route::get('/cajas/{layerId}/propuesta-nombre', [\App\Modules\Addons\MapaRed\Controllers\CajasNombreController::class, 'propuesta'])->whereNumber('layerId')->name('mapa-red.api.cajas.propuesta-nombre');
+    Route::put('/cajas/{layerId}/nombre', [\App\Modules\Addons\MapaRed\Controllers\CajasNombreController::class, 'nombre'])->whereNumber('layerId')->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.cajas.nombre');
+    Route::post('/devices/add-ports/{id}', [DevicesController::class, 'addPorts'])->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.devices.add-ports');
+    Route::post('/devices/change-card-olt-direction/{id}', [DevicesController::class, 'changeCardOLTDirection'])->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.devices.change-card-olt-direction');
 
     /*
      * MR-06a-3 (item #9990335) — port de KMZController. La ruta vieja /maps/kmz (módulo
      * Mapas) queda intacta escribiendo en map_* (sigue siendo el motor vivo hasta que
      * MR-05 migre los datos); esta es aditiva y apunta a mapared_*.
      */
-    Route::post('/kmz/{id}', [KMZController::class, 'loadKMZ'])->name('mapa-red.api.kmz.load-with-parent');
-    Route::post('/kmz', [KMZController::class, 'loadKMZ'])->name('mapa-red.api.kmz.load');
+    Route::post('/kmz/{id}', [KMZController::class, 'loadKMZ'])->middleware('mapa_red.escribe:kmz')->name('mapa-red.api.kmz.load-with-parent');
+    Route::post('/kmz', [KMZController::class, 'loadKMZ'])->middleware('mapa_red.escribe:kmz')->name('mapa-red.api.kmz.load');
+
+    Route::middleware('permission:mapared_convertir_red')->group(function () {
+        Route::get('/ordenes/{ordenTipo}/{ordenId}/elementos', [ConvertirRedPrincipalController::class, 'elementos'])->name('mapa-red.api.ordenes.elementos');
+        Route::post('/ordenes/{ordenTipo}/{ordenId}/elementos/{layerId}/convertir', [ConvertirRedPrincipalController::class, 'convertir'])->name('mapa-red.api.ordenes.convertir');
+        Route::post('/ordenes/{ordenTipo}/{ordenId}/elementos/{layerId}/revertir', [ConvertirRedPrincipalController::class, 'revertir'])->name('mapa-red.api.ordenes.revertir');
+    });
 
     Route::get('/layers', [LayersController::class, 'index']);
-    Route::post('/layers', [LayersController::class, 'store']);
-    Route::put('/layers/{id}', [LayersController::class, 'update']);
-    Route::patch('/layers/{id}', [LayersController::class, 'update']);
-    Route::delete('/layers/{id}', [LayersController::class, 'destroy']);
+    Route::post('/layers', [LayersController::class, 'store'])->middleware('mapa_red.escribe:elemento-add');
+    Route::put('/layers/{id}', [LayersController::class, 'update'])->middleware('mapa_red.escribe:elemento-edit');
+    Route::patch('/layers/{id}', [LayersController::class, 'update'])->middleware('mapa_red.escribe:elemento-edit');
+    Route::delete('/layers/{id}', [LayersController::class, 'destroy'])->middleware('mapa_red.escribe:elemento-remove');
 
     Route::post('/layers/configuration/{id}', [LayersController::class, 'configuration']);
+    // #1338 — conexiones de un equipo al encender su ojo (o un lote para «Mostrar todos»). Solo consulta.
+    Route::get('/layers/{id}/conexiones', [LayersController::class, 'conexiones'])->whereNumber('id')->name('mapa-red.api.layers.conexiones');
+    // #1331 — «Editar disposición» → Guardar: U de cada equipo en sus racks (un solo envío por site).
+    Route::put('/layers/{site}/disposicion', [DisposicionController::class, 'update'])->whereNumber('site')->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.layers.disposicion');
+    // #2182 — mover un equipo a otro rack del site (o a otra U del mismo); sus conexiones no se tocan.
+    Route::post('/layers/{site}/equipos/{device}/mover-rack', [DisposicionController::class, 'mover'])->whereNumber(['site', 'device'])->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.layers.equipos.mover-rack');
+    // #2183 — bloques de unidades libres de los racks del site (no son equipos).
+    Route::get('/layers/{site}/unidades-libres', [UnidadesLibresController::class, 'index'])->whereNumber('site')->name('mapa-red.api.layers.unidades-libres');
+    Route::post('/layers/{site}/unidades-libres', [UnidadesLibresController::class, 'store'])->whereNumber('site')->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.layers.unidades-libres.crear');
+    Route::put('/layers/{site}/unidades-libres/{unidad}', [UnidadesLibresController::class, 'update'])->whereNumber(['site', 'unidad'])->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.layers.unidades-libres.cambiar');
+    Route::delete('/layers/{site}/unidades-libres/{unidad}', [UnidadesLibresController::class, 'destroy'])->whereNumber(['site', 'unidad'])->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.layers.unidades-libres.quitar');
+    // #1397 — pestaña «Información» del site.
+    Route::get('/layers/{site}/info', [SiteInfoController::class, 'show'])->whereNumber('site')->name('mapa-red.api.layers.info');
+    Route::put('/layers/{site}/info', [SiteInfoController::class, 'update'])->whereNumber('site')->middleware('mapa_red.escribe:elemento-edit')->name('mapa-red.api.layers.info.update');
+    // #1398 (M-S2) — entradas de fibra, rejillas y rutas de cable del site.
+    Route::get('/layers/{site}/rejillas', [SiteRejillasController::class, 'index'])->whereNumber('site')->name('mapa-red.api.site.rejillas');
+    Route::middleware('mapa_red.escribe:contenido-site')->whereNumber(['site', 'entrada', 'rejilla'])->group(function () {
+        Route::post('/layers/{site}/entradas-site', [SiteRejillasController::class, 'guardarEntrada']);
+        Route::put('/layers/{site}/entradas-site/{entrada}', [SiteRejillasController::class, 'guardarEntrada']);
+        Route::delete('/layers/{site}/entradas-site/{entrada}', [SiteRejillasController::class, 'borrarEntrada']);
+        Route::post('/layers/{site}/rejillas', [SiteRejillasController::class, 'guardarRejilla']);
+        Route::put('/layers/{site}/rejillas/{rejilla}', [SiteRejillasController::class, 'guardarRejilla']);
+        Route::delete('/layers/{site}/rejillas/{rejilla}', [SiteRejillasController::class, 'borrarRejilla']);
+        Route::post('/layers/{site}/rutas-rejilla', [SiteRejillasController::class, 'enrutar']);
+        Route::put('/layers/{site}/rutas-rejilla/{conexion}/manual', [SiteRejillasController::class, 'guardarRutaManual'])->whereNumber('conexion');
+        Route::delete('/layers/{site}/rutas-rejilla/{conexion}/manual', [SiteRejillasController::class, 'rutaAutomatica'])->whereNumber('conexion');
+    });
+
+    // #1400 (M-S4) — troncales del site, vista frente/atrás.
+    Route::get('/layers/{site}/troncales', [SiteTroncalesController::class, 'index'])->whereNumber('site')->name('mapa-red.api.site.troncales');
+    Route::post('/layers/{site}/troncales/vincular', [SiteTroncalesController::class, 'vincular'])->whereNumber('site')->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.site.troncales.vincular');
+
+    // #1438 (M-S8 F1) — asignación hilo→puerto (planeado/instalado, historial).
+    Route::get('/layers/{site}/asignaciones', [SiteAsignacionesController::class, 'index'])->whereNumber('site');
+    // #1953 — conexión trasera consecutiva al soltar la punta (vista previa, conectar, deshacer persistente).
+    Route::post('/layers/{site}/conexion-trasera/previsualizar', [SiteAsignacionesController::class, 'previsualizarConexion'])->whereNumber('site');
+    Route::middleware('mapa_red.escribe:contenido-site')->whereNumber('site')->group(function () {
+        Route::post('/layers/{site}/conexion-trasera', [SiteAsignacionesController::class, 'conectarTrasero']);
+        Route::post('/layers/{site}/conexion-trasera/deshacer', [SiteAsignacionesController::class, 'deshacerConexionTrasera']);
+    });
+    // #1903 — troncales a <= radio (m) de las coordenadas del site. Solo lectura.
+    Route::get('/layers/{site}/troncales-cercanas', [SiteAsignacionesController::class, 'troncalesCercanas'])->whereNumber('site');
+    Route::get('/layers/{site}/asignaciones/resumen', [SiteAsignacionesController::class, 'resumen'])->whereNumber('site');
+    Route::get('/layers/{site}/asignaciones/historial', [SiteAsignacionesController::class, 'historial'])->whereNumber('site');
+    // #1478 (M-S8 F2a) — entradas con cable/tubos/hilos y ruta por rejillas con largo.
+    Route::get('/layers/{site}/entradas-detalle', [SiteAsignacionesController::class, 'entradas'])->whereNumber('site');
+    // #2067 — tramos ducto → puerto trasero para el lienzo.
+    Route::get('/layers/{site}/ducto-lineas', [SiteAsignacionesController::class, 'lineasDucto'])->whereNumber('site');
+    Route::get('/layers/{site}/entradas-site/{entrada}/ruta-propuesta', [SiteAsignacionesController::class, 'proponerRuta'])->whereNumber(['site', 'entrada']);
+    // #1499 (M-S9 F4b) — datos del latiguillo.
+    Route::get('/layers/{site}/latiguillos/{conexion}', [SiteAsignacionesController::class, 'latiguillo'])->whereNumber(['site', 'conexion']);
+    Route::middleware('mapa_red.escribe:contenido-site')->whereNumber(['site', 'conexion'])->group(function () {
+        Route::put('/layers/{site}/latiguillos/{conexion}', [SiteAsignacionesController::class, 'guardarLatiguillo']);
+        Route::post('/layers/{site}/latiguillos/{conexion}/estado', [SiteAsignacionesController::class, 'marcarLatiguillo']);
+    });
+    Route::middleware('mapa_red.escribe:contenido-site')->whereNumber(['site', 'entrada'])->group(function () {
+        Route::put('/layers/{site}/entradas-site/{entrada}/cable', [SiteAsignacionesController::class, 'conectarEntrada']);
+        Route::post('/layers/{site}/entradas-site/{entrada}/ruta', [SiteAsignacionesController::class, 'guardarRuta']);
+        Route::post('/layers/{site}/asignaciones', [SiteAsignacionesController::class, 'asignar']);
+        Route::post('/layers/{site}/asignaciones/desasignar', [SiteAsignacionesController::class, 'desasignar']);
+        Route::post('/layers/{site}/asignaciones/marcar', [SiteAsignacionesController::class, 'marcar']);
+        Route::post('/layers/{site}/asignaciones/fusion', [SiteAsignacionesController::class, 'fusion']); // #2178
+        Route::post('/layers/{site}/asignaciones/deshacer', [SiteAsignacionesController::class, 'deshacer']);
+    });
+    // #2050 — el plan de todos los ODF del site en una llamada (lo pide el lienzo al encender o ver atrás).
+    Route::get('/layers/{site}/entradas-odf', [EntradasOdfController::class, 'delSite'])->whereNumber('site')->name('mapa-red.api.site.entradas-odf');
+    // #1680 (E3) — plan de entradas al ODF: entrada + troncal + rango de hilos y desfase (JSON del ODF, sin migración).
+    Route::get('/layers/{site}/equipos/{device}/entradas-odf', [EntradasOdfController::class, 'show'])->whereNumber(['site', 'device'])->name('mapa-red.api.equipos.entradas-odf');
+    Route::put('/layers/{site}/equipos/{device}/entradas-odf', [EntradasOdfController::class, 'update'])->whereNumber(['site', 'device'])->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.equipos.entradas-odf.update');
+    // #1401 (M-S5) — acercamiento a un equipo: equipo, vecinos del rack, puertos y conexiones en una petición.
+    Route::get('/layers/{site}/equipos/{device}/acercamiento', [\App\Modules\Addons\MapaRed\Controllers\AcercamientoController::class, 'show'])->whereNumber(['site', 'device'])->name('mapa-red.api.equipos.acercamiento');
     Route::get('/layers/{id}/resumen', [LayersController::class, 'resumen'])->name('mapa-red.api.layers.resumen');
     Route::get('/layers/{id}/historial', [LayersController::class, 'historial'])->name('mapa-red.api.layers.historial');
-    Route::post('/layers/convert-from-project/{id}', [LayersController::class, 'convertLayersFromProject']);
-    Route::post('/layers/convert-from-layer/{id}', [LayersController::class, 'convertLayerFromLayer']);
-    Route::post('/layers/convert-from-tickeds', [LayersController::class, 'convertLayersFromTickeds']);
-    Route::post('/layers/destroy-multiple', [LayersController::class, 'destroyMultiple']);
-    Route::post('/layers/coords/{id}', [LayersController::class, 'coords']);
+    Route::post('/layers/convert-from-project/{id}', [LayersController::class, 'convertLayersFromProject'])->middleware('mapa_red.escribe:carpeta-edit');
+    Route::post('/layers/convert-from-layer/{id}', [LayersController::class, 'convertLayerFromLayer'])->middleware('mapa_red.escribe:carpeta-edit');
+    Route::post('/layers/convert-from-tickeds', [LayersController::class, 'convertLayersFromTickeds'])->middleware('mapa_red.escribe:carpeta-edit');
+    Route::post('/layers/destroy-multiple', [LayersController::class, 'destroyMultiple'])->middleware('mapa_red.escribe:elemento-remove');
+    Route::post('/layers/coords/{id}', [LayersController::class, 'coords'])->middleware('mapa_red.escribe:elemento-edit');
     Route::post('/layers/avaiables-routes/{id}', [LayersController::class, 'avaiablesRoutes']);
     Route::post('/layers/avaiables-routes', [LayersController::class, 'avaiablesRoutes']);
-    Route::post('/layers/assign-routes/{id}', [LayersController::class, 'assignRoutes']);
-    Route::post('/layers/create-input/{id}', [LayersController::class, 'createInput']);
-    Route::post('/layers/update-input/{id}', [LayersController::class, 'updateInput']);
-    Route::post('/layers/update-markers-distance-from-route/{id}', [LayersController::class, 'updateMarkersDistanceFromRoute']);
-    Route::delete('/layers/unassign-route/{id}', [LayersController::class, 'unassignRoute']);
-    Route::post('/layers/change-route-position/{id}', [LayersController::class, 'changeRoutePosition']);
-    Route::post('/change-classification', [LayersController::class, 'changeClassification']);
-    Route::post('/client-to-service-box/{client}/{box}', [LayersController::class, 'addClientToServiceBox']);
-    Route::post('/projects/move-marker/{node}/{to}', [LayersController::class, 'moveMarker']);
-    Route::post('/projects/move-marker/{node}', [LayersController::class, 'moveMarker']);
+    Route::post('/layers/assign-routes/{id}', [LayersController::class, 'assignRoutes'])->middleware('mapa_red.escribe:contenido-site');
+    Route::post('/layers/create-input/{id}', [LayersController::class, 'createInput'])->middleware('mapa_red.escribe:contenido-site');
+    Route::post('/layers/update-input/{id}', [LayersController::class, 'updateInput'])->middleware('mapa_red.escribe:contenido-site');
+    Route::post('/layers/update-markers-distance-from-route/{id}', [LayersController::class, 'updateMarkersDistanceFromRoute'])->middleware('mapa_red.escribe:contenido-site');
+    // #2177 — lado, orden y capacidad de las entradas de una caja.
+    Route::put('/layers/{id}/entradas-colocacion', [\App\Modules\Addons\MapaRed\Controllers\EntradasColocacionController::class, 'update'])->whereNumber('id')->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.layers.entradas-colocacion');
+    Route::delete('/layers/unassign-route/{id}', [LayersController::class, 'unassignRoute'])->middleware('mapa_red.escribe:contenido-site');
+    Route::post('/layers/change-route-position/{id}', [LayersController::class, 'changeRoutePosition'])->middleware('mapa_red.escribe:contenido-site');
+    Route::post('/change-classification', [LayersController::class, 'changeClassification'])->middleware('mapa_red.escribe:clasificacion');
+    Route::post('/client-to-service-box/{client}/{box}', [LayersController::class, 'addClientToServiceBox'])->middleware('mapa_red.escribe:caja-servicio');
+    Route::post('/projects/move-marker/{node}/{to}', [LayersController::class, 'moveMarker'])->middleware('mapa_red.escribe:carpeta-edit');
+    Route::post('/projects/move-marker/{node}', [LayersController::class, 'moveMarker'])->middleware('mapa_red.escribe:carpeta-edit');
 
     // MR-06a-5 (item #9990337) — port de ProyectsController + ServiceBoxController.
     // EXCLUYE ServiceBoxController::savePort (sin caller en frontend, confirmado MR-01c).
     Route::post('/projects/get-clients', [ProyectsController::class, 'clients'])->name('mapa-red.api.projects.get-clients');
     Route::post('/projects/clients-without-project', [ProyectsController::class, 'clientsWithoutProject'])->name('mapa-red.api.projects.clients-without-project');
+    // #1948 — árbol lateral: conteos por nivel, hijos paginados y grupos (zona/colonia/segmento). Solo lectura.
+    Route::get('/arbol/conteos', [\App\Modules\Addons\MapaRed\Controllers\ArbolLateralController::class, 'conteos'])->name('mapa-red.api.arbol.conteos');
+    Route::get('/arbol/hijos', [\App\Modules\Addons\MapaRed\Controllers\ArbolLateralController::class, 'hijos'])->name('mapa-red.api.arbol.hijos');
+    Route::get('/arbol/grupos', [\App\Modules\Addons\MapaRed\Controllers\ArbolLateralController::class, 'grupos'])->name('mapa-red.api.arbol.grupos');
+    Route::get('/arbol/grupos/{agrupar}/{grupo}/elementos', [\App\Modules\Addons\MapaRed\Controllers\ArbolLateralController::class, 'elementos'])->name('mapa-red.api.arbol.elementos');
+    Route::get('/projects/children', [ProyectsController::class, 'children'])->name('mapa-red.api.projects.children');
     Route::get('/projects', [ProyectsController::class, 'index'])->name('mapa-red.api.projects.index');
-    Route::post('/projects', [ProyectsController::class, 'store'])->name('mapa-red.api.projects.store');
-    Route::put('/projects/{project}', [ProyectsController::class, 'update'])->name('mapa-red.api.projects.update');
-    Route::delete('/projects/{project}', [ProyectsController::class, 'destroy'])->name('mapa-red.api.projects.destroy');
-    Route::post('/projects/move-folder/{node}/{to}', [ProyectsController::class, 'moveFolder'])->name('mapa-red.api.projects.move-folder-to');
-    Route::post('/projects/move-folder/{node}', [ProyectsController::class, 'moveFolder'])->name('mapa-red.api.projects.move-folder');
+    // #2225 — árbol ligero (esqueleto) y coordenadas/datos a pedido. Solo lectura.
+    Route::get('/projects/esqueleto', [ProyectsController::class, 'esqueleto'])->name('mapa-red.api.projects.esqueleto');
+    Route::get('/projects/detalle', [ProyectsController::class, 'detalle'])->name('mapa-red.api.projects.detalle');
+    Route::get('/projects/zona', [ProyectsController::class, 'zona'])->name('mapa-red.api.projects.zona');
+    Route::post('/projects', [ProyectsController::class, 'store'])->middleware('mapa_red.escribe:carpeta-add')->name('mapa-red.api.projects.store');
+    Route::put('/projects/{project}', [ProyectsController::class, 'update'])->middleware('mapa_red.escribe:carpeta-edit')->name('mapa-red.api.projects.update');
+    Route::delete('/projects/{project}', [ProyectsController::class, 'destroy'])->middleware('mapa_red.escribe:carpeta-remove')->name('mapa-red.api.projects.destroy');
+    Route::post('/projects/move-folder/{node}/{to}', [ProyectsController::class, 'moveFolder'])->middleware('mapa_red.escribe:carpeta-edit')->name('mapa-red.api.projects.move-folder-to');
+    Route::post('/projects/move-folder/{node}', [ProyectsController::class, 'moveFolder'])->middleware('mapa_red.escribe:carpeta-edit')->name('mapa-red.api.projects.move-folder');
 
     // MR-25 Fase 4 (item #9990445) — exportadores de un proyecto (D21): KML, GeoJSON, BOM XLSX.
     // La carta de empalme PDF del mismo DoD ya existe aparte (MR-19, #9990565, scoped por
@@ -137,32 +276,33 @@ Route::middleware(['web', 'auth', 'check_route_permission'])->prefix('mapa-red/a
 
     Route::post('/service-box/selected-clients/{id}', [ServiceBoxController::class, 'getSelectedClients'])->name('mapa-red.api.service-box.selected-clients');
     Route::post('/service-box/avaiables-clients', [ServiceBoxController::class, 'getAvaiablesClients'])->name('mapa-red.api.service-box.avaiables-clients');
-    Route::post('/service-box/remove-clients', [ServiceBoxController::class, 'removeClients'])->name('mapa-red.api.service-box.remove-clients');
-    Route::post('/service-box/remove-client/{id}', [ServiceBoxController::class, 'removeClient'])->name('mapa-red.api.service-box.remove-client');
-    Route::post('/service-box/add-clients/{id}', [ServiceBoxController::class, 'addClients'])->name('mapa-red.api.service-box.add-clients');
-    Route::post('/service-box/remove-client-from-drop/{id}', [ServiceBoxController::class, 'removeClientFromDrop'])->name('mapa-red.api.service-box.remove-client-from-drop');
+    Route::post('/service-box/remove-clients', [ServiceBoxController::class, 'removeClients'])->middleware('mapa_red.escribe:caja-servicio')->name('mapa-red.api.service-box.remove-clients');
+    Route::post('/service-box/remove-client/{id}', [ServiceBoxController::class, 'removeClient'])->middleware('mapa_red.escribe:caja-servicio')->name('mapa-red.api.service-box.remove-client');
+    Route::post('/service-box/add-clients/{id}', [ServiceBoxController::class, 'addClients'])->middleware('mapa_red.escribe:caja-servicio')->name('mapa-red.api.service-box.add-clients');
+    Route::post('/service-box/remove-client-from-drop/{id}', [ServiceBoxController::class, 'removeClientFromDrop'])->middleware('mapa_red.escribe:caja-servicio')->name('mapa-red.api.service-box.remove-client-from-drop');
 
     // MR-11 (item #947) — hilos como entidad propia, ocupación por cable.
     Route::get('/cables/{cable}/hilos', [HilosController::class, 'porCable'])->name('mapa-red.api.hilos.por-cable');
-    Route::put('/hilos/{id}', [HilosController::class, 'update'])->name('mapa-red.api.hilos.update');
+    Route::put('/hilos/{id}', [HilosController::class, 'update'])->middleware('mapa_red.escribe:ruta-edit')->name('mapa-red.api.hilos.update');
 
     // MR-14 (item #950) — enlace de servicio cliente/ONT ↔ puerto de NAP ↔ hilo.
     Route::get('/enlaces-servicio/por-nap', [EnlacesServicioController::class, 'porNap'])->name('mapa-red.api.enlaces-servicio.por-nap');
-    Route::post('/enlaces-servicio', [EnlacesServicioController::class, 'store'])->name('mapa-red.api.enlaces-servicio.store');
-    Route::put('/enlaces-servicio/{id}', [EnlacesServicioController::class, 'update'])->name('mapa-red.api.enlaces-servicio.update');
+    Route::post('/enlaces-servicio', [EnlacesServicioController::class, 'store'])->middleware('mapa_red.escribe:caja-servicio')->name('mapa-red.api.enlaces-servicio.store');
+    Route::put('/enlaces-servicio/{id}', [EnlacesServicioController::class, 'update'])->middleware('mapa_red.escribe:caja-servicio')->name('mapa-red.api.enlaces-servicio.update');
 
     // MR-21 (item #957) — semáforo de salud por NAP alimentado por MultiOLT (D18).
     Route::get('/naps/salud', [NapSaludController::class, 'dashboard'])->name('mapa-red.api.naps.salud');
     Route::get('/naps/salud-lote', [NapSaludController::class, 'lote'])->name('mapa-red.api.naps.salud-lote');
-    Route::put('/naps/{layerId}/potencia-instalacion', [NapSaludController::class, 'actualizarPotenciaInstalacion'])->name('mapa-red.api.naps.potencia-instalacion');
+    Route::put('/naps/{layerId}/potencia-instalacion', [NapSaludController::class, 'actualizarPotenciaInstalacion'])->middleware('mapa_red.escribe:caja-servicio')->name('mapa-red.api.naps.potencia-instalacion');
     Route::get('/naps/{layerId}/potencia-historial', [NapSaludController::class, 'potenciaHistorial'])->name('mapa-red.api.naps.potencia-historial');
 
     // Item #1235 — potencia por cliente y de la caja de servicio.
     Route::get('/service-box/{layerId}/potencia', [\App\Modules\Addons\MapaRed\Controllers\PotenciaCajaController::class, 'show'])->name('mapa-red.api.service-box.potencia');
-    Route::put('/service-box/puertos/{portId}/potencia-inicial', [\App\Modules\Addons\MapaRed\Controllers\PotenciaCajaController::class, 'corregirInicial'])->name('mapa-red.api.service-box.potencia-inicial');
+    Route::put('/service-box/puertos/{portId}/potencia-inicial', [\App\Modules\Addons\MapaRed\Controllers\PotenciaCajaController::class, 'corregirInicial'])->middleware('mapa_red.escribe:caja-servicio')->name('mapa-red.api.service-box.potencia-inicial');
 
     // MR-20 (item #956) — semáforo de ocupación de puertos por NAP (D16).
     Route::get('/naps/ocupacion-lote', [NapOcupacionController::class, 'lote'])->name('mapa-red.api.naps.ocupacion-lote');
+    Route::get('/cajas/trazabilidad-lote', [\App\Modules\Addons\MapaRed\Controllers\TrazabilidadCajasController::class, 'lote'])->name('mapa-red.api.cajas.trazabilidad-lote');
 
     // MR-18 (item #954) — presupuesto óptico automático desde el trazo.
     Route::get('/enlaces-servicio/{id}/presupuesto-optico', [EnlacesServicioController::class, 'presupuestoOptico'])->name('mapa-red.api.enlaces-servicio.presupuesto-optico');
@@ -172,22 +312,71 @@ Route::middleware(['web', 'auth', 'check_route_permission'])->prefix('mapa-red/a
 
     // Item #1237 — lámpara: recorrido de la fibra de un cliente (diagrama) hasta la OLT, solo lectura.
     Route::get('/lampara/cliente/{clientId}', [\App\Modules\Addons\MapaRed\Controllers\LamparaController::class, 'cliente'])->whereNumber('clientId')->name('mapa-red.api.lampara.cliente');
+    // Item #1447 (M4 F1b) — resumen del puerto PON (solo lectura; mismo permiso mapa_red_view vía /mapa-red/**).
+    Route::get('/puertos-pon/{id}', [\App\Modules\Addons\MapaRed\Controllers\PuertoPonController::class, 'show'])->whereNumber('id')->name('mapa-red.api.puertos-pon.show');
+    // Item #1367 — lámpara por puerto OLT: abanico aguas abajo (solo lectura).
+    Route::get('/puertos/{puertoId}/lampara', [\App\Modules\Addons\MapaRed\Controllers\LamparaController::class, 'puerto'])->whereNumber('puertoId')->name('mapa-red.api.puertos.lampara');
+
+    // Item #1947 — ruta encendida completa (arriba hasta la OLT, abajo hasta la última caja), solo lectura.
+    Route::get('/rutas-encendidas/puerto/{puertoId}', [\App\Modules\Addons\MapaRed\Controllers\RutaEncendidaController::class, 'puerto'])->whereNumber('puertoId')->name('mapa-red.api.rutas-encendidas.puerto');
+    Route::get('/rutas-encendidas/caja/{layerId}', [\App\Modules\Addons\MapaRed\Controllers\RutaEncendidaController::class, 'caja'])->whereNumber('layerId')->name('mapa-red.api.rutas-encendidas.caja');
+    // #2176 — sentido de la luz en las uniones de la caja (vista «Banderas»), solo lectura.
+    Route::get('/rutas-encendidas/caja/{layerId}/pasos', [\App\Modules\Addons\MapaRed\Controllers\RutaEncendidaController::class, 'pasos'])->whereNumber('layerId')->name('mapa-red.api.rutas-encendidas.caja-pasos');
+    Route::get('/rutas-encendidas/hilo/{hiloId}', [\App\Modules\Addons\MapaRed\Controllers\RutaEncendidaController::class, 'hilo'])->whereNumber('hiloId')->name('mapa-red.api.rutas-encendidas.hilo');
+    Route::get('/rutas-encendidas/hilos/{ids}', [\App\Modules\Addons\MapaRed\Controllers\RutaEncendidaController::class, 'hilos'])->where('ids', '[0-9]{1,10}(,[0-9]{1,10}){0,143}')->name('mapa-red.api.rutas-encendidas.hilos');
+    Route::get('/rutas-encendidas/zona/{ref}', [\App\Modules\Addons\MapaRed\Controllers\RutaEncendidaController::class, 'zona'])->where('ref', '[A-Za-z0-9]{1,20}')->name('mapa-red.api.rutas-encendidas.zona');
+
+    // #2186 — clientes sin ubicación de una ruta encendida (lista y CSV). Permiso propio: lleva nombres de clientes.
+    Route::get('/rutas-sin-ubicacion/{tipo}/{ref}', [\App\Modules\Addons\MapaRed\Controllers\RutaEncendidaController::class, 'sinUbicacion'])
+        ->where(['tipo' => 'puerto|caja|hilo|hilos|zona', 'ref' => '[A-Za-z0-9,]{1,1600}'])
+        ->middleware('permission:mapa_red.clientes_sin_ubicacion.ver')->name('mapa-red.api.rutas-sin-ubicacion');
+
+    // Item #1624 (luz F1) — ruta iluminada desde un puerto PON, como árbol ordenado (solo lectura).
+    Route::get('/ruta-luz/puerto/{portId}', [\App\Modules\Addons\MapaRed\Controllers\RutaLuzController::class, 'puerto'])->whereNumber('portId')->name('mapa-red.api.ruta-luz.puerto');
+    Route::get('/ruta-luz/caja/{layerId}', [\App\Modules\Addons\MapaRed\Controllers\RutaLuzController::class, 'caja'])->whereNumber('layerId')->name('mapa-red.api.ruta-luz.caja');
+    // Item #1653 — rama de luz desde el cliente (solo lectura).
+    Route::get('/ruta-luz/cliente/{clientId}', [\App\Modules\Addons\MapaRed\Controllers\RutaLuzController::class, 'cliente'])->whereNumber('clientId')->name('mapa-red.api.ruta-luz.cliente');
+
+    // Item #1629 (cajas F-B) — ficha de caja de solo lectura: tipo, nivel inferido, splitters, hilos.
+    Route::get('/cajas/{layerId}/ficha', [\App\Modules\Addons\MapaRed\Controllers\FichaCajaController::class, 'show'])->whereNumber('layerId')->name('mapa-red.api.cajas.ficha');
+
+    // Item #1649 — resolver código QR de caja (solo lectura).
+    Route::get('/cajas/qr/{codigo}', [\App\Modules\Addons\MapaRed\Controllers\CajaQrController::class, 'resolver'])->name('mapa-red.api.cajas.qr');
+
+    // Item #1651 — esperada vs medida (ONU) por puerto de cliente de la caja (solo lectura).
+    Route::get('/luz/esperada-vs-real/caja/{layerId}', [\App\Modules\Addons\MapaRed\Controllers\FichaCajaController::class, 'esperadaVsReal'])->whereNumber('layerId')->name('mapa-red.api.luz.esperada-vs-real.caja');
+
+    // Item #1655 — última auditoría guardada de la cadena de luz por PON (solo lectura; no recalcula).
+    Route::get('/luz/cadena-auditoria', [\App\Modules\Addons\MapaRed\Controllers\CadenaLuzAuditoriaController::class, 'show'])->name('mapa-red.api.luz.cadena-auditoria');
+
+    // Item #1656 (luz F7) — mediciones de potencia del técnico por caja/puerto (lectura = ver mapa; alta = escritura de contenido).
+    Route::get('/cajas/{layerId}/mediciones', [\App\Modules\Addons\MapaRed\Controllers\MedicionesPotenciaController::class, 'index'])->whereNumber('layerId')->name('mapa-red.api.cajas.mediciones');
+    // #1660: el alta y la corrección piden el permiso PROPIO de mediciones (no el candado de editar el mapa); lo revisa el
+    // controlador (PermisoMedicion) y config/route_permission.php deja entrar a quien solo tiene ese permiso.
+    Route::post('/cajas/{layerId}/mediciones', [\App\Modules\Addons\MapaRed\Controllers\MedicionesPotenciaController::class, 'store'])->whereNumber('layerId')->name('mapa-red.api.cajas.mediciones.store');
+    Route::put('/mediciones/{id}', [\App\Modules\Addons\MapaRed\Controllers\MedicionesPotenciaController::class, 'update'])->whereNumber('id')->name('mapa-red.api.mediciones.update');
+    Route::post('/mediciones/{id}/dudosa', [\App\Modules\Addons\MapaRed\Controllers\MedicionesPotenciaController::class, 'dudosa'])->whereNumber('id')->name('mapa-red.api.mediciones.dudosa');
+    // #1661: panel del supervisor (todas las cajas); lo revisa el controlador (PermisoMedicion::puedeMarcar).
+    Route::get('/mediciones/revision', [\App\Modules\Addons\MapaRed\Controllers\MedicionesPotenciaController::class, 'revision'])->name('mapa-red.api.mediciones.revision');
+    // #1660: por QR solo viaja el código de la caja; ficha y alta con sesión y el permiso de mediciones.
+    Route::get('/qr/{codigo}/ficha', [\App\Modules\Addons\MapaRed\Controllers\MedicionesPotenciaController::class, 'qrFicha'])->name('mapa-red.api.qr.ficha');
+    Route::post('/qr/{codigo}/mediciones', [\App\Modules\Addons\MapaRed\Controllers\MedicionesPotenciaController::class, 'qrStore'])->name('mapa-red.api.qr.mediciones');
 
     // MR-17 Fase 3a (item #9990593) — "¿quién depende de esto?": fan-out + impacto en MRR.
     Route::get('/impacto', [ImpactoController::class, 'index'])->name('mapa-red.api.impacto');
 
     // MR-25 (item #961) — importador con previsualización, mapeo de tipo y duplicados.
     Route::post('/import/kml/preview', [ImportadorController::class, 'previsualizarKml'])->name('mapa-red.api.import.kml.preview');
-    Route::post('/import/kml/commit', [ImportadorController::class, 'confirmarKml'])->name('mapa-red.api.import.kml.commit');
+    Route::post('/import/kml/commit', [ImportadorController::class, 'confirmarKml'])->middleware('mapa_red.escribe:kmz')->name('mapa-red.api.import.kml.commit');
 
     // MR-25 Fase 3a (item #9990443) — mismo contrato preview/commit, parser GeoJSON.
     Route::post('/import/geojson/preview', [ImportadorController::class, 'previsualizarGeoJson'])->name('mapa-red.api.import.geojson.preview');
-    Route::post('/import/geojson/commit', [ImportadorController::class, 'confirmarGeoJson'])->name('mapa-red.api.import.geojson.commit');
+    Route::post('/import/geojson/commit', [ImportadorController::class, 'confirmarGeoJson'])->middleware('mapa_red.escribe:kmz')->name('mapa-red.api.import.geojson.commit');
 
     // MR-25 Fase 3b (item #9990444) — mismo contrato preview/commit, parser CSV con
     // auto-detección de columnas (lat/lng/nombre/tipo).
     Route::post('/import/csv/preview', [ImportadorController::class, 'previsualizarCsv'])->name('mapa-red.api.import.csv.preview');
-    Route::post('/import/csv/commit', [ImportadorController::class, 'confirmarCsv'])->name('mapa-red.api.import.csv.commit');
+    Route::post('/import/csv/commit', [ImportadorController::class, 'confirmarCsv'])->middleware('mapa_red.escribe:kmz')->name('mapa-red.api.import.csv.commit');
 
     // MR-26 Fase 1 (item #9990522) — motor de cobertura: capa GeoJSON de círculos en vivo.
     Route::get('/cobertura/capa', [CoberturaController::class, 'capa'])->name('mapa-red.api.cobertura.capa');
@@ -198,14 +387,14 @@ Route::middleware(['web', 'auth', 'check_route_permission'])->prefix('mapa-red/a
     // MR-12 Fase A (item #9990501) — panel de unión de hilos: disponibles/existentes/store/destroy.
     Route::get('/empalmes/disponibles', [EmpalmesController::class, 'disponibles'])->name('mapa-red.api.empalmes.disponibles');
     Route::get('/empalmes/existentes', [EmpalmesController::class, 'existentes'])->name('mapa-red.api.empalmes.existentes');
-    Route::post('/empalmes', [EmpalmesController::class, 'store'])->name('mapa-red.api.empalmes.store');
-    Route::delete('/empalmes/{id}', [EmpalmesController::class, 'destroy'])->name('mapa-red.api.empalmes.destroy');
+    Route::post('/empalmes', [EmpalmesController::class, 'store'])->middleware('mapa_red.escribe:empalmes')->name('mapa-red.api.empalmes.store');
+    Route::delete('/empalmes/{id}', [EmpalmesController::class, 'destroy'])->middleware('mapa_red.escribe:empalmes')->name('mapa-red.api.empalmes.destroy');
 
     // MR-19 Fase 1 (item #9990565) — carta de empalme (JSON agrupado por bandeja).
     Route::get('/empalmes/carta', [EmpalmesController::class, 'carta'])->name('mapa-red.api.empalmes.carta');
 
     // MR-24d bis (item #9990546) — alta rápida de NAP (zona+nombre+snap automáticos).
-    Route::post('/elementos/nap', [NapAltaRapidaController::class, 'store'])->name('mapa-red.api.elementos.nap');
+    Route::post('/elementos/nap', [NapAltaRapidaController::class, 'store'])->middleware('mapa_red.escribe:nap-alta')->name('mapa-red.api.elementos.nap');
 
     // MR-24e Fase 1b (item #9990558) — catálogo mínimo de tipos de splitter para el <q-select>.
     Route::get('/catalogos/tipo-splitter', [CatalogosController::class, 'tipoSplitter'])->name('mapa-red.api.catalogos.tipo-splitter');
@@ -233,23 +422,34 @@ Route::middleware(['web', 'auth', 'check_route_permission'])->prefix('mapa-red/a
     Route::put('/catalogos/splitters/{id}', [CatalogosController::class, 'updateSplitter'])->name('mapa-red.api.catalogos.splitters.update');
     Route::delete('/catalogos/splitters/{id}', [CatalogosController::class, 'destroySplitter'])->name('mapa-red.api.catalogos.splitters.destroy');
 
+    // #1399 (M-S3) — catálogo de equipos (marcas, modelos, plantilla de puertos) y alta desde catálogo.
+    Route::get('/equipos-catalogo', [EquiposCatalogoController::class, 'index'])->name('mapa-red.api.equipos-catalogo');
+    Route::get('/equipos-catalogo/modelos/{id}', [EquiposCatalogoController::class, 'showModelo'])->name('mapa-red.api.equipos-catalogo.modelo');
+    Route::post('/equipos-catalogo/marcas', [EquiposCatalogoController::class, 'storeMarca'])->name('mapa-red.api.equipos-catalogo.marcas.store');
+    Route::put('/equipos-catalogo/marcas/{id}', [EquiposCatalogoController::class, 'updateMarca'])->name('mapa-red.api.equipos-catalogo.marcas.update');
+    Route::post('/equipos-catalogo/modelos', [EquiposCatalogoController::class, 'storeModelo'])->name('mapa-red.api.equipos-catalogo.modelos.store');
+    Route::put('/equipos-catalogo/modelos/{id}', [EquiposCatalogoController::class, 'updateModelo'])->name('mapa-red.api.equipos-catalogo.modelos.update');
+    Route::post('/equipos-catalogo/modelos/{id}/imagen', [EquiposCatalogoController::class, 'subirImagen'])->name('mapa-red.api.equipos-catalogo.modelos.imagen');
+    Route::get('/racks/{id}/hueco', [EquiposCatalogoController::class, 'hueco'])->name('mapa-red.api.racks.hueco');
+    Route::post('/racks/{id}/equipos-catalogo', [EquiposCatalogoController::class, 'agregarEquipo'])->middleware('mapa_red.escribe:equipos')->name('mapa-red.api.racks.equipos-catalogo');
+
     // MR-24e Fase 2 (item #9990548) — alta rápida de cable/troncal (zona+nombre+snap automáticos).
-    Route::post('/elementos/cable', [CableAltaRapidaController::class, 'store'])->name('mapa-red.api.elementos.cable');
+    Route::post('/elementos/cable', [CableAltaRapidaController::class, 'store'])->middleware('mapa_red.escribe:ruta-alta')->name('mapa-red.api.elementos.cable');
 
     // MR-22 — Drop (acometida NAP->cliente): alta rápida, mismo patrón que cable/nap.
-    Route::post('/elementos/drop', [DropAltaRapidaController::class, 'store'])->name('mapa-red.api.elementos.drop');
+    Route::post('/elementos/drop', [DropAltaRapidaController::class, 'store'])->middleware('mapa_red.escribe:ruta-alta')->name('mapa-red.api.elementos.drop');
 
-    // MR-22 Fase 1a-ii (item #9990533) — buscador global: nodos por nombre + clientes/ONTs por enlace.
+    // #2057 — buscador único del árbol (nodos, equipos, carpetas y, con su permiso, clientes).
     Route::get('/buscar', [BusquedaController::class, 'buscar'])->name('mapa-red.api.buscar');
 
     // MR-26 Fase 3 (item #9990524) — sectores inalámbricos: CRUD + import CSV/GeoJSON.
     Route::get('/sectores', [SectoresController::class, 'index'])->name('mapa-red.api.sectores.index');
-    Route::post('/sectores', [SectoresController::class, 'store'])->name('mapa-red.api.sectores.store');
-    Route::put('/sectores/{id}', [SectoresController::class, 'update'])->name('mapa-red.api.sectores.update');
-    Route::delete('/sectores/{id}', [SectoresController::class, 'destroy'])->name('mapa-red.api.sectores.destroy');
+    Route::post('/sectores', [SectoresController::class, 'store'])->middleware('mapa_red.escribe:sectores')->name('mapa-red.api.sectores.store');
+    Route::put('/sectores/{id}', [SectoresController::class, 'update'])->middleware('mapa_red.escribe:sectores')->name('mapa-red.api.sectores.update');
+    Route::delete('/sectores/{id}', [SectoresController::class, 'destroy'])->middleware('mapa_red.escribe:sectores')->name('mapa-red.api.sectores.destroy');
     Route::post('/sectores/import/csv/preview', [SectoresController::class, 'previsualizarCsv'])->name('mapa-red.api.sectores.import.csv.preview');
     Route::post('/sectores/import/geojson/preview', [SectoresController::class, 'previsualizarGeoJson'])->name('mapa-red.api.sectores.import.geojson.preview');
-    Route::post('/sectores/import/commit', [SectoresController::class, 'confirmar'])->name('mapa-red.api.sectores.import.commit');
+    Route::post('/sectores/import/commit', [SectoresController::class, 'confirmar'])->middleware('mapa_red.escribe:sectores')->name('mapa-red.api.sectores.import.commit');
 
     // MR-22 Fase 2c-2 (item #9990540) — cobertura DECLARADA/manual (distinta de MR-26/cobertura
     // vendible calculada). Lectura por mapa_red_view (URL), escritura ADEMÁS por
@@ -263,7 +463,78 @@ Route::middleware(['web', 'auth', 'check_route_permission'])->prefix('mapa-red/a
     // mapa_red_trazar dentro del controller).
     Route::post('/enlaces', [EnlacesController::class, 'store'])->name('mapa-red.api.enlaces.store');
     // MR-23 fase 4c (item #9990455) — fotos de nodos/enlaces (tabla polimórfica mapared_fotos).
+    Route::get('/fotos/{id}/archivo', [FotosController::class, 'archivo'])->whereNumber('id')->name('mapa-red.api.fotos.archivo');
     Route::get('/fotos/{tipo}/{id}', [FotosController::class, 'index'])->name('mapa-red.api.fotos.index');
     Route::post('/fotos/{tipo}/{id}', [FotosController::class, 'store'])->name('mapa-red.api.fotos.store');
     Route::delete('/fotos/{id}', [FotosController::class, 'destroy'])->name('mapa-red.api.fotos.destroy');
+    // #1402 (M-S6) — Material del site: cálculo, precios, ajustes y exportaciones.
+    Route::get('/layers/{site}/material', [MaterialSiteController::class, 'show'])->whereNumber('site')->name('mapa-red.api.layers.material');
+    Route::put('/layers/{site}/material', [MaterialSiteController::class, 'update'])->whereNumber('site')->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.layers.material.update');
+    Route::get('/layers/{site}/material/excel', [MaterialSiteController::class, 'excel'])->whereNumber('site')->name('mapa-red.api.layers.material.excel');
+    Route::get('/layers/{site}/material/pdf', [MaterialSiteController::class, 'pdf'])->whereNumber('site')->name('mapa-red.api.layers.material.pdf');
+    // #1674 (S8 de #1666) — «Reconfigurar disposición» (solo redibujar): vista previa por equipo y por site (no escriben),
+    // aplicar solo los ids confirmados y deshacer un respaldo. La lógica vive en ReconfigurarDisposicionService (S2).
+    Route::get('/devices/{id}/reconfigurar-disposicion', [ReconfigurarDisposicionController::class, 'equipo'])->whereNumber('id')->name('mapa-red.api.disposicion-reconfigurar.equipo');
+    Route::get('/layers/{site}/reconfigurar-disposicion', [ReconfigurarDisposicionController::class, 'site'])->whereNumber('site')->name('mapa-red.api.disposicion-reconfigurar.site');
+    Route::post('/reconfigurar-disposicion/aplicar', [ReconfigurarDisposicionController::class, 'aplicar'])->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.disposicion-reconfigurar.aplicar');
+    Route::post('/reconfigurar-disposicion/deshacer', [ReconfigurarDisposicionController::class, 'deshacer'])->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.disposicion-reconfigurar.deshacer');
+
+    // #1696 (Caja de servicio · S1) — modelo de vista y una escritura por acción. El permiso de cada acción está en
+    // Support\PermisoCaja y en config/route_permission.php (mapa_red.caja.*); el candado de escritura es el de siempre.
+    Route::get('/cajas/{layerId}/modelo', [\App\Modules\Addons\MapaRed\Controllers\CajaServicioController::class, 'modelo'])->whereNumber('layerId')->name('mapa-red.api.cajas.modelo');
+    Route::get('/cajas/{layerId}/troncales-cercanas', [\App\Modules\Addons\MapaRed\Controllers\CajaServicioController::class, 'troncalesCercanas'])->whereNumber('layerId')->name('mapa-red.api.cajas.troncales-cercanas');
+    Route::post('/cajas/{layerId}/acciones/{accion}', [\App\Modules\Addons\MapaRed\Controllers\CajaServicioController::class, 'accion'])->whereNumber('layerId')
+        ->where('accion', implode('|', array_keys(\App\Modules\Addons\MapaRed\Support\PermisoCaja::ACCIONES)))
+        ->middleware('mapa_red.escribe:caja-servicio')->name('mapa-red.api.cajas.accion');
+
+    // #2013 (tramo c de #2010) — Caja de servicio: empalmes con pérdida, charolas, splitters, corte con distancia y lectura completa.
+    // Permisos por acción en el controlador (PermisoCaja); escritura bajo el candado `caja-servicio`; todo en transacción con historial.
+    Route::get('/cajas/{layerId}/completa', [\App\Modules\Addons\MapaRed\Controllers\CajaEmpalmesController::class, 'completa'])->whereNumber('layerId')->name('mapa-red.api.cajas.completa');
+    Route::get('/cajas/{layerId}/sugerir-libre', [\App\Modules\Addons\MapaRed\Controllers\CajaEmpalmesController::class, 'sugerir'])->whereNumber('layerId')->name('mapa-red.api.cajas.sugerir-libre');
+    Route::middleware('mapa_red.escribe:caja-servicio')->group(function () {
+        Route::post('/cajas/{layerId}/empalmes', [\App\Modules\Addons\MapaRed\Controllers\CajaEmpalmesController::class, 'crear'])->whereNumber('layerId')->name('mapa-red.api.cajas.empalmes.crear');
+        Route::post('/cajas/{layerId}/empalmes/buffer', [\App\Modules\Addons\MapaRed\Controllers\CajaEmpalmesController::class, 'emparejarBuffer'])->whereNumber('layerId')->name('mapa-red.api.cajas.empalmes.buffer');
+        Route::put('/cajas/{layerId}/empalmes/{id}', [\App\Modules\Addons\MapaRed\Controllers\CajaEmpalmesController::class, 'editar'])->whereNumber(['layerId', 'id'])->name('mapa-red.api.cajas.empalmes.editar');
+        Route::delete('/cajas/{layerId}/empalmes/{id}', [\App\Modules\Addons\MapaRed\Controllers\CajaEmpalmesController::class, 'borrar'])->whereNumber(['layerId', 'id'])->name('mapa-red.api.cajas.empalmes.borrar');
+        Route::post('/cajas/{layerId}/charolas', [\App\Modules\Addons\MapaRed\Controllers\CajaEmpalmesController::class, 'charola'])->whereNumber('layerId')->name('mapa-red.api.cajas.charolas.crear');
+        Route::post('/cajas/{layerId}/splitters', [\App\Modules\Addons\MapaRed\Controllers\CajaEmpalmesController::class, 'splitter'])->whereNumber('layerId')->name('mapa-red.api.cajas.splitters.crear');
+        Route::post('/cajas/{layerId}/cortes', [\App\Modules\Addons\MapaRed\Controllers\CajaEmpalmesController::class, 'corte'])->whereNumber('layerId')->name('mapa-red.api.cajas.cortes.marcar');
+        Route::post('/cajas/{layerId}/cables', [\App\Modules\Addons\MapaRed\Controllers\CajaEmpalmesController::class, 'cable'])->whereNumber('layerId')->name('mapa-red.api.cajas.cables.agregar');
+    });
+
+    // #1702 (Caja de servicio · S7) — pestaña «Zona y clientes» y «Ver caja» desde la ficha del cliente. Los agrega la guardia al
+    // integrar (S7 no tocaba routes.php para no chocar con S1). Permiso por acción revisado en el controlador (PermisoCaja::puede).
+    Route::get('/cajas/{layerId}/zona', [\App\Modules\Addons\MapaRed\Controllers\ZonaCajaController::class, 'show'])->whereNumber('layerId')->name('mapa-red.api.cajas.zona');
+    Route::post('/cajas/{layerId}/zona/encender', [\App\Modules\Addons\MapaRed\Controllers\ZonaCajaController::class, 'encender'])->whereNumber('layerId')
+        ->middleware('mapa_red.escribe:caja-servicio')->name('mapa-red.api.cajas.zona.encender');
+    Route::get('/clientes/{clienteId}/cajas', [\App\Modules\Addons\MapaRed\Controllers\ZonaCajaController::class, 'deCliente'])->whereNumber('clienteId')->name('mapa-red.api.clientes.cajas');
+
+    // #1706 (Caja de servicio · S10) — presupuesto óptico: lectura por caja y capturas (PON, organizador, excepción de puerto, troncal,
+    // declarada). Permisos en config/route_permission.php (mapa_red.caja.presupuesto.* / declarada.crear).
+    Route::get('/cajas/{layerId}/presupuesto', [\App\Modules\Addons\MapaRed\Controllers\PresupuestoCajaController::class, 'show'])->whereNumber('layerId')->name('mapa-red.api.cajas.presupuesto');
+    Route::post('/cajas/{layerId}/presupuesto/declarada', [\App\Modules\Addons\MapaRed\Controllers\PresupuestoCajaController::class, 'declarar'])->whereNumber('layerId')->middleware('mapa_red.escribe:caja-servicio')->name('mapa-red.api.cajas.presupuesto.declarada');
+    Route::put('/presupuesto/puertos-pon/{portId}', [\App\Modules\Addons\MapaRed\Controllers\PresupuestoCajaController::class, 'puertoPon'])->whereNumber('portId')->middleware('mapa_red.escribe:caja-servicio')->name('mapa-red.api.presupuesto.puerto-pon');
+    Route::put('/presupuesto/organizadores/{deviceId}', [\App\Modules\Addons\MapaRed\Controllers\PresupuestoCajaController::class, 'organizador'])->whereNumber('deviceId')->middleware('mapa_red.escribe:caja-servicio')->name('mapa-red.api.presupuesto.organizador');
+    Route::put('/presupuesto/puertos/{portId}/excepcion', [\App\Modules\Addons\MapaRed\Controllers\PresupuestoCajaController::class, 'excepcionPuerto'])->whereNumber('portId')->middleware('mapa_red.escribe:caja-servicio')->name('mapa-red.api.presupuesto.excepcion');
+    Route::put('/presupuesto/troncales/{cableId}', [\App\Modules\Addons\MapaRed\Controllers\PresupuestoCajaController::class, 'troncal'])->whereNumber('cableId')->middleware('mapa_red.escribe:caja-servicio')->name('mapa-red.api.presupuesto.troncal');
+});
+
+// #1703 (S8 de #1695) — cortes de hilo marcados en las cajas, para el tramo roto del mapa (solo lectura, una petición).
+Route::middleware(['web', 'auth', 'check_route_permission'])->prefix('mapa-red/api')->group(function () {
+    Route::get('/cortes', [\App\Modules\Addons\MapaRed\Controllers\CortesMapaController::class, 'index'])->name('mapa-red.api.cortes');
+});
+
+// ── #1976 — entradas con varios cables (tabla puente). Bloque propio para que el merge con #1975 sea trivial.
+// Contrato: docs/mapared/contrato-entradas-cables.md. Mismos permisos que `entradas-site`.
+Route::middleware(['web', 'auth', 'check_route_permission'])->prefix('mapa-red/api')->group(function () {
+    $c = \App\Modules\Addons\MapaRed\Controllers\EntradasCablesController::class;
+    Route::get('/layers/{site}/entradas-cables', [$c, 'index'])->whereNumber('site');
+    Route::get('/layers/{site}/entradas-site/{entrada}/cables/{cable}/desconexion', [$c, 'vistaPrevia'])->whereNumber(['site', 'entrada', 'cable']);
+    Route::get('/layers/{site}/entradas-site/{entrada}/borrado', [$c, 'vistaPreviaBorrado'])->whereNumber(['site', 'entrada']);
+    Route::get('/layers/{site}/entradas-site/{entrada}/troncales-cercanas', [$c, 'troncalesCercanas'])->whereNumber(['site', 'entrada']); // #1990
+    Route::middleware('mapa_red.escribe:contenido-site')->whereNumber(['site', 'entrada', 'cable'])->group(function () use ($c) {
+        Route::post('/layers/{site}/entradas-site/{entrada}/cables/{cable}/mover', [$c, 'mover']);
+        Route::post('/layers/{site}/entradas-site/{entrada}/cables', [$c, 'agregar']);
+        Route::delete('/layers/{site}/entradas-site/{entrada}/cables/{cable}', [$c, 'quitar']);
+    });
 });

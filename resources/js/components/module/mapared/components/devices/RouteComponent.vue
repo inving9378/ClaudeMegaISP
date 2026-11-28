@@ -82,7 +82,7 @@
                 dense
                 v-for="(mf, indexMf) in config.mainBuffers"
                 :key="`main-buffer-${mf}-route-${route.route_id}`"
-                :class="`bg-${colors[indexMf].css}`"
+                :class="`bg-${colors[indexMf % 12].css}`"
                 clickable
                 ><q-item-section
                     avatar
@@ -131,7 +131,7 @@
                                         size="xs"
                                         dense
                                         padding="0px"
-                                        :color="colors[fiber.number - 1].css"
+                                        :color="colors[(fiber.number - 1) % 12].css"
                                         style="
                                             width: 24px !important;
                                             min-height: 3.2px !important;
@@ -214,7 +214,7 @@
                                         size="xs"
                                         dense
                                         padding="0px"
-                                        :color="colors[fiber.number - 1].css"
+                                        :color="colors[(fiber.number - 1) % 12].css"
                                         style="
                                             width: 24px !important;
                                             min-height: 3.2px !important;
@@ -265,7 +265,7 @@
                                 size="xs"
                                 dense
                                 padding="0px"
-                                :color="colors[fiber.number - 1].css"
+                                :color="colors[(fiber.number - 1) % 12].css"
                                 style="
                                     width: 24px !important;
                                     min-height: 3.2px !important;
@@ -334,7 +334,7 @@
                                 size="xs"
                                 dense
                                 padding="0px"
-                                :color="colors[fiber.number - 1].css"
+                                :color="colors[(fiber.number - 1) % 12].css"
                                 style="
                                     width: 24px !important;
                                     min-height: 3.2px !important;

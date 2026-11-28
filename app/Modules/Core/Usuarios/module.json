@@ -21,6 +21,13 @@
             "icon": "user-shield",
             "url": "/administracion/rol",
             "permission": "role_view_role"
+        },
+        {
+            "title": "Equipos (supervisión)",
+            "description": "Quién supervisa a quién: supervisores, sus áreas y las personas a su cargo.",
+            "icon": "sitemap",
+            "url": "/supervision/equipos",
+            "permission": "supervision.ver"
         }
     ],
     "config_sections": [],

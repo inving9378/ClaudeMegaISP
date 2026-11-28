@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Modules\Addons\PortalCliente\Services\OpenpayService;
 use App\Modules\Addons\Payments\Services\PaymentApplicationService;
 use App\Modules\Addons\PortalCliente\Services\PortalPaymentReceiptService;
+use App\Modules\Addons\PortalCliente\Support\EstadoFactura;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -174,10 +175,8 @@ class OpenpayWebhookController extends Controller
             return;
         }
 
-        $esPagada = str_contains(strtolower($factura->estado), 'pagado')
-                 || str_contains(strtolower($factura->estado), 'paid');
-
-        if ($esPagada) {
+        // #2034: «impagado» contiene «pagado»; con la búsqueda de texto un cargo cobrado no se registraba.
+        if (EstadoFactura::pagada($factura->estado)) {
             // Ya pagada (quizás por el flujo síncrono) — solo actualizar el intento
             DB::table('portal_payment_attempts')
                 ->where('id', $intento->id)

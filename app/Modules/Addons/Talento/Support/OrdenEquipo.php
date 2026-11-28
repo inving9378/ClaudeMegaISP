@@ -69,7 +69,11 @@ class OrdenEquipo
     }
 
     /** Responsable y auxiliares en task_user y en participantes. Sin el interruptor, solo el responsable. */
-    public static function asignar(Task $task, int $responsableUserId, array $auxiliaresUserIds = []): void
+    /**
+     * #1200 Fase E3 — $copia: ['equipo_id' => ?, 'asignado_por' => ?], la copia de quiénes eran al
+     * asignar (ver OrderParticipantsService::fijar). Sin $copia se conserva la que había.
+     */
+    public static function asignar(Task $task, int $responsableUserId, array $auxiliaresUserIds = [], array $copia = []): void
     {
         $auxiliares = self::activo()
             ? array_values(array_diff(array_unique(array_map('intval', $auxiliaresUserIds)), [$responsableUserId]))
@@ -77,7 +81,7 @@ class OrdenEquipo
 
         $task->users()->sync([$responsableUserId, ...$auxiliares]);
         app(OrderParticipantsService::class)->fijar('task', $task->id, $responsableUserId,
-            array_map(fn ($id) => ['user_id' => $id], $auxiliares));
+            array_map(fn ($id) => ['user_id' => $id], $auxiliares), $copia);
     }
 
     /**

@@ -5,6 +5,8 @@
             unit="px"
             style="height: 100%"
             separator-style="width: 8px"
+            disable
+            @pointerdown="iniciarArrastreSeparador"
             :class="darkMode ? 'bg-grey-10 text-white' : null"
         >
             <template v-slot:before>
@@ -21,18 +23,160 @@
                     @destroy-component="onDestroyComponent"
                     @show-on-map="showElementOnMap"
                     @trazar-ruta="trazarRutaEnlace"
+                    @buscar-elegir="onBuscadorElegir"
                 />
             </template>
             <template v-slot:separator>
                 <q-btn flat color="primary" round icon="drag_indicator" />
             </template>
             <template v-slot:after>
-                <div class="mapared-map-container">
-                    <buscador-mapa-red
-                        class="mapared-buscador-overlay"
-                        @select="onBuscadorSelect"
+                <div class="mapared-map-container" :style="{ marginRight: fichaOcupa + 'px' }">
+                    <!-- #1948: encendido por grupos (zona/colonia/segmento) -->
+                    <arbol-grupos-panel
+                        :dark="darkMode"
+                        :estado="arbol1948Estado"
+                        :aviso="arbol1948Aviso"
+                        @encender="arbol1948Encender"
+                        @apagar="arbol1948Apagar"
                     />
-                    <div id="map" style="height: 83vh; width: 100%"></div>
+                    <!-- #2057: con el árbol oculto o plegado, la lupa abre el mismo buscador del panel. -->
+                    <template v-if="sidebarPlegado(splitterModel)">
+                        <q-btn
+                            v-if="!lupaAbierta"
+                            class="mapared-lupa-btn"
+                            round
+                            dense
+                            color="primary"
+                            icon="search"
+                            aria-label="Buscar en la red"
+                            title="Buscar en la red"
+                            @click="lupaAbierta = true"
+                        />
+                        <q-card v-else class="mapared-lupa-panel">
+                            <buscador-mapa-red
+                                :dark="darkMode"
+                                enfocar
+                                @elegir="onBuscadorElegir"
+                                @cerrar="lupaAbierta = false"
+                            />
+                            <q-btn
+                                flat
+                                round
+                                dense
+                                icon="close"
+                                aria-label="Cerrar búsqueda"
+                                @click="lupaAbierta = false"
+                            />
+                        </q-card>
+                    </template>
+                    <q-btn
+                        v-if="sidePanelRecientes.length"
+                        class="mapared-recientes-btn"
+                        round
+                        dense
+                        color="primary"
+                        icon="history"
+                        aria-label="Vistos recientemente"
+                        title="Vistos recientemente"
+                    >
+                        <q-menu anchor="bottom left" self="top left">
+                            <q-list dense style="min-width: 220px; max-width: 320px">
+                                <q-item-label header>Vistos recientemente</q-item-label>
+                                <q-item
+                                    v-for="r in sidePanelRecientes"
+                                    :key="r.tipo + ':' + r.id"
+                                    clickable
+                                    v-close-popup
+                                    @click="abrirReciente(r)"
+                                >
+                                    <q-item-section>
+                                        <q-item-label lines="1">{{ r.etiqueta }}</q-item-label>
+                                        <q-item-label caption>{{ r.tipo }} · ID {{ r.id }}</q-item-label>
+                                    </q-item-section>
+                                </q-item>
+                            </q-list>
+                        </q-menu>
+                    </q-btn>
+                    <q-btn
+                        class="mapared-ayuda-btn"
+                        round
+                        dense
+                        color="primary"
+                        icon="help_outline"
+                        aria-label="Atajos de teclado"
+                        title="Atajos de teclado (?)"
+                        @click="showAtajosAyuda = true"
+                    />
+                    <q-btn
+                        class="mapared-pendientes-btn"
+                        round
+                        dense
+                        color="primary"
+                        icon="drive_file_rename_outline"
+                        aria-label="Pendientes de nombre de caja"
+                        title="Pendientes de nombre de caja"
+                        @click="showPendientesNombre = true"
+                    />
+                    <q-btn
+                        class="mapared-cadena-luz-btn"
+                        round
+                        dense
+                        color="primary"
+                        icon="timeline"
+                        aria-label="Auditoría de la cadena de luz"
+                        title="Auditoría de la cadena de luz por PON"
+                        @click="showCadenaLuz = true"
+                    />
+                    <q-btn
+                        v-if="puedeRevisarMediciones"
+                        class="mapared-revision-mediciones-btn"
+                        round
+                        dense
+                        color="primary"
+                        icon="fact_check"
+                        aria-label="Revisión de mediciones de potencia"
+                        title="Revisión de mediciones de potencia (supervisor)"
+                        @click="showRevisionMediciones = true"
+                    />
+                    <div id="map" style="width: 100%"></div>
+                    <div v-if="fichaPuertoId" class="mapared-ficha-pon">
+                        <div class="row items-center q-mb-xs">
+                            <div class="text-subtitle2 col">Puerto PON</div>
+                            <q-btn flat dense round size="sm" icon="close" @click="fichaPuertoId = null" />
+                        </div>
+                        <ficha-puerto-pon
+                            :puerto-id="fichaPuertoId"
+                            @centrar-caja="centrarCajaPon"
+                            @encender-lampara="encenderLamparaCajaPon"
+                            @ver-ruta-luz="verRutaLuz('puerto', $event)"
+                        />
+                    </div>
+                    <div v-if="rutaLuzActiva" class="mapared-ruta-luz-leyenda" role="status">
+                        <div class="row items-center no-wrap">
+                            <div class="text-subtitle2 col">Ruta de luz</div>
+                            <q-btn flat dense round size="sm" icon="close" title="Quitar ruta de luz" @click="limpiarRutaLuz" />
+                        </div>
+                        <div class="text-caption">
+                            Color:
+                            <select :value="modoColorRuta" @change="cambiarModoColorRuta($event.target.value)">
+                                <option value="nivel">nivel de splitter</option>
+                                <option value="margen">margen de potencia</option>
+                            </select>
+                        </div>
+                        <div v-if="modoColorRuta === 'margen'" class="text-caption">
+                            <span class="mapared-ruta-luz-nivel"><span class="mapared-ruta-luz-punto" :style="{ background: COLOR_MARGEN.verde }"></span>≥ 6 dB</span>
+                            <span class="mapared-ruta-luz-nivel"><span class="mapared-ruta-luz-punto" :style="{ background: COLOR_MARGEN.ambar }"></span>3–6 dB</span>
+                            <span class="mapared-ruta-luz-nivel"><span class="mapared-ruta-luz-punto" :style="{ background: COLOR_MARGEN.rojo }"></span>&lt; 3 dB</span>
+                            <span class="mapared-ruta-luz-nivel"><span class="mapared-ruta-luz-punto" :style="{ background: COLOR_MARGEN.gris }"></span>sin dato exacto</span>
+                            <div class="text-grey-8">{{ ROTULO_MARGEN }}</div>
+                        </div>
+                        <div v-else class="text-caption">
+                            <span v-for="n in rutaLuzNiveles" :key="n" class="mapared-ruta-luz-nivel">
+                                <span class="mapared-ruta-luz-punto" :style="{ background: colorNivel(n) }"></span>{{ n === 0 ? "Sin splitter" : "N" + n }}
+                            </span>
+                        </div>
+                        <div class="text-caption text-grey-8">{{ AVISO_RUTA_LUZ }}</div>
+                    </div>
                     <div id="tooltip"></div>
 
                     <q-inner-loading :showing="showLoading" />
@@ -227,10 +371,23 @@
         "
     />
 
+    <caja-servicio
+        :show="dialogs.caja_servicio"
+        :object="cajaServicio.objeto"
+        :modelo="cajaServicio.modelo"
+        :cliente-id="cajaServicio.clienteId"
+        :volver-url="cajaServicio.volverUrl"
+        :has-edit="permissons.data.canView('maps_service_box_edit') || permissons.data.canView('maps_junction_box_edit')"
+        @hide="dialogs.caja_servicio = false"
+        @tipo-cambiado="cambiarTipoCaja"
+    />
+
     <site-configuration
         :object="currentObject"
         :show="dialogs.site_config"
+        :pestana-inicial="pestanaInicialSite"
         :has-edit="permissons.data.canView('maps_site_edit')"
+        @updated="reloadProjects = true"
         @hide="
             () => {
                 dialogs.site_config = false;
@@ -405,6 +562,40 @@
             </q-card-actions>
         </q-card>
     </q-dialog>
+    <pendientes-nombre-caja
+        v-model="showPendientesNombre"
+        :puede-editar="permissons.data.canView('maps_service_box_edit') || permissons.data.canView('maps_junction_box_edit')"
+        @ver="(id) => abrirNodoPorClave({ tipo: 'caja', id })"
+    />
+    <cadena-luz-auditoria
+        v-model="showCadenaLuz"
+        @ver-ruta="(id) => { showCadenaLuz = false; verRutaLuz('puerto', id); }"
+        @ver-corte="(id) => { showCadenaLuz = false; abrirNodoPorClave({ tipo: 'caja', id }); }"
+    />
+    <revision-mediciones
+        v-if="puedeRevisarMediciones"
+        v-model="showRevisionMediciones"
+        @ver-caja="(id) => { showRevisionMediciones = false; abrirNodoPorClave({ tipo: 'caja', id }); }"
+    />
+    <q-dialog v-model="showAtajosAyuda">
+        <q-card style="min-width: 320px; max-width: 420px" :class="darkMode ? 'bg-grey-10 text-white' : null" role="dialog" aria-label="Atajos de teclado">
+            <q-card-section class="row items-center q-pb-none">
+                <div class="text-h6 col">Atajos de teclado</div>
+                <q-btn flat dense round icon="close" aria-label="Cerrar" v-close-popup />
+            </q-card-section>
+            <q-card-section>
+                <q-list dense>
+                    <q-item v-for="a in atajosLista" :key="a.teclas">
+                        <q-item-section side class="text-weight-bold" style="min-width: 110px">{{ a.teclas }}</q-item-section>
+                        <q-item-section>{{ a.accion }}</q-item-section>
+                    </q-item>
+                </q-list>
+            </q-card-section>
+            <q-card-actions align="right">
+                <q-btn flat color="primary" label="Cerrar" v-close-popup autofocus />
+            </q-card-actions>
+        </q-card>
+    </q-dialog>
 </template>
 
 <script setup>
@@ -466,6 +657,9 @@ import { jsPDF } from "jspdf";
 import { distance, length, sector as turfSector } from "@turf/turf";
 
 import ProjectsComponent from "./components/ProjectsComponent.vue";
+// #1948 — encendido por grupos del árbol lateral
+import ArbolGruposPanel from "./components/ArbolGruposPanel.vue";
+import { crearPintor } from "./helper/arbolPintado";
 import KMZComponent from "./components/KMZComponent.vue";
 import RegionComponent from "./components/RegionComponent.vue";
 import RouteComponent from "./components/RouteComponent.vue";
@@ -473,6 +667,8 @@ import ClientComponent from "./components/ClientComponent.vue";
 import BuildingComponent from "./components/BuildingComponent.vue";
 import BoxJunctionComponent from "./components/BoxJunctionComponent.vue";
 import BoxServiceComponent from "./components/BoxServiceComponent.vue";
+import CajaServicio from "./components/caja-servicio/CajaServicio.vue";
+import { dataParaTipo } from "./helper/cajaServicio";
 import CupboardComponent from "./components/CupboardComponent.vue";
 import NoteComponent from "./components/NoteComponent.vue";
 import PackComponent from "./components/PackComponent.vue";
@@ -488,11 +684,20 @@ import SiteConfiguration from "./components/configuration/SiteConfiguration.vue"
 import RackConfiguration from "./components/configuration/RackConfiguration.vue";
 import JunctionBoxConfiguration from "./components/configuration/JunctionBoxConfiguration.vue";
 import BuscadorMapaRed from "./components/BuscadorMapaRed.vue";
+import { sidebarPlegado, irAResultado } from "./helper/buscadorArbol";
+import { separadorArrastrable } from "./helper/arrastreSeparador";
 
 import { darkMode } from "../../../hook/appConfig";
 
-import { getClientsWithoutProject, getMapRenderConfig, saveObject } from "./helper/request";
+import { getClientsWithoutProject, getMapRenderConfig, getZona, saveObject, zonaActiva } from "./helper/request";
 import { getOcupacionLote, getSaludLote } from "./helper/naps-request";
+import {
+    COLOR_SIN_DATO,
+    asignarColores,
+    claveCaja,
+    getTrazabilidadLote,
+    textoRuta,
+} from "./helper/colorCajas";
 import { getTrazoEnlace } from "./helper/enlaces-request";
 import { getCoberturaCapa, consultarCobertura } from "./helper/cobertura-request";
 import { getSectoresCapa } from "./helper/sectores-request";
@@ -514,6 +719,8 @@ import {
     reloadProjects,
     removedObject,
     drawnItems,
+    reserva,
+    capasDibujadas,
     hasLayerEdit,
     addAllPermissions,
     showDialogConfirm,
@@ -527,6 +734,7 @@ import {
     getNearestCableEndpoint,
     setFlujoAnimadoConfig,
 } from "./helper/mapUtils";
+import * as mapaRedUtils from "./helper/mapUtils";
 
 import Permission from "../../../helpers/Permission";
 import { allViewHasPermission } from "../../../helpers/Request";
@@ -541,12 +749,40 @@ import {
 import {
     currentNode,
     getNodeByKey,
+    allNodes,
+    mergeNodes,
+    asegurarArbolCompleto,
+    completarNodos,
+    esLigero,
+    cargarRama,
+    nodoEncontrado,
+    expandedNodes,
     tickedNodes,
+    marcadosPorRuta,
+    tocadasPorRuta,
+    marcasLeidas,
     selectedNodeId,
     arbolDerivadoVisible,
+    usarEstadoMapa,
 } from "../../../composables/useNodeMap";
+
+// #1850: useNodeMap usa el estado propio del Mapa de Red mientras este mapa esté montado.
+usarEstadoMapa(mapaRedUtils);
 import JSZip from "jszip";
+import FichaPuertoPon from "./components/FichaPuertoPon.vue";
+import PendientesNombreCaja from "./components/PendientesNombreCaja.vue";
+import CadenaLuzAuditoria from "./components/CadenaLuzAuditoria.vue";
+import RevisionMediciones from "./components/RevisionMediciones.vue";
+import { currentSearch } from "../../../hook/comunValues";
+import { fijarArbolPorDefecto, tienePosicion } from "./helper/arbolLigero";
+import { openElementSidePanel, registrarAlVolver, iniciarRecientes, sidePanelRecientes, volverElementSidePanel, closeElementSidePanel, sidePanelOpen, sidePanelHistorial, sidePanelAncho, sidePanelColapsado, fichaTapada } from "../../../composables/useElementSidePanel";
+import { anchoOcupado } from "../../../composables/fichaPanelEstado";
 import { crearGestorLamparas } from "./helper/lamparas";
+import { montarRutasEncendidasMapa, elementosEncendidos, rutasListas, rutasCargando, puntosEncendidos, clientesEncendidos, hayRutasEncendidas } from "../../../composables/useRutasEncendidasMapa"; // #1947
+import { conjuntoPermitido, estaPermitida, sincronizarMarcas, nodosPorMarcar, filtrarCobertura, filtrarCortes, filtrarSectores, atenuarCable, cableSoloPorRuta, filtroDeClientes, clienteVisible, leerSoloDeRutas, guardarSoloDeRutas } from "./helper/permitidoMapa"; // #2048
+import { puntoDe, geometriaValida, dibujable } from "./helper/geometriaNodo"; // #2236
+import { lamparasPuerto, TOPE_LAMPARAS } from "./helper/lamparasEstado";
+import { AVISO_RUTA_LUZ, tramosDeRespuesta, colorNivel, COLOR_MARGEN, ROTULO_MARGEN, estiloMargen, potenciaPorId, leerModoColor, guardarModoColor } from "./helper/rutaLuz";
 
 defineOptions({
     name: "LeafletMap",
@@ -555,6 +791,15 @@ defineOptions({
 // MR flujo animado Fase 1a (item roadmap #9990752): feature flag del piloto de flujo
 // animado en los enlaces, leído en el Blade desde config('mapared.*') (OFF por default).
 const props = defineProps({
+    // #2226: config('mapared.arbol.esqueleto'); cada navegador puede cambiarlo con ?arbol=ligero|completo.
+    arbolEsqueleto: {
+        type: Boolean,
+        default: false,
+    },
+    usuarioId: {
+        type: [String, Number],
+        default: null,
+    },
     flujoAnimadoEnabled: {
         type: Boolean,
         default: false,
@@ -570,6 +815,7 @@ const props = defineProps({
         default: () => [],
     },
 });
+fijarArbolPorDefecto(props.arbolEsqueleto); // antes de montar el árbol, que lee el interruptor
 
 const { setFullScreen } = useFullScreen();
 
@@ -582,12 +828,42 @@ const showDialog = ref(false);
 const $q = useQuasar();
 
 const splitterModel = ref(350);
+// #2136: `disable` apaga el arrastre del q-splitter (aplicaba el ancho en cada movimiento).
+const iniciarArrastreSeparador = separadorArrastrable(
+    () => splitterModel.value,
+    (ancho) => (splitterModel.value = ancho)
+);
+watch(splitterModel, () => nextTick(() => map?.invalidateSize()));
 
 let map = null;
+
+// #1995 (absorbe #1967): la ficha lateral ya no tapa el mapa; el contenedor (mapa, botones, buscador y
+// zoom) se encoge lo que ocupa la ficha y Leaflet recalcula su tamaño.
+const anchoVentana = ref(window.innerWidth);
+window.addEventListener("resize", () => (anchoVentana.value = window.innerWidth));
+const fichaOcupa = computed(() =>
+    anchoOcupado({ abierta: sidePanelOpen.value, colapsada: sidePanelColapsado.value, ancho: sidePanelAncho.value }, anchoVentana.value)
+);
+watch(fichaOcupa, () => nextTick(() => map?.invalidateSize()));
+
+// === #1948 — encendido por grupos: solo montaje y eventos; la lógica vive en helper/arbolPintado.js ===
+let arbol1948Pintor = null;
+const arbol1948Estado = ref({ total: 0, grupos: 0 });
+const arbol1948Aviso = ref("");
+const arbol1948Encender = ({ clave, agrupar, id }) => {
+    arbol1948Aviso.value = "";
+    arbol1948Pintor?.encender(clave, agrupar, id);
+};
+const arbol1948Apagar = ({ clave }) => {
+    arbol1948Aviso.value = "";
+    arbol1948Pintor?.apagar(clave);
+};
+// === fin #1948 ===
 // MR-16 Fase 2a (item roadmap #9990495): capa dedicada para el trazo de ruta a OLT
 // (dibujada bajo demanda al hacer clic en "Trazar ruta a OLT" de un enlace de servicio).
 let trazoLayer = null;
 let lamparasGestor = null; // #1240: gestor de N lámparas
+let rutasEncendidas = null; // #1947
 // MR-24e Fase 1a (item roadmap #9990557): línea punteada de vista previa del snap
 // contra la ruta más cercana mientras el modo "agregar NAP" está activo.
 let snapLinePreview = null;
@@ -665,6 +941,18 @@ const opcionesTipoCable = computed(() => [
 // MR-24e Fase 1b (item roadmap #9990558): dialog mínimo (splitter o "Ninguno") que conecta
 // el click de Fase 1a con NapAltaRapidaController::store.
 const showNapDialog = ref(false);
+const showAtajosAyuda = ref(false);
+const showPendientesNombre = ref(false); // #1650
+const showCadenaLuz = ref(false); // #1655
+const showRevisionMediciones = ref(false); // #1661
+const puedeRevisarMediciones = ref(false); // #1661: lo dice el servidor (403 = no es supervisor de mediciones)
+window.axios.get("/mapa-red/api/mediciones/revision", { params: { solo_permiso: 1 } }).then((r) => { puedeRevisarMediciones.value = !!r.data?.puede; }).catch(() => {});
+const atajosLista = [
+    { teclas: "/", accion: "Buscar en el mapa" },
+    { teclas: "Esc", accion: "Cerrar la ficha" },
+    { teclas: "Retroceso / Alt + ←", accion: "Volver a la ficha anterior" },
+    { teclas: "?", accion: "Mostrar esta ayuda" },
+];
 const guardandoNap = ref(false);
 const tiposSplitterNap = ref([]);
 const napTipoSplitterId = ref(null);
@@ -706,16 +994,11 @@ const CAPAS_MAPA_RED = [
     // MR-26 Fase 4b (#9990527): sectores inalámbricos (#9990524) — capa calculada en vivo,
     // igual que cobertura (sin dialog propio en mapared_layers).
     { key: "sectores", label: "Sectores", icon: "mdi-cone", dialogs: [] },
+    // #1759: cortes marcados desde una caja de servicio; apagada por defecto, se pide al encenderla.
+    { key: "cortes", label: "Cortes de hilo", icon: "mdi-content-cut", dialogs: [] },
 ];
 
 const CAPA_ZOOM_MIN = { drops: 16, clientes: 17 };
-
-// MR-22 Fase 1b-ii (item roadmap #9990537): zoom de destino al centrar por resultado del
-// buscador global. Clientes/nodos son puntos puntuales (mismo criterio que showElementOnMap,
-// zoom 18); "onts" (enlaces de servicio) usa un zoom algo más abierto por representar un
-// enlace, no un punto fijo. Todos por encima de CAPA_ZOOM_MIN para que el elemento sea visible.
-const ZOOM_POR_TIPO_BUSQUEDA = { clientes: 18, nodos: 18, onts: 17 };
-const ZOOM_BUSQUEDA_DEFAULT = 17;
 
 const DIALOG_A_CAPA = CAPAS_MAPA_RED.reduce((acc, capa) => {
     capa.dialogs.forEach((d) => (acc[d] = capa.key));
@@ -732,6 +1015,7 @@ const capasEncendidas = reactive({
     postes: false,
     cobertura: false,
     sectores: false,
+    cortes: false,
 });
 
 const capaVisiblePorEstado = (capaKey) => {
@@ -745,11 +1029,117 @@ const capaVisiblePorEstado = (capaKey) => {
     return true;
 };
 
+// #2048 — «el árbol manda»: solo se pinta lo marcado en el árbol más lo que toca una ruta encendida.
+// «Capas» filtra por tipo dentro de ese conjunto; nunca agrega algo que no esté en él.
+// #2152: con rutas encendidas, la capa Clientes muestra (por defecto) solo los clientes de esas rutas, estén
+// marcados en el árbol o no. El interruptor se recuerda por usuario.
+const idUsuario = document.querySelector('meta[name="user-id"]')?.content || null;
+const almacenLocal = (() => { try { return window.localStorage; } catch (e) { return null; } })();
+const soloClientesDeRuta = ref(leerSoloDeRutas(almacenLocal, idUsuario));
+const clientesFiltrados = computed(() =>
+    filtroDeClientes({ activo: soloClientesDeRuta.value, hayRutas: hayRutasEncendidas.value, clientes: clientesEncendidos.value })
+);
+const clienteElegido = ref(null);
+const permitidos = computed(() => {
+    const deRuta = capasEncendidas.clientes ? [...(clientesFiltrados.value ?? [])] : [];
+    return conjuntoPermitido(tickedNodes.value, [...elementosEncendidos.value, ...deRuta]);
+});
+const permitida = (key) => estaPermitida(permitidos.value, key);
+const quitarCapaDibujada = (layer) => reserva.quitar(layer, map);
+const quitarNoPermitidas = () => {
+    if (!drawnItems) return;
+    const sobran = [];
+    capasDibujadas.eachLayer((l) => { if (!permitida(l.properties?.key)) sobran.push(l); });
+    sobran.forEach(quitarCapaDibujada);
+    // Líneas cliente–caja trazadas en la sesión: se van con su caja.
+    const lineas = [];
+    drawClientsServiceBox.eachLayer((l) => { if (!permitida(`layer-${l.properties?.box_id}`)) lineas.push(l); });
+    lineas.forEach((l) => drawClientsServiceBox.removeLayer(l));
+};
+// Lo que entra por enlace, buscador, recientes o edición se MARCA en el árbol (queda visible y se puede
+// desmarcar) en vez de dibujarse por fuera.
+const marcarEnArbol = (nodo) => {
+    if (nodo?.dialog === "client" && nodo.key !== clienteElegido.value) {
+        clienteElegido.value = nodo.key; // #2152: lo buscado se ve aunque no sea de una ruta
+        aplicarVisibilidadCapas();
+    }
+    if (!nodo?.key || !tienePosicion(nodo) || permitida(nodo.key)) return;
+    if (!getNodeByKey(nodo.key)) mergeNodes([nodo]);
+    tickedNodes.value = [...tickedNodes.value, nodo.key];
+};
+// #2082: la capa marcada se dibuja mientras el mapa todavía vuela hacia ella y el agrupador puede no
+// pintarla; al llegar se asegura. Llamar ANTES de mover el mapa.
+const pintarAlLlegar = (key) => {
+    map?.once("moveend", () =>
+        // el agrupador anima el cambio de zoom unos 300 ms
+        setTimeout(() => {
+            const capa = getLayerByKeyProperty(key);
+            if (capa) reserva.repintar(capa);
+        }, 500)
+    );
+};
+watch(permitidos, () => {
+    quitarNoPermitidas();
+    aplicarVisibilidadCapas();
+    repintarCapasPropias();
+});
+
+// Con el árbol por ramas (interruptor de zona) los elementos de una ruta pueden no estar cargados: se piden
+// solo los de su cuadro y se agregan solo esos, sin traer el árbol completo.
+const pedidosDeRuta = new Set();
+const traerNodosDeRuta = async (claves, posiciones = puntosEncendidos.value) => {
+    if (!map || !zonaActiva()) return;
+    const faltan = claves.filter((k) => !pedidosDeRuta.has(k) && !getNodeByKey(k));
+    const puntos = faltan.map((k) => posiciones[k]).filter(Boolean);
+    if (!puntos.length) return;
+    faltan.forEach((k) => pedidosDeRuta.add(k));
+    const data = await getZona(L.latLngBounds(puntos).pad(0.05), 20);
+    const nodos = nodosPorMarcar(data?.nodes, faltan);
+    if (!nodos.length) return;
+    mergeNodes(nodos);
+    drawLayers(nodos);
+};
+
+// El árbol se sincroniza con lo encendido: marca los elementos de la ruta y al apagarla desmarca solo esos.
+const mismas = (a, b) => a.length === b.length && a.every((k, i) => k === b[i]);
+watch(
+    [elementosEncendidos, rutasListas, rutasCargando, tickedNodes, marcasLeidas],
+    () => {
+        if (!rutasListas.value || !marcasLeidas.value) return;
+        const r = sincronizarMarcas({
+            marcados: tickedNodes.value,
+            porRuta: marcadosPorRuta.value,
+            antes: tocadasPorRuta.value,
+            ahora: elementosEncendidos.value,
+            cargando: rutasCargando.value,
+        });
+        if (!mismas(r.porRuta, marcadosPorRuta.value)) marcadosPorRuta.value = r.porRuta;
+        if (!mismas(r.tocadas, tocadasPorRuta.value)) tocadasPorRuta.value = r.tocadas;
+        if (!mismas(r.marcados, tickedNodes.value)) tickedNodes.value = r.marcados;
+        traerNodosDeRuta(elementosEncendidos.value);
+    },
+    { deep: true }
+);
+
+// #2061: la troncal que solo se ve por la ruta queda tenue; las hormigas mandan.
+const aplicarAtenuado = (layer) =>
+    atenuarCable(layer, cableSoloPorRuta(layer.properties?.key, marcadosPorRuta.value, elementosEncendidos.value));
+watch(
+    [marcadosPorRuta, elementosEncendidos],
+    () => { if (drawnItems) capasDibujadas.eachLayer(aplicarAtenuado); },
+    { deep: true }
+);
+
 const aplicarVisibilidadPorCapa = (layer) => {
+    if (!permitida(layer.properties?.key)) {
+        reserva.quitar(layer, map);
+        return;
+    }
+    aplicarAtenuado(layer);
     const dialogLayer = layer.properties?.dialog;
     if (dialogLayer === "service_box") {
         // MR-20 (aplicarFiltroACapa) ya compone el toggle "naps" del panel con el filtro de
-        // puertos libres; no duplicar la decisión de opacidad aquí.
+        // puertos libres; no duplicar la decisión aquí.
         aplicarFiltroACapa(layer);
         return;
     }
@@ -757,41 +1147,128 @@ const aplicarVisibilidadPorCapa = (layer) => {
     if (!capaKey) {
         return; // fuera del alcance del panel (kmz/note/cupboard/building/pack/source/folder)
     }
-    if (layer.properties && layer.properties._capaBaseCaptured === undefined) {
-        layer.properties._capaBaseCaptured = true;
-        layer.properties._capaBaseOpacity = layer.options?.opacity ?? 1;
-        layer.properties._capaBaseFillOpacity = layer.options?.fillOpacity;
-    }
-    const visible = capaVisiblePorEstado(capaKey);
-    if (
-        typeof layer.setStyle === "function" &&
-        layer.properties?._capaBaseFillOpacity !== undefined
-    ) {
-        layer.setStyle({
-            opacity: visible ? layer.properties._capaBaseOpacity : 0,
-            fillOpacity: visible ? layer.properties._capaBaseFillOpacity : 0,
-        });
-    } else if (typeof layer.setOpacity === "function") {
-        layer.setOpacity(visible ? (layer.properties?._capaBaseOpacity ?? 1) : 0);
-    }
+    // #1808: apagada = fuera del mapa (sin marcador, zona de hover ni tooltip), no opacidad 0.
+    const filtrado = capaKey === "clientes" && !clienteVisible(layer.properties?.key, clientesFiltrados.value, clienteElegido.value);
+    reserva.aplicar(layer, capaVisiblePorEstado(capaKey) && !filtrado, map);
 };
 
 const aplicarVisibilidadCapas = () => {
     if (!drawnItems) {
         return;
     }
-    drawnItems.eachLayer((layer) => aplicarVisibilidadPorCapa(layer));
+    capasDibujadas.eachLayer((layer) => aplicarVisibilidadPorCapa(layer));
 };
 
 watch(capasEncendidas, () => {
     aplicarVisibilidadCapas();
 });
 
+// #2152: dibuja los clientes de las rutas que aún no están en el mapa (no recarga nada de lo ya dibujado).
+const dibujarClientesDeRuta = () => {
+    const filtro = clientesFiltrados.value;
+    if (!drawnItems || !filtro || !capasEncendidas.clientes) return;
+    const faltan = new Set(filtro);
+    capasDibujadas.eachLayer((l) => faltan.delete(l.properties?.key));
+    if (!faltan.size) return;
+    drawLayers(allNodes.value.filter((n) => faltan.has(n.key)));
+    traerNodosDeRuta([...faltan], clientesEncendidos.value); // con carga por ramas pueden no estar cargados
+};
+watch([clientesFiltrados, () => capasEncendidas.clientes, () => allNodes.value.length], dibujarClientesDeRuta);
+
+// Interruptor «Solo de rutas encendidas», bajo la capa Clientes: solo aparece con rutas encendidas.
+let filaSoloRutas = null;
+const pintarFilaSoloRutas = () => {
+    if (!filaSoloRutas) return;
+    filaSoloRutas.fila.style.display = hayRutasEncendidas.value ? "" : "none";
+    filaSoloRutas.conteo.textContent = `(${Object.keys(clientesEncendidos.value).length} en el mapa)`;
+};
+watch([hayRutasEncendidas, clientesEncendidos], () => {
+    if (!hayRutasEncendidas.value) clienteElegido.value = null;
+    pintarFilaSoloRutas();
+});
+const crearFilaSoloRutas = (body) => {
+    const fila = L.DomUtil.create("label", "capas-panel__row capas-panel__row--hija", body);
+    const chk = document.createElement("input");
+    chk.type = "checkbox";
+    chk.checked = soloClientesDeRuta.value;
+    chk.addEventListener("change", () => {
+        clienteElegido.value = null;
+        soloClientesDeRuta.value = chk.checked;
+        guardarSoloDeRutas(almacenLocal, idUsuario, chk.checked);
+        aplicarVisibilidadCapas();
+    });
+    fila.appendChild(chk);
+    const texto = document.createElement("span");
+    texto.innerHTML = "Solo de rutas encendidas <small></small>";
+    fila.appendChild(texto);
+    filaSoloRutas = { fila, conteo: texto.querySelector("small") };
+    pintarFilaSoloRutas();
+};
+
 // MR flujo animado Fase 3a (item roadmap #9990759): viewport culling. Las polylines con
 // clase enlace-fibra que quedan FUERA del viewport actual reciben "sin-animar" (CSS,
 // mapared-enlace-fibra.css, animation:none) para no gastar CPU animando algo que no se ve.
 // Guard de performance: con el flujo animado apagado (props.flujoAnimadoEnabled=false) no
 // existe ninguna capa con esa clase — salir antes de recorrer las capas del mapa.
+// M2 F1c (#1545), paso 1 con flag "mapared-zona" apagado: al mover el mapa mide lo que
+// costaría pintar solo la zona visible (KB, ms, puntos) en window.__maparedZona. No pinta
+// ni cambia nada de lo que se ve; sirve para el antes/después de la compuerta #1320.
+// #1549: un AbortController por petición (se aborta la anterior) y debounce de 300 ms en moveend.
+// M2 F1c paso 2 (#1546): con el interruptor mapared-zona prendido el árbol carga por ramas y la zona visible
+// trae los nodos que aún faltan. #2048: la zona no pinta nada fuera del conjunto permitido (los círculos con
+// conteo resumían todo lo del cuadro, así que ya no se dibujan).
+const pintarZona = (data) => {
+    if (!map || !data || data.mode === "grid") {
+        return;
+    }
+    const nodos = data.nodes ?? [];
+    // Los nodos se mezclan en allNodes (sin duplicar): buscador, ficha y arrastre los encuentran.
+    mergeNodes(nodos);
+    // Solo se dibuja lo que aún no está en el mapa (no repetir manejadores de clic).
+    drawLayers(nodos.filter((n) => permitida(n.key) && !getLayerByKeyProperty(n.key) && dibujable(n)));
+};
+
+// La lista de proyectos del diálogo «Cliente a proyecto» necesita todos los nodos.
+watch(
+    () => dialogs.value.client_to_project,
+    async (abierto) => {
+        if (abierto && zonaActiva()) {
+            await asegurarArbolCompleto();
+            projects.value = allNodes.value.slice();
+        }
+    }
+);
+
+let zonaAbort = null;
+let zonaTimer = null;
+const medirZona = async () => {
+    if (!map || !zonaActiva()) {
+        return;
+    }
+    if (zonaAbort) {
+        zonaAbort.abort();
+    }
+    const ctl = (zonaAbort = new AbortController());
+    const t0 = performance.now();
+    const data = await getZona(map.getBounds(), map.getZoom(), ctl.signal);
+    if (zonaAbort === ctl) {
+        zonaAbort = null;
+    }
+    // undefined = cancelada, null = error: en ambos casos se conserva lo ya medido.
+    if (!data) {
+        return;
+    }
+    pintarZona(data);
+    window.__maparedZona = {
+        mode: data.mode,
+        truncated: !!data.truncated,
+        items: (data.nodes ?? data.cells ?? []).length,
+        kb: Math.round(JSON.stringify(data).length / 1024),
+        ms: Math.round(performance.now() - t0),
+        zoom: map.getZoom(),
+    };
+};
+
 const aplicarViewportCulling = () => {
     if (!map || !props.flujoAnimadoEnabled) {
         return;
@@ -938,16 +1415,20 @@ const detenerMonitorRendimientoFlujoAnimado = () => {
 // MR-26 Fase 4 (item roadmap #9990525) — capa "Cobertura" en vivo (Fase 1, #9990522). Se
 // refetch cada vez que se enciende el toggle (no se cachea) para que ocupar el último puerto
 // libre de una NAP la haga desaparecer al re-encender la capa (DoD del item padre #962).
+let coberturaDatos = null;
 const cargarCapaCobertura = async () => {
-    if (!coberturaLayer) {
+    coberturaDatos = null;
+    coberturaLayer?.clearLayers();
+    coberturaDatos = await getCoberturaCapa();
+    pintarCobertura();
+};
+const pintarCobertura = () => {
+    if (!coberturaLayer || !capasEncendidas.cobertura) {
         return;
     }
     coberturaLayer.clearLayers();
-    const geojson = await getCoberturaCapa();
-    if (!geojson || !Array.isArray(geojson.features)) {
-        return;
-    }
-    L.geoJSON(geojson, {
+    const features = filtrarCobertura(coberturaDatos?.features, permitidos.value);
+    L.geoJSON({ type: "FeatureCollection", features }, {
         style: {
             color: "#00c853",
             weight: 1,
@@ -979,16 +1460,25 @@ watch(
 // aquí se aproxima cada uno a un cono/triángulo con turf.sector (sin física de RF, solo
 // geometría — mismo criterio "aproximación visual" que usó MapaRedCoberturaService en Fase 1).
 // Igual que cobertura: se refetch cada vez que se enciende el toggle, no se cachea.
+let sectoresDatos = null;
 const cargarCapaSectores = async () => {
-    if (!sectoresLayer) {
+    sectoresDatos = null;
+    sectoresLayer?.clearLayers();
+    sectoresDatos = await getSectoresCapa();
+    pintarSectores();
+};
+const pintarSectores = () => {
+    if (!sectoresLayer || !capasEncendidas.sectores) {
         return;
     }
     sectoresLayer.clearLayers();
-    const geojson = await getSectoresCapa();
-    if (!geojson || !Array.isArray(geojson.features)) {
+    if (!sectoresDatos?.features?.length) {
         return;
     }
-    geojson.features.forEach((feature) => {
+    const puntos = allNodes.value
+        .filter((n) => permitidos.value.has(n.key) && n.coords?.lat != null)
+        .map((n) => [Number(n.coords.lat), Number(n.coords.lng)]);
+    filtrarSectores(sectoresDatos.features, puntos).forEach((feature) => {
         const [lng, lat] = feature.geometry?.coordinates ?? [];
         const {
             nombre,
@@ -1072,7 +1562,28 @@ const crearControlCapas = () => {
                     zoomMin ? ` <small>(zoom&nbsp;≥&nbsp;${zoomMin})</small>` : ""
                 }`;
                 row.appendChild(text);
+                if (capa.key === "clientes") crearFilaSoloRutas(body);
             });
+
+            // #1809: color de las cajas (NAP) y leyenda.
+            const filaColor = L.DomUtil.create("label", "capas-panel__row", body);
+            filaColor.innerHTML = "<span>Color de cajas</span>";
+            const sel = document.createElement("select");
+            sel.innerHTML =
+                '<option value="semaforo">Ocupación / salud</option><option value="zona">Por zona PON</option><option value="puerto">Por puerto de salida</option>';
+            sel.value = modoColorCajas.value;
+            sel.addEventListener("change", () => cambiarModoColorCajas(sel.value));
+            filaColor.appendChild(sel);
+            const filaLey = L.DomUtil.create("label", "capas-panel__row", body);
+            const chkLey = document.createElement("input");
+            chkLey.type = "checkbox";
+            chkLey.checked = leyendaCajasVisible.value;
+            chkLey.addEventListener("change", () => {
+                leyendaCajasVisible.value = chkLey.checked;
+                pintarLeyendaCajas();
+            });
+            filaLey.appendChild(chkLey);
+            filaLey.insertAdjacentHTML("beforeend", "<span>Leyenda de colores</span>");
 
             header.addEventListener("click", () => {
                 const abierto = body.style.display !== "none";
@@ -1089,6 +1600,17 @@ const crearControlCapas = () => {
         },
     });
     new CapasControl().addTo(map);
+
+    const LeyendaControl = L.Control.extend({
+        options: { position: "bottomright" },
+        onAdd: function () {
+            leyendaCajasEl = L.DomUtil.create("div", "leaflet-bar leyenda-cajas");
+            leyendaCajasEl.style.display = "none";
+            L.DomEvent.disableClickPropagation(leyendaCajasEl);
+            return leyendaCajasEl;
+        },
+    });
+    new LeyendaControl().addTo(map);
 };
 
 onBeforeMount(async () => {
@@ -1200,9 +1722,20 @@ const initMap = async () => {
 
     osmLayer.addTo(map);
 
+    // #1947 BEGIN — rutas encendidas (completas, persistentes) en el mapa; toda la lógica vive en useRutasEncendidasMapa.js
+    rutasEncendidas = montarRutasEncendidasMapa(L, map, { axios, aviso: (t) => message(t, "warning"), oscuro: () => darkMode.value });
+    // #1947 END
+
     // MR-16 Fase 2a (#9990495): capa togglable con el trazo de ruta a OLT del enlace
     // seleccionado (vacía hasta que se pida un trazo).
     trazoLayer = L.layerGroup().addTo(map);
+
+    // #1948: pintor de grupos del árbol lateral (lotes, tope y detalle por zoom)
+    arbol1948Pintor = crearPintor(L, map, {
+        onCambio: (e) => (arbol1948Estado.value = e),
+        onTope: (n) =>
+            (arbol1948Aviso.value = `Hay demasiados elementos encendidos: se muestran los primeros ${n}. Apaga algún grupo o acércate para ver más.`),
+    });
 
     // MR-24e Fase 3a (#9990581): capa de vértices del trazo en curso del modo "agregar
     // cable/troncal" (el propio trazo se pinta con cableDibujoLayer, creada al primer vértice).
@@ -1227,6 +1760,11 @@ const initMap = async () => {
         .addTo(map);
 
     crearControlCapas();
+
+    // #1759: los cortes ya no se piden al abrir; solo al encender la casilla "Cortes de hilo".
+    if (capasEncendidas.cortes) {
+        cargarCortesMapa();
+    }
 
     map.on("baselayerchange", function (e) {
         const newLayer = e.layer;
@@ -1315,7 +1853,7 @@ const initMap = async () => {
                     } else if (document.msExitFullscreen) {
                         document.msExitFullscreen();
                     }
-                    document.getElementById("map").style.height = "83vh";
+                    document.getElementById("map").style.height = "";
                     btn.state("show-fullscreen");
                     setFullScreen(false);
                 },
@@ -1408,6 +1946,22 @@ const initMap = async () => {
     }).addTo(map);
 
     map.addLayer(drawnItems);
+    // #1808: toda capa que entra al grupo nace ya con su visibilidad aplicada (sin parpadeo).
+    // En microtarea: el agrupador avisa mientras recorre sus capas y sacar una ahí mismo lo descuadra.
+    drawnItems.on("layeradd", (e) => queueMicrotask(() => {
+        if (drawnItems.hasLayer(e.layer)) aplicarVisibilidadPorCapa(e.layer);
+    }));
+    // Ganchos de solo lectura para tests/e2e/mapared/capas-apagadas.e2e.mjs.
+    window.__maparedMap = map;
+    window.__maparedCapasApagadas = () => Object.keys(capasEncendidas).filter((k) => !capaVisiblePorEstado(k));
+    window.__maparedCapasApagadasEnMapa = () => {
+        const malas = [];
+        capasDibujadas.eachLayer((l) => {
+            const k = DIALOG_A_CAPA[l.properties?.dialog];
+            if (k && !capaVisiblePorEstado(k) && (drawnItems.hasLayer(l) || map.hasLayer(l))) malas.push(k);
+        });
+        return malas;
+    };
 
     clientsLayers = new L.markerClusterGroup();
     map.addLayer(clientsLayers);
@@ -1444,7 +1998,12 @@ const initMap = async () => {
         setToLocalStorage("map-zoom", map.getZoom());
         setToLocalStorage("map-center", JSON.stringify(map.getCenter()));
         aplicarViewportCulling();
+        clearTimeout(zonaTimer);
+        zonaTimer = setTimeout(medirZona, 300);
     });
+    if (zonaActiva()) {
+        zonaTimer = setTimeout(medirZona, 300);
+    }
 
     drawControl = new L.Control.Draw({
         position: "topright",
@@ -1517,8 +2076,9 @@ const initMap = async () => {
             });
             if (object) {
                 currentNode.value = object;
+                marcarEnArbol(object);
                 const layer = createLayerFromObject(object);
-                drawnItems.addLayer(layer);
+                if (layer) drawnItems.addLayer(layer);
                 message(`${type.text} adicionado(a) correctamente`);
                 currentObject.value.start++;
                 currentName.value = `${originalName.value} ${currentObject.value.start}`;
@@ -1559,7 +2119,7 @@ const initMap = async () => {
                 title: "Mostrar descripción de las capas",
                 onClick: function (btn, map) {
                     showTooltips = true;
-                    openTooltipsFromGoup(drawnItems, showTooltips);
+                    openTooltipsFromGoup(capasDibujadas, showTooltips);
                     openTooltipsFromGoup(clientsLayers, showTooltips);
                     btn.state("hide-description");
                 },
@@ -1570,7 +2130,7 @@ const initMap = async () => {
                 title: "Ocultar descripción de las capas",
                 onClick: function (btn, map) {
                     showTooltips = false;
-                    openTooltipsFromGoup(drawnItems, showTooltips);
+                    openTooltipsFromGoup(capasDibujadas, showTooltips);
                     openTooltipsFromGoup(clientsLayers, showTooltips);
                     btn.state("show-description");
                 },
@@ -1957,8 +2517,9 @@ const initMap = async () => {
             });
             if (object) {
                 currentNode.value = object;
+                marcarEnArbol(object);
                 const layer = createLayerFromObject(object);
-                drawnItems.addLayer(layer);
+                if (layer) drawnItems.addLayer(layer);
                 message(`${type.text} adicionado(a) correctamente`);
                 currentObject.value.start++;
                 currentName.value = `${originalName.value} ${currentObject.value.start}`;
@@ -2002,8 +2563,23 @@ const initMap = async () => {
 // Fase 3c (#9990761): cancela el loop de requestAnimationFrame al salir del mapa (SPA nav) para
 // no dejarlo corriendo de fondo sin el contenedor del mapa vivo.
 onBeforeUnmount(() => {
+    arbol1948Pintor?.destruir(); // #1948
+    usarEstadoMapa(null); // #1850: vuelve al estado por defecto (maps/*)
+    window.removeEventListener("keydown", atajosTeclado);
     window.removeEventListener("mapared:lampara", encenderLampara);
+    window.removeEventListener("mapared:vista-previa-troncal", vistaPreviaTroncal);
+    vistaTroncalLayer?.remove();
+    window.removeEventListener("mapared:caja-servicio", abrirCajaServicio);
+    window.removeEventListener("mapared:lampara-puerto", alternarLamparaPuerto);
+    window.removeEventListener("mapared:ficha-puerto-pon", abrirFichaPuertoPon);
+    window.removeEventListener("mapared:ver-en-mapa", verEnMapa);
+    window.removeEventListener("mapared:ruta-luz", pedirRutaLuz);
+    window.removeEventListener("mapared:cortes-cambiaron", cargarCortesMapa);
+    quitarCortesMapa();
+    limpiarRutaLuz();
+    Object.keys(lamparasPuerto).forEach((k) => delete lamparasPuerto[k]);
     lamparasGestor?.destruir();
+    rutasEncendidas?.destruir(); // #1947
     detenerMonitorRendimientoFlujoAnimado();
 });
 
@@ -2282,7 +2858,9 @@ const confirmarCableDialog = async () => {
     guardandoCable.value = false;
 
     if (resultado.ok) {
-        drawnItems.addLayer(createLayerFromObject(resultado.data.layer));
+        marcarEnArbol(resultado.data.layer);
+        const capaNueva = createLayerFromObject(resultado.data.layer);
+        if (capaNueva) drawnItems.addLayer(capaNueva);
         message(
             `${esDrop ? "Drop" : "Cable"} "${resultado.data.nombre_generado}" creado correctamente`
         );
@@ -2308,7 +2886,9 @@ const guardarNap = async () => {
     });
     guardandoNap.value = false;
     if (resultado.ok) {
-        drawnItems.addLayer(createLayerFromObject(resultado.data.layer));
+        marcarEnArbol(resultado.data.layer);
+        const capaNueva = createLayerFromObject(resultado.data.layer);
+        if (capaNueva) drawnItems.addLayer(capaNueva);
         message(`NAP "${resultado.data.nombre_generado}" creada correctamente`);
         showNapDialog.value = false;
     } else {
@@ -2413,8 +2993,11 @@ const setActionsToMap = () => {
 const drawLayersInPolygon = async (polygon) => {
     const layers = await getLayersInPolygon(polygon);
     layers.forEach((l) => {
-        const layer = createLayerFromObject(l, true);
-        layer.addTo(searchLayers);
+        try {
+            createLayerFromObject(l, true)?.addTo(searchLayers);
+        } catch (error) {
+            console.warn(`Mapa de red: no se pudo dibujar el nodo ${l.id}`, error);
+        }
     });
 };
 
@@ -2522,34 +3105,64 @@ const localLang = () => {
     };
 };
 
-const showElementOnMap = (object) => {
-    if (object.type === "marker") {
-        map.setView(object.coords, 18);
+// #2226: con el árbol ligero no se centra, edita ni abre nada hasta tener los datos del nodo.
+const conDatos = async (nodo) => {
+    if (!esLigero(nodo)) return true;
+    await completarNodos([nodo]);
+    if (!esLigero(nodo)) return true;
+    message("No se pudieron cargar los datos del elemento; intenta de nuevo", "error");
+    return false;
+};
+const showElementOnMap = async (object) => {
+    if (!(await conDatos(object))) return;
+    marcarEnArbol(object);
+    pintarAlLlegar(object.key);
+    if (!geometriaValida(object)) {
+        message("El elemento no tiene una ubicación válida", "warning");
+    } else if (object.type === "marker") {
+        map.setView(puntoDe(object.coords), 18);
     } else {
         map.fitBounds(object.coords);
     }
 };
 
-// MR-22 Fase 1b-ii (item roadmap #9990537): resultado del buscador global (BuscadorMapaRed.vue,
-// #9990535) -> centra el mapa y abre un popup con label/tipo. Decisión ya tomada por Irving
-// (q3/q4 del spec original de #9990510): centrar + popup, NO navegar fuera del mapa.
-const onBuscadorSelect = ({ tipo, label, lat, lng }) => {
-    if (lat == null || lng == null) {
-        return;
+// #2057: resultado del buscador único. El árbol se abre hasta el nodo y lo marca (#2048); lo dibujado
+// conserva su leyenda solo al pasar el ratón.
+const lupaAbierta = ref(false);
+const esperarNodo = async (key) => {
+    await asegurarArbolCompleto().catch(() => {});
+    // Sin carga por ramas el árbol completo puede venir todavía en camino.
+    for (let i = 0; i < 100 && !getNodeByKey(key) && !allNodes.value.length; i++) {
+        await new Promise((r) => setTimeout(r, 100));
     }
-    const zoom = ZOOM_POR_TIPO_BUSQUEDA[tipo] ?? ZOOM_BUSQUEDA_DEFAULT;
-    map.flyTo([lat, lng], zoom);
-
-    const contenido = document.createElement("div");
-    const titulo = document.createElement("strong");
-    titulo.textContent = label ?? "";
-    const subtitulo = document.createElement("div");
-    subtitulo.className = "text-caption text-grey";
-    subtitulo.textContent = tipo ?? "";
-    contenido.appendChild(titulo);
-    contenido.appendChild(subtitulo);
-
-    L.popup().setLatLng([lat, lng]).setContent(contenido).openOn(map);
+    return getNodeByKey(key);
+};
+const onBuscadorElegir = async (resultado) => {
+    lupaAbierta.value = false;
+    // #1564: un puerto PON además abre su ficha (#1551).
+    if (resultado.tipo === "puerto_pon") fichaPuertoId.value = resultado.id;
+    await irAResultado(resultado, {
+        cargarRama,
+        mezclar: mergeNodes,
+        buscarNodo: async (key) => getNodeByKey(key) ?? (zonaActiva() ? null : esperarNodo(key)),
+        abrir: (ramas) => {
+            expandedNodes.value = [...new Set([...expandedNodes.value, ...ramas])];
+        },
+        marcar: (nodo) => {
+            if (!tickedNodes.value.includes(nodo.key)) tickedNodes.value = [...tickedNodes.value, nodo.key];
+        },
+        resaltar: (key) => {
+            nodoEncontrado.value = { key };
+        },
+        centrar: (nodo) => {
+            // Un tipo apagado en «Capas» se enciende: lo elegido tiene que verse.
+            // #2082: `showElementOnMap` además repinta al llegar (cajas, mufas y el resto).
+            const capa = DIALOG_A_CAPA[nodo.dialog];
+            if (capa) capasEncendidas[capa] = true;
+            showElementOnMap(nodo);
+        },
+        avisar: (textoAviso) => message(textoAviso, "warning"),
+    });
 };
 
 // MR-16 Fase 2a (item roadmap #9990495): dibuja la ruta física del enlace hasta la OLT
@@ -2605,13 +3218,393 @@ const encenderLampara = async (ev) => {
     dialogs.value.junction_box_config = false;
     currentObject.value = null;
 
-    lamparasGestor ??= crearGestorLamparas(L, map);
+    lamparasGestor ??= nuevoGestorLamparas();
     lamparasGestor.encender(clientId, ev?.detail?.etiqueta ?? `Cliente ${clientId}`, r);
     if (!r.completa) {
         message(r.motivo_corte ?? "El recorrido no llega hasta la OLT", "warning");
     }
 };
 window.addEventListener("mapared:lampara", encenderLampara);
+
+// #1904: vista previa (sin guardar) de la troncal propuesta para una entrada del site; detail null = quitar.
+let vistaTroncalLayer = null;
+const vistaPreviaTroncal = (ev) => {
+    vistaTroncalLayer?.remove();
+    vistaTroncalLayer = null;
+    const trazo = ev?.detail?.trazo;
+    if (!trazo || trazo.length < 2) return;
+    vistaTroncalLayer = L.polyline(trazo, { color: "#1976d2", weight: 5, opacity: 0.9, dashArray: "8 6" }).addTo(map);
+};
+window.addEventListener("mapared:vista-previa-troncal", vistaPreviaTroncal);
+
+// #1697 (Caja de servicio · S2): abre la ventana nueva por evento, como la ficha del puerto PON.
+// detail: { layerId, clienteId?, volverUrl?, modelo? } — `modelo` permite validar con datos en memoria.
+const cajaServicio = reactive({ objeto: null, modelo: null, clienteId: null, volverUrl: null });
+const abrirCajaServicio = (ev) => {
+    const d = ev?.detail ?? {};
+    const layer = d.layerId != null ? getLayerByKeyProperty(`layer-${d.layerId}`) : null;
+    // #1966: si la caja no está pintada en el mapa cargado, se abre igual con solo el id (el diálogo pide su modelo).
+    const objeto = d.objeto ?? layer?.properties ?? (d.layerId != null ? { id: Number(d.layerId), data: {} } : null);
+    if (!objeto) {
+        message("No se encontró la caja en el mapa cargado", "warning");
+        return;
+    }
+    Object.assign(cajaServicio, {
+        objeto,
+        modelo: d.modelo ?? null,
+        clienteId: d.clienteId ?? null,
+        volverUrl: d.volverUrl ?? null,
+    });
+    dialogs.value.caja_servicio = true;
+};
+window.addEventListener("mapared:caja-servicio", abrirCajaServicio);
+
+// El tipo/nivel se guarda en el JSON `data` del marcador existente (sin migración).
+const cambiarTipoCaja = async (clave) => {
+    const o = cajaServicio.objeto;
+    if (!o?.id) return;
+    const guardado = await saveObject({ ...o, data: { ...(o.data ?? {}), ...dataParaTipo(clave) } });
+    if (!guardado) {
+        message("No se pudo guardar el tipo de caja", "error");
+        return;
+    }
+    cajaServicio.objeto = guardado;
+    const layer = getLayerByKeyProperty(`layer-${guardado.id}`);
+    if (layer) updateLayerFromObject(layer, guardado);
+};
+
+// Item #1368 (lámpara por puerto OLT): gestor compartido; sincroniza el color de cada puerto
+// encendido con los botones de OltComponent (estado solo en sesión).
+const nuevoGestorLamparas = () =>
+    crearGestorLamparas(L, map, {
+        onCambio: (id, color) => {
+            if (!String(id).startsWith("puerto-")) return;
+            const pid = String(id).slice(7);
+            if (color) lamparasPuerto[pid] = color;
+            else delete lamparasPuerto[pid];
+        },
+    });
+
+const cerrarDialogosConfig = () => {
+    ["site_config", "cupboard_config", "service_box_config", "junction_box_config"].forEach((k) => {
+        dialogs.value[k] = false;
+    });
+    currentObject.value = null;
+};
+
+// detail: { puertoId, etiqueta, cerrar }. Alterna: si ya está encendida la apaga.
+const alternarLamparaPuerto = async (ev) => {
+    const puertoId = ev?.detail?.puertoId;
+    if (!puertoId) return;
+    const id = `puerto-${puertoId}`;
+    if (lamparasGestor?.tiene(id)) {
+        lamparasGestor.apagar(id);
+        return;
+    }
+    if (Object.keys(lamparasPuerto).length >= TOPE_LAMPARAS) {
+        message(`Máximo ${TOPE_LAMPARAS} puertos encendidos a la vez; apaga alguno`, "warning");
+        return;
+    }
+    let r;
+    try {
+        r = (await axios.get(`/mapa-red/api/puertos/${puertoId}/lampara`)).data;
+    } catch (e) {
+        message("No se pudo obtener el abanico del puerto", "error");
+        return;
+    }
+    if (r.motivo && !(r.tramos ?? []).length && !(r.clientes ?? []).length) {
+        message(r.motivo, "warning");
+        return;
+    }
+    lamparasGestor ??= nuevoGestorLamparas();
+    const o = r.origen ?? {};
+    const etiqueta = `OLT ${o.olt ?? "?"} · puerto ${o.puerto ?? puertoId} · ${r.total_clientes ?? 0} clientes`;
+    lamparasGestor.encender(id, etiqueta, r);
+    if (ev?.detail?.cerrar) cerrarDialogosConfig();
+    if (r.truncado) message(r.motivo ?? "El abanico es muy extenso; se muestra parcial", "warning");
+};
+const verEnMapa = () => cerrarDialogosConfig();
+
+// #1551 (M4 F2b): ficha del puerto PON en el mapa. Se abre con el evento "mapared:ficha-puerto-pon".
+const fichaPuertoId = ref(null);
+const abrirFichaPuertoPon = (ev) => {
+    fichaPuertoId.value = ev?.detail?.puertoId ?? null;
+};
+const centrarCajaPon = (caja) => {
+    // La posición viene en el resumen del puerto (#1551); así no depende de que la caja esté en el árbol
+    // cargado (con el interruptor mapared-zona solo hay ramas y zonas).
+    if (caja?.posicion?.lat != null && caja?.posicion?.lng != null) {
+        map.flyTo([caja.posicion.lat, caja.posicion.lng], 18);
+        return;
+    }
+    // Respaldo: solo capas (en allNodes las carpetas y las capas comparten numeración de id).
+    const cajaId = caja?.id ?? caja;
+    const nodo = allNodes.value.find((n) => n.is_layer && n.id === cajaId);
+    if (esLigero(nodo)) {
+        return conDatos(nodo).then((ok) => ok && centrarCajaPon(caja));
+    }
+    const punto = puntoDe(nodo?.coords);
+    if (punto) map.flyTo(punto, 18);
+    else message("No se encontró la caja en el mapa cargado", "warning");
+};
+// La lámpara es del puerto (gestor de #1240), no de la caja: se reutiliza el mismo evento.
+const encenderLamparaCajaPon = () => {
+    if (fichaPuertoId.value)
+        alternarLamparaPuerto({ detail: { puertoId: fichaPuertoId.value, cerrar: false } });
+};
+window.addEventListener("mapared:ficha-puerto-pon", abrirFichaPuertoPon);
+window.addEventListener("mapared:lampara-puerto", alternarLamparaPuerto);
+window.addEventListener("mapared:ver-en-mapa", verEnMapa);
+
+// #1627 (luz F2): ruta iluminada de F1 pintada con la animación megaisp-flow (clase enlace-fibra).
+// Solo los tramos recortados; se limpia al cerrar, al pedir otra y al salir del mapa. Con
+// prefers-reduced-motion el CSS ya detiene la animación y queda la línea fija.
+const rutaLuzActiva = ref(false);
+const rutaLuzNiveles = ref([]);
+const modoColorRuta = ref(leerModoColor()); // #1654: "nivel" (default) | "margen"
+let rutaLuzUltima = null; // {tipo, id} para repintar al cambiar el modo
+let rutaLuzGrupo = null;
+// En esta app Leaflet trae preferCanvas = true global: sin un renderer SVG propio la ruta se pinta en canvas,
+// la clase enlace-fibra no llega a ningún <path> y la animación megaisp-flow (CSS) no corre.
+let rutaLuzRenderer = null;
+let rutaLuzSolicitud = 0;
+const limpiarRutaLuz = () => {
+    rutaLuzSolicitud++;
+    rutaLuzGrupo?.remove();
+    rutaLuzGrupo = null;
+    if (rutaLuzRenderer && map) map.removeLayer(rutaLuzRenderer);
+    rutaLuzRenderer = null;
+    rutaLuzActiva.value = false;
+    rutaLuzNiveles.value = [];
+    rutaLuzUltima = null;
+};
+const cambiarModoColorRuta = (modo) => {
+    modoColorRuta.value = modo === "margen" ? "margen" : "nivel";
+    guardarModoColor(modoColorRuta.value);
+    if (rutaLuzUltima) verRutaLuz(rutaLuzUltima.tipo, rutaLuzUltima.id);
+};
+const verRutaLuz = async (tipo, id, silencioso = false) => {
+    if (!map || id == null) return;
+    rutaLuzUltima = { tipo, id };
+    const conMargen = modoColorRuta.value === "margen";
+    const mia = ++rutaLuzSolicitud;
+    let r;
+    try {
+        r = (await axios.get(`/mapa-red/api/ruta-luz/${tipo}/${id}`, conMargen ? { params: { potencia: 1 } } : undefined)).data;
+    } catch (e) {
+        if (mia === rutaLuzSolicitud) message("No se pudo calcular la ruta de luz", "warning");
+        return;
+    }
+    if (mia !== rutaLuzSolicitud) return; // llegó otra petición o se cerró
+    if (tipo === "cliente") r = { ...r, puertos_pon: r.puertos ?? [] }; // #1653: misma forma que la ruta por caja
+    const tramos = tramosDeRespuesta(r);
+    rutaLuzGrupo?.remove();
+    rutaLuzGrupo = null;
+    if (!tramos.length) {
+        rutaLuzActiva.value = false;
+        if (!silencioso) message(r?.motivo || "Esta ruta no tiene tramos con coordenadas para pintar", "info");
+        return;
+    }
+    rutaLuzGrupo = L.layerGroup();
+    if (rutaLuzRenderer) map.removeLayer(rutaLuzRenderer);
+    rutaLuzRenderer = L.svg({ padding: 0.3 });
+    const todos = [];
+    const potencias = conMargen ? potenciaPorId(r) : null;
+    tramos.forEach((t) => {
+        const est = conMargen ? estiloMargen(potencias.get(t.id)) : null;
+        const linea = L.polyline(t.coords, {
+            renderer: rutaLuzRenderer,
+            color: est ? est.color : colorNivel(t.nivel),
+            weight: 4,
+            opacity: 0.95,
+            interactive: !!est,
+            className: "enlace-fibra ruta-luz",
+            ...(est?.dashArray ? { dashArray: est.dashArray } : {}),
+        }).addTo(rutaLuzGrupo);
+        if (est) linea.bindTooltip(est.tooltip, { sticky: true });
+        todos.push(...t.coords);
+    });
+    rutaLuzGrupo.addTo(map);
+    rutaLuzNiveles.value = [...new Set(tramos.map((t) => Math.min(t.nivel, 3)))].sort();
+    rutaLuzActiva.value = true;
+    map.fitBounds(L.latLngBounds(todos), { padding: [40, 40], maxZoom: 18 });
+};
+
+// #1703 (S8 de #1695): corte marcado en una caja = tramo roto de la troncal (rojo discontinuo + X en la caja).
+// Los cortes llegan juntos en GET /mapa-red/api/cortes (sin una petición por ruta). El mapa pinta en canvas,
+// así que el tramo usa un renderer SVG propio (mismo criterio que la ruta de luz). Los hilos viejos no se tocan.
+let cortesGrupo = null;
+let cortesRenderer = null;
+const escCorte = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const quitarCortesMapa = () => {
+    cortesGrupo?.remove();
+    cortesGrupo = null;
+    if (cortesRenderer && map) map.removeLayer(cortesRenderer);
+    cortesRenderer = null;
+};
+let cortesDatos = [];
+const cargarCortesMapa = async () => {
+    if (!map || !capasEncendidas.cortes) return;
+    try {
+        cortesDatos = (await axios.get("/mapa-red/api/cortes")).data?.cortes ?? [];
+    } catch (e) {
+        return; // sin cortes que dibujar no se rompe el mapa
+    }
+    pintarCortes();
+};
+const pintarCortes = () => {
+    if (!map || !capasEncendidas.cortes) return; // se apagó mientras llegaba la respuesta
+    quitarCortesMapa();
+    const cortes = filtrarCortes(cortesDatos, permitidos.value);
+    cortesGrupo = L.layerGroup();
+    cortesRenderer = L.svg({ padding: 0.3 });
+    cortes.forEach((c) => {
+        const hilos = (c.hilos ?? []).map((h) => `${h.buffer ? escCorte(h.buffer) + " " : ""}h${escCorte(h.numero)}${h.color ? " (" + escCorte(h.color) + ")" : ""}`).join(", ");
+        const tip = `<b>Corte en ${escCorte(c.caja)}</b><br>Troncal: ${escCorte(c.cable || "sin nombre")}<br>Hilos cortados: ${hilos || "—"}`;
+        if (c.tramo) {
+            L.polyline(c.tramo, { renderer: cortesRenderer, color: "#dc2626", weight: 2, opacity: 0.5, dashArray: "4 8", className: "corte-tramo" })
+                .bindTooltip(tip, { sticky: true })
+                .addTo(cortesGrupo);
+        }
+        L.marker(c.punto, {
+            icon: L.divIcon({ className: "corte-x", html: "<span>✕</span>", iconSize: [14, 14], iconAnchor: [7, 7] }),
+            interactive: true,
+            keyboard: false,
+        })
+            .bindTooltip(tip)
+            .addTo(cortesGrupo);
+    });
+    cortesGrupo.addTo(map);
+};
+window.addEventListener("mapared:cortes-cambiaron", cargarCortesMapa);
+watch(
+    () => capasEncendidas.cortes,
+    (encendida) => (encendida ? cargarCortesMapa() : quitarCortesMapa())
+);
+
+// #2048: al cambiar el conjunto permitido se repinta lo ya pedido, sin volver al servidor.
+const repintarCapasPropias = () => {
+    pintarCobertura();
+    pintarSectores();
+    pintarCortes();
+};
+
+// #1648: el panel lateral pide pintar la ruta de luz de una caja con el evento "mapared:ruta-luz".
+const pedirRutaLuz = (ev) => {
+    const { tipo, id } = ev?.detail ?? {};
+    if (tipo === "caja" || tipo === "puerto" || tipo === "cliente") verRutaLuz(tipo, id);
+};
+window.addEventListener("mapared:ruta-luz", pedirRutaLuz);
+
+// M5 Fase 1a (#1557): ?nodo=<tipo>:<id> al abrir centra el mapa en ese elemento y abre su ficha.
+// Solo lectura del parámetro; tipo = classification del nodo. Inválido o inexistente: se ignora.
+const leerNodoDeUrl = () => {
+    const m = /^([a-z_]+):(\d+)$/.exec(new URLSearchParams(currentSearch()).get("nodo") ?? "");
+    if (!m) return null;
+    // #1938: &abrir=configuracion (+ &pestana=conexiones) abre además la configuración del site.
+    const q = new URLSearchParams(currentSearch());
+    return {
+        tipo: m[1],
+        id: Number(m[2]),
+        abrir: q.get("abrir") === "configuracion",
+        pestana: q.get("pestana") === "conexiones" ? "marker-config" : null,
+    };
+};
+const pestanaInicialSite = ref(null);
+// #2050: `sync` para que la ficha que se abre en el mismo paso ya se sepa tapada.
+watch(() => !!dialogs.value.site_config, (v) => (fichaTapada.value = v), { flush: "sync" });
+const abrirNodoDeUrl = () => abrirNodoPorClave(leerNodoDeUrl());
+// Reutilizado por «Vistos recientemente» (#1575): pedido = {tipo, id}.
+const abrirNodoPorClave = async (pedido) => {
+    if (!pedido) return;
+    // #1653: ?nodo=cliente:<clientId> → ruta de luz del cliente.
+    if (pedido.tipo === "cliente") {
+        for (let i = 0; i < 50 && !map; i++) await new Promise((r) => setTimeout(r, 100));
+        return verRutaLuz("cliente", pedido.id);
+    }
+    // #1627: puerto PON → ficha + ruta de luz (los ids son de mapared_devices_ports).
+    if (pedido.tipo === "puerto_pon") {
+        fichaPuertoId.value = pedido.id;
+        for (let i = 0; i < 50 && !map; i++) await new Promise((r) => setTimeout(r, 100));
+        return verRutaLuz("puerto", pedido.id);
+    }
+    for (let i = 0; i < 50 && !map; i++) await new Promise((r) => setTimeout(r, 100));
+    if (!map) return;
+    // #1627: tipo «caja» = cualquier marcador de la capa; además de centrar pinta su ruta de luz.
+    const buscar = () =>
+        allNodes.value.find(
+            (n) => n.is_layer && (pedido.tipo === "caja" || n.classification === pedido.tipo) && n.id === pedido.id
+        );
+    let nodo = buscar();
+    if (!nodo) {
+        await asegurarArbolCompleto();
+        nodo = buscar();
+    }
+    if (!nodo || !(await conDatos(nodo))) return;
+    const punto = puntoDe(nodo.coords);
+    // #2082: lo pedido por enlace siempre se ve, aunque su tipo esté apagado en «Capas».
+    const capa = DIALOG_A_CAPA[nodo.dialog];
+    if (capa) capasEncendidas[capa] = true;
+    pintarAlLlegar(nodo.key);
+    if (punto) {
+        map.flyTo(punto, 18);
+    } else if (nodo.type !== "marker" && geometriaValida(nodo)) {
+        map.fitBounds(nodo.coords, { maxZoom: 18 }); // cables y zonas
+    }
+    marcarEnArbol(nodo); // #2048: el nodo abierto queda marcado en el árbol (la ficha se abre más abajo, tras el diálogo: #2050)
+    currentMarker.value = nodo; // #2082: el árbol se despliega hasta él
+    // #1938 · #2082: solo lo que tiene «Configurar» en su menú; cualquier otro nodo ignora «abrir».
+    if (pedido.abrir && ["site", "cupboard", "service_box", "junction_box"].includes(nodo.dialog)) {
+        pestanaInicialSite.value = pedido.pestana;
+        currentObject.value = nodo;
+        dialogs.value[`${nodo.dialog}_config`] = true;
+    }
+    openElementSidePanel(nodo);
+    if (pedido.tipo === "caja") verRutaLuz("caja", pedido.id, true); // #1966: sin toast al abrir una caja sin ruta
+};
+const abrirReciente = (r) => abrirNodoPorClave({ tipo: r.tipo, id: Number(r.id) });
+iniciarRecientes(props.usuarioId);
+// Atajos de teclado (#1578): «/» enfoca el buscador, Esc cierra la ficha, Backspace o Alt+← = Volver.
+// Se ignoran con el foco en un campo editable, con un diálogo abierto o con otros modificadores.
+const atajosTeclado = (e) => {
+    const t = e.target;
+    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    if (document.querySelector(".q-dialog")) return;
+    if (e.key === "?" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        showAtajosAyuda.value = true;
+    } else if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        if (sidebarPlegado(splitterModel.value)) lupaAbierta.value = true;
+        else document.querySelector(".mapared-buscador-arbol input")?.focus();
+    } else if (e.key === "Escape" && sidePanelOpen.value) {
+        closeElementSidePanel();
+    } else if (
+        sidePanelOpen.value && sidePanelHistorial.value.length &&
+        ((e.key === "Backspace" && !e.ctrlKey && !e.metaKey && !e.altKey) || (e.key === "ArrowLeft" && e.altKey))
+    ) {
+        e.preventDefault();
+        volverElementSidePanel();
+    }
+};
+window.addEventListener("keydown", atajosTeclado);
+// «Volver» de la ficha (#1574): centra el mapa en el elemento anterior.
+registrarAlVolver((nodo) => {
+    const punto = puntoDe(nodo?.coords);
+    if (map && punto) map.flyTo(punto, Math.max(map.getZoom(), 18));
+});
+// Los nodos llegan de forma asíncrona tras montar: se reintenta al cargar el árbol, una sola vez.
+const hechoNodoUrl = ref(false);
+watch(
+    () => allNodes.value.length,
+    (n) => {
+        if (n && !hechoNodoUrl.value) {
+            hechoNodoUrl.value = true;
+            abrirNodoDeUrl();
+        }
+    },
+    { immediate: true }
+);
 
 const onRealoadedProject = (list) => {
     reloadProjects.value = false;
@@ -2653,13 +3646,14 @@ const onNewComponent = (project, type) => {
     }
 };
 
-const onEditComponent = (object) => {
+const onEditComponent = async (object) => {
+    if (!(await conDatos(object))) return;
     currentObject.value = object;
     dialogs.value[object.dialog] = true;
 };
 
 const onDestroyComponent = (object) => {
-    if (object.coords) {
+    if (tienePosicion(object)) {
         removeLayerByKey(object.key);
     } else {
         removeLayerOnCascade(object);
@@ -2668,7 +3662,7 @@ const onDestroyComponent = (object) => {
 
 const removeLayerOnCascade = (object) => {
     object.children.forEach((o) => {
-        if (o.coords) {
+        if (tienePosicion(o)) {
             removeLayerByKey(o.key);
         } else {
             removeLayerOnCascade(o);
@@ -2690,6 +3684,11 @@ const ocupacionSemaforoColor = {
 // MR-21 (item #957/#9990489) — semáforo de salud por NAP (D17). Paleta distinta a la de
 // ocupación para no chocar visualmente entre ambos modos del toggle.
 const vistaSemaforoNap = ref("ocupacion");
+// #1809 — color de las cajas: "semaforo" (ocupación/salud, el de siempre) | "zona" | "puerto" (de salida).
+const modoColorCajas = ref("semaforo");
+const leyendaCajasVisible = ref(true);
+const trazaResumen = ref(null);
+let coloresCajas = {};
 const saludSemaforoColor = {
     verde: "green",
     amarillo: "beige",
@@ -2698,27 +3697,18 @@ const saludSemaforoColor = {
 };
 
 const aplicarFiltroACapa = (layer) => {
-    if (layer.properties?.dialog !== "service_box" || typeof layer.setOpacity !== "function") {
+    if (layer.properties?.dialog !== "service_box") {
         return;
     }
-    // MR-22 Fase 2 (#9990458): el toggle "naps" del panel de capas manda primero; si está apagado
-    // no hay nada que reconciliar con el filtro de puertos libres.
-    if (!capaVisiblePorEstado("naps")) {
-        layer.setOpacity(0);
-        return;
-    }
+    // MR-22 Fase 2 (#9990458): el toggle "naps" del panel de capas manda primero.
     const ocupacion = layer.properties.ocupacion;
-    if (!soloNapsConPuertosLibres.value || !ocupacion) {
-        layer.setOpacity(1);
-        return;
-    }
-    const tienePuertosLibres = ocupacion.puertos_usados < ocupacion.puertos_totales;
-    layer.setOpacity(tienePuertosLibres ? 1 : 0);
+    const sinPuertos = soloNapsConPuertosLibres.value && ocupacion && ocupacion.puertos_usados >= ocupacion.puertos_totales;
+    reserva.aplicar(layer, capaVisiblePorEstado("naps") && !sinPuertos, map);
 };
 
 const toggleFiltroPuertosLibres = (activo) => {
     soloNapsConPuertosLibres.value = activo;
-    drawnItems.eachLayer((layer) => aplicarFiltroACapa(layer));
+    capasDibujadas.eachLayer((layer) => aplicarFiltroACapa(layer));
 };
 
 // MR-21 (item #957/#9990489) — el ÍCONO sigue el toggle vistaSemaforoNap (ocupación D16 vs.
@@ -2728,6 +3718,20 @@ const aplicarColorMarcador = (layer) => {
         return;
     }
     if (layer.properties.type !== "marker") {
+        return;
+    }
+    if (modoColorCajas.value !== "semaforo") {
+        // #1809: zona / puerto de salida; sin dato → neutro (nunca se inventa un color).
+        const clave = claveCaja(layer.properties.traza, modoColorCajas.value);
+        const color = clave ? (coloresCajas[clave] ?? COLOR_SIN_DATO) : COLOR_SIN_DATO;
+        layer.setIcon(
+            L.AwesomeMarkers.icon({
+                icon: layer.properties.icon,
+                markerColor: color.marker,
+                iconColor: layer.properties.icon_color ?? "#FFFFFF",
+                prefix: "mdi",
+            })
+        );
         return;
     }
     const dato =
@@ -2770,6 +3774,11 @@ const actualizarTooltip = (layer) => {
         if (salud.caida_detectada) {
             texto += " · ⚠ caída de potencia detectada";
         }
+    }
+    const traza = layer.properties.traza;
+    if (traza) {
+        texto += traza.zona ? ` · zona ${traza.zona}` : " · sin zona";
+        texto += traza.pon ? ` · ${textoRuta(traza)}` : " · sin trazabilidad (sin puerto PON)";
     }
     layer.properties.text_node = texto;
     layer.bindTooltip(layer.properties.text_node);
@@ -2836,16 +3845,87 @@ const aplicarSaludNaps = async (nodes) => {
     });
 };
 
+// #1809 — zona y puerto de salida por lotes (≤200 cajas por petición, nunca una por caja).
+let leyendaCajasEl = null;
+const pintarLeyendaCajas = () => {
+    if (!leyendaCajasEl) return;
+    const modo = modoColorCajas.value;
+    if (modo === "semaforo" || !leyendaCajasVisible.value) {
+        leyendaCajasEl.style.display = "none";
+        return;
+    }
+    const filas = Object.entries(coloresCajas)
+        .map(([k, c]) => `<div class="leyenda-cajas__fila"><span class="leyenda-cajas__muestra" style="background:${c.hex}"></span>${k}</div>`)
+        .join("");
+    const r = trazaResumen.value;
+    const aviso = r
+        ? `<div class="leyenda-cajas__aviso"><span class="leyenda-cajas__muestra" style="background:${COLOR_SIN_DATO.hex}"></span>Sin trazabilidad: ${
+              modo === "zona" ? r.sin_zona : r.sin_puerto_pon
+          } de ${r.total} (${modo === "zona" ? "sin zona" : "sin puerto PON"})</div>`
+        : "";
+    leyendaCajasEl.innerHTML = `<b>${modo === "zona" ? "Zona PON" : "Puerto de salida"}</b>${filas}${aviso}`;
+    leyendaCajasEl.style.display = "block";
+};
+
+const recalcularColoresCajas = () => {
+    const claves = [];
+    capasDibujadas.eachLayer((l) => {
+        if (l.properties?.dialog === "service_box") {
+            const k = claveCaja(l.properties.traza, modoColorCajas.value);
+            if (k) claves.push(k);
+        }
+    });
+    coloresCajas = asignarColores(claves);
+    capasDibujadas.eachLayer((l) => aplicarColorMarcador(l));
+    pintarLeyendaCajas();
+};
+
+const cargarTrazabilidadCajas = async (nodes) => {
+    const ids = nodes.filter((o) => o.dialog === "service_box" && o.id != null).map((o) => o.id);
+    const acum = { total: 0, sin_zona: 0, sin_puerto_pon: 0 };
+    for (let i = 0; i < ids.length; i += 200) {
+        const data = await getTrazabilidadLote(ids.slice(i, i + 200));
+        if (!data) return;
+        Object.keys(acum).forEach((k) => (acum[k] += data.resumen?.[k] ?? 0));
+        Object.entries(data.cajas).forEach(([id, traza]) => {
+            const layer = getLayerByKeyProperty(`layer-${id}`);
+            if (layer) {
+                layer.properties.traza = traza;
+                actualizarTooltip(layer);
+            }
+        });
+    }
+    trazaResumen.value = acum;
+    recalcularColoresCajas();
+};
+
+const cambiarModoColorCajas = (modo) => {
+    modoColorCajas.value = modo;
+    recalcularColoresCajas();
+};
+
 // Repinta los íconos ya cargados con el dato ya cacheado (sin nueva request de red).
 const toggleVistaSemaforoNap = (vista) => {
     vistaSemaforoNap.value = vista;
-    drawnItems.eachLayer((layer) => aplicarColorMarcador(layer));
+    capasDibujadas.eachLayer((layer) => aplicarColorMarcador(layer));
 };
 
 const drawLayers = (selectedLayers, noSelectedLayers = []) => {
+    // #2226: lo marcado que aún viene sin coordenadas se pide y se dibuja al llegar (sigue valiendo el permiso).
+    const porPedir = new Set(selectedLayers.filter((o) => esLigero(o) && o.has_coords && permitida(o.key)));
+    if (porPedir.size) {
+        completarNodos([...porPedir]).then(() => {
+            drawLayers([...porPedir].filter((o) => !esLigero(o)));
+            pintarSectores();
+        });
+        selectedLayers = selectedLayers.filter((o) => !porPedir.has(o));
+    }
     processInBatches(selectedLayers, 500, (batch) => {
         batch.forEach((o) => {
-            if (o.coords) {
+            // #2048: el permiso se pregunta aquí porque las tandas siguen corriendo después de desmarcar.
+            if (!permitida(o.key) || !dibujable(o)) return;
+            // #2236: el fallo de un nodo no corta la tanda.
+            try {
                 let layer = getLayerByKeyProperty(o.key);
                 if (!layer) {
                     layer = createLayerFromObject(o);
@@ -2886,12 +3966,14 @@ const drawLayers = (selectedLayers, noSelectedLayers = []) => {
                         clickNodoTrazar(e.target.properties, e.target);
                     }
                 });
-                return layer;
+            } catch (error) {
+                console.warn(`Mapa de red: no se pudo dibujar el nodo ${o.id}`, error);
             }
         });
     }).then(() => {
         aplicarOcupacionNaps(selectedLayers);
         aplicarSaludNaps(selectedLayers);
+        cargarTrazabilidadCajas(selectedLayers);
         aplicarVisibilidadCapas();
     });
     noSelectedLayers.forEach((key) => {
@@ -2923,7 +4005,7 @@ const processInBatches = (data, batchSize, processBatch, delay = 0) => {
 const removeLayerByKey = (key) => {
     let layer = getLayerByKeyProperty(key);
     if (layer) {
-        drawnItems.removeLayer(layer);
+        quitarCapaDibujada(layer);
     }
 };
 
@@ -2942,6 +4024,7 @@ const setDefaultData = () => {
 
 const onDialogHide = (object) => {
     if (object.id) {
+        marcarEnArbol(object);
         drawLayers([object]);
         if (currentClientLayer) {
             clientsLayers.removeLayer(currentClientLayer);
@@ -2955,7 +4038,7 @@ const getGeoJsonFeatureCollection = () => {
         type: "FeatureCollection",
         features: [],
     };
-    drawnItems.eachLayer(function (layer) {
+    capasDibujadas.eachLayer(function (layer) {
         let props = layer.properties,
             properties = {
                 name: props.name,
@@ -2982,12 +4065,12 @@ const getGeoJsonFeatureCollection = () => {
 
             // Leaflet usa 'color' para el trazo y 'opacity' para la opacidad del trazo.
             const strokeColor = layer.options.color || "#3388ff";
+            // #2061: se exporta el estilo propio del cable, no el atenuado por una ruta encendida.
+            const trazo = { ...layer.options, ...layer.estiloPleno };
             const strokeOpacity =
-                layer.options.opacity !== undefined
-                    ? layer.options.opacity
-                    : 1.0;
+                trazo.opacity !== undefined ? trazo.opacity : 1.0;
             const strokeWeight =
-                layer.options.weight !== undefined ? layer.options.weight : 3;
+                trazo.weight !== undefined ? trazo.weight : 3;
 
             // Propiedades GeoJSON que tokml mapea a KML <LineStyle>
             properties.stroke = toKmlColor(strokeColor, strokeOpacity);
@@ -3072,6 +4155,17 @@ const getGeoJsonFeatureCollection = () => {
         }
     });
     return geojsonFeatureCollection;
+};
+
+// GeoJSON no tiene círculos: se exportan como un polígono de 64 lados (radio en metros).
+const generarPoligonoParaCirculo = (centro, radio, lados = 64) => {
+    const dLat = radio / 111320;
+    const dLng = dLat / Math.cos((centro.lat * Math.PI) / 180);
+    const anillo = Array.from({ length: lados }, (_, i) => {
+        const a = (2 * Math.PI * i) / lados;
+        return [centro.lng + dLng * Math.cos(a), centro.lat + dLat * Math.sin(a)];
+    });
+    return [[...anillo, anillo[0]]];
 };
 
 const updateLoadingExport = (e, load) => {
@@ -3211,6 +4305,9 @@ const toKmlColor = (hexColor, opacity = 1) => {
 };
 </script>
 <style scope>
+/* #1703: la X del corte de hilo en el punto de la caja. */
+.corte-x { background: none; border: 0; }
+.corte-x span { display: block; width: 14px; height: 14px; line-height: 12px; text-align: center; font-weight: 700; font-size: 9px; color: #fff; background: #dc2626; border: 1px solid #fff; border-radius: 50%; opacity: .6; }
 .no-gutter-x > * {
     margin-left: 0px !important;
 }
@@ -3273,6 +4370,24 @@ const toKmlColor = (hexColor, opacity = 1) => {
 .leaflet-control-cascadeButtons .vertical button {
     font-size: 16px !important;
 }
+/* #1926: la ficha lateral (.element-side-panel, fixed z-index 2000) vive dentro del panel
+   «before» del splitter. Ese panel es relative sin z-index propio y crea un contexto de apilado
+   igual al del panel «after» (el mapa, cuyos controles llevan z-index 1000), que va después en el
+   DOM: el z-index 2000 quedaba atrapado y el mapa tapaba la ficha. Subir el contexto del «before»
+   la pone por encima del mapa sin sacarla del árbol (el pantalla completa sigue funcionando). */
+#fullscreen-map .q-splitter__before {
+    z-index: 1;
+}
+/* #2136: línea arrastrable (el q-splitter va con `disable`, que quita el cursor). */
+#fullscreen-map > .q-splitter > .q-splitter__separator {
+    cursor: col-resize;
+    touch-action: none;
+}
+#fullscreen-map > .q-splitter > .mapared-separador--arrastrando {
+    background-color: var(--q-primary);
+    will-change: transform;
+    z-index: 2;
+}
 #fullscreen-map .leaflet-draw-actions,
 #fullscreen-map .leaflet-draw-draw-polyline,
 #fullscreen-map .leaflet-draw-draw-marker {
@@ -3320,22 +4435,146 @@ const toKmlColor = (hexColor, opacity = 1) => {
     color: #000 !important;
 }
 
-/* MR-22 Fase 1b-ii (item roadmap #9990537) — buscador global sobre el mapa. Top-center: las
-   4 esquinas ya están ocupadas (topleft: zoom + geocoder de direcciones; topright: capas +
-   dibujo), así que no se posiciona sobre ningún control nativo de Leaflet. */
 .mapared-map-container {
     position: relative;
     height: 100%;
-    width: 100%;
+    /* #2160: sin width:100%, para que el margen derecho (ancho de la ficha) sí encoja el mapa. */
 }
-.mapared-buscador-overlay {
-    /* !important: BuscadorMapaRed.vue trae su propio "position: relative" en <style scoped>,
-       que gana por especificidad (el selector con el atributo data-v- que agrega el scoping). */
-    position: absolute !important;
-    top: 10px;
-    left: 50%;
-    transform: translateX(-50%);
+.mapared-ruta-luz-leyenda {
+    position: absolute;
+    left: 60px;
+    bottom: 24px;
     z-index: 1000;
+    max-width: 320px;
+    padding: 6px 8px;
+    background: rgba(255, 255, 255, 0.95);
+    border-radius: 4px;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+}
+.mapared-ruta-luz-nivel {
+    margin-right: 10px;
+    white-space: nowrap;
+}
+.mapared-ruta-luz-punto {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    margin-right: 4px;
+    border-radius: 50%;
+}
+/* #2090: el mapa llega hasta el pie (cabecera 70 + margen superior 20 + pie 60). En pantalla completa manda el
+   alto en línea que pone el botón. */
+#fullscreen-map #map {
+    height: calc(100vh - 150px);
+    min-height: 420px;
+}
+/* #2090: en esta pantalla el crédito del pie deja libre la esquina de los botones flotantes. */
+body:has(#fullscreen-map) .footer .text-sm-end {
+    padding-right: 230px;
+}
+.mapared-ficha-pon {
+    position: absolute;
+    top: 102px;
+    /* A la izquierda: la esquina derecha tiene el control de capas y la barra de dibujo
+       (validado en navegador, #1551); a la izquierda solo está la columna de botones (~45 px). */
+    left: 60px;
+    z-index: 1000;
+    width: 300px;
+    max-height: 60%;
+    overflow: auto;
+    padding: 8px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.97);
+    color: #222;
+    box-shadow: 0 1px 5px rgba(0, 0, 0, 0.4);
+}
+.mapared-recientes-btn {
+    position: absolute;
+    top: 58px;
+    left: 100px;
+    z-index: 1000;
+}
+.mapared-pendientes-btn {
+    position: absolute;
+    top: 10px;
+    right: 100px;
+    z-index: 1000;
+}
+.mapared-cadena-luz-btn {
+    position: absolute;
+    top: 10px;
+    right: 144px;
+    z-index: 1000;
+}
+.mapared-revision-mediciones-btn {
+    position: absolute;
+    top: 10px;
+    right: 188px;
+    z-index: 1000;
+}
+.mapared-ayuda-btn {
+    position: absolute;
+    top: 10px;
+    right: 56px;
+    z-index: 1000;
+}
+.mapared-lupa-btn {
+    position: absolute;
+    top: 58px;
+    left: 144px;
+    z-index: 1000;
+}
+.mapared-lupa-panel {
+    position: absolute;
+    top: 102px;
+    left: 56px;
+    z-index: 1001;
+    display: flex;
+    align-items: flex-start;
+    gap: 4px;
+    width: 360px;
+    max-width: calc(100% - 66px);
+    padding: 6px;
+}
+
+/* #1809 — leyenda de colores de cajas; claro por defecto, oscuro por variables de tema. */
+.leyenda-cajas {
+    background: white;
+    color: #222;
+    padding: 6px 8px;
+    font-size: 12px;
+    max-height: 40vh;
+    overflow: auto;
+}
+.leyenda-cajas__fila,
+.leyenda-cajas__aviso {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+}
+.leyenda-cajas__aviso {
+    margin-top: 4px;
+    padding-top: 4px;
+    border-top: 1px solid #ccc;
+}
+.leyenda-cajas__muestra {
+    display: inline-block;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    border: 1px solid rgba(0, 0, 0, 0.4);
+}
+[data-layout-mode="dark"] .leyenda-cajas {
+    background: var(--bg-surface, #1d1d1d) !important;
+    color: var(--text-primary, #fff);
+}
+[data-layout-mode="dark"] .leyenda-cajas__aviso {
+    border-top-color: var(--border-default, #444);
+}
+[data-layout-mode="dark"] .capas-panel select {
+    background: var(--bg-surface, #1d1d1d);
+    color: var(--text-primary, #fff);
 }
 
 /* MR-22 Fase 2 (item roadmap #9990458) — panel de capas encendibles. */
@@ -3372,11 +4611,250 @@ const toKmlColor = (hexColor, opacity = 1) => {
 .capas-panel__row small {
     color: #888;
 }
-body.body--dark .capas-panel {
-    background: #1d1d1d;
-    color: #fff;
+.capas-panel__row--hija {
+    padding-left: 20px;
 }
-body.body--dark .capas-panel__body {
-    border-top-color: #444;
+.capas-panel__row--hija input {
+    accent-color: #1e88e5;
 }
+
+/* #1495: el minimapa reserva su esquina (margen) y se vuelve semitransparente
+   al pasar el cursor para no tapar marcas de entrada ni etiquetas. */
+.leaflet-control-minimap {
+    margin: 0 14px 28px 0 !important;
+    transition: opacity 0.15s;
+}
+.leaflet-control-minimap:hover {
+    opacity: 0.35;
+}
+/* #1760: modo oscuro real del Mapa de red. Solo con el tema oscuro del sistema
+   (body[data-layout-mode=dark]); el modo claro no cambia. Las capas vectoriales
+   (polígonos, líneas, marcadores) no están en el pane de teselas: no se invierten. */
+[data-layout-mode="dark"] #fullscreen-map .leaflet-tile-pane,
+[data-layout-mode="dark"] #fullscreen-map .leaflet-control-minimap .leaflet-tile-pane {
+    filter: invert(1) hue-rotate(180deg) brightness(0.9) contrast(0.9);
+}
+[data-layout-mode="dark"] #fullscreen-map.bg-white {
+    background: var(--bg-primary) !important;
+}
+[data-layout-mode="dark"] #fullscreen-map .leaflet-popup-content-wrapper,
+[data-layout-mode="dark"] #fullscreen-map .leaflet-popup-tip,
+[data-layout-mode="dark"] #fullscreen-map .leaflet-tooltip,
+[data-layout-mode="dark"] #fullscreen-map .leaflet-control-layers,
+[data-layout-mode="dark"] #fullscreen-map .leaflet-bar a:not(.leaflet-control-geocoder-icon):not([class*="leaflet-draw-"]),
+[data-layout-mode="dark"] #fullscreen-map .leaflet-bar button,
+[data-layout-mode="dark"] #fullscreen-map .leaflet-control-cascadeButtons button,
+[data-layout-mode="dark"] #fullscreen-map .easy-button-button,
+[data-layout-mode="dark"] #fullscreen-map .leaflet-control-geocoder {
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    border-color: var(--border-default);
+}
+[data-layout-mode="dark"] #fullscreen-map .leaflet-tooltip-top:before { border-top-color: var(--bg-surface); }
+[data-layout-mode="dark"] #fullscreen-map .leaflet-tooltip-bottom:before { border-bottom-color: var(--bg-surface); }
+[data-layout-mode="dark"] #fullscreen-map .leaflet-popup-content a { color: #8ab4ff; }
+[data-layout-mode="dark"] #fullscreen-map .leaflet-bar.capas-panel,
+[data-layout-mode="dark"] .capas-panel {
+    background: var(--bg-surface) !important;
+    color: var(--text-primary);
+}
+[data-layout-mode="dark"] .capas-panel__body {
+    border-top-color: var(--border-default);
+}
+[data-layout-mode="dark"] .capas-panel__row small {
+    color: var(--text-secondary);
+}
+[data-layout-mode="dark"] .capas-panel .capas-panel__header,
+[data-layout-mode="dark"] .capas-panel .capas-panel__row,
+[data-layout-mode="dark"] .capas-panel .capas-panel__row span {
+    color: var(--text-primary) !important;
+}
+[data-layout-mode="dark"] #fullscreen-map .leaflet-bar button:hover,
+[data-layout-mode="dark"] #fullscreen-map .leaflet-control-cascadeButtons button:hover {
+    background: var(--bg-hover);
+}
+[data-layout-mode="dark"] #fullscreen-map .leaflet-bar button i,
+[data-layout-mode="dark"] #fullscreen-map .leaflet-bar button span,
+[data-layout-mode="dark"] #fullscreen-map .easy-button-button span,
+[data-layout-mode="dark"] #fullscreen-map .leaflet-control-cascadeButtons button i {
+    color: var(--text-primary) !important;
+}
+
+/* #1799 — modo oscuro: minimapa con marco oscuro, y botones de dibujo (leaflet-draw) visibles.
+   Los botones de dibujo usan un sprite como background-image: el `background:` de arriba lo borraba
+   y quedaban negros y vacíos; aquí solo se pone color de fondo y el sprite se invierte a claro. */
+[data-layout-mode="dark"] #fullscreen-map .leaflet-control-minimap {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-default);
+    box-shadow: none;
+}
+[data-layout-mode="dark"] #fullscreen-map .leaflet-control-minimap .leaflet-control-minimap-toggle-display {
+    background-color: var(--bg-surface);
+}
+/* #1871 — la regla `background:` de arriba (shorthand) borraba también el sprite y su posición, y el
+   filter invertía el fondo (cuadros blancos). Ahora los botones de dibujo y la lupa quedan fuera de
+   ese shorthand (conservan sprite y posición) y el invert(1) se compensa con un fondo claro que
+   queda ≈ var(--bg-surface) / var(--bg-hover) tras la inversión. Solo modo oscuro. */
+[data-layout-mode="dark"] #fullscreen-map .leaflet-draw-toolbar a,
+[data-layout-mode="dark"] #fullscreen-map .leaflet-bar a.leaflet-control-geocoder-icon {
+    background-color: #e5e5e5;
+    border-color: var(--border-default);
+    filter: invert(1) hue-rotate(180deg);
+}
+[data-layout-mode="dark"] #fullscreen-map .leaflet-draw-toolbar a:hover,
+[data-layout-mode="dark"] #fullscreen-map .leaflet-bar a.leaflet-control-geocoder-icon:hover { background-color: #d1d1d1; }
+
+/* #1925 — los botones de dibujo llevan filter: invert(1): su borde también se invierte, así que
+   se pone en claro para que quede oscuro tras la inversión (antes quedaban rayas blancas entre
+   botones). La lupa del buscador es un <button>, no un <a>: no la alcanzaba la regla de arriba. */
+[data-layout-mode="dark"] #fullscreen-map .leaflet-draw-toolbar a {
+    border-color: #d4d4d4;
+}
+[data-layout-mode="dark"] #fullscreen-map .leaflet-bar button.leaflet-control-geocoder-icon {
+    background-color: var(--bg-surface);
+    border-color: var(--border-default);
+    color: var(--text-primary);
+}
+[data-layout-mode="dark"] #fullscreen-map .leaflet-bar button.leaflet-control-geocoder-icon:hover {
+    background-color: var(--bg-hover);
+}
+
+/* #1925 — modo oscuro: campo «Filtrar» del panel izquierdo (q-input filled) con fondo oscuro,
+   texto/placeholder legibles (≥ 4.5:1) y borde visible. Acotado al panel del splitter. */
+[data-layout-mode="dark"] #fullscreen-map .q-splitter__panel.q-splitter__before .q-field--filled .q-field__control {
+    background: var(--bg-surface) !important;
+    border: 1px solid var(--border-default);
+}
+[data-layout-mode="dark"] #fullscreen-map .q-splitter__panel.q-splitter__before .q-field--filled .q-field__control:before {
+    background: transparent;
+}
+[data-layout-mode="dark"] #fullscreen-map .q-splitter__panel.q-splitter__before .q-field--filled .q-field__native,
+[data-layout-mode="dark"] #fullscreen-map .q-splitter__panel.q-splitter__before .q-field--filled .q-field__control,
+[data-layout-mode="dark"] #fullscreen-map .q-splitter__panel.q-splitter__before .q-field--filled .q-field__marginal {
+    color: var(--text-primary) !important;
+}
+[data-layout-mode="dark"] #fullscreen-map .q-splitter__panel.q-splitter__before .q-field--filled .q-field__native::placeholder {
+    color: var(--text-secondary) !important;
+    opacity: 1;
+}
+[data-layout-mode="dark"] #fullscreen-map .q-splitter__panel.q-splitter__before .q-field--filled.q-field--focused .q-field__control {
+    border-color: var(--text-secondary);
+}
+
+/* #1812: barrido C — paneles flotantes, diálogos y popups del Mapa de red que seguían
+   blancos en modo oscuro (fondos #fff fijos). Solo bajo el tema oscuro; el claro no cambia. */
+[data-layout-mode="dark"] #sidebar-laeflet-map,
+[data-layout-mode="dark"] .eop,
+[data-layout-mode="dark"] .mr-acerca__lado,
+[data-layout-mode="dark"] .element-side-panel,
+[data-layout-mode="dark"] .mr-ins__modos button,
+[data-layout-mode="dark"] .mr-ojo {
+    background: var(--bg-surface) !important;
+    color: var(--text-primary) !important;
+    border-color: var(--border-default) !important;
+}
+[data-layout-mode="dark"] .eop__aviso--ambar,
+[data-layout-mode="dark"] .ceo-aviso--ambar { background: #4a3a14; color: #ffd98a; }
+[data-layout-mode="dark"] .q-dialog .q-card.bg-white,
+[data-layout-mode="dark"] .q-menu.bg-white,
+[data-layout-mode="dark"] .q-tab-panels.bg-white {
+    background: var(--bg-surface) !important;
+    color: var(--text-primary) !important;
+}
+
+/* #1995 — valores de modo CLARO de las variables por función (--mr-icono-*), con contraste AA sobre blanco.
+   El bloque oscuro de #1800 (abajo) los sobrescribe; aquí también se mapean las variables de la ficha lateral
+   (--mr-fn-*) a esas mismas variables, sin paleta paralela. */
+:root {
+    --mr-icono-navegacion: #1565c0;
+    --mr-icono-edicion:    var(--mn-800);
+    --mr-icono-exportar:   #2e7d32;
+    --mr-icono-filtro:     #8d6e00;
+    --mr-icono-borrar:     #c62828;
+    --mr-icono-red-olt:        #bf360c;
+    --mr-icono-red-troncales:  #00695c;
+    --mr-icono-red-clientes:   #ad1457;
+    --mr-icono-gris-azulado:   #455a64;
+}
+[data-layout-mode="dark"] { --mr-icono-gris-azulado: #90a4ae; }
+:root {
+    --mr-fn-editar:   var(--mr-icono-navegacion);
+    --mr-fn-enlace:   #1e88e5; /* #2147: azul del sistema, igual en claro y oscuro */
+    --mr-fn-mostrar:  var(--mr-icono-exportar);
+    --mr-fn-eliminar: var(--mr-icono-borrar);
+    --mr-fn-puertos:  var(--mr-icono-edicion);
+    --mr-fn-empalmes: var(--mr-icono-red-olt);
+    --mr-fn-clientes: var(--mr-icono-exportar);
+    --mr-fn-fotos:    var(--mr-icono-red-clientes);
+    --mr-fn-qr:       var(--mr-icono-gris-azulado);
+    --mr-fn-impacto:  var(--mr-icono-gris-azulado);
+}
+
+/* #1800 — íconos con color por función, SOLO modo oscuro (paleta tipo sidebar, AA sobre --bg-surface #1a1a1a).
+   Los colores viven aquí, en UN solo lugar: cambiar un tono = cambiar su variable. El color no es el único
+   indicador: se conservan la forma del ícono y el tooltip. Estado activo = halo/relleno del mismo tono. */
+[data-layout-mode="dark"] {
+    --mr-icono-navegacion: #64b5f6;  /* azul: zoom, ajustar, ojo, vista */
+    --mr-icono-edicion:    var(--mn-300);  /* violeta: edición y dibujo */
+    --mr-icono-exportar:   #81c784;  /* verde: exportar / importar */
+    --mr-icono-filtro:     #ffca28;  /* ámbar: filtros y búsqueda */
+    --mr-icono-borrar:     #ef9a9a;  /* rojo suave: borrar y alertas */
+    --mr-icono-red-olt:        #ff8a65;  /* capa OLT */
+    --mr-icono-red-troncales:  #4dd0e1;  /* capa Troncales */
+    --mr-icono-red-mufas:      var(--mn-principal);  /* capa Mufas */
+    --mr-icono-red-naps:       #aed581;  /* capa NAPs */
+    --mr-icono-red-drops:      #4db6ac;  /* capa Drops */
+    --mr-icono-red-clientes:   #f48fb1;  /* capa Clientes */
+    --mr-icono-red-postes:     #bcaaa4;  /* capa Postes */
+    /* #2160: se vuelven a declarar aquí porque las de :root se resuelven con los tonos del modo claro. */
+    --mr-fn-editar:   var(--mr-icono-navegacion);
+    --mr-fn-mostrar:  var(--mr-icono-exportar);
+    --mr-fn-eliminar: var(--mr-icono-borrar);
+}
+/* botonera (easyButton): cada estado lleva la clase state-<nombre> */
+[data-layout-mode="dark"] #fullscreen-map .easy-button-button .state-show-fullscreen span,
+[data-layout-mode="dark"] #fullscreen-map .easy-button-button .state-hide-fullscreen span,
+[data-layout-mode="dark"] #fullscreen-map .easy-button-button .state-show-description span,
+[data-layout-mode="dark"] #fullscreen-map .easy-button-button .state-hide-description span,
+[data-layout-mode="dark"] #fullscreen-map .easy-button-button .state-center span,
+[data-layout-mode="dark"] #fullscreen-map .easy-button-button .state-vista-ocupacion span,
+[data-layout-mode="dark"] #fullscreen-map .easy-button-button .state-vista-salud span,
+[data-layout-mode="dark"] #fullscreen-map .easy-button-button .state-arbol-derivado-oculto span,
+[data-layout-mode="dark"] #fullscreen-map .easy-button-button .state-arbol-derivado-visible span,
+[data-layout-mode="dark"] #fullscreen-map .easy-button-button .state-flujo-animado-activo span,
+[data-layout-mode="dark"] #fullscreen-map .easy-button-button .state-flujo-animado-congelado span { color: var(--mr-icono-navegacion) !important; }
+[data-layout-mode="dark"] #fullscreen-map .easy-button-button .state-agregar-nap-apagado span,
+[data-layout-mode="dark"] #fullscreen-map .easy-button-button .state-agregar-nap-encendido span,
+[data-layout-mode="dark"] #fullscreen-map .easy-button-button .state-tipo-cable span,
+[data-layout-mode="dark"] #fullscreen-map .easy-button-button .state-tipo-troncal span,
+[data-layout-mode="dark"] #fullscreen-map .easy-button-button .state-tipo-drop span,
+[data-layout-mode="dark"] #fullscreen-map .easy-button-button .state-agregar-cable-apagado span,
+[data-layout-mode="dark"] #fullscreen-map .easy-button-button .state-agregar-cable-encendido span,
+[data-layout-mode="dark"] #fullscreen-map .easy-button-button .state-trazar-apagado span,
+[data-layout-mode="dark"] #fullscreen-map .easy-button-button .state-trazar-encendido span { color: var(--mr-icono-edicion) !important; }
+[data-layout-mode="dark"] #fullscreen-map .easy-button-button .state-kml-export span { color: var(--mr-icono-exportar) !important; }
+[data-layout-mode="dark"] #fullscreen-map .easy-button-button .state-solo-naps-libres-off span,
+[data-layout-mode="dark"] #fullscreen-map .easy-button-button .state-solo-naps-libres-on span { color: var(--mr-icono-filtro) !important; }
+[data-layout-mode="dark"] #fullscreen-map .easy-button-button .state-clear span { color: var(--mr-icono-borrar) !important; }
+/* estado activo: halo del mismo tono (modos encendidos) */
+[data-layout-mode="dark"] #fullscreen-map .state-agregar-nap-encendido,
+[data-layout-mode="dark"] #fullscreen-map .state-agregar-cable-encendido,
+[data-layout-mode="dark"] #fullscreen-map .state-trazar-encendido,
+[data-layout-mode="dark"] #fullscreen-map .state-arbol-derivado-visible { box-shadow: inset 0 0 0 2px var(--mr-icono-edicion); border-radius: 4px; }
+[data-layout-mode="dark"] #fullscreen-map .state-solo-naps-libres-on { box-shadow: inset 0 0 0 2px var(--mr-icono-filtro); border-radius: 4px; }
+/* barra de elementos de red (cascade): el color de su capa */
+[data-layout-mode="dark"] #fullscreen-map .leaflet-control-cascadeButtons button i.mdi-warehouse { color: var(--mr-icono-red-olt) !important; }
+[data-layout-mode="dark"] #fullscreen-map .leaflet-control-cascadeButtons button i.mdi-chart-timeline-variant { color: var(--mr-icono-red-troncales) !important; }
+[data-layout-mode="dark"] #fullscreen-map .leaflet-control-cascadeButtons button i.mdi-package-variant-closed { color: var(--mr-icono-red-mufas) !important; }
+[data-layout-mode="dark"] #fullscreen-map .leaflet-control-cascadeButtons button i.mdi-package { color: var(--mr-icono-red-naps) !important; }
+[data-layout-mode="dark"] #fullscreen-map .leaflet-control-cascadeButtons button i.mdi-vector-line { color: var(--mr-icono-red-drops) !important; }
+[data-layout-mode="dark"] #fullscreen-map .leaflet-control-cascadeButtons button i.mdi-account { color: var(--mr-icono-red-clientes) !important; }
+[data-layout-mode="dark"] #fullscreen-map .leaflet-control-cascadeButtons button i.mdi-currency-mnt { color: var(--mr-icono-red-postes) !important; }
+/* configuración del site (SiteConfiguration): clases mr-ico-* */
+[data-layout-mode="dark"] .mr-ico-nav .q-icon { color: var(--mr-icono-navegacion); }
+[data-layout-mode="dark"] .mr-ico-edicion .q-icon { color: var(--mr-icono-edicion); }
+[data-layout-mode="dark"] .mr-ico-red .q-icon { color: var(--mr-icono-red-olt); }
+[data-layout-mode="dark"] .mr-ico-filtro .q-icon { color: var(--mr-icono-filtro); }
+[data-layout-mode="dark"] .mr-ico-edicion.bg-positive .q-icon,
+[data-layout-mode="dark"] .mr-ico-edicion.text-positive .q-icon { color: var(--mr-icono-edicion); background: rgba(var(--mn-principal-rgb), .18); border-radius: 50%; }
 </style>

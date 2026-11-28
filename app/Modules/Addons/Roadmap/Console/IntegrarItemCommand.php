@@ -78,14 +78,28 @@ class IntegrarItemCommand extends Command
             return self::SUCCESS;
         }
 
+        // #1391 — con la pausa de B y C puesta, la consola tampoco integra (ni con --force): el merge
+        // runner lo rechazaría igual. Lo integra una persona con el botón de la Torre.
+        if ($force && $svc->autoMergeRetenidoPorPausaBC($item)) {
+            $this->error("El auto-merge de items B y C está en pausa: el item #{$item->id} (nivel "
+                . ($item->nivel_riesgo ?: 'sin nivel') . ') no se integra desde consola. Lo integra una persona con '
+                . 'el botón de la Torre, o se quita la pausa con `circuito:automerge-bc reanudar`.');
+            return self::FAILURE;
+        }
+
         // Toggle OFF (manual): el ejecutor NO encola; la rama espera el botón de Irving en la Torre.
         // #507 — mismo trato que el C: con contenido, se parquea fuera del pool.
-        if (! $force && ! $svc->autoMergeOn()) {
+        // #1391 — la pausa de B y C se parquea igual, pero conserva el estado aprobado que traía el item
+        // (no lo asciende a `aprobado_irving`: esa firma no la dio Irving).
+        $pausaBC = ! $force && $svc->autoMergeRetenidoPorPausaBC($item);
+        if (! $force && (! $svc->autoMergeOn() || $pausaBC)) {
+            $porque = $pausaBC ? 'auto-merge de B y C en pausa' : 'auto-merge OFF';
             if ($this->ramaTieneContenido($branch)) {
-                $this->parquearEsperandoMerge($item, "auto-merge OFF, rama {$branch} terminada");
-                $this->warn("Auto-merge OFF: rama {$branch} terminada → ESPERANDO TU MERGE (fuera del pool).");
+                $this->parquearEsperandoMerge($item, "{$porque}, rama {$branch} terminada",
+                    $pausaBC ? $svc->estadoAprobadoPrevio($item) : 'aprobado_irving');
+                $this->warn("{$porque}: rama {$branch} terminada → ESPERANDO TU MERGE (fuera del pool).");
             } else {
-                $this->warn("Auto-merge OFF: la rama {$branch} no tiene contenido; no se parquea. Espera revisión de Irving.");
+                $this->warn("{$porque}: la rama {$branch} no tiene contenido; no se parquea. Espera revisión de Irving.");
             }
             return self::SUCCESS;
         }
@@ -101,9 +115,9 @@ class IntegrarItemCommand extends Command
      * conserva la autorización (`aprobado_irving`, no es una decisión pendiente) y lo saca del pool.
      * Solo lo revive el merge (MergeRunner → `completado` con merge_commit) o Irving a mano.
      */
-    private function parquearEsperandoMerge(RoadmapItem $item, string $motivo): void
+    private function parquearEsperandoMerge(RoadmapItem $item, string $motivo, string $estado = 'aprobado_irving'): void
     {
-        $item->estado_aprobacion       = 'aprobado_irving';
+        $item->estado_aprobacion       = $estado;
         $item->esperando_merge_irving  = true;
         $item->decision_resuelta       = true;
         $item->excluir_pool_automatico = true;

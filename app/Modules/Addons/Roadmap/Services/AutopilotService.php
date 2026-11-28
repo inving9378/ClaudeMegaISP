@@ -132,6 +132,7 @@ class AutopilotService
         $exigeReversible = (bool) config('circuito.autopilot.requiere_reversible', true);
 
         $respuestas = [];
+        $porOpcionDevIds = [];
         $confianzaMin = null;
         $reversibleTodas = true;
 
@@ -142,9 +143,16 @@ class AutopilotService
             }
 
             // El Revisor puede marcar una pregunta como "esta no la puedo resolver yo".
+            $porOpcionDev = false;
             if (! empty($p['requiere_irving'])) {
-                return $no('pregunta_requiere_irving',
-                    "El Revisor marcó la pregunta [{$p['id']}] como decisión de Irving.");
+                // #1818 — regla «opción recomendada dev-only»: si el interruptor está encendido y la
+                // pregunta no toca frontera dura (FronteraDuraClassifier), se sigue con la recomendada.
+                $motivoFrontera = $this->fronteraDeLaPregunta($item, $p);
+                if ($motivoFrontera !== null) {
+                    return $no('pregunta_requiere_irving',
+                        "El Revisor marcó la pregunta [{$p['id']}] como decisión de Irving" . $motivoFrontera);
+                }
+                $porOpcionDev = true;
             }
 
             // Si Irving ya respondió esta pregunta, se respeta su respuesta y no se sobrescribe.
@@ -161,6 +169,16 @@ class AutopilotService
             }
             if ($rec === null) {
                 return $no('sin_recomendada', "La pregunta [{$p['id']}] no trae una opción recomendada.");
+            }
+
+            if ($porOpcionDev) {
+                // Dev-only sin frontera dura: la recomendada basta, salvo que declare no ser reversible.
+                if (($rec['reversible'] ?? null) === false) {
+                    return $no('no_reversible', "La opción recomendada de [{$p['id']}] no es reversible.");
+                }
+                $respuestas[$p['id']] = $rec['clave'];
+                $porOpcionDevIds[] = $p['id'];
+                continue;
             }
 
             $conf = $rec['confianza'] ?? null;
@@ -191,11 +209,14 @@ class AutopilotService
             return $no('nada_que_responder', 'No quedan preguntas sin responder que el autopilot deba decidir.');
         }
 
+        $extraDev = $porOpcionDevIds === [] ? '' : ' · opción recomendada dev-only en ' . implode(',', $porOpcionDevIds);
+
         return [
             'auto'       => true,
+            'opcion_recomendada_dev' => $porOpcionDevIds,
             'motivo'     => 'recomendada_respaldada',
-            'detalle'    => 'Recomendación con confianza ' . $confianzaMin
-                . ($nivel === 'A' ? ' (nivel A: reversible por definición)' : ($reversibleTodas ? ' y reversible' : '')),
+            'detalle'    => ($confianzaMin === null ? 'Recomendación' : 'Recomendación con confianza ' . $confianzaMin)
+                . ($nivel === 'A' ? ' (nivel A: reversible por definición)' : ($reversibleTodas ? ' y reversible' : '')) . $extraDev,
             'respuestas' => $respuestas,
             'confianza'  => $confianzaMin,
             'reversible' => $nivel === 'A' ? true : $reversibleTodas,
@@ -282,12 +303,13 @@ class AutopilotService
         $log = $item->log ?: [];
         $log[] = [
             'ts'           => now()->toIso8601String(),
-            'por'          => 'autopilot',
+            'por'          => ($v['opcion_recomendada_dev'] ?? []) !== [] ? 'autopilot-opcion-recomendada' : 'autopilot',
             'decidido_por' => 'autopilot',   // discriminador explícito frente a las decisiones de Irving
             'decision'     => 'aprobar',
             'estado'       => $estado,
             'nivel'        => $item->nivel_riesgo,
             'respuestas'   => $v['respuestas'],
+            'opcion_recomendada_dev' => $v['opcion_recomendada_dev'] ?? [],
             'confianza'    => $v['confianza'],
             'reversible'   => $v['reversible'],
             'motivo'       => $v['detalle'],
@@ -308,6 +330,24 @@ class AutopilotService
         ]);
 
         return $v + ['aplicado' => true, 'estado' => $estado];
+    }
+
+    /**
+     * #1818 — null = la pregunta `requiere_irving` puede resolverse con su recomendada (interruptor
+     * encendido y sin frontera dura); texto = por qué sigue con Irving.
+     */
+    private function fronteraDeLaPregunta(RoadmapItem $item, array $p): ?string
+    {
+        if (! $this->circuito->opcionRecomendadaDev()) {
+            return '.';
+        }
+        $texto = (string) $item->title . ' ' . (string) ($p['pregunta'] ?? '');
+        foreach ($p['opciones'] as $o) {
+            $texto .= ' ' . (string) ($o['texto'] ?? '');
+        }
+        $c = (new FronteraDuraClassifier())->clasificar([], $texto);
+
+        return $c['frontera'] ? ' (frontera dura: ' . implode('; ', $c['motivos']) . ').' : null;
     }
 
     /**

@@ -52,7 +52,12 @@
         { "method": "DELETE", "path": "/configuracion/portal-cliente/borrador",   "description": "Descartar el borrador", "scope": "configuracion", "permission": "portal-cliente.apariencia.editar" },
         { "method": "POST", "path": "/configuracion/portal-cliente/imagenes",     "description": "Subir imagen JPG/PNG/WebP (se re-codifica a WebP)", "scope": "configuracion", "permission": "portal-cliente.apariencia.editar" },
         { "method": "POST", "path": "/configuracion/portal-cliente/versiones/{version}/restaurar", "description": "Copiar una versión publicada al borrador", "scope": "configuracion", "permission": "portal-cliente.apariencia.editar" },
-        { "method": "POST", "path": "/configuracion/portal-cliente/publicar",     "description": "Publicar el borrador (visible para los clientes)", "scope": "configuracion", "permission": "portal-cliente.apariencia.publicar" }
+        { "method": "POST", "path": "/configuracion/portal-cliente/publicar",     "description": "Publicar el borrador (visible para los clientes)", "scope": "configuracion", "permission": "portal-cliente.apariencia.publicar" },
+        { "method": "GET",  "path": "/portal/app/promociones",                    "description": "Promociones vigentes para la app de clientes (aviso al abrir y carrusel)", "scope": "publico", "permission": null },
+        { "method": "GET",  "path": "/portal/app/promociones/imagen/{uuid}",      "description": "Imagen de una promoción vigente (404 si no lo está)", "scope": "publico", "permission": null },
+        { "method": "GET",  "path": "/configuracion/portal-cliente/promociones",  "description": "Panel Promociones de la app", "scope": "configuracion", "permission": "portal-cliente.promociones.ver" },
+        { "method": "POST", "path": "/configuracion/portal-cliente/promociones",  "description": "Dar de alta o cambiar una promoción de la app", "scope": "configuracion", "permission": "portal-cliente.promociones.editar" },
+        { "method": "DELETE", "path": "/configuracion/portal-cliente/promociones/{promocion}", "description": "Borrar una promoción de la app", "scope": "configuracion", "permission": "portal-cliente.promociones.editar" }
     ],
     "config_sections": [
         {
@@ -65,6 +70,17 @@
             "permission": "portal-cliente.apariencia.ver",
             "strict_permission": true,
             "description": "Imágenes, textos, colores y tarjetas de las pantallas de acceso del Portal Cliente, con vista previa, publicación e historial."
+        },
+        {
+            "key": "portal_cliente_promociones_app",
+            "label": "Promociones de la app",
+            "type": "general",
+            "category": "Sistema",
+            "icon": "bullhorn",
+            "url": "/configuracion/portal-cliente/promociones",
+            "permission": "portal-cliente.promociones.ver",
+            "strict_permission": true,
+            "description": "Aviso al abrir y carrusel de promociones de la app de clientes: imagen, texto, liga y vigencia."
         }
     ]
 }

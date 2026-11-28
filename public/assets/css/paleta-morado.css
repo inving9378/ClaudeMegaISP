@@ -1,0 +1,32 @@
+/* Paleta MORADA anterior (#2066). Solo se usa si tema-color.css la importa. */
+:root {
+    --mn-principal:        #5156BE;
+    --mn-principal-rgb:    81, 86, 190;
+    --mn-principal-texto:  #5156BE;
+    --mn-principal-hover:  #4549A2;
+    --mn-principal-activo: #414598;
+    --mn-principal-claro:  #8B8FD6;
+    --mn-principal-suave:  #DCDDF2;
+    --mn-sobre-suave:      #313472;
+
+    --mn-50:  #F1F1FB;
+    --mn-100: #DCDDF2;
+    --mn-200: #C7D2FE;
+    --mn-300: #A5B4FC;
+    --mn-400: #818CF8;
+    --mn-500: #5156BE;
+    --mn-700: #414598;
+    --mn-800: #313472;
+    --mn-900: #26215C;
+}
+
+[data-layout-mode="dark"] {
+    --mn-principal:        #5156BE;
+    --mn-principal-rgb:    81, 86, 190;
+    --mn-principal-texto:  #A5B4FC;
+    --mn-principal-hover:  #4549A2;
+    --mn-principal-activo: #414598;
+    --mn-principal-claro:  #A5B4FC;
+    --mn-principal-suave:  #26215C;
+    --mn-sobre-suave:      #C7D2FE;
+}

@@ -48,5 +48,5 @@ ofreció cargarlo en una BD aparte y eligió `megaisp`).
 - Neutralizado (solo en dev): `api_integrations` evolution (id 4) y smtp (ids 8, 9) → `active=0`;
   `marketing_settings.evolution_api_url` (prod apuntaba a `http://127.0.0.1:8080`, que en dev es el
   Evolution con el número real de ventas) → URL inválida; `olts` 2/3/4 `ip` (10.50.10.2,
-  10.50.11.2, 10.50.12.2) → `192.0.2.1`.
+  <IPs de OLT>) → `192.0.2.1`.
 - `cache:clear` OK (directorio de caché vacío).

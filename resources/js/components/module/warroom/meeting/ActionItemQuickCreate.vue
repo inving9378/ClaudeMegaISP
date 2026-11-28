@@ -208,9 +208,9 @@ async function submit() {
 .wr-quick-section-badge {
     font-size: 10px;
     font-weight: 400;
-    background: rgba(83,74,183,0.25);
-    border: 1px solid rgba(83,74,183,0.5);
-    color: #a89ff5;
+    background: rgba(var(--mn-principal-rgb), 0.25);
+    border: 1px solid rgba(var(--mn-principal-rgb), 0.5);
+    color: var(--mn-300);
     border-radius: 10px;
     padding: 1px 8px;
 }
@@ -234,7 +234,7 @@ async function submit() {
     outline: none;
     font-family: inherit;
 }
-.wr-quick-textarea:focus { border-color: #534AB7; }
+.wr-quick-textarea:focus { border-color: var(--mn-principal); }
 
 .wr-quick-chars { font-size: 10px; color: #6b6b85; text-align: right; }
 

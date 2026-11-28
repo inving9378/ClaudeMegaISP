@@ -287,12 +287,12 @@ export default {
 <style scoped>
 .ae-wrap{
   --ae-bg:#f8fafc; --ae-surface:#fff; --ae-ink:#0f172a; --ae-muted:#64748b; --ae-line:#e5e7eb;
-  --ae-accent:#0d9488; --ae-medido:#0d9488; --ae-inferido:#b45309; --ae-persona:#4f46e5;
+  --ae-accent:#0d9488; --ae-medido:#0d9488; --ae-inferido:#b45309; --ae-persona:var(--mn-principal);
   color:var(--ae-ink);
 }
 .ae-wrap.ae-dark{
   --ae-bg:#0b1220; --ae-surface:#0f172a; --ae-ink:#e2e8f0; --ae-muted:#94a3b8; --ae-line:#1e293b;
-  --ae-accent:#2dd4bf; --ae-medido:#2dd4bf; --ae-inferido:#fbbf24; --ae-persona:#818cf8;
+  --ae-accent:#2dd4bf; --ae-medido:#2dd4bf; --ae-inferido:#fbbf24; --ae-persona:var(--mn-300);
 }
 
 .ae-bar{ display:flex; align-items:center; gap:12px; margin-bottom:12px; flex-wrap:wrap; }

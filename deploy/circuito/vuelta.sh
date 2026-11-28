@@ -308,7 +308,12 @@ ejecutar_una() {
   # total_cost_usd) y el TEXTO se vuelca a $LOG como siempre, en vivo, porque el resto del script
   # (CIRCUITO_META, 'Reached max turns', 'session limit', circuito:vivo --watch) lee el LOG como texto.
   local JSONL="$LOG.jsonl"; : >"$JSONL"
+  # #1880 — hooks propios del circuito (guardia de permisos). Se cargan solo en las vueltas, desde el
+  # archivo versionado; si no está, la vuelta corre igual.
+  local HOOKS_ARGS=()
+  [ -f "$PROJ/deploy/circuito/hooks-circuito.json" ] && HOOKS_ARGS=(--settings "$PROJ/deploy/circuito/hooks-circuito.json")
   timeout -k "$GRACE" "$TIMEOUT" claude -p "$PROMPT_TEXT" \
+    "${HOOKS_ARGS[@]}" \
     --model "$MODEL" \
     --allowed-tools $TOOLS \
     --max-turns "$MAXTURNS" \

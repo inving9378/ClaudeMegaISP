@@ -57,15 +57,28 @@ class MapaRedRegistroYPermisosTest extends TestCase
     public function test_la_migracion_crea_todos_los_permisos_del_module_json(): void
     {
         $declarados = array_column($this->moduleJson()['permissions'], 'name');
-        $creados    = $this->permisosDeLaMigracion();
-
         $this->assertNotEmpty($declarados);
-        $this->assertSame(
+
+        // Los permisos nacieron en varias migraciones del módulo (alta, sectores, catálogo
+        // de equipos, mediciones…): se valida contra TODAS, no solo contra la de alta.
+        $fuentes = '';
+        foreach (glob(__DIR__.'/../../app/Modules/Addons/MapaRed/migrations/*.php') as $archivo) {
+            $fuentes .= (string) file_get_contents($archivo);
+        }
+
+        $sinCrear = array_values(array_filter(
             $declarados,
-            $creados,
-            'module.json y la migración de alta se desincronizaron: un permiso declarado que '
-            .'nadie crea deja la funcionalidad inalcanzable, igual que antes de esta migración.'
+            fn ($permiso) => ! str_contains($fuentes, "'".$permiso."'")
+        ));
+
+        $this->assertSame(
+            [],
+            $sinCrear,
+            'module.json declara permisos que ninguna migración del módulo crea: la '
+            .'funcionalidad quedaría inalcanzable.'
         );
+        // La migración de alta sigue creando los suyos.
+        $this->assertContains('mapa_red_view', $this->permisosDeLaMigracion());
     }
 
     public function test_el_permiso_del_menu_es_uno_de_los_creados(): void

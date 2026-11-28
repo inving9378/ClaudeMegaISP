@@ -53,6 +53,20 @@
                                 outlined
                                 dense
                             />
+
+                            <label class="q-mt-sm">Tipo de caja</label>
+                            <q-select
+                                :model-value="currentObject.data.tipo_caja ?? 'primer_nivel'"
+                                :options="[
+                                    { label: 'Primer nivel', value: 'primer_nivel' },
+                                    { label: 'Segundo nivel', value: 'segundo_nivel' },
+                                ]"
+                                emit-value
+                                map-options
+                                outlined
+                                dense
+                                @update:model-value="(v) => Object.assign(currentObject.data, dataParaTipo(v))"
+                            />
                         </div>
                         <div
                             class="col-lg-6 col-xl-6 col-md-6 col-sm-12 col-xs-12"
@@ -160,6 +174,7 @@
 </template>
 
 <script setup>
+import { dataParaTipo } from "../helper/cajaServicio";
 import { onBeforeMount, ref, watch } from "vue";
 import { saveObject } from "../helper/request";
 import { errorValidation, message } from "../../../../helpers/toastMsg";
@@ -213,6 +228,7 @@ const setDefaultData = () => {
               data: {
                   name: null,
                   description: null,
+                  ...dataParaTipo("primer_nivel"),
               },
               selected_routes: [],
           };
@@ -257,7 +273,7 @@ const storeOrSave = async () => {
 };
 </script>
 
-<style scope>
+<style>
 .q-field.row,
 .q-field__control.row {
     margin-left: 0px !important;

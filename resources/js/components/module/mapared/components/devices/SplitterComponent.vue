@@ -25,48 +25,15 @@
                         {{ device.name }}
                     </q-item-label>
                 </q-item-section>
-                <q-item-section
-                    avatar
-                    @click.stop="(ev) => ev.preventDefault()"
-                    v-if="hasEdit"
-                >
-                    <q-btn
-                        round
-                        size="sm"
-                        color="primary"
-                        icon="compare_arrows"
-                        @click="changeDirection"
-                        ><q-tooltip>Invertir</q-tooltip></q-btn
-                    >
-                </q-item-section>
-                <q-item-section
-                    avatar
-                    @click.stop="(ev) => ev.preventDefault()"
-                    v-if="hasEdit"
-                >
-                    <form-splitter-component
-                        :object="device"
-                        @updated="(obj) => emits('update', obj)"
+                <q-item-section avatar @click.stop="(ev) => ev.preventDefault()">
+                    <!-- #1676: cabecera única de acciones (helper/cabeceraEquipo.js): ver, editar, resto, eliminar al final -->
+                    <cabecera-equipo
+                        variante="lista"
+                        :device="device"
+                        :has-edit="hasEdit"
+                        @update="(data) => emits('update', data)" @change-direction="changeDirection"
+                        @eliminar="showConfirm = true"
                     />
-                </q-item-section>
-                <q-item-section avatar>
-                    <change-connections-state :ports="device.ports"
-                /></q-item-section>
-                <q-item-section
-                    avatar
-                    @click.stop="(ev) => ev.preventDefault()"
-                    v-if="hasEdit"
-                >
-                    <q-btn
-                        round
-                        size="sm"
-                        color="danger"
-                        icon="delete"
-                        @click.stop="showConfirm = true"
-                        ><q-tooltip class="bg-danger"
-                            >Eliminar</q-tooltip
-                        ></q-btn
-                    >
                 </q-item-section>
             </template>
             <q-card v-if="expanded">
@@ -99,7 +66,7 @@
                                     margin-right: -20px;
                                     margin-top: 8px !important;
                                 "
-                                class="q-gutter-x-xs"
+                                class="mr-fila-puertos q-gutter-x-xs"
                                 v-if="device.orientation === 'right'"
                             >
                                 <template v-if="port.type === 'in'">
@@ -183,7 +150,7 @@
                                 </template>
                             </q-item>
                             <q-item
-                                class="q-gutter-x-xs"
+                                class="mr-fila-puertos q-gutter-x-xs"
                                 dense
                                 style="
                                     margin-left: -29px;
@@ -289,6 +256,7 @@
 
 <script setup>
 import FormSplitterComponent from "./FormSplitterComponent.vue";
+import CabeceraEquipo from "../others/CabeceraEquipo.vue";
 import PortNoteComponent from "../PortNoteComponent.vue";
 import ChangeConnectionsState from "../others/ChangeConnectionsState.vue";
 import { hideLoading, showLoading } from "../../../../../helpers/loading";

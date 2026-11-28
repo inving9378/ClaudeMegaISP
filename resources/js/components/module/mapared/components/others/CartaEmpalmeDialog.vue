@@ -79,6 +79,7 @@
 // (item #9990565, GET /mapa-red/api/empalmes/carta) y el export PDF (DomPDF), sin duplicar la
 // lógica de fetch/label del panel de uniones (EmpalmesPanel.vue) más de lo necesario.
 import { ref, watch } from "vue";
+import { resolverColor } from "../../../../../helpers/coloresFibra";
 import { getCartaEmpalme, cartaEmpalmePdfUrl } from "../../helper/empalmes-request";
 
 defineOptions({
@@ -112,25 +113,8 @@ const TIPO_LABELS = {
     conectorizado: "Conectorizado",
 };
 
-// Paleta EIA/TIA-598 (App\Modules\Addons\MapaRed\Support\FiberColorScheme::eiaTia598) — los
-// nombres vienen en español desde el catálogo, CSS no los reconoce como keyword, así que se
-// traducen aquí para el swatch.
-const COLOR_HEX = {
-    Azul: "#1f4fd8",
-    Naranja: "#ff7f11",
-    Verde: "#1f9d55",
-    Café: "#6b4226",
-    Gris: "#8c8c8c",
-    Blanco: "#f5f5f5",
-    Rojo: "#e0201b",
-    Negro: "#1a1a1a",
-    Amarillo: "#f2c811",
-    Violeta: "#7b2fbe",
-    Rosa: "#ff6fae",
-    Aqua: "#00b8d9",
-};
-
-const colorHex = (nombreColor) => COLOR_HEX[nombreColor] || "#cccccc";
+// Paleta única (resources/data/colores-fibra.json): entiende nombres («Azul»), tokens heredados («blue-7») y alias («indigo-11»).
+const colorHex = (color) => resolverColor(color)?.hex || "#cccccc";
 
 const hiloLabel = (hilo) =>
     hilo

@@ -210,16 +210,20 @@
       </div>
     </div>
 
+    <!-- 18-nov-2026: ausencias justificadas (ficha) o días no laborables de la empresa (pantalla general). -->
+    <talento-ausencias :colaborador-id="colaboradorId" />
+
   </div>
 </template>
 
 <script>
 import { darkMode } from "../../../hook/appConfig.js";
 import TalentoMarcarAsistencia from "./TalentoMarcarAsistencia.vue";
+import TalentoAusencias from "./TalentoAusencias.vue";
 
 export default {
   name: 'TalentoAsistencia',
-  components: { TalentoMarcarAsistencia },
+  components: { TalentoMarcarAsistencia, TalentoAusencias },
   props: {
     colaboradorId: { type: [Number, String], default: null },
     esPropia: { type: Boolean, default: false },

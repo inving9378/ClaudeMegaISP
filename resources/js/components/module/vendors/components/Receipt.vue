@@ -115,7 +115,7 @@ defineProps({
 }
 
 .contour-stippling {
-    border: 2px dotted #5156be;
+    border: 2px dotted var(--mn-principal);
     padding: 25px;
     border-radius: 10px;
 }

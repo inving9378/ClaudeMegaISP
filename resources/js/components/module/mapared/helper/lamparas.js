@@ -15,7 +15,7 @@ export const PALETA_LAMPARAS = [
 
 const par = (c) => (Array.isArray(c) ? [Number(c[0]), Number(c[1])] : [Number(c.lat), Number(c.lng)]);
 
-export function crearGestorLamparas(L, map) {
+export function crearGestorLamparas(L, map, { onCambio } = {}) {
     const lamparas = new Map(); // id -> {id, etiqueta, color, layer, bounds, completa}
     let usados = 0;
     let control = null;
@@ -52,6 +52,7 @@ export function crearGestorLamparas(L, map) {
         map.removeLayer(l.layer);
         lamparas.delete(id);
         pintarLeyenda();
+        onCambio?.(id, null);
     };
     const apagarTodas = () => {
         [...lamparas.keys()].forEach(apagar);
@@ -115,8 +116,20 @@ export function crearGestorLamparas(L, map) {
                 .addTo(layer);
             todos.push(c);
         });
-        lamparas.set(id, { id, etiqueta, color, layer, bounds: todos, completa: !!r.completa });
+        // #1368: abanico por puerto PON — resalta las cajas alcanzadas (con clientes)
+        (r.cajas ?? []).forEach((cj) => {
+            if (!cj.posicion) return;
+            const c = [Number(cj.posicion.lat), Number(cj.posicion.lng)];
+            if (c.some(Number.isNaN)) return;
+            L.circleMarker(c, { radius: 7, color, weight: 3, fillColor: color, fillOpacity: 0.6 })
+                .bindTooltip(`${cj.etiqueta ?? cj.tipo}${cj.clientes ? ` · ${cj.clientes} cliente(s)` : ""}`)
+                .addTo(layer);
+            todos.push(c);
+        });
+        // completa solo existe en la lámpara de cliente; el abanico no lo trae
+        lamparas.set(id, { id, etiqueta, color, layer, bounds: todos, completa: r.completa !== false });
         pintarLeyenda();
+        onCambio?.(id, color);
         zoom(id);
     };
 
@@ -127,5 +140,5 @@ export function crearGestorLamparas(L, map) {
         cont = null;
     };
 
-    return { encender, apagar, apagarTodas, destruir, total: () => lamparas.size };
+    return { encender, apagar, apagarTodas, destruir, total: () => lamparas.size, tiene: (id) => lamparas.has(String(id)) };
 }

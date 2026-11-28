@@ -218,23 +218,23 @@ export default {
     },
 };
 </script>
-<style scope>
-.q-field__append.q-field__marginal.row.no-wrap.items-center.q-anchor--skip {
+<style scoped>
+:deep(.q-field__append.q-field__marginal.row.no-wrap.items-center.q-anchor--skip) {
     width: 0px;
     position: absolute;
     right: 40px;
 }
-.q-field__append.q-field__marginal.row.no-wrap.items-center.q-anchor--skip
-    button {
+:deep(.q-field__append.q-field__marginal.row.no-wrap.items-center.q-anchor--skip
+    button) {
     right: 30px;
 }
-.q-field__control.relative-position.row.no-wrap {
+:deep(.q-field__control.relative-position.row.no-wrap) {
     padding-left: 5px !important;
 }
-.q-field__inner.relative-position.col.self-stretch {
+:deep(.q-field__inner.relative-position.col.self-stretch) {
     padding-right: 0;
 }
-.q-icon.notranslate.material-icons.q-select__dropdown-icon.rotate-180 {
+:deep(.q-icon.notranslate.material-icons.q-select__dropdown-icon.rotate-180) {
     right: -25px;
 }
 .loader {

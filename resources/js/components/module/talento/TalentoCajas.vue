@@ -37,6 +37,11 @@
             <span class="text-danger ms-1">cliente−22.5 → pérdida 1.5dB > {{ settings.maxLoss }} → ❌ sin bono</span>
           </div>
         </div>
+        <!-- 18-nov-2026 (F2b): la regla del puesto puede traer su propio bono de calidad. -->
+        <div class="small text-muted mt-2">
+          Es el bono general. Si la regla del puesto en <a href="/talento/reglas-desempeno">Reglas de desempeño</a>
+          trae su propio bono por instalación, manda el de la regla.
+        </div>
       </div>
     </div>
 

@@ -8,9 +8,11 @@ use App\Modules\Addons\Talento\Models\TalentoCompensationRule;
 use App\Modules\Addons\Talento\Models\TalentoCompensationRuleHistory;
 use App\Models\Task;
 use App\Modules\Addons\Talento\Models\TalentoMeta;
+use App\Modules\Addons\Talento\Models\TalentoWeeklyRule;
 use App\Modules\Addons\Talento\Models\TalentoWeeklyRuleEvaluation;
 use App\Modules\Addons\Talento\Models\TalentoWorkOrder;
 use App\Modules\Addons\Talento\Services\MetaService;
+use App\Modules\Addons\Talento\Services\ReglaDePagoService;
 use App\Modules\Addons\Talento\Support\Actor;
 use Illuminate\Http\Request;
 
@@ -131,21 +133,7 @@ class TalentoCompensacionController extends Controller
      */
     public function assignRule(Request $request, $colaboradorId)
     {
-        // David (28-sep): "solo el superior o superiores deberían poder
-        // asignarle reglas [de compensación], no uno mismo" — mismo patrón
-        // ya usado en TalentoWorkOrderController::store(): el permiso
-        // general de gestión (admin/DESARROLLADOR) sigue siendo la vía
-        // normal, y se suma como excepción el supervisor DIRECTO
-        // (talento_colaboradores.supervisor_id) de este colaborador
-        // específico — nunca el colaborador mismo.
-        if (! auth()->user()->can('talento.compensation.manage')) {
-            $esSuSupervisor = Actor::for(auth()->user())->talento()
-                ?->subordinados()
-                ->where('id', $colaboradorId)
-                ->exists();
-
-            abort_unless($esSuSupervisor, 403, 'No tienes permiso para asignar reglas de compensación a este colaborador.');
-        }
+        $this->autorizarGestion($colaboradorId);
 
         $colaborador = TalentoColaborador::findOrFail($colaboradorId);
 
@@ -160,6 +148,82 @@ class TalentoCompensacionController extends Controller
             'colaborador_id' => $colaborador->id,
             'rule_id'        => $rule->id,
             'data'           => $rule->toArray(),   // immutable snapshot
+            'assigned_at'    => $data['assigned_at'] ?? now(),
+        ]);
+
+        return response()->json($entry, 201);
+    }
+
+    /**
+     * David (28-sep): "solo el superior o superiores deberían poder
+     * asignarle reglas [de compensación], no uno mismo" — mismo patrón
+     * ya usado en TalentoWorkOrderController::store(): el permiso
+     * general de gestión (admin/DESARROLLADOR) sigue siendo la vía
+     * normal, y se suma como excepción el supervisor DIRECTO
+     * (talento_colaboradores.supervisor_id) de este colaborador
+     * específico — nunca el colaborador mismo.
+     */
+    private function autorizarGestion($colaboradorId): void
+    {
+        abort_unless($this->puedeGestionar($colaboradorId), 403, 'No tienes permiso para asignar reglas de compensación a este colaborador.');
+    }
+
+    private function puedeGestionar($colaboradorId): bool
+    {
+        return auth()->user()->can('talento.compensation.manage')
+            || (bool) Actor::for(auth()->user())->talento()?->subordinados()->where('id', $colaboradorId)->exists();
+    }
+
+    /**
+     * Regla propia (excepción, 17-nov-2026): sueldo y cuota solo para esta persona, en lugar de la regla
+     * de su puesto. Queda en el historial sin regla de catálogo detrás. Ver ReglaDePagoService.
+     */
+    public function reglaPropia(Request $request, $colaboradorId)
+    {
+        $this->autorizarGestion($colaboradorId);
+        $colaborador = TalentoColaborador::findOrFail($colaboradorId);
+
+        $data = $request->validate([
+            'base_salary'        => 'required|numeric|min:0',
+            'weekly_quota_units' => 'required|integer|min:0',
+            'assigned_at'        => 'nullable|date',
+        ], [
+            'base_salary.required'        => 'Escribe el sueldo base de la semana.',
+            'weekly_quota_units.required' => 'Escribe la cuota de puntos de la semana (0 si no tiene).',
+        ]);
+
+        $entry = TalentoCompensationRuleHistory::create([
+            'colaborador_id' => $colaborador->id,
+            'rule_id'        => null,
+            'data'           => [
+                'name'               => 'Regla propia',
+                'base_salary'        => round((float) $data['base_salary'], 2),
+                'period'             => 'weekly',
+                'weekly_quota_units' => (int) $data['weekly_quota_units'],
+            ],
+            'assigned_at'    => $data['assigned_at'] ?? now(),
+        ]);
+
+        return response()->json($entry, 201);
+    }
+
+    /** Le quita la regla propia: desde la fecha vuelve a la regla de su puesto (17-nov-2026). */
+    public function reglaDePuesto(Request $request, $colaboradorId)
+    {
+        $this->autorizarGestion($colaboradorId);
+        $colaborador = TalentoColaborador::findOrFail($colaboradorId);
+        $data = $request->validate(['assigned_at' => 'nullable|date']);
+
+        abort_unless(
+            (app(ReglaDePagoService::class)->vigente($colaborador->id)['origen'] ?? null) === 'propia',
+            422,
+            'Ya usa la regla de su puesto.'
+        );
+
+        $entry = TalentoCompensationRuleHistory::create([
+            'colaborador_id' => $colaborador->id,
+            'rule_id'        => null,
+            'data'           => null,
             'assigned_at'    => $data['assigned_at'] ?? now(),
         ]);
 
@@ -184,19 +248,26 @@ class TalentoCompensacionController extends Controller
     }
 
     /**
-     * Current effective rule for a collaborator (latest assigned).
+     * Regla que le toca hoy (17-nov-2026): la propia o la de su puesto, con su puesto y si quien mira puede
+     * cambiarla. `regla` null = no tiene ninguna (su puesto no tiene regla con sueldo).
      */
     public function currentRule($colaboradorId)
     {
         abort_unless($this->puedeVerCompensacionDe($colaboradorId), 403);
 
-        TalentoColaborador::findOrFail($colaboradorId);
+        $colaborador = TalentoColaborador::with('user.roles')->findOrFail($colaboradorId);
+        $regla = app(ReglaDePagoService::class)->vigente($colaborador->id);
+        $puestoRegla = $regla && $regla['origen'] === 'puesto' ? TalentoWeeklyRule::with('penaltyType')->find($regla['regla_id']) : null;
 
-        $latest = TalentoCompensationRuleHistory::where('colaborador_id', $colaboradorId)
-            ->orderBy('assigned_at', 'desc')
-            ->first();
-
-        return response()->json($latest);
+        return response()->json([
+            'puesto' => $colaborador->puestoNombre(),
+            'regla'  => $regla,
+            'puede_gestionar' => $this->puedeGestionar($colaborador->id),
+            // Lo demás de la regla del puesto (techo, bono, penalización) para mostrarlo completo.
+            'detalle_puesto' => $puestoRegla
+                ? $puestoRegla->only(['metric_type', 'min_sales', 'bonus_sales_threshold', 'bonus_amount']) + ['penalizacion' => $puestoRegla->penaltyType?->name]
+                : null,
+        ]);
     }
 
     /** UNI-T M2d: metas vigentes hoy para el colaborador (solo lectura; informativo). Apagado = lista vacía. */

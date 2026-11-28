@@ -12,6 +12,11 @@ const CLAVE_STATE = "estadoTablas";
  * - `privado`: lo que no debe salir del navegador, como el término de búsqueda (#9990815). Va en
  *   history.state: no llega a los logs del servidor, y aun así sobrevive a atrás/adelante y a F5.
  *
+ * REGLA (#1178, decisión de Irving): solo se persisten parámetros de VISTA (página, filas por página,
+ * orden, búsqueda libre). Nunca filtros sobre campos de dinero o credenciales (montos, saldos,
+ * contraseñas, tokens): quien use este hook NO debe pasarlos en `parametros` ni en `privado`.
+ * Es opt-in por listado; no activarlo en pantallas de pagos/facturación sin revisar sus filtros.
+ *
  * Solo escribe con replaceState y conserva lo demás que haya en history.state (spa-nav guarda ahí
  * `{ spa, url }`) y en la query string.
  *

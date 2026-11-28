@@ -43,6 +43,10 @@
         @if(auth()->user()->can('talento.work_order_templates.manage'))
             <li><a href="{{ url('/talento/plantillas-orden') }}"><span><small><i class="fa fa-fw fa-shapes"></i></small> Plantillas de orden</span></a></li>
         @endif
+        {{-- #1200 Fase E2: equipos fijos de planta externa y supervisor del área. --}}
+        @if(auth()->user()->can('talento.teams.manage'))
+            <li><a href="{{ url('/talento/equipos') }}"><span><small><i class="fa fa-fw fa-users-cog"></i></small> Equipos</span></a></li>
+        @endif
         @if(auth()->user()->can('talento.liquidation.totales'))
             <li><a href="{{ url('/talento/liquidaciones') }}"><span><small><i class="fa fa-fw fa-file-invoice-dollar"></i></small> Liquidaciones</span></a></li>
         @endif
@@ -63,6 +67,10 @@
         @endif
         @if(auth()->user()->can('talento.reglas_desempeno.view'))
             <li><a href="{{ url('/talento/reglas-desempeno') }}"><span><small><i class="fa fa-fw fa-balance-scale"></i></small> Reglas de desempeño</span></a></li>
+        @endif
+        {{-- 18-nov-2026: potencia de referencia de cada caja, de la que sale el bono de calidad de planta interna. --}}
+        @if(auth()->user()->can('talento.caja.view'))
+            <li><a href="{{ url('/talento/cajas') }}"><span><small><i class="fa fa-fw fa-signal"></i></small> Potencia de cajas</span></a></li>
         @endif
         @if(auth()->user()->can('talento.documentos.ver-todos'))
             <li><a href="{{ url('/talento/documentos-pendientes') }}"><span><small><i class="fa fa-fw fa-file-signature"></i></small> Documentos pendientes</span></a></li>

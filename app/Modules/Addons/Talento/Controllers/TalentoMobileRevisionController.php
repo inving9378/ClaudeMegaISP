@@ -39,7 +39,8 @@ class TalentoMobileRevisionController extends Controller
     public function validar(Request $request, int $id)
     {
         $this->autorizar($request);
-        $r = $this->revision->validar($request->user(), $id);
+        $data = $request->validate(['calificacion' => 'nullable|integer|min:1|max:5'], ['calificacion.*' => 'La calificación va de 1 a 5.']);
+        $r = $this->revision->validar($request->user(), $id, isset($data['calificacion']) ? (int) $data['calificacion'] : null);
         if (! $r['success']) {
             return response()->json(['message' => $r['message']], $r['status_code'] ?? 422);
         }

@@ -459,8 +459,8 @@ export default {
   flex: 0 0 40px;
   border-radius: 50%;
   font-weight: 600;
-  color: var(--mkt-avatar-texto, #4f46e5);
-  background: var(--mkt-avatar-fondo, #eef2ff);
+  color: var(--mkt-avatar-texto, var(--mn-principal-texto));
+  background: var(--mkt-avatar-fondo, var(--mn-50));
 }
 .mkt-bandeja__quien { flex: 1 1 auto; min-width: 0; }
 .mkt-bandeja__nombre { font-weight: 600; color: var(--mkt-texto); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

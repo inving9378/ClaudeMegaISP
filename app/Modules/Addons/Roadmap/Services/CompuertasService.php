@@ -54,6 +54,8 @@ class CompuertasService
             $this->cIrvingSinClasificar(),
             $this->cEstaciones(),
             $this->cAgendados(),
+            $this->cAutoMergeA(),
+            $this->cOpcionRecomendadaDev(),
             $this->cAuditor(),
             $this->cReservadosMuertos($so),
             $this->cCascadaErrores($so),
@@ -447,7 +449,10 @@ class CompuertasService
             );
         }
 
-        if ($s['scheduler_tomado'] ?? false) {
+        // La sonda corre en el mismo minuto que el scheduler y suele verlo con el lock en la mano: solo
+        // es huérfano si además el scheduler lleva más de 3 minutos sin latir.
+        $beat = $this->circuito->schedulerBeatSecs();
+        if (($s['scheduler_tomado'] ?? false) && ($beat === null || $beat > 180)) {
             return new Compuerta(
                 clave: 'terminales', nombre: 'Terminales libres', semaforo: 'ambar',
                 valor: "{$libres} de {$total} libres, scheduler.lock tomado", origen: 'so',
@@ -497,6 +502,21 @@ class CompuertasService
             return new Compuerta(
                 clave: 'items', nombre: 'Items despachables', semaforo: 'verde',
                 valor: "{$n} items listos para tomar", origen: 'bd',
+            );
+        }
+
+        // Si TODOS esperan a que cierre otro item (MR-36), la ronda vacía no es trabajo atorado: salen
+        // solos cuando su dependencia se cierre. El rojo queda para la ronda que se traba por otra cosa.
+        if ($ejecutables === [] && $this->circuito->filtrarConDependenciasCerradas(
+            RoadmapItem::query()->despachable()->get(['id', 'depende_de'])
+        )->isEmpty()) {
+            return new Compuerta(
+                clave: 'items', nombre: 'Items despachables', semaforo: 'ambar',
+                valor: "{$n} listos, todos esperan a que termine otro item", origen: 'bd',
+                porQue: 'Cada uno depende de un item que sigue abierto; sale solo cuando ese item se cierre. No hay trabajo atorado.',
+                comando: 'php artisan circuito:flags',
+                quienPuede: 'Cualquiera con acceso a la Torre',
+                control: 'sin_privilegio',
             );
         }
 
@@ -643,6 +663,53 @@ class CompuertasService
                 'etiqueta'  => 'Reactivar los vencidos',
                 'peligrosa' => true,
                 'confirmar' => 'Los items cuya fecha ya pasó volverán a la cola y podrán ser tomados por el circuito.',
+                'permiso'   => 'torre.config.edit',
+            ]],
+        );
+    }
+
+    /** #1724 — interruptor de la mezcla automática a dev de nivel A (fase 1). */
+    private function cAutoMergeA(): Compuerta
+    {
+        $pausado = $this->circuito->autoMergeAPausado();
+        $d = $this->circuito->autoMergeBCPausaDetalle('a');
+
+        return new Compuerta(
+            clave: 'automerge_a', nombre: 'Mezcla automática a dev (nivel A)',
+            semaforo: $pausado ? 'ambar' : 'verde',
+            valor: $pausado ? 'en pausa' . ($d ? ' · por ' . ($d['por'] ?? '?') : '') : 'activa (fase 1: A sin migraciones/permisos/seguridad)',
+            origen: 'bd',
+            porQue: $pausado ? 'Los items A ya no se mezclan solos: los integra una persona desde la Torre.' : null,
+            acciones: [[
+                'clave'     => $pausado ? 'automerge_a_reanudar' : 'automerge_a_pausar',
+                'etiqueta'  => $pausado ? 'Reanudar la mezcla automática de A' : 'Pausar la mezcla automática de A',
+                'peligrosa' => $pausado,
+                'confirmar' => $pausado
+                    ? 'Los items A que cumplan los candados volverán a mezclarse a dev sin intervención.'
+                    : 'Ningún item se mezclará solo a dev hasta que reanudes; los integra una persona.',
+                'permiso'   => 'circuito.pause',
+            ]],
+        );
+    }
+
+    /** #1805 — interruptor de la regla permanente «opción recomendada» (solo dev). */
+    private function cOpcionRecomendadaDev(): Compuerta
+    {
+        $on = $this->circuito->opcionRecomendadaDev();
+
+        return new Compuerta(
+            clave: 'opcion_recomendada_dev', nombre: 'Opción recomendada (solo dev)',
+            semaforo: $on ? 'verde' : 'ambar',
+            valor: $on ? 'encendida' : 'apagada (comportamiento anterior)',
+            origen: 'bd',
+            porQue: $on ? null : 'Las dudas vuelven a la bandeja en vez de avanzar con la opción recomendada.',
+            acciones: [[
+                'clave'     => $on ? 'opcion_recomendada_apagar' : 'opcion_recomendada_encender',
+                'etiqueta'  => $on ? 'Apagar la regla' : 'Encender la regla',
+                'peligrosa' => false,
+                'confirmar' => $on
+                    ? 'Se vuelve al comportamiento anterior: las dudas se escalan en vez de avanzar con la opción recomendada.'
+                    : 'En dev, las dudas avanzan con la opción recomendada y se registra la decisión.',
                 'permiso'   => 'torre.config.edit',
             ]],
         );

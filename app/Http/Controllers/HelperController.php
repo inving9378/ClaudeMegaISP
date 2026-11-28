@@ -494,8 +494,8 @@ class HelperController extends Controller
         'ADMINISTRADOR_COMPLETO' => 'Administrador completo',
         'DESARROLLADOR'          => 'Desarrollador',
         'TECNICO'                => 'Técnico',
-        'TECNICO_PLANTA'         => 'Técnico de planta',
-        'TECNICO_INSTALADOR'     => 'Técnico instalador',
+        'TECNICO_PLANTA'         => 'Técnico de planta externa',
+        'TECNICO_INSTALADOR'     => 'Técnico de planta interna',
         'SUPERVISOR_MOSTRADOR'   => 'Supervisor de mostrador',
         'Almacen'                => 'Almacén',
     ];

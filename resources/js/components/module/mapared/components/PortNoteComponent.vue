@@ -149,7 +149,7 @@ const save = async (n = null) => {
 };
 </script>
 
-<style scope>
+<style>
 .q-field.row,
 .q-field__control.row {
     margin-left: 0px !important;

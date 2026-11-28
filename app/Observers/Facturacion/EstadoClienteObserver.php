@@ -42,6 +42,11 @@ class EstadoClienteObserver
 
     public function updated($info): void
     {
+        // #1357: una baja (Cancelado/Desinstalado) pierde los meses sin cobro que le queden.
+        // Aquí (y no en ClientMainInformationObserver) porque este se registra en las DOS clases.
+        if ($info->wasChanged('estado') && in_array($info->estado, [ReglasFacturacion::CANCELADO, ReglasFacturacion::DESINSTALADO], true)) {
+            \App\Services\Finance\Billing\PromoSinCobro::perder((int) $info->client_id, 'baja: ' . $info->estado);
+        }
         if (! $info->wasChanged('estado') || $info->estado !== ReglasFacturacion::CANCELADO) {
             return;
         }

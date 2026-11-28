@@ -14,7 +14,7 @@
             </div>
             <div v-if="colaboradorId" class="cc-filtro" role="group" aria-label="Ver carga de">
                 <button type="button" :class="{ activo: filtro === 'persona' }" @click="filtro = 'persona'">
-                    Solo {{ nombrePersona }}
+                    {{ idsPersonas.length > 1 ? "Solo el equipo" : "Solo " + nombrePersona }}
                 </button>
                 <button type="button" :class="{ activo: filtro === 'todos' }" @click="filtro = 'todos'">
                     Todo el equipo
@@ -137,9 +137,13 @@ export default {
         };
     },
     computed: {
+        // #1200 Fase E3: con un equipo llegan varias personas; «Solo el equipo» muestra la carga de todas.
+        idsPersonas() {
+            const v = Array.isArray(this.colaboradorId) ? this.colaboradorId : [this.colaboradorId];
+            return v.filter((x) => x !== null && x !== undefined && x !== "").map(Number);
+        },
         idPersona() {
-            const v = Array.isArray(this.colaboradorId) ? this.colaboradorId[0] : this.colaboradorId;
-            return v === null || v === undefined || v === "" ? null : Number(v);
+            return this.idsPersonas.length ? this.idsPersonas[0] : null;
         },
         nombrePersona() {
             const p = this.datos.personas.find((x) => x.colaborador_id === this.idPersona);
@@ -161,7 +165,8 @@ export default {
         },
         ordenesFiltradas() {
             if (this.filtro !== "persona" || !this.idPersona) return this.datos.ordenes;
-            return this.datos.ordenes.filter((o) => o.colaborador_id === this.idPersona);
+            // Cuenta cualquier asignado de la orden (responsable o auxiliar), no solo el primero.
+            return this.datos.ordenes.filter((o) => (o.colaborador_ids || [o.colaborador_id]).some((id) => this.idsPersonas.includes(id)));
         },
         porDia() {
             const m = {};
@@ -269,7 +274,7 @@ export default {
                 g[k].ordenes.push(o);
             }
             return Object.values(g).sort((a, b) =>
-                (b.clave === this.idPersona) - (a.clave === this.idPersona) || a.nombre.localeCompare(b.nombre)
+                this.idsPersonas.includes(b.clave) - this.idsPersonas.includes(a.clave) || a.nombre.localeCompare(b.nombre)
             );
         },
         resumenPersona(ordenes) {

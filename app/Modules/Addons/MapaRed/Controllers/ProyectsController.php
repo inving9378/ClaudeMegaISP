@@ -30,6 +30,73 @@ class ProyectsController extends Controller
         return response()->json($data);
     }
 
+    /** #2225: árbol completo sin coordenadas ni datos. Solo lectura. */
+    public function esqueleto()
+    {
+        return response()->json($this->repository->getEsqueleto());
+    }
+
+    /**
+     * #2225: coordenadas y datos a pedido, por claves (?keys=layer-1,client-2; tope por petición) o por rama
+     * (?rama=project-12&page=1; paginado). Solo lectura.
+     */
+    public function detalle(Request $request)
+    {
+        $tope = (int) config('mapared.arbol.detalle_max');
+        $d = $request->validate([
+            'keys' => 'required_without:rama|prohibits:rama|string',
+            'rama' => 'required_without:keys|string|max:191',
+            'page' => 'integer|min:1',
+        ]);
+        if (isset($d['keys'])) {
+            $keys = array_values(array_unique(array_filter(array_map('trim', explode(',', $d['keys'])))));
+            if (count($keys) > $tope) {
+                return response()->json(['message' => "Se pueden pedir hasta {$tope} elementos por petición."], 422);
+            }
+            return response()->json(['nodes' => $this->repository->getDetalle($keys)]);
+        }
+        $claves = $this->repository->getClavesDeRama($d['rama']);
+        $pagina = (int) ($d['page'] ?? 1);
+        $lote = array_slice($claves, ($pagina - 1) * $tope, $tope);
+        return response()->json([
+            'nodes' => $this->repository->getDetalle($lote),
+            'page' => $pagina,
+            'per_page' => $tope,
+            'total' => count($claves),
+            'last_page' => max(1, (int) ceil(count($claves) / $tope)),
+        ]);
+    }
+
+    /** #1543: marcadores de una zona (puntos o conteos por cuadrícula). Solo lectura. */
+    public function zona(Request $request)
+    {
+        $max = (float) config('mapared.zona.max_span_grados');
+        $d = $request->validate([
+            'south' => 'required|numeric|between:-90,90',
+            'north' => 'required|numeric|between:-90,90|gte:south',
+            'west' => 'required|numeric|between:-180,180',
+            'east' => 'required|numeric|between:-180,180|gte:west',
+            'zoom' => 'required|integer|between:0,22',
+        ]);
+        // El tope de tamaño aplica solo a los puntos: la cuadrícula (zoom bajo) ya viene agregada por celda y
+        // es justo lo que se pide al ver el país completo (#1546: con zoom 5-6 la caja pasa de 20°).
+        $esPuntos = (int) $d['zoom'] >= (int) config('mapared.zona.zoom_umbral_puntos');
+        if ($esPuntos && (($d['north'] - $d['south']) > $max || ($d['east'] - $d['west']) > $max)) {
+            return response()->json(['message' => 'La zona pedida es demasiado grande.'], 422);
+        }
+        [$s, $w, $n, $e, $z] = [(float) $d['south'], (float) $d['west'], (float) $d['north'], (float) $d['east'], (int) $d['zoom']];
+        return response()->json(\App\Modules\Addons\MapaRed\Services\MapaRedZonaCache::rememberZona(
+            $s, $w, $n, $e, $z, fn () => $this->repository->getNodesByBbox($s, $w, $n, $e, $z)
+        ));
+    }
+
+    /** #1544: hijos directos de un nodo (?parent_key=project-12). Solo lectura. */
+    public function children(Request $request)
+    {
+        $parentKey = (string)$request->query('parent_key', 'root-node');
+        return response()->json($this->repository->getChildren($parentKey));
+    }
+
     public function store(Request $request)
     {
         $object = $this->repository->create($request->all());
@@ -39,6 +106,7 @@ class ProyectsController extends Controller
     public function update(Request $request, $id)
     {
         $object = $this->repository->find($id);
+        abort_if(! $object, 404); // #1370: 404 si ya no existe
         $this->repository->update($object, $request->all());
         return response()->json($this->repository->getDataFromObject($object));
     }

@@ -1,5 +1,12 @@
 <?php
 
+use App\Modules\Addons\Roadmap\Controllers\Control\CalidadController as ControlCalidadController;
+use App\Modules\Addons\Roadmap\Controllers\Control\SeguimientoController as ControlSeguimientoController;
+use App\Modules\Addons\Roadmap\Controllers\Control\CrecimientoController as ControlCrecimientoController;
+use App\Modules\Addons\Roadmap\Controllers\Control\ComponenteController as ControlComponenteController;
+use App\Modules\Addons\Roadmap\Controllers\Control\MapaController as ControlMapaController;
+use App\Modules\Addons\Roadmap\Controllers\Control\RevisionController as ControlRevisionController;
+use App\Modules\Addons\Roadmap\Controllers\Control\TableroController as ControlTableroController;
 use App\Modules\Addons\Roadmap\Controllers\RoadmapAdjuntoController;
 use App\Modules\Addons\Roadmap\Controllers\RoadmapController;
 use App\Modules\Addons\Roadmap\Controllers\TorreCompuertasController;
@@ -58,6 +65,11 @@ if (app()->environment(['local', 'dev'])) {
         ->group(function () {
             Route::post('/{token}/item/{id}', [RoadmapExternalController::class, 'updateItem'])
                 ->whereNumber('id');
+
+            // #1416 — «orden directa de Irving» por API externa: token de ESCRITURA validado
+            // en el controlador ANTES de llamar a OrdenDirectaIrving::marcar().
+            Route::post('/{token}/item/{id}/orden-directa', [RoadmapExternalController::class, 'ordenDirecta'])
+                ->whereNumber('id')->name('roadmap-externo.orden-directa');
 
             // Variante de escritura por GET (query params) — el fetcher de Claude Cowork
             // solo hace GET. Misma allowlist de 3 campos, mismas validaciones de enum,
@@ -230,6 +242,9 @@ Route::middleware(['web', 'auth'])
         Route::get('/torre/panorama-jerarquia/{id}/seguimiento', [RoadmapController::class, 'panoramaSeguimiento'])->whereNumber('id');
         Route::post('/items/{id}/meter-al-circuito', [RoadmapController::class, 'meterAlCircuito'])->whereNumber('id');
         Route::post('/item/{id}/override', [RoadmapController::class, 'itemOverride'])->whereNumber('id');
+        // #1821 — visto bueno visual desde la ficha (permiso roadmap.visto_bueno, autorizado en el controlador).
+        Route::post('/item/{id}/visto-bueno/aprobar', [RoadmapController::class, 'vistoBuenoAprobar'])->whereNumber('id');
+        Route::post('/item/{id}/visto-bueno/rechazar', [RoadmapController::class, 'vistoBuenoRechazar'])->whereNumber('id');
         // Estado en vivo ligero para el polling de la Torre (#335).
         Route::get('/circuito/estado',     [RoadmapController::class, 'estado']);
         // Contadores de decisiones por módulo — "bombitas" del sidebar interno de la Torre (#507).
@@ -273,6 +288,9 @@ Route::middleware(['web', 'auth'])
         Route::post('/items/{id}/cancelar-disparo', [RoadmapController::class, 'cancelarDisparo'])->whereNumber('id');
         Route::post('/circuito/toggle',    [RoadmapController::class, 'toggleCircuito']);
         Route::post('/circuito/decidir',   [RoadmapController::class, 'decidir']);
+        // #1416 — «orden directa de Irving» por sesión (marcar() exige esta ruta + login autorizado).
+        Route::post('/items/{id}/orden-directa', [RoadmapController::class, 'ordenDirecta'])
+            ->whereNumber('id')->name('roadmap.orden-directa');
         Route::post('/circuito/elegir-opcion', [RoadmapController::class, 'elegirOpcion']);
         Route::post('/circuito/seguimiento', [RoadmapController::class, 'seguimiento']);
         // Vista de Integración / Ramas (#315)
@@ -334,3 +352,52 @@ Route::middleware(['web', 'auth'])
  */
 Route::middleware(['web', 'auth'])
     ->get('/api/jarvis/estado', [JarvisIdentidadController::class, 'estado']);
+
+/*
+| #2200 — Control de desarrollo. Cada controlador exige su permiso roadmap.control.* y que la
+| pantalla esté habilitada en la instancia. Las escrituras cuelgan de /inventario, /evaluaciones
+| y /certificaciones (#2202: certificar solo con sesión web; el nombre de la ruta lo exige el servicio).
+*/
+Route::middleware(['web', 'auth'])
+    ->prefix('api/roadmap/control')
+    ->group(function () {
+        Route::get('/componentes',            [ControlComponenteController::class, 'index']);
+        Route::get('/componentes/{id}',       [ControlComponenteController::class, 'show'])->whereNumber('id');
+        Route::get('/componentes/{id}/items', [ControlComponenteController::class, 'items'])->whereNumber('id');
+        Route::get('/mapa',                   [ControlMapaController::class, 'index']);   // #2204
+
+        Route::get('/inventario/items-buscar',                   [ControlRevisionController::class, 'buscarItems']);
+        Route::post('/inventario/componentes/{id}/clasificacion', [ControlRevisionController::class, 'clasificar'])->whereNumber('id');
+        Route::post('/inventario/componentes/{id}/items',         [ControlRevisionController::class, 'vincular'])->whereNumber('id');
+
+        // #2203 — tablero (resumen y matriz) y exportación.
+        Route::get('/tablero/resumen',                      [ControlTableroController::class, 'resumen']);
+        Route::get('/tablero/matriz',                       [ControlTableroController::class, 'matriz']);
+        Route::get('/tablero/matriz/{id}/{dimension}',      [ControlTableroController::class, 'celda'])->whereNumber('id');
+        Route::get('/exportar',                             [ControlTableroController::class, 'exportar']);
+
+        Route::get('/componentes/{id}/calidad', [ControlCalidadController::class, 'show'])->whereNumber('id');
+        Route::post('/evaluaciones/componentes/{id}/evidencias',   [ControlCalidadController::class, 'evidencia'])->whereNumber('id');
+        Route::post('/evaluaciones/componentes/{id}/criterios',    [ControlCalidadController::class, 'evaluar'])->whereNumber('id');
+        Route::post('/evaluaciones/componentes/{id}/revalidacion', [ControlCalidadController::class, 'revalidacion'])->whereNumber('id');
+        Route::post('/certificaciones/componentes/{id}',           [ControlCalidadController::class, 'certificar'])
+            ->whereNumber('id')->name('roadmap.control.certificar');
+
+        // #2207 — hallazgos, deuda y crecimiento. Aprobar y fijar controles cuelga de /priorizacion.
+        Route::get('/componentes/{id}/seguimiento', [ControlSeguimientoController::class, 'show'])->whereNumber('id');
+        Route::get('/crecimiento',                  [ControlCrecimientoController::class, 'show']);
+        Route::post('/evaluaciones/componentes/{id}/solicitud', [ControlSeguimientoController::class, 'solicitar'])->whereNumber('id');
+        Route::post('/evaluaciones/componentes/{id}/{tipo}',    [ControlSeguimientoController::class, 'registrar'])
+            ->whereNumber('id')->whereIn('tipo', ['hallazgos', 'deudas']);
+        foreach (['propuesta' => 'proponer', 'bloqueo' => 'bloqueo', 'resolucion' => 'resolver'] as $ruta => $metodo) {
+            Route::post("/evaluaciones/{tipo}/{id}/{$ruta}", [ControlSeguimientoController::class, $metodo])
+                ->whereIn('tipo', ['hallazgos', 'deudas'])->whereNumber('id');
+        }
+        foreach (['aprobacion' => 'aprobar', 'rechazo' => 'rechazar', 'descarte' => 'descartar'] as $ruta => $metodo) {
+            Route::post("/priorizacion/{tipo}/{id}/{$ruta}", [ControlSeguimientoController::class, $metodo])
+                ->whereIn('tipo', ['hallazgos', 'deudas'])->whereNumber('id');
+        }
+        Route::post('/priorizacion/controles', [ControlCrecimientoController::class, 'crear']);
+        Route::post('/priorizacion/controles/{id}/excepciones',   [ControlCrecimientoController::class, 'exceptuar'])->whereNumber('id');
+        Route::post('/priorizacion/controles/{id}/levantamiento', [ControlCrecimientoController::class, 'levantar'])->whereNumber('id');
+    });

@@ -73,7 +73,7 @@ trait ClientTestHelper
      */
     private function simulateUserAutenticaded()
     {
-        $userAuthenticator = new \App\Services\UserAuthenticator();
-        $userAuthenticator->simulate();
+        // UserAuthenticator ya no existe (se eliminó en el refactor de Auth): mismo efecto en línea.
+        auth()->login(\App\Models\User::factory()->create());
     }
 }

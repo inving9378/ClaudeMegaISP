@@ -3,6 +3,7 @@
 namespace App\Modules\Addons\Talento\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Modules\Addons\Talento\Models\TalentoArea;
 use App\Modules\Addons\Talento\Models\TalentoWorkOrderTemplate;
 use App\Modules\Addons\Talento\Models\TalentoWorkOrderType;
 use App\Modules\Addons\Talento\Support\EsquemaCamposOrden;
@@ -11,6 +12,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
 
 /**
  * Item #1200 Fase C — pantalla «Plantillas de orden»: tipos de orden de planta externa y sus
@@ -59,6 +61,12 @@ class TalentoWorkOrderTemplateAdminController extends Controller
             'tipos_campo'  => EsquemaCamposOrden::TIPOS,
             'tipos_columna' => EsquemaCamposOrden::TIPOS_COLUMNA,
             'tipos_identificador' => EsquemaCamposOrden::TIPOS_IDENTIFICADOR,
+            'familias'     => TalentoWorkOrderType::FAMILIAS,
+            // #1202 punto 4: artículos de material para ligar un renglón y descontarlo de la custodia.
+            'inventario'   => DB::table('inventory_items as i')
+                ->join('inventory_item_types as t', 't.id', '=', 'i.inventory_item_type_id')
+                ->whereNull('i.deleted_at')->whereNull('t.deleted_at')->where('t.categoria', 'material')
+                ->orderBy('i.name')->get(['i.id', 'i.name', 't.name as tipo']),
             'topes'        => [
                 'campos' => ReglasPlantillaAdmin::MAX_CAMPOS, 'etiqueta' => ReglasPlantillaAdmin::MAX_ETIQUETA,
                 'unidad' => ReglasPlantillaAdmin::MAX_UNIDAD, 'ayuda' => ReglasPlantillaAdmin::MAX_AYUDA,
@@ -93,6 +101,7 @@ class TalentoWorkOrderTemplateAdminController extends Controller
             'evidencias.*'  => ['integer'],
             'active'        => ['sometimes', 'boolean'],
             'is_billable'   => ['sometimes', 'boolean'],
+            'familia'       => ['sometimes', 'nullable', 'string', Rule::in(TalentoWorkOrderType::FAMILIAS)],
         ], [], ['name' => 'nombre', 'points' => 'puntos', 'project_id' => 'proyecto']);
         $v->after(function ($v) use ($request, $tipo) {
             $nombre = trim((string) $request->input('name'));
@@ -130,6 +139,9 @@ class TalentoWorkOrderTemplateAdminController extends Controller
             'area'        => TalentoWorkOrderType::AREA_PLANTA_EXTERNA,
             'category'    => 'campo',
             'is_billable' => false,
+            // Fase E6: familia del selector (sin enviarla se conserva). Fase E1: área de trabajo.
+            'familia'         => $request->has('familia') ? ($request->input('familia') ?: null) : $tipo?->familia,
+            'talento_area_id' => $tipo?->talento_area_id ?? TalentoArea::where('nombre', TalentoArea::PLANTA_EXTERNA)->value('id'),
         ];
 
         $tipo = DB::transaction(function () use ($tipo, $datos, $request) {
@@ -501,6 +513,7 @@ class TalentoWorkOrderTemplateAdminController extends Controller
             'id'                 => $t->id,
             'name'               => $t->name,
             'area'               => $t->area,
+            'familia'            => $t->familia,
             'category'           => $t->category,
             'points'             => (int) $t->points,
             'is_billable'        => false,

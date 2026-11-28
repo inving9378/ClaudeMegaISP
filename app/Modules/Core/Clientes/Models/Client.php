@@ -356,13 +356,9 @@ class Client extends BaseModel
 
     public function scopeStatusClients()
     {
-        $status = [];
-        $clientMainInformation = ClientMainInformation::all();
-
-        foreach ($clientMainInformation as $client) {
-            $status[$client->client_id] = $client->estado;
-        }
-        return $status;
+        // #1488: solo dos columnas, sin hidratar un modelo por cliente (antes ::all(), ~130 ms y MBs).
+        // Mismo resultado: client_id => estado, con el soft delete del modelo y "el último gana".
+        return ClientMainInformation::query()->pluck('estado', 'client_id')->all();
     }
 
     public function LastInvoice()

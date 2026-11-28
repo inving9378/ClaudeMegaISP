@@ -8,6 +8,7 @@ use App\Modules\Addons\GestionRed\Services\OltAlertService;
 use App\Services\OLTsService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Log;
 
 class SyncCritical extends Command
 {
@@ -25,6 +26,8 @@ class SyncCritical extends Command
      */
     protected $description = 'Para sincronizar señales críticas (señales, estados, temperaturas,...)';
 
+    private ?bool $asyncPrevio = null;
+
     /**
      * Execute the console command.
      */
@@ -36,6 +39,26 @@ class SyncCritical extends Command
             $this->error("La opción '{$only}' no es válida. Usa: " . implode(', ', $validOptions));
             return 1;
         }
+
+        $inicio = microtime(true);
+        $contexto = ['pid' => getmypid(), 'only' => $only ?? 'todo'];
+        Log::info('[smartolt:sync-critical] inicio', $contexto);
+        $this->armarTope((int) config('services.smartolt.sync_max_seconds', 540), $contexto);
+        $resultado = 'error';
+        try {
+            $resultado = $this->sincronizar($only);
+        } finally {
+            $this->desarmarTope();
+            Log::info('[smartolt:sync-critical] fin', $contexto + [
+                'resultado' => $resultado,
+                'segundos'  => round(microtime(true) - $inicio, 1),
+            ]);
+        }
+    }
+
+    /** Devuelve «ok» o «sin conexion: …» para la línea de fin del log. */
+    private function sincronizar(?string $only): string
+    {
         $service = new OLTsService();
         $service->resetConnectionTracking(); // reset por si es singleton en queue worker
 
@@ -87,6 +110,42 @@ class SyncCritical extends Command
                 ? $cfg->markSyncOk(Olt::count())
                 : $cfg->markSyncError($service->getConnectionError());
         }
+
+        return $service->wasConnectionOk() ? 'ok' : 'sin conexion: ' . $service->getConnectionError();
+    }
+
+    /**
+     * Tope de duración total (SIGALRM). PHP atiende la señal al volver de la llamada en curso, así que
+     * el máximo real es el tope más un timeout de HTTP. Sin pcntl (llamado desde web) no hace nada.
+     */
+    private function armarTope(int $segundos, array $contexto): void
+    {
+        if ($segundos <= 0 || !function_exists('pcntl_alarm')) {
+            return;
+        }
+        $this->asyncPrevio = pcntl_async_signals(true);
+        pcntl_signal(SIGALRM, function () use ($segundos, $contexto) {
+            Log::error('[smartolt:sync-critical] cortado por tope de duración', $contexto + ['tope_segundos' => $segundos]);
+            $this->abortarPorTope();
+        });
+        pcntl_alarm($segundos);
+    }
+
+    private function desarmarTope(): void
+    {
+        if ($this->asyncPrevio === null) {
+            return;
+        }
+        pcntl_alarm(0);
+        pcntl_signal(SIGALRM, SIG_DFL);
+        pcntl_async_signals($this->asyncPrevio);
+        $this->asyncPrevio = null;
+    }
+
+    /** exit y no excepción: los catch de la sincronización se la tragarían y seguiría corriendo. */
+    protected function abortarPorTope(): void
+    {
+        exit(1);
     }
 
     public function syncTemperatures($service)

@@ -250,7 +250,8 @@ class KmlParserService
                     case 'coordinates':
                         $reader->read();
                         $coords = trim($reader->value);
-                        $coordSet = explode(' ', $coords);
+                        // KML separa los puntos con cualquier espacio en blanco, también saltos de línea.
+                        $coordSet = preg_split('/\s+/', $coords);
                         $coords = [];
                         foreach ($coordSet as $c) {
                             if (!empty($c)) {
@@ -275,7 +276,8 @@ class KmlParserService
             'Polygon' => 'polygon'
         ];
 
-        $geometry['type'] = $normalizedGeometry[$geometry['type']];
+        // Un tipo sin equivalente (MultiGeometry) se conserva tal cual: la importación lo omite.
+        $geometry['type'] = $normalizedGeometry[$geometry['type']] ?? $geometry['type'];
 
         return $geometry;
     }

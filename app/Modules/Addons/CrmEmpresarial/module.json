@@ -16,6 +16,13 @@
         { "name": "crm-empresarial.propuestas.create", "description": "Crear propuestas, versiones nuevas y registrar respuesta del cliente" },
         { "name": "crm-empresarial.propuestas.aprobar", "description": "Aprobar internamente una propuesta" },
         { "name": "crm-empresarial.propuestas.enviar", "description": "Marcar una propuesta como enviada al cliente" },
+        { "name": "crm-empresarial.contratos.view", "description": "Ver los contratos empresariales del expediente" },
+        { "name": "crm-empresarial.contratos.generar", "description": "Generar, editar, enviar a firma y derivar adendas de contratos empresariales" },
+        { "name": "crm-empresarial.contratos.descargar", "description": "Descargar el documento de un contrato empresarial" },
+        { "name": "crm-empresarial.firmas.view", "description": "Ver el estado de las firmas del expediente" },
+        { "name": "crm-empresarial.firmas.enviar", "description": "Enviar a firma y reenviar propuestas, contratos, anexos y actas" },
+        { "name": "crm-empresarial.firmas.cancelar", "description": "Cancelar una solicitud de firma en curso" },
+        { "name": "crm-empresarial.firmas.evidencia.view", "description": "Ver las evidencias de firma (identidad, huellas, transacción)" },
         { "name": "crm-empresarial.conversion.manage", "description": "Convertir un prospecto empresarial en cliente administrativo (sin activar servicios)" }
     ],
 

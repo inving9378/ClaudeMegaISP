@@ -2,11 +2,12 @@
     <q-btn
         flat
         no-caps
-        :label="object ? 'Editar' : 'Agregar troncal'"
+        :label="object ? 'Editar' : label || 'Agregar troncal'"
         color="primary"
     >
         <q-menu
             v-model="menu"
+            @before-show="lado = ladoDeCable({ current_input: currentInput })"
             style="width: 300px"
             anchor="top right"
             self="top left"
@@ -57,12 +58,25 @@
                                 dense
                             />
                         </template>
+                        <template v-if="!object && elegirLado">
+                            <div class="text-caption q-mb-xs">Entrada {{ currentInput }} · lado de la caja</div>
+                            <q-btn-toggle
+                                v-model="lado"
+                                class="q-mb-md mr-lado"
+                                :options="[{ label: 'Izquierda', value: 'izq' }, { label: 'Derecha', value: 'der' }]"
+                                dense
+                                no-caps
+                                unelevated
+                                toggle-color="primary"
+                                padding="2px 12px"
+                            />
+                        </template>
                         <avaiables-routes-component
                             :layer="layer"
                             :multiple="false"
                             :selected-routes="selectedRoutes"
                             @update="(val) => (data = val)"
-                            v-else
+                            v-if="!object"
                         />
                     </q-form>
                 </q-card-section>
@@ -88,6 +102,7 @@ import { errorValidation, message } from "../../../../../helpers/toastMsg";
 import { createInput, updateInput } from "../../helper/layers-request";
 import AvaiablesRoutesComponent from "./AvaiablesRoutesComponent.vue";
 import { rules } from "../../../../../helpers/validations";
+import { ladoDeCable } from "../../helper/fusionesCaja";
 
 defineOptions({
     name: "MenuRoute",
@@ -108,6 +123,8 @@ const props = defineProps({
     },
     flat: Boolean,
     label: String,
+    // #2177 — al agregar, preguntar en qué lado de la caja va el cable.
+    elegirLado: Boolean,
     selectedRoutes: {
         type: Array,
         default: [],
@@ -118,6 +135,7 @@ const emits = defineEmits(["update"]);
 
 const form = ref(null);
 const menu = ref(false);
+const lado = ref("izq");
 const data = ref({
     route: null,
     calculate_distance: 0,
@@ -176,6 +194,7 @@ const create = async () => {
     const result = await createInput(props.layer.id, {
         inputs,
         ...data.value,
+        ...(props.elegirLado ? { lado: lado.value } : {}),
         update_layer: inputs > props.inputs,
     });
     hideLoading();

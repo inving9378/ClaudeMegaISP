@@ -13,8 +13,11 @@ use App\Modules\Addons\Talento\Models\TalentoWorkOrderData;
 use App\Modules\Addons\Talento\Models\TalentoWorkOrderTemplate;
 use App\Modules\Addons\Talento\Models\TalentoWorkOrderType;
 use App\Modules\Addons\Talento\Services\AgendaOrdenesService;
+use App\Modules\Addons\Talento\Services\AlcanceOrdenesService;
 use App\Modules\Addons\Talento\Services\AvisoOrdenColaborador;
 use App\Modules\Addons\Talento\Services\ChoqueAgendaOrdenes;
+use App\Modules\Addons\Talento\Services\EvaluacionHallazgosService;
+use App\Modules\Addons\Talento\Services\GarantiaResponsableService;
 use App\Modules\Addons\Talento\Services\CorreccionEvidenciasService;
 use App\Modules\Addons\Talento\Services\CorreccionOrdenValidadaService;
 use App\Modules\Addons\Talento\Services\IncidenciasOrdenService;
@@ -23,6 +26,10 @@ use App\Modules\Addons\Talento\Services\OrdenTrabajoUnifiedService;
 use App\Modules\Addons\Talento\Support\Actor;
 use App\Modules\Addons\Talento\Support\EsquemaCamposOrden;
 use App\Modules\Addons\Talento\Support\OrdenEquipo;
+use App\Modules\Addons\Talento\Support\AsignacionEquipo;
+use App\Modules\Addons\Talento\Support\AreaColaborador;
+use App\Modules\Addons\Talento\Models\TalentoArea;
+use App\Modules\Addons\Talento\Services\EquiposService;
 use App\Modules\Addons\Talento\Support\OrdenReferencia;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -30,40 +37,56 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
+use App\Modules\Addons\Talento\Services\CalificacionTrabajoService;
 
 class TalentoWorkOrderController extends Controller
 {
     use NotificationTrait;
 
     /**
-     * David (29-sep, verificando "Órdenes"): talento.work_orders.view lo
-     * tiene TECNICO directo (para ver SUS órdenes dentro de "Mi trabajo"),
-     * pero data()/show() no tenían NINGÚN scoping — cualquier técnico podía
-     * ver las órdenes de CUALQUIER otro colaborador (cliente, teléfono,
-     * notas, agenda) con solo omitir/cambiar colaborador_id o pedir un id
-     * de orden ajeno. Staff real = talento.work_orders.manage o
-     * talento.employees.view (NO talento.work_orders.view, que no
-     * distingue).
+     * #1915 (S4.1): ids de talento_colaboradores cuyas órdenes puede ver/tocar el usuario actual.
+     * null = todas (rol alto); [] = ninguna. Todo sale de AlcanceSupervisionService vía AlcanceOrdenesService.
      */
-    private function esStaffOrdenes(): bool
+    private function idsColaboradoresVisibles(): ?array
     {
-        return auth()->user()->can('talento.work_orders.manage') || auth()->user()->can('talento.employees.view');
+        return app(AlcanceOrdenesService::class)->colaboradorIdsVisibles(auth()->user());
     }
 
-    /** Ids de talento_colaboradores que el usuario actual puede ver: uno mismo + su equipo directo. */
-    private function idsColaboradoresVisibles(): array
+    /** 403 si la orden (por id o referencia) es de alguien fuera del equipo del usuario. */
+    private function abortarSiOrdenAjena($id): void
     {
-        $miPropioColaborador = Actor::for(auth()->user())->talento();
-        if (! $miPropioColaborador) {
-            return [];
+        $ids = $this->idsColaboradoresVisibles();
+        if ($ids === null) {
+            return;
         }
-
-        return $miPropioColaborador->subordinados()->pluck('id')
-            ->push($miPropioColaborador->id)
-            ->unique()
-            ->values()
-            ->all();
+        [$ordenId, $origen] = $this->ref($id);
+        $data = $this->unified->showForAdmin($ordenId, $origen, true);
+        if (! $data) {
+            return; // el 404 lo da el flujo normal
+        }
+        abort_unless(
+            ($data['colaborador_id'] ?? null) !== null && in_array((int) $data['colaborador_id'], $ids, true),
+            403,
+            'Esa orden no es de tu equipo.'
+        );
     }
+
+    /** Limita una consulta de talento_colaboradores al equipo del usuario (rol alto: todos; sin equipo: nadie). */
+    private function limitarAlEquipo($query): void
+    {
+        $ids = $this->idsColaboradoresVisibles();
+        if ($ids !== null) {
+            $query->whereIn('id', $ids);
+        }
+    }
+
+    /** 403 si el colaborador al que se asigna/mueve una orden no es del equipo del usuario. */
+    private function abortarSiColaboradorAjeno($colaboradorId): void
+    {
+        $ids = $this->idsColaboradoresVisibles();
+        abort_unless($ids === null || in_array((int) $colaboradorId, $ids, true), 403, 'Ese colaborador no es de tu equipo.');
+    }
+
     // Mapeo tipo_id → project_id para tareas campo (Capa 6 refinará con lógica dinámica).
     // Item #1200: solo es respaldo de los 5 tipos viejos; manda talento_work_order_types.project_id.
     // Se retira en #1206 (los ids de dev y prod no coinciden). Público desde #1225: editar el tipo de
@@ -79,6 +102,7 @@ class TalentoWorkOrderController extends Controller
     public function __construct(
         private OrdenTrabajoUnifiedService $unified,
         private AvisoOrdenColaborador $avisos,
+        private EvaluacionHallazgosService $evaluacion,
     ) {}
 
     public function index()
@@ -91,7 +115,15 @@ class TalentoWorkOrderController extends Controller
     {
         $this->authorize('talento.work_orders.view');
 
-        $filtros = $request->only(['colaborador_id', 'status', 'type_id', 'from', 'to', 'search', 'prospecto']);
+        // #2222: orden por columna con los mismos parámetros que Clientes (order; dir 1 = descendente).
+        $request->validate([
+            'order' => ['nullable', Rule::in(OrdenTrabajoUnifiedService::ORDEN_COLUMNAS)],
+            'dir'   => ['nullable', 'in:0,1'],
+        ], [
+            'order.in' => 'No se puede ordenar por esa columna.',
+        ]);
+
+        $filtros = $request->only(['colaborador_id', 'status', 'type_id', 'from', 'to', 'search', 'prospecto', 'order', 'dir']);
 
         // #1225: "Ver eliminadas" — solo quien puede eliminar órdenes.
         if ($request->boolean('eliminadas')) {
@@ -99,24 +131,23 @@ class TalentoWorkOrderController extends Controller
             $filtros['eliminadas'] = true;
         }
 
-        if (! $this->esStaffOrdenes()) {
-            $idsVisibles = $this->idsColaboradoresVisibles();
-            abort_if(empty($idsVisibles), 403);
-
+        $idsVisibles = $this->idsColaboradoresVisibles();
+        if ($idsVisibles !== null) {
             if (! empty($filtros['colaborador_id'])) {
-                // Pidió un colaborador puntual (ej. la ficha de un
-                // colaborador): debe ser uno mismo o su subordinado directo.
+                // Pidió un colaborador puntual: debe ser de su equipo (o uno mismo).
                 abort_unless(in_array((int) $filtros['colaborador_id'], $idsVisibles, true), 403);
+            } elseif (empty($idsVisibles)) {
+                // Sin equipo: lista vacía (listForAdmin con [] no filtraría nada).
+                return response()->json(['data' => [], 'total' => 0, 'con_incidencia' => 0, 'correcciones_por_revisar' => 0, 'por_validar' => 0]);
             } else {
-                // Lista global (pantalla suelta /talento/ordenes) sin
-                // filtro: forzado a uno mismo + su equipo — nunca "todos".
+                // Lista global sin filtro: forzada al equipo — nunca "todos".
                 $filtros['colaborador_id'] = $idsVisibles;
             }
         }
 
         $result = $this->unified->listForAdmin(
             $filtros,
-            (int)($request->per_page ?? 25),
+            max(1, (int)($request->per_page ?? 25)),
             (int)($request->query('page', 1))
         );
 
@@ -151,13 +182,72 @@ class TalentoWorkOrderController extends Controller
         ]);
         abort_if(Carbon::parse($data['desde'])->diffInDays(Carbon::parse($data['hasta'])) > 62, 422, 'El rango no puede pasar de dos meses.');
 
-        $ids = null;
-        if (! $this->esStaffOrdenes()) {
-            $ids = $this->idsColaboradoresVisibles();
-            abort_if(empty($ids), 403);
-        }
+        $ids = $this->idsColaboradoresVisibles();
+        abort_if($ids !== null && empty($ids), 403);
 
         return response()->json($agenda->carga($data['desde'], $data['hasta'], $ids));
+    }
+
+    /**
+     * GET /talento/api/ordenes/horario?fecha=YYYY-MM-DD&colaborador_id=N[&excluir=ID] (18-nov-2026):
+     * las medias horas de ese día y cuáles ya tiene ocupadas la persona, para elegir la hora sin
+     * encimar órdenes. Misma regla que al guardar (ChoqueAgendaOrdenes) y mismo acceso que «carga».
+     * Al reprogramar se manda orden_id en vez de colaborador_id: la persona es quien la tiene asignada.
+     */
+    public function horario(Request $request, ChoqueAgendaOrdenes $choques)
+    {
+        $this->authorize('talento.work_orders.view');
+
+        $data = $request->validate([
+            'fecha'          => 'required|date_format:Y-m-d',
+            'colaborador_id' => 'required_without:orden_id|nullable|integer',
+            'orden_id'       => 'nullable|integer',
+            'excluir'        => 'nullable|integer',
+        ]);
+
+        if (! empty($data['orden_id'])) {
+            $task   = Task::whereKey($data['orden_id'])->whereNotNull('talento_type_id')->with('users:users.id')->firstOrFail();
+            $userId = $task->users->first()?->id;
+            $colaboradorId = $userId ? TalentoColaborador::where('user_id', $userId)->value('id') : null;
+            $data['excluir'] = $task->id;
+        } else {
+            $colaboradorId = (int) $data['colaborador_id'];
+            $userId = TalentoColaborador::whereKey($colaboradorId)->value('user_id');
+        }
+        abort_unless($userId, 404, 'Colaborador no encontrado.');
+        $this->abortarSiColaboradorAjeno($colaboradorId);
+
+        return response()->json([
+            'franjas' => $choques->franjas((int) $userId, $data['fecha'], $data['excluir'] ?? null),
+        ]);
+    }
+
+    /**
+     * GET /talento/api/ordenes/garantia?type_id=N&client_id=N|ticket_id=N (18-nov-2026): si la orden
+     * que se va a crear es la garantía del trabajo de alguien (GarantiaResponsableService), a quién le
+     * toca, para dejarlo elegido en el formulario. aplica=false si no es garantía o nadie responde.
+     */
+    public function garantia(Request $request, GarantiaResponsableService $garantias)
+    {
+        $this->authorize('talento.work_orders.view');
+
+        $data = $request->validate([
+            'type_id'   => 'required|integer',
+            'client_id' => 'nullable|integer',
+            'ticket_id' => 'nullable|integer',
+            'excluir'   => 'nullable|integer',
+        ]);
+        $clientId = $data['client_id']
+            ?? (! empty($data['ticket_id']) ? \App\Models\Ticket::whereKey($data['ticket_id'])->value('customer_lead') : null);
+        $resp = $clientId && $garantias->esTipoGarantia((int) $data['type_id'])
+            ? $garantias->responsable((int) $clientId, $data['excluir'] ?? null)
+            : null;
+
+        return response()->json([
+            'aplica'      => (bool) $resp,
+            'responsable' => $resp ? collect($resp)->only(['colaborador_id', 'nombre', 'fecha', 'tarea_id', 'tipo', 'activo']) : null,
+            'mensaje'     => $resp && $resp['activo'] ? $garantias->mensaje($resp) : null,
+        ]);
     }
 
     /**
@@ -177,14 +267,7 @@ class TalentoWorkOrderController extends Controller
 
         $task = Task::whereKey($id)->whereNotNull('talento_type_id')->with('users:users.id')->firstOrFail();
 
-        if (! auth()->user()->can('talento.work_orders.manage')) {
-            $asignado = $task->users->first()?->id;
-            $esSuSupervisor = $asignado && Actor::for(auth()->user())->talento()
-                ?->subordinados()
-                ->where('user_id', $asignado)
-                ->exists();
-            abort_unless($esSuSupervisor, 403, 'No puedes reprogramar esta orden.');
-        }
+        $this->abortarSiOrdenAjena($id);
 
         $r = $agenda->reprogramar($task, $data['fecha'], $data['motivo'], auth()->id());
         if (! $r['ok']) {
@@ -287,10 +370,27 @@ class TalentoWorkOrderController extends Controller
             // #1325: auxiliares del responsable (ids de talento_colaboradores), solo con órdenes en equipo.
             'auxiliares'     => 'nullable|array',
             'auxiliares.*'   => 'integer',
+            // #1200 Fase E3: asignar a un equipo fijo (colaborador_id = el líder) o a personas del área.
+            'equipo_id'       => 'nullable|integer',
+            'modo_asignacion' => 'nullable|in:equipo,personas',
+            // 19-nov-2026: prioridad elegida al crear (si no, la de la plantilla) y los pines de la carpeta
+            // de los que sale la orden.
+            'priority'        => 'nullable|in:Alta,Media,Baja',
+            'hallazgo_ids'    => 'nullable|array|max:50',
+            'hallazgo_ids.*'  => 'integer',
         ], [
             'scheduled_at.required' => 'Elige el día de la orden.',
             'scheduled_at.date'     => 'El día de la orden no es una fecha válida.',
         ]);
+
+        $pines = collect();
+        if (! empty($data['hallazgo_ids'])) {
+            abort_unless(auth()->user()->can('talento.recorridos.manage'), 403, 'No tienes permiso para revisar los pines de las carpetas.');
+            $pines = $this->evaluacion->porRevisar($data['hallazgo_ids'], auth()->user());
+            if (is_string($pines)) {
+                return $this->rechazo(['hallazgo_ids' => $pines]);
+            }
+        }
 
         // "Supervisor" (David, 28-sep) = talento_colaboradores.supervisor_id,
         // NO un rol de Spatie — el supervisor DIRECTO del colaborador puede
@@ -298,7 +398,16 @@ class TalentoWorkOrderController extends Controller
         // talento.work_orders.manage sigue siendo la vía normal (admin/
         // DESARROLLADOR); esto SOLO abre la excepción puntual del supervisor
         // sobre SU subordinado, nunca sobre cualquier otro colaborador.
-        if (! auth()->user()->can('talento.work_orders.manage')) {
+        // #1200 Fase E3: con equipo, el permiso es talento.work_orders.assign_team y solo sobre los
+        // equipos del área que supervisa (AsignacionEquipo); los integrantes los pone el servidor.
+        $asignacion = null;
+        if (! empty($data['equipo_id'])) {
+            $asignacion = AsignacionEquipo::resolver(auth()->user(), TalentoWorkOrderType::findOrFail($data['type_id']),
+                (int) $data['equipo_id'], (int) $data['colaborador_id']);
+            if (isset($asignacion['error'])) {
+                return response()->json(['error' => $asignacion['error'], 'errors' => ['equipo_id' => $asignacion['error']]], $asignacion['status']);
+            }
+        } elseif (! auth()->user()->can('talento.work_orders.manage')) {
             $esSuSupervisor = \App\Modules\Addons\Talento\Support\Actor::for(auth()->user())->talento()
                 ?->subordinados()
                 ->where('id', $data['colaborador_id'])
@@ -369,14 +478,42 @@ class TalentoWorkOrderController extends Controller
         }
 
         // #1325: auxiliares (equipo). Sin el interruptor, pedir auxiliares se rechaza.
-        $auxiliares = OrdenEquipo::resolverAuxiliares($data['auxiliares'] ?? [], $colaborador->id);
+        // #1200 Fase E3: con equipo fijo, los auxiliares son los integrantes de hoy menos el líder.
+        $auxiliares = $asignacion
+            ? $asignacion['auxiliares']
+            : OrdenEquipo::resolverAuxiliares($data['auxiliares'] ?? [], $colaborador->id);
         if (is_string($auxiliares)) {
             return $this->rechazo(['auxiliares' => $auxiliares]);
+        }
+        // #1200 Fase E3: en modo «Personas», todas deben ser del área del tipo.
+        if (! $asignacion && ($data['modo_asignacion'] ?? null) === 'personas' && $type->talento_area_id) {
+            $area = TalentoArea::find($type->talento_area_id);
+            foreach ([$colaborador, ...$auxiliares] as $persona) {
+                if ($area && ! AreaColaborador::pertenece($persona, $area)) {
+                    return $this->rechazo(['auxiliares' => EquiposService::nombreDe($persona) . " no es del área «{$area->nombre}»."]);
+                }
+            }
         }
 
         // Parsear scheduled_at → start_date + start_time
         $scheduled = ! empty($data['scheduled_at']) ? Carbon::parse($data['scheduled_at']) : null;
 
+        // 18-nov-2026: la garantía de un cliente al que alguien le hizo la instalación o una garantía en
+        // los últimos 6 meses le toca a esa persona, sin puntos ni bono (GarantiaResponsableService). Con
+        // la orden desde un ticket sin cliente, el del ticket (aunque G2 esté apagado) solo para revisarlo.
+        $clienteGarantia = $data['client_id']
+            ?? (! empty($data['ticket_id']) ? \App\Models\Ticket::whereKey($data['ticket_id'])->value('customer_lead') : null);
+        $garantia = app(GarantiaResponsableService::class)->alAsignar(
+            (int) $type->id, $clienteGarantia ? (int) $clienteGarantia : null, $colaborador->user_id
+        );
+        if (isset($garantia['error'])) {
+            return response()->json(['error' => $garantia['error'], 'garantia' => $garantia['responsable']], 422);
+        }
+
+        // 18-nov-2026: la hora va en punto o a la media, sin minutos sueltos.
+        if (! $choques->horaPermitida($scheduled)) {
+            return response()->json(['error' => ChoqueAgendaOrdenes::MENSAJE_HORA], 422);
+        }
         // Misma regla de choque de agenda que Editar y Reprogramar (#1227). Sin hora no choca.
         if ($choque = $choques->verificar($colaborador->user, $scheduled)) {
             return response()->json(['error' => $choque['mensaje'], 'choque' => $choque['choque']], 422);
@@ -410,20 +547,24 @@ class TalentoWorkOrderController extends Controller
         $prioridad = 'Media';
         if ($conPlantilla) {
             [$plantilla, $esquema, $valores, $checklist] = $conPlantilla;
-            $titulo = EsquemaCamposOrden::titulo($type->name, $plantilla->title, $esquema, $valores);
+            $titulo = EsquemaCamposOrden::titulo($type->name, $plantilla->title, $esquema, $valores, $pines->first()?->categoria?->nombre);
             // La app y el portal solo muestran tasks.description: ahí van los datos en renglones
             // "Etiqueta: valor", las instrucciones, los materiales y las notas del usuario.
             $descripcion = EsquemaCamposOrden::descripcion($esquema, $valores, $plantilla->description, $checklist, $data['notes'] ?? null);
             $prioridad = $plantilla->priority ?: 'Media';
         }
+        $prioridad = $data['priority'] ?? $prioridad;
+        // La orden que sale de un pin queda en el lugar del pin (la app la pinta ahí).
+        $pin = $pines->first(fn ($h) => $h->lat !== null);
+        $geo = $pin ? "{$pin->lat},{$pin->lng}" : null;
 
         // Tarea, asignación, datos y checklist en una sola transacción: o queda todo o nada.
-        $task = DB::transaction(function () use ($tipo, $data, $type, $projectId, $clientInfoId, $ticketId, $scheduled, $titulo, $descripcion, $prioridad, $conPlantilla, $colaborador, $auxiliares) {
-            $task = Task::create([
+        $task = DB::transaction(function () use ($tipo, $data, $type, $projectId, $clientInfoId, $ticketId, $scheduled, $titulo, $descripcion, $prioridad, $conPlantilla, $colaborador, $auxiliares, $asignacion, $garantia, $pines, $geo) {
+            $task = Task::create(array_filter(['garantia_de_tarea_id' => $garantia['campos']['garantia_de_tarea_id'], 'geo_data' => $geo]) + [
                 'tipo'                       => $tipo,
                 'talento_type_id'            => $data['type_id'],
-                'points'                     => $type->points,
-                'is_billable'                => $type->is_billable,
+                'points'                     => $garantia['campos']['points'],
+                'is_billable'                => $garantia['campos']['is_billable'],
                 'project_id'                 => $projectId,
                 'client_main_information_id' => $clientInfoId,
                 'crm_lead_id'                => $data['crm_lead_id'] ?? null,
@@ -439,7 +580,10 @@ class TalentoWorkOrderController extends Controller
             ]);
 
             // Asignar al técnico y, con órdenes en equipo (#1325), a sus auxiliares (task_user + participantes).
-            OrdenEquipo::asignar($task, $colaborador->user_id, $auxiliares->pluck('user_id')->all());
+            // #1200 Fase E3: con la copia de quiénes eran (equipo de origen y quién asignó).
+            OrdenEquipo::asignar($task, $colaborador->user_id, $auxiliares->pluck('user_id')->all(), [
+                'equipo_id' => $asignacion ? $asignacion['equipo']->id : null, 'asignado_por' => auth()->id(),
+            ]);
 
             if ($conPlantilla) {
                 [$plantilla, $esquema, $valores, $checklist] = $conPlantilla;
@@ -457,9 +601,14 @@ class TalentoWorkOrderController extends Controller
                         'label'      => $c['label'],
                         'cantidad'   => $c['cantidad'],
                         'unidad'     => $c['unidad'],
+                        'inventory_item_id' => $c['inventory_item_id'] ?? null,
                         'sort_order' => ($i + 1) * 10,
                     ]);
                 }
+            }
+
+            if ($pines->isNotEmpty()) {
+                $this->evaluacion->convertir($pines, $task->id, auth()->user());
             }
 
             return $task;
@@ -572,9 +721,12 @@ class TalentoWorkOrderController extends Controller
     {
         abort_unless(config('unificacion.interruptores.ordenes_desde_ticket_g2'), 404);
 
+        $userIds = app(AlcanceOrdenesService::class)->userIdsVisibles(auth()->user());
+
         return Task::with(['talentoType', 'users'])
             ->where('ticket_id', (int) $ticketId)
             ->whereNotNull('talento_type_id')
+            ->when($userIds !== null, fn ($q) => $q->whereHas('users', fn ($u) => $u->whereIn('users.id', $userIds ?: [0])))
             ->orderByDesc('id')
             ->get()
             ->map(fn ($t) => [
@@ -598,13 +750,11 @@ class TalentoWorkOrderController extends Controller
             abort(404);
         }
 
-        if (! $this->esStaffOrdenes()) {
-            $idsVisibles = $this->idsColaboradoresVisibles();
-            abort_unless(
-                $data['colaborador_id'] !== null && in_array((int) $data['colaborador_id'], $idsVisibles, true),
-                403
-            );
-        }
+        $idsVisibles = $this->idsColaboradoresVisibles();
+        abort_unless(
+            $idsVisibles === null || (($data['colaborador_id'] ?? null) !== null && in_array((int) $data['colaborador_id'], $idsVisibles, true)),
+            403
+        );
 
         return response()->json($data);
     }
@@ -638,6 +788,10 @@ class TalentoWorkOrderController extends Controller
             'scheduled_at.date'       => 'El día de la orden no es una fecha válida.',
         ]);
 
+        $this->abortarSiOrdenAjena($id);
+        if (! empty($data['colaborador_id'])) {
+            $this->abortarSiColaboradorAjeno($data['colaborador_id']);
+        }
         [$ordenId, $origen] = $this->ref($id);
         if ($antigua = $this->rechazoOrdenAntigua($ordenId, $origen)) {
             return $antigua;
@@ -669,6 +823,7 @@ class TalentoWorkOrderController extends Controller
             'detalle.required_if' => 'Escribe el motivo.',
         ]);
 
+        $this->abortarSiOrdenAjena($id);
         [$ordenId, $origen] = $this->ref($id);
         if ($antigua = $this->rechazoOrdenAntigua($ordenId, $origen)) {
             return $antigua;
@@ -682,6 +837,35 @@ class TalentoWorkOrderController extends Controller
         return response()->json(['ok' => true, 'id' => $ordenId, 'ligada' => $r['ligada']]);
     }
 
+    /** POST /talento/api/ordenes/{id}/restaurar — #1860: deshace una eliminación (Ver eliminadas → Restaurar). */
+    public function restaurar($id, OrdenPendienteService $ordenes)
+    {
+        $this->authorize('talento.ordenes.eliminar');
+        $this->abortarSiOrdenAjena($id);
+        [$ordenId] = $this->ref($id);
+        $r = $ordenes->restaurar($ordenId, (int) auth()->id());
+
+        return $r['ok'] ? response()->json(['ok' => true, 'id' => $ordenId]) : $this->respuestaFalla($r);
+    }
+
+    /**
+     * POST /talento/api/ordenes/{id}/cancelada — #1860: «Me la cancelaron» sin fecha. Con permiso de
+     * eliminar la pantalla usa DELETE; sin él, la orden queda «Cancelada, pendiente de supervisor».
+     */
+    public function cancelada(Request $request, $id, OrdenPendienteService $ordenes)
+    {
+        $this->authorize('talento.ordenes.editar');
+        $data = $request->validate(['nota' => 'nullable|string|max:500']);
+        $this->abortarSiOrdenAjena($id);
+        [$ordenId, $origen] = $this->ref($id);
+        if ($antigua = $this->rechazoOrdenAntigua($ordenId, $origen)) {
+            return $antigua;
+        }
+        $r = $ordenes->enviarASupervisor($ordenId, $data['nota'] ?? null, (int) auth()->id());
+
+        return $r['ok'] ? response()->json(['ok' => true, 'id' => $ordenId]) : $this->respuestaFalla($r);
+    }
+
     /**
      * POST /talento/api/ordenes/{id}/incidencia/regresar — #1326: la orden que el técnico reportó con
      * «No puedo completar» vuelve a su lista sin cambios y la incidencia queda atendida. Para cambiarla
@@ -691,6 +875,7 @@ class TalentoWorkOrderController extends Controller
     {
         $this->authorize('talento.ordenes.editar');
 
+        $this->abortarSiOrdenAjena($id);
         [$ordenId, $origen] = $this->ref($id);
         if ($antigua = $this->rechazoOrdenAntigua($ordenId, $origen)) {
             return $antigua;
@@ -701,6 +886,8 @@ class TalentoWorkOrderController extends Controller
         if (! $incidencias->atender($task->id, 'regresada', (int) auth()->id())) {
             return response()->json(['error' => 'Esta orden ya no tiene una incidencia por atender. Actualiza la lista.'], 422);
         }
+        // 21-nov-2026: «Rechazar cancelación»: al técnico le vuelve a salir y se le avisa.
+        $incidencias->avisarRechazo($task);
 
         return response()->json($this->unified->showForAdmin($task->id, OrdenReferencia::ORIGEN_TAREA));
     }
@@ -747,6 +934,7 @@ class TalentoWorkOrderController extends Controller
     /** La orden (de `tasks`) a la que se le pide o cierra una corrección, con el mismo alcance de equipo que Validar. */
     private function tareaParaCorreccion($id): Task
     {
+        $this->abortarSiOrdenAjena($id);
         [$ordenId, $origen] = $this->ref($id);
         if ($antigua = $this->rechazoOrdenAntigua($ordenId, $origen)) {
             abort($antigua);
@@ -790,6 +978,7 @@ class TalentoWorkOrderController extends Controller
 
         $data = $request->validate(['status' => 'required|in:pending,in_progress,completed,cancelled', 'motivo' => 'nullable|string|max:500']);
 
+        $this->abortarSiOrdenAjena($id);
         $ref = $this->ref($id);
         $result = $this->unified->cambiarEstadoAdmin($ref[0], $data['status'], $ref[1], $data['motivo'] ?? null);
 
@@ -803,19 +992,46 @@ class TalentoWorkOrderController extends Controller
     public function validateOrder(Request $request, $id)
     {
         $this->authorize('talento.work_orders.validate');
+        // 18-nov-2026 (F2c): calificación de 1 a 5 del trabajo, si la regla del puesto la usa.
+        $request->validate(['calificacion' => 'nullable|integer|min:1|max:5'], [
+            'calificacion.*' => 'La calificación va de 1 a 5.',
+        ]);
 
-        $result = $this->unified->validarAdmin(...[...$this->ref($id), $request->input('motivo_excepcion')]);
+        $this->abortarSiOrdenAjena($id);
+        [$ordenId, $origen] = $this->ref($id);
+        $result = $this->unified->validarAdmin($ordenId, $origen, $request->input('motivo_excepcion'));
 
         if (!$result['success']) {
             return response()->json(['error' => $result['message']], $result['status_code'] ?? 422);
         }
 
+        $task = $origen === OrdenReferencia::ORIGEN_ANTIGUA ? null : Task::where('id', $ordenId)->whereNotNull('talento_type_id')->first();
+        if ($task && $request->filled('calificacion')) {
+            app(CalificacionTrabajoService::class)->calificar($task, (int) $request->input('calificacion'), auth()->id());
+        }
+
         return response()->json($result['data']);
+    }
+
+    /** GET /talento/api/ordenes/{id}/calificacion (18-nov-2026): si al validarla se pide calificar y cuál tiene. */
+    public function calificacion($id)
+    {
+        $this->authorize('talento.work_orders.validate');
+        $this->abortarSiOrdenAjena($id);
+        [$ordenId, $origen] = $this->ref($id);
+        $task = $origen === OrdenReferencia::ORIGEN_ANTIGUA ? null : Task::where('id', $ordenId)->whereNotNull('talento_type_id')->first();
+        $servicio = app(CalificacionTrabajoService::class);
+
+        return response()->json([
+            'pide'         => $task ? $servicio->pide($task) : false,
+            'calificacion' => $task ? $servicio->calificacionDe($task->id) : null,
+        ]);
     }
 
     /** UNI-T D7.3: corrige una orden ya validada (tipo/puntos). El servicio valida permiso, motivo, interruptor y semana cerrada. */
     public function corregirValidada(Request $request, $id)
     {
+        $this->abortarSiOrdenAjena($id);
         [$ordenId, $origen] = $this->ref($id);
         $cambios = array_filter($request->only(['tipo_id', 'puntos']), fn ($v) => $v !== null && $v !== '');
         $result = app(CorreccionOrdenValidadaService::class)->corregir(
@@ -866,6 +1082,7 @@ class TalentoWorkOrderController extends Controller
             'duration_minutes' => 'nullable|integer|min:0',
         ]);
 
+        $this->abortarSiOrdenAjena($id);
         $result = $this->unified->agregarActividadAdmin((int) $id, $data);
 
         if (!$result['success']) {
@@ -885,11 +1102,7 @@ class TalentoWorkOrderController extends Controller
         $this->authorize('talento.work_orders.view');
 
         $query = TalentoColaborador::activos()->with('user.roles');
-        if (! auth()->user()->can('talento.work_orders.manage')) {
-            $propio = Actor::for(auth()->user())->talento();
-            abort_unless($propio, 403, 'No tienes permiso para asignar órdenes de trabajo.');
-            $query->where('supervisor_id', $propio->id);
-        }
+        $this->limitarAlEquipo($query);
 
         $porRol = [];
         foreach ($query->get() as $colaborador) {
@@ -926,11 +1139,7 @@ class TalentoWorkOrderController extends Controller
         $this->authorize('talento.work_orders.view');
 
         $query = TalentoColaborador::activos()->with('user:id,name,father_last_name,mother_last_name');
-        if (! auth()->user()->can('talento.work_orders.manage')) {
-            $propio = Actor::for(auth()->user())->talento();
-            abort_unless($propio, 403, 'No tienes permiso para asignar órdenes de trabajo.');
-            $query->where('supervisor_id', $propio->id);
-        }
+        $this->limitarAlEquipo($query);
 
         $hoy = now()->toDateString();
         $marcas = DB::table('talento_attendances')

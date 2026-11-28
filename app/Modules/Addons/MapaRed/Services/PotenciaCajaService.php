@@ -42,12 +42,16 @@ class PotenciaCajaService
         $clientes = ClientMainInformation::whereIn('id', $puertos->pluck('client_id')->unique())
             ->get(['id', 'client_id'])->keyBy('id');
 
+        // #2058 — la ONU de cada cliente en UNA consulta (la de lectura más reciente).
+        $onus = OltOnu::whereIn('client_id', $clientes->pluck('client_id')->filter()->unique()->values())
+            ->orderByDesc('last_synced_at')->get()->unique('client_id')->keyBy('client_id');
+
         $consultas = 0;
         $filas = [];
 
         foreach ($puertos as $puerto) {
             $cmi = $clientes[$puerto->client_id] ?? null;
-            $onu = $cmi ? $this->buscarOnu($cmi->client_id) : null;
+            $onu = $cmi && $cmi->client_id ? $onus->get($cmi->client_id) : null;
             $enVivoFila = false;
 
             if ($onu && $enVivo && $onu->unique_external_id && $consultas < self::MAX_LECTURAS_VIVO) {
@@ -76,13 +80,16 @@ class PotenciaCajaService
         $lecturas = array_filter(array_column($filas, 'actual_dbm'), fn ($v) => $v !== null);
         $minimo = $lecturas ? min($lecturas) : null;
 
+        $contar = fn (array $f) => count(array_unique(array_column($f, 'client_id')));
+
         return [
             'potencia_caja_dbm' => $minimo !== null ? round($minimo + self::MARGEN_CAJA_DB, 2) : null,
             'cliente_mas_debil_dbm' => $minimo,
             'margen_db' => self::MARGEN_CAJA_DB,
-            'con_lectura' => count($lecturas),
-            'sin_onu' => count(array_filter($filas, fn ($f) => !$f['tiene_onu'])),
-            'total_clientes' => count($filas),
+            'con_lectura' => $contar(array_filter($filas, fn ($f) => $f['actual_dbm'] !== null)),
+            // #2058 — hay una fila por puerto (tarjeta y drop del mismo cliente): los totales cuentan CLIENTES.
+            'sin_onu' => $contar(array_filter($filas, fn ($f) => !$f['tiene_onu'])),
+            'total_clientes' => $contar($filas),
             'clientes' => $filas,
         ];
     }
@@ -96,15 +103,6 @@ class PotenciaCajaService
         $puerto->save();
 
         return $puerto;
-    }
-
-    private function buscarOnu($clientId): ?OltOnu
-    {
-        if ($clientId === null || $clientId === '') {
-            return null;
-        }
-
-        return OltOnu::where('client_id', $clientId)->orderByDesc('last_synced_at')->first();
     }
 
     private function leerEnVivo(OltOnu $onu): bool

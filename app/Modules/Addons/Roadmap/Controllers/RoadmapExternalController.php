@@ -217,10 +217,12 @@ class RoadmapExternalController extends Controller
             ],
             // ESCRITURA EXTENDIDA (token `create_token`, cae al `write_token` si no está definido):
             // dar de alta un item nuevo y acumular reportes sobre uno existente. El item creado
-            // nace SIEMPRE `pendiente_revision` — crear no aprueba.
+            // nace `pendiente_revision` o `requiere_irving` — crear no aprueba.
             'escritura_extendida' => [
-                'alta_item'      => 'POST /{token}/item  — body: title (req), description, prompt, modulo, '
-                    . 'nivel_riesgo, priority, origen_item_id, target_version, es_resolucion',
+                'alta_item'      => 'POST /{token}/item  — body: title (req), description o prompt (req), modulo, '
+                    . 'nivel_riesgo (def B; un A se guarda como B), tipo (manual|hallazgo|respuesta), '
+                    . 'estado_aprobacion (pendiente_revision|requiere_irving), priority, origen_item_id, '
+                    . 'target_version, es_resolucion',
                 'alta_item_path' => 'GET /{token}/crear/{modulo}/{titulo_b64}/{spec_b64?}   '
                     . '("-" = sin módulo; titulo/spec en base64url, para fetchers que solo hacen GET)',
                 'reporte'        => 'POST /{token}/item/{id}/reporte  — body: tipo (req), resumen (req), cuerpo',
@@ -234,10 +236,9 @@ class RoadmapExternalController extends Controller
                 'set_path'       => 'GET /{token}/item/{id}/set/{estado}/{nivel}/{comentario?}',
                 'set_path_b64'   => 'GET /{token}/item/{id}/setb64/{estado}/{nivel}/{comentario_b64?}   '
                     . '(comentario en base64url, para fetchers que no toleran texto libre en la URL)',
-                'comentarios_claude_deprecado' => 'DEPRECADO: escribir directo al campo comentarios_claude por esta '
-                    . 'vía. Preferir POST /{token}/item/{id}/reporte (tipo=nota|decision|...) para dejar rastro '
-                    . 'estructurado y auditable en el historial append-only. El campo comentarios_claude sigue '
-                    . 'funcionando (no se retira, solo se desaconseja para no romper integraciones actuales).',
+                'comentarios_claude' => 'El campo muestra el último texto escrito; cada escritura queda además '
+                    . 'en el historial append-only (no se pierde la anterior). Para reportes con tipo, usar '
+                    . 'POST /{token}/item/{id}/reporte.',
             ],
         ];
     }
@@ -342,8 +343,9 @@ class RoadmapExternalController extends Controller
     /**
      * POST /api/roadmap-externo/{token}/item   — CREA un item en la Hoja de Ruta.
      *
-     * Cuerpo: title (req), description, prompt, modulo, nivel_riesgo, priority, origen_item_id,
-     * target_version, es_resolucion. El item NACE `pendiente_revision` siempre (crear ≠ aprobar).
+     * Cuerpo: title|titulo (req), description|descripcion o prompt (req), modulo, nivel_riesgo, tipo,
+     * estado_aprobacion, origen_item_id, priority, target_version, clave_externa, es_resolucion.
+     * El item NACE `pendiente_revision` o `requiere_irving` (crear ≠ aprobar).
      *
      * `es_resolucion=true` + `origen_item_id` = "esto ES la resolución de esa decisión de Irving",
      * NO trabajo nuevo. Si el padre sigue `requiere_irving` sin resolver, NO se crea un item nuevo
@@ -395,14 +397,10 @@ class RoadmapExternalController extends Controller
     /** Cuerpo ÚNICO del alta (POST y GET/b64 comparten validación, tope diario y auditoría). */
     private function writeNewItem(Request $request, string $verb): JsonResponse
     {
-        $data = $this->validateExternal($request, [
-            'title'          => ['required', 'string', 'max:255'],
-            'description'    => ['sometimes', 'nullable', 'string', 'max:20000'],
-            'prompt'         => ['sometimes', 'nullable', 'string', 'max:20000'],
-            'modulo'         => ['sometimes', 'nullable', 'string', 'max:100'],
-            'nivel_riesgo'   => ['sometimes', 'nullable', 'string', 'in:' . implode(',', RoadmapItem::NIVELES_RIESGO)],
+        $request = new Request($this->intake->aliasAlta($request->all()), [], [], [], [], $request->server->all());
+
+        $data = $this->validateExternal($request, $this->intake->reglasAltaExterna() + [
             'priority'       => ['sometimes', 'nullable', 'string', 'in:alta,media,baja'],
-            'origen_item_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
             'target_version' => ['sometimes', 'nullable', 'string', 'max:20'],
             // CIRC-05 pieza A (#9990946) — clave que el emisor controla para que un reintento de
             // ESTE MISMO POST (no puede saber si el anterior llegó) no duplique el item.
@@ -423,17 +421,16 @@ class RoadmapExternalController extends Controller
             }
         }
 
-        // Freno de mano: un lazo descontrolado del otro lado no puede inundar la Hoja de Ruta.
-        $tope = (int) config('roadmap_externo.max_items_dia', 60);
-        $hoy  = RoadmapItem::where('created_at', '>=', now()->startOfDay())
-            ->where('log', 'like', '%"via":"externo"%')->count();
-        if ($tope > 0 && $hoy >= $tope) {
-            $this->audit($request, $verb, 'rejected_tope', ['creados_hoy' => $hoy, 'tope' => $tope], 'create');
+        if ($this->intake->sinContenido($data)) {
+            return response()->json(['error' => 'Parámetros inválidos', 'detalles' => [
+                'description' => ['Falta la descripción o el plan (description / prompt).'],
+            ]], 422);
+        }
 
-            return response()->json([
-                'error' => "Tope diario de alta externa alcanzado ({$hoy}/{$tope}). Se reinicia mañana; "
-                    . 'súbelo con ROADMAP_EXTERNAL_MAX_ITEMS_DIA si es intencional.',
-            ], 429);
+        if ($motivo = $this->intake->topeDiarioExterno()) {
+            $this->audit($request, $verb, 'rejected_tope', ['motivo' => $motivo], 'create');
+
+            return response()->json(['error' => $motivo], 429);
         }
 
         try {
@@ -444,35 +441,27 @@ class RoadmapExternalController extends Controller
             return response()->json(['error' => $e->getMessage()], 422);
         }
 
-        // CIRC-05 pieza A (#9990946) — reintento idempotente: la clave_externa ya existía, así
-        // que `crear()` devolvió el item existente sin insertar nada nuevo (`wasRecentlyCreated`
-        // en false). Se responde 200 con `ya_existia` en vez del 201 de alta nueva.
-        if (! empty($data['clave_externa']) && ! $item->wasRecentlyCreated) {
-            $this->audit($request, $verb, 'idempotent_hit', ['id' => $item->id, 'clave_externa' => $data['clave_externa']], 'create');
+        // Reintento (misma clave_externa) o título ya abierto: `crear()` devolvió el item existente
+        // sin insertar nada. Se responde 200 con `ya_existia` en vez del 201 de alta nueva.
+        if (! $item->wasRecentlyCreated) {
+            $this->audit($request, $verb, 'idempotent_hit', ['id' => $item->id], 'create');
 
             return response()->json([
                 'ok'         => true,
+                'id'         => $item->id,
                 'ya_existia' => true,
-                'aviso'      => 'Ya existía un item con esta clave_externa: se devuelve el existente, sin duplicar.',
+                'aviso'      => 'Ya existía (misma clave_externa o un item abierto con el mismo título): '
+                    . 'se devuelve el existente, sin duplicar.',
                 'item'       => $this->svc->serialize($item),
             ], 200);
         }
 
         $this->audit($request, $verb, 'created', ['id' => $item->id, 'modulo' => $item->modulo], 'create');
 
-        $aviso = 'El item nace en pendiente_revision: crear no aprueba. Lo tría el revisor/autopilot '
-            . 'y el circuito lo ejecuta cuando quede en la cola.';
-        // CIRC-05 pieza C (#9990948) — nivel_riesgo declarado por esta vía externa se ignora en
-        // silencio (nunca se aplica, ver RoadmapIntakeService::crear()); se avisa aquí para que el
-        // emisor no asuma que su valor quedó fijado.
-        if (! empty($data['nivel_riesgo'])) {
-            $aviso .= " Se recibió nivel_riesgo='{$data['nivel_riesgo']}' pero fue ignorado: la vía "
-                . 'externa no puede fijarlo, siempre lo calcula el clasificador server-side.';
-        }
-
         return response()->json([
             'ok'    => true,
-            'aviso' => $aviso,
+            'id'    => $item->id,
+            'aviso' => $this->intake->avisoAlta($item, $data['nivel_riesgo'] ?? null),
             'item'  => $this->svc->serialize($item),
         ], 201);
     }
@@ -516,6 +505,37 @@ class RoadmapExternalController extends Controller
                 . 'cierre por el canal habitual (estado_aprobacion vía /item/{id}).',
             'item'  => $this->svc->serialize($padre->fresh()),
         ], 200);
+    }
+
+    /**
+     * POST /api/roadmap-externo/{token}/item/{id}/orden-directa  — marca «orden directa de Irving» (#1416).
+     * Token de ESCRITURA (el de creación NO basta); la marca solo se escribe vía OrdenDirectaIrving::marcar().
+     */
+    public function ordenDirecta(Request $request, string $token, int $id): JsonResponse
+    {
+        if (! $this->tokenOk($token, (string) config('roadmap_externo.write_token'))) {
+            return $this->deny($request, 'POST-ORDEN-DIRECTA', $token);
+        }
+
+        $item = RoadmapItem::find($id);
+        if (! $item) {
+            $this->audit($request, 'POST-ORDEN-DIRECTA', 'not_found', ['id' => $id], 'write');
+
+            return response()->json(['error' => 'Item no encontrado'], 404);
+        }
+
+        try {
+            app(\App\Modules\Addons\Roadmap\Services\OrdenDirectaIrving::class)
+                ->marcar($item, \App\Modules\Addons\Roadmap\Services\OrdenDirectaIrving::VIA_API_EXTERNA);
+        } catch (\DomainException $e) {
+            $this->audit($request, 'POST-ORDEN-DIRECTA', 'rechazada', ['id' => $id], 'write');
+
+            return response()->json(['error' => $e->getMessage()], 403);
+        }
+
+        $this->audit($request, 'POST-ORDEN-DIRECTA', 'marcada', ['id' => $id], 'write');
+
+        return response()->json(['ok' => true, 'id' => $id, 'orden_directa_por' => $item->orden_directa_por]);
     }
 
     /**

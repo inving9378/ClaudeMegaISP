@@ -1681,7 +1681,7 @@ export default {
 .hub-title-row { display: flex; align-items: center; gap: 1rem; }
 .hub-icon-wrap {
   width: 48px; height: 48px;
-  background: linear-gradient(135deg, #7c3aed 0%, #4f46e5 100%);
+  background: linear-gradient(135deg, var(--mn-principal) 0%, var(--mn-principal-activo) 100%);
   border-radius: 12px;
   display: flex; align-items: center; justify-content: center;
   flex-shrink: 0;

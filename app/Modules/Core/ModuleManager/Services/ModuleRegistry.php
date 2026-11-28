@@ -167,6 +167,10 @@ class ModuleRegistry
             }
 
             foreach ($manifest['menu'] ?? [] as $item) {
+                // "config_flag": clave de config que debe ser verdadera para que el item aparezca (UNI-T).
+                if (! empty($item['config_flag']) && ! config($item['config_flag'])) {
+                    continue;
+                }
                 $menu[] = array_merge($item, ['_module' => $slug]);
             }
 

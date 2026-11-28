@@ -31,7 +31,7 @@
           <table class="table table-sm align-middle">
             <thead>
               <tr>
-                <th>Tipo</th><th>Área</th><th class="text-center">Plantillas</th><th class="text-center">Puntos</th>
+                <th>Tipo</th><th>Familia</th><th class="text-center">Plantillas</th><th class="text-center">Puntos</th>
                 <th class="text-center">Estado</th><th class="text-end">Acciones</th>
               </tr>
             </thead>
@@ -42,7 +42,7 @@
                   <div class="fw-semibold">{{ t.name }}</div>
                   <small class="text-muted">{{ t.project || 'Sin proyecto' }} · {{ t.ordenes }} {{ t.ordenes === 1 ? 'orden' : 'órdenes' }}</small>
                 </td>
-                <td>Planta externa</td>
+                <td>{{ t.familia || 'Sin familia' }}</td>
                 <td class="text-center">{{ t.plantillas_activas }}<span class="text-muted"> / {{ t.plantillas }}</span></td>
                 <td class="text-center">{{ t.points }}</td>
                 <td class="text-center">
@@ -139,6 +139,15 @@
               </div>
             </div>
             <div class="mb-3">
+              <label class="form-label" for="tpo_familia">Familia</label>
+              <select id="tpo_familia" v-model="tipoModal.familia" class="form-select tc-select" :class="{ 'is-invalid': tipoModal.errores.familia }">
+                <option :value="null">Sin familia</option>
+                <option v-for="f in catalogos.familias || []" :key="f" :value="f">{{ f }}</option>
+              </select>
+              <div class="invalid-feedback">{{ tipoModal.errores.familia }}</div>
+              <small class="text-muted">Agrupa el selector de tipo en «Nueva orden de trabajo».</small>
+            </div>
+            <div class="mb-3">
               <label class="form-label d-block">Evidencias obligatorias al cerrar</label>
               <div class="tpo-evid">
                 <div v-for="ev in catalogos.evidencias" :key="ev.id" class="form-check">
@@ -217,7 +226,7 @@ export default {
   },
   methods: {
     tipoVacio() {
-      return { show: false, id: null, name: '', points: 0, puntosAntes: 0, project_id: null, evidencias: [], active: true, errores: {}, error: '', guardando: false };
+      return { show: false, id: null, name: '', points: 0, puntosAntes: 0, project_id: null, familia: null, evidencias: [], active: true, errores: {}, error: '', guardando: false };
     },
     async cargarCatalogos() {
       try {
@@ -246,7 +255,7 @@ export default {
     },
     abrirTipo(t) {
       this.tipoModal = Object.assign(this.tipoVacio(), t ? {
-        id: t.id, name: t.name, points: t.points, puntosAntes: t.points, project_id: t.project_id,
+        id: t.id, name: t.name, points: t.points, puntosAntes: t.points, project_id: t.project_id, familia: t.familia || null,
         evidencias: [...(t.evidencias || [])], active: t.active,
       } : {}, { show: true });
     },
@@ -259,7 +268,7 @@ export default {
       m.guardando = true;
       m.errores = {};
       m.error = '';
-      const body = { name: m.name, points: Number(m.points) || 0, project_id: m.project_id, evidencias: m.evidencias, active: m.active };
+      const body = { name: m.name, points: Number(m.points) || 0, project_id: m.project_id, familia: m.familia, evidencias: m.evidencias, active: m.active };
       try {
         if (m.id) await axios.put(`${API}/tipos/${m.id}`, body);
         else await axios.post(API + '/tipos', body);

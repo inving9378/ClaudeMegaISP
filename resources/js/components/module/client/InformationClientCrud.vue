@@ -203,7 +203,14 @@
                             <span class="text-muted">Nomenclatura antigua:</span>
                             <strong class="ms-2">{{ dataForm.data.box_nomenclator_old }}</strong>
                         </div>
+                        <NomenclaturaCajaLink v-if="id" :client-id="id" :version="versionNomenclatura" class="cic-banner-old" />
                         <div class="cic-grid">
+                            <NomenclaturaCajaSelect
+                                v-if="id && hasField('box_nomenclator')"
+                                :client-id="id"
+                                :error="dataForm.data.errors.get('nomenclatura_id') || dataForm.data.errors.get('box_nomenclator') || ''"
+                                @update:modelValue="elegirCaja"
+                            />
                             <ComponentFormDefault
                                 v-for="val in sectionFields(SECTIONS.servicio)"
                                 :key="val.field" :id="id" :json="val"
@@ -360,7 +367,9 @@ import {
 import { getClientTickets, getClientWithBalance } from "./helpers/helper";
 import { darkMode } from "../../../hook/appConfig";
 import ClientMapInline from "./ClientMapInline.vue";
+import NomenclaturaCajaLink from "./NomenclaturaCajaLink.vue";
 import ComponentFormDefault from "../../ComponentFormDefault";
+import NomenclaturaCajaSelect from "./service/internet/NomenclaturaCajaSelect.vue";
 import ViewTopNameWithBalance from "./ViewTopNameWithBalance";
 import ClientInfoAccountBalance from "./info/ClientInfoAccountBalance";
 import ClientDatosFacturacionResumen from "./info/ClientDatosFacturacionResumen.vue";
@@ -412,13 +421,13 @@ const emits = defineEmits(["getTypeOfBilling"]);
 const SECTIONS = {
     datos_personales: ["name", "father_last_name", "mother_last_name", "email", "phone", "phone2", "phone3", "nif_pasaport", "social_id"],
     direccion: ["street", "external_number", "internal_number", "colony_id", "zip", "municipality_id", "state_id", "location_id", "address", "geo_data"],
-    servicio: ["estado", "connection_type", "ift", "tipo_cliente", "modem_sn", "vendor", "box_nomenclator", "last_time_online", "reinstatement"],
+    servicio: ["estado", "connection_type", "ift", "tipo_cliente", "modem_sn", "vendor", "last_time_online", "reinstatement"],
     credenciales: ["user", "password", "original_password", "password_wifi", "user_film", "password_film"],
     contrato: ["type_of_billing_id", "duration_contract_id", "plazo_especial_meses", "porcentaje_comision_especial", "activation_date", "discharge_date", "activation_cost", "is_payment_activation_cost", "distribute_commission", "partner_id", "seller_id", "medium_id"],
     encuesta: ["installation_on_time", "technician_attencion", "amount_technician_and_why", "doubt_signed_contract", "comment"],
 };
 // Campos renderizados a mano (mapa/widgets/banner) → no van en los loops de sección.
-const SPECIAL_WIDGET_FIELDS = ["geodata", "gpon_ont", "power_dbm", "olt_power_dbm", "status_smart", "box_nomenclator_old"];
+const SPECIAL_WIDGET_FIELDS = ["geodata", "gpon_ont", "power_dbm", "olt_power_dbm", "status_smart", "box_nomenclator_old", "box_nomenclator"];
 // #988: los reemplazó «Tipo de cliente»; siguen en BD pero ya no se capturan.
 const CAMPOS_RETIRADOS = ["category", "is_dedicated", "segmento_id"];
 
@@ -714,6 +723,8 @@ const onSubmit = async () => {
             .submit("post", `/cliente/${props.action}`, props.action)
             .then((response) => {
                 toastr.success("Cliente actualizado correctamente", "Cliente");
+                // #1933: la caja elegida se asigna en el servidor; se vuelve a leer el enlace.
+                versionNomenclatura.value++;
             })
             .error((error) => {
                 Swal.fire("Error", "Ocurrió un error al actualizar", "error");
@@ -751,6 +762,19 @@ const checkifClientStatusActivadoAndChangeToLocked = async () => {
     });
 
     return result.isConfirmed;
+};
+
+// #1933: cambia tras guardar para que el enlace de la nomenclatura se actualice sin recargar.
+const versionNomenclatura = ref(0);
+
+// #1956: misma caja elegida que en el modal de servicio (#1931); el Form solo envía campos declarados.
+const elegirCaja = (layerId) => {
+    const f = dataForm.data;
+    f.originalJson = { ...(f.originalJson || {}), nomenclatura_caja_id: { type: "hidden" } };
+    f.originalData = { ...f.originalData, nomenclatura_caja_id: layerId };
+    f.nomenclatura_caja_id = layerId;
+    f.errors.clear("nomenclatura_id");
+    f.errors.clear("box_nomenclator");
 };
 
 const updateThisField = ({ field, value }) => {
@@ -850,20 +874,20 @@ const onUpdateCurrentOnu = (onu) => {
 /* Header moderno */
 .cic-header-card { border: none; border-radius: 12px; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05); margin-bottom: 14px; }
 .cic-header { display: flex; align-items: center; gap: 14px; padding: 14px 18px; flex-wrap: wrap; }
-.cic-avatar { width: 52px; height: 52px; border-radius: 12px; background: #eef2ff; color: #4f46e5; display: flex; align-items: center; justify-content: center; font-size: 1.6rem; flex-shrink: 0; }
+.cic-avatar { width: 52px; height: 52px; border-radius: 12px; background: var(--mn-50); color: var(--mn-principal-texto); display: flex; align-items: center; justify-content: center; font-size: 1.6rem; flex-shrink: 0; }
 .cic-header-main { flex: 1 1 280px; min-width: 0; }
 .cic-title { margin: 0; font-size: 1.15rem; font-weight: 700; }
 .cic-subline { display: flex; flex-wrap: wrap; gap: 14px; color: #6b7280; font-size: 0.82rem; margin-top: 3px; }
-.cic-portal-link { color: #4f46e5; text-decoration: none; white-space: nowrap; }
+.cic-portal-link { color: var(--mn-principal-texto); text-decoration: none; white-space: nowrap; }
 /* !important: bootstrap.min.css trae a{text-decoration:none!important} global */
-.cic-portal-link:hover { color: #4338ca; text-decoration: underline !important; }
+.cic-portal-link:hover { color: var(--mn-principal-texto); text-decoration: underline !important; }
 .cic-header-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .cic-balance { margin-right: 6px; }
 
 /* Cards de sección */
 .cic-card { background: #fff; border: 1px solid #e5e7eb; border-radius: 12px; padding: 0 0 14px; margin-bottom: 14px; }
 .cic-card-head { font-weight: 700; font-size: 0.92rem; color: #374151; padding: 12px 16px; border-bottom: 1px solid #f1f3f5; display: flex; align-items: center; gap: 8px; }
-.cic-card-head i { color: #6366f1; }
+.cic-card-head i { color: var(--mn-principal-texto); }
 .cic-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 18px; padding: 14px 16px 0; }
 @media (max-width: 991px) { .cic-grid { grid-template-columns: 1fr; } }
 
@@ -916,13 +940,13 @@ const onUpdateCurrentOnu = (onu) => {
 .cic-payref { display: flex; flex-direction: column; align-items: flex-end; margin-right: 6px; line-height: 1.1; }
 .cic-payref-label { font-size: 0.7rem; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.4px; }
 .cic-payref-row { display: flex; align-items: center; gap: 6px; }
-.cic-payref-value { font-family: monospace; font-size: 1.02rem; font-weight: 700; color: #4f46e5; letter-spacing: 0.3px; }
-.cic-payref-copy { border: none; background: transparent; color: #6366f1; cursor: pointer; padding: 2px 4px; border-radius: 6px; line-height: 1; }
-.cic-payref-copy:hover { background: #eef2ff; }
+.cic-payref-value { font-family: monospace; font-size: 1.02rem; font-weight: 700; color: var(--mn-principal-texto); letter-spacing: 0.3px; }
+.cic-payref-copy { border: none; background: transparent; color: var(--mn-principal-texto); cursor: pointer; padding: 2px 4px; border-radius: 6px; line-height: 1; }
+.cic-payref-copy:hover { background: var(--mn-50); }
 
 /* ── Color identificador por sección ─────────────────────────────────────────── */
 /* MODO CLARO: fondo de color solo en el encabezado */
-.cic-card--personal     .cic-card-head { background: #EEEDFE; color: #3C3489; }
+.cic-card--personal     .cic-card-head { background: var(--mn-50); color: var(--mn-700); }
 .cic-card--direccion    .cic-card-head { background: #E6F1FB; color: #0C447C; }
 .cic-card--servicio     .cic-card-head { background: #E1F5EE; color: #085041; }
 .cic-card--credenciales .cic-card-head { background: #FAEEDA; color: #633806; }
@@ -930,33 +954,33 @@ const onUpdateCurrentOnu = (onu) => {
 .cic-card--encuesta     .cic-card-head { background: #FAECE7; color: #712B13; }
 .cic-card--ubicacion    .cic-card-head { background: #FBEAF0; color: #72243E; }
 .cic-card--otros        .cic-card-head { background: #F1EFE8; color: #2C2C2A; }
-/* El ícono hereda el color del encabezado (neutraliza .cic-card-head i { color:#6366f1 }) */
+/* El ícono hereda el color del encabezado (neutraliza .cic-card-head i { color:var(--mn-principal-texto) }) */
 .cic-card--personal     .cic-card-head i, .cic-card--direccion    .cic-card-head i,
 .cic-card--servicio     .cic-card-head i, .cic-card--credenciales .cic-card-head i,
 .cic-card--contrato     .cic-card-head i, .cic-card--encuesta     .cic-card-head i,
 .cic-card--ubicacion    .cic-card-head i, .cic-card--otros        .cic-card-head i { color: inherit; }
 
 /* ── Dark mode (issue 6): el sistema usa el ref darkMode de hook/appConfig ───── */
-.cic-dark .cic-payref-value { color: #a5b4fc; }
-.cic-dark .cic-payref-copy { color: #a5b4fc; }
-.cic-dark .cic-payref-copy:hover { background: #312e81; }
+.cic-dark .cic-payref-value { color: var(--mn-200); }
+.cic-dark .cic-payref-copy { color: var(--mn-200); }
+.cic-dark .cic-payref-copy:hover { background: var(--mn-800); }
 .cic-dark .cic-header-card,
 .cic-dark .cic-card { background: #1d1d21; border-color: #2c2c34; }
 .cic-dark .cic-card-head { color: #e5e7eb; border-color: #2c2c34; background: #26262c; }
 .cic-dark .cic-title { color: #f1f5f9; }
-.cic-dark .cic-avatar { background: #312e81; color: #c7d2fe; }
+.cic-dark .cic-avatar { background: var(--mn-800); color: var(--mn-100); }
 .cic-dark .cic-stat { background: #26262c; border-color: #2c2c34; }
 .cic-dark .cic-stat-value { color: #e5e7eb; }
 .cic-dark .cic-banner-old { background: #3a2f0b; border-color: #5c4a12; color: #fde68a; }
 .cic-dark .cic-wlabel,
 .cic-dark .cic-stat-label,
 .cic-dark .cic-subline { color: #9ca3af; }
-.cic-dark .cic-portal-link { color: #a5b4fc; }
-.cic-dark .cic-portal-link:hover { color: #c7d2fe; }
+.cic-dark .cic-portal-link { color: var(--mn-200); }
+.cic-dark .cic-portal-link:hover { color: var(--mn-100); }
 .cic-dark .cic-grid :deep(label) { color: #9ca3af; }
 
 /* MODO OSCURO: línea inferior coloreada + ícono del encabezado */
-.cic-dark .cic-card--personal     { border-bottom: 3px solid #7F77DD; }
+.cic-dark .cic-card--personal     { border-bottom: 3px solid var(--mn-principal); }
 .cic-dark .cic-card--direccion    { border-bottom: 3px solid #378ADD; }
 .cic-dark .cic-card--servicio     { border-bottom: 3px solid #1D9E75; }
 .cic-dark .cic-card--credenciales { border-bottom: 3px solid #EF9F27; }
@@ -964,7 +988,7 @@ const onUpdateCurrentOnu = (onu) => {
 .cic-dark .cic-card--encuesta     { border-bottom: 3px solid #D85A30; }
 .cic-dark .cic-card--ubicacion    { border-bottom: 3px solid #D4537E; }
 .cic-dark .cic-card--otros        { border-bottom: 3px solid #888780; }
-.cic-dark .cic-card--personal     .cic-card-head i { color: #AFA9EC; }
+.cic-dark .cic-card--personal     .cic-card-head i { color: var(--mn-300); }
 .cic-dark .cic-card--direccion    .cic-card-head i { color: #85B7EB; }
 .cic-dark .cic-card--servicio     .cic-card-head i { color: #5DCAA5; }
 .cic-dark .cic-card--credenciales .cic-card-head i { color: #FAC775; }

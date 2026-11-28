@@ -80,6 +80,7 @@ class OltOnu extends Model
         'ethernet_ports' => 'json',
         'wifi_ports' => 'json',
         'voip_ports' => 'json',
+        'password' => \App\Casts\SecretoCifrado::class,
     ];
 
     public function olt()
@@ -202,7 +203,14 @@ class OltOnu extends Model
 
     public function getOnuSignalAttribute()
     {
-        return $this->status === 'Online' ? sprintf('%s dBm / %s dBm', $this->signal_1490, $this->signal_1310) : '-';
+        if ($this->status !== 'Online') {
+            return '-';
+        }
+
+        // Rx positiva = lectura inválida (#1685): se muestra sin dato.
+        $rx = fn($v) => (is_numeric($v) && (float) $v > 0) ? '-' : $v;
+
+        return sprintf('%s dBm / %s dBm', $rx($this->signal_1490), $rx($this->signal_1310));
     }
 
     public function getOnuPonTypeAttribute()

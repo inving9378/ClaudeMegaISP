@@ -24,6 +24,11 @@ class Kernel extends HttpKernel
         // WAF ligero anti-inyección SQL — aplica a TODAS las rutas (web, api y módulos).
         // Config: config/sql_guard.php. Defensa primaria por identificador: App\Support\Security\QueryGuard.
         \App\Http\Middleware\SqlInjectionProtection::class,
+        // #1458 — medición por petición; no hace nada con config('rendimiento.registro') apagado.
+        \App\Http\Middleware\RegistroRendimiento::class,
+        // Cuenta de solo consulta (rol «Solo lectura»): aquí atrapa las peticiones con token (app y API,
+        // muchas fuera del grupo 'api'); las de sesión las revisa la copia del grupo 'web', que ya sabe la ruta.
+        \App\Http\Middleware\SoloLectura::class,
     ];
 
     /**
@@ -44,6 +49,8 @@ class Kernel extends HttpKernel
             // Bloqueo proporcional por documento tipo firma pendiente (item #9990804).
             // Kill switch OFF por default (config('talento.bloqueo_firma_pendiente_enabled')).
             \App\Modules\Addons\Talento\Middleware\BloqueoDocumentoPendienteMiddleware::class,
+            // Cuenta de solo consulta: ve todo, no cambia nada (ver App\Http\Middleware\SoloLectura).
+            \App\Http\Middleware\SoloLectura::class,
         ],
 
         'api' => [

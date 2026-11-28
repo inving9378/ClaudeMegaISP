@@ -14,6 +14,7 @@ use App\Models\FrequencyEstimatedDedicatedTime;
 use App\Models\ListTemplateVerificationTask;
 use App\Models\ObservationTask;
 use App\Models\Task;
+use App\Modules\Addons\Talento\Services\ChoqueAgendaOrdenes;
 use App\Services\DocumentTemplateService;
 use App\Services\FileUploadService;
 use App\Services\FormatDateService;
@@ -156,6 +157,10 @@ class TaskController extends Controller
 
         $input = $this->getStartAndEndTime($input);
 
+        if ($error = $this->agendaDelTicket($request, $input)) {
+            return response()->json(['message' => $error, 'errors' => ['start_time' => [$error]]], 422);
+        }
+
         $model = $this->data['model']::create($input);
 
         $model->users()->sync($request->assigned_to);
@@ -165,6 +170,48 @@ class TaskController extends Controller
         $model->sendNotifications();
 
         return $model;
+    }
+
+    /**
+     * 18-nov-2026 (plática Irving–David): la tarea que nace de un ticket se agenda como las órdenes de
+     * Talento — en punto o a la media y sin encimarse con otra orden abierta de quien la recibe. Null si
+     * se puede guardar; si no, el mensaje.
+     */
+    private function agendaDelTicket(Request $request, array $input): ?string
+    {
+        if (! $request->filled('ticket_id') || empty($input['start_time'])) {
+            return null;
+        }
+        $inicio = \App\Services\TaskScheduleService::start($input['start_date'] ?? null, (string) $input['start_time']);
+        if (! $inicio || $inicio->format('H:i') === '00:00') {
+            return null;
+        }
+        $choques = app(ChoqueAgendaOrdenes::class);
+        if (! $choques->horaPermitida($inicio)) {
+            return ChoqueAgendaOrdenes::MENSAJE_HORA;
+        }
+        foreach (\App\Models\User::whereIn('id', (array) $request->assigned_to)->get() as $usuario) {
+            if ($choque = $choques->verificar($usuario, $inicio)) {
+                return $choque['mensaje'];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * GET /scheduling/task/horario?fecha=YYYY-MM-DD&user_id=N (23-nov-2026): las medias horas del día y
+     * cuáles ya tiene ocupadas esa persona, para que «Crear tarea» del ticket no ofrezca las que chocan.
+     * Misma regla que al guardar (agendaDelTicket → ChoqueAgendaOrdenes).
+     */
+    public function horario(Request $request, ChoqueAgendaOrdenes $choques)
+    {
+        $data = $request->validate([
+            'fecha'   => 'required|date_format:Y-m-d',
+            'user_id' => 'required|integer|exists:users,id',
+        ]);
+
+        return response()->json(['franjas' => $choques->franjas((int) $data['user_id'], $data['fecha'])]);
     }
 
     /**

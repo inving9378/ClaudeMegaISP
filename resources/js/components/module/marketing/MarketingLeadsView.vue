@@ -414,8 +414,8 @@ export default {
   border-radius: 50%;
   font-size: 12px;
   font-weight: 600;
-  color: var(--mkt-avatar-texto, #4f46e5);
-  background: var(--mkt-avatar-fondo, #eef2ff);
+  color: var(--mkt-avatar-texto, var(--mn-principal-texto));
+  background: var(--mkt-avatar-fondo, var(--mn-50));
 }
 .mkt-leads__persona-textos { display: flex; flex-direction: column; min-width: 0; }
 .mkt-leads__nombre,

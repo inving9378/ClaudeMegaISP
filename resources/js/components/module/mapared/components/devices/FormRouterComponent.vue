@@ -119,6 +119,11 @@
                             /></template>
                         </div>
                     </div>
+                    <!-- #1663: disposición de puertos con el motor único -->
+                    <DisposicionPuertosCampos v-if="currentObject" :key="currentObject.id ?? 'nuevo'" :datos="currentObject.data" :equipo="object" />
+                    <!-- #1674: reconfigurar disposición (solo redibujar) de este equipo, con confirmación -->
+                    <ReconfigurarDisposicion v-if="object && object.id" class="q-mt-md" :equipo-id="object.id" @cambio="refrescarClaves" />
+                    <CampoTipoConector v-model="currentObject.tipo_conector" :equipo="object?.id ? object : null" solo-opticos />
                 </q-form>
             </q-card-section>
 
@@ -142,7 +147,10 @@
 import { ref } from "vue";
 import { errorValidation, message } from "../../../../../helpers/toastMsg";
 import { hideLoading, showLoading } from "../../../../../helpers/loading";
+import CampoTipoConector from "./CampoTipoConector.vue";
 import { saveDevice } from "../../helper/devices-request";
+import ReconfigurarDisposicion from "../ReconfigurarDisposicion.vue";
+import DisposicionPuertosCampos from "./DisposicionPuertosCampos.vue";
 
 defineOptions({
     name: "FormRouterComponent",
@@ -168,11 +176,28 @@ const emits = defineEmits(["update"]);
 
 const dialog = ref(false);
 const currentObject = ref(null);
+// #1674: tras aplicar/deshacer la reconfiguración, el formulario abierto toma las claves de disposición nuevas para no pisarlas al guardar.
+const CLAVES_DISPOSICION = ["cuadricula", "columns", "rows", "buffer12", "colores_hilo", "fibras_abajo", "disposicion"];
+const refrescarClaves = (claves) => {
+    const nuevas = claves?.[object_id()] || claves?.[String(object_id())];
+    if (!nuevas || !currentObject.value) return;
+    const data = { ...(currentObject.value.data || {}) };
+    CLAVES_DISPOSICION.forEach((k) => (k in nuevas ? (data[k] = nuevas[k]) : delete data[k]));
+    currentObject.value.data = data;
+};
+const object_id = () => props.object?.id;
 const form = ref(null);
 
 const setDefaultData = () => {
+    // #1663: copia de data (y de su disposición) para no cambiar el equipo en pantalla antes de guardar.
     currentObject.value = props.object
-        ? { ...props.object }
+        ? {
+              ...props.object,
+              data: {
+                  ...(props.object.data ?? {}),
+                  ...(props.object.data?.disposicion ? { disposicion: { ...props.object.data.disposicion } } : {}),
+              },
+          }
         : {
               name: "Router",
               layer_id: props.layer_id,
@@ -225,17 +250,15 @@ const storeOrSave = async () => {
 };
 </script>
 
-<style scope>
-.q-field.row,
-.q-field__control.row {
+<style scoped>
+:deep(.q-field.row),
+:deep(.q-field__control.row) {
     margin-left: 0px !important;
     margin-right: 0px !important;
     --bs-gutter-x: 0px !important;
 }
-.q-item__section.column {
+:deep(.q-item__section.column) {
     width: auto !important;
-}
-.q-item__section.column {
     min-width: 10px !important;
 }
 </style>

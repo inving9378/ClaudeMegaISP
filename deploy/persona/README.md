@@ -42,3 +42,28 @@ El texto del reporte sigue en voz impersonal: la persona solo sirve para filtrar
   usan un correo `@megaisp.local`, no el real.
 - Una sesión de SSH que se engancha a la sesión tmux de otra persona (`tmux attach -t web-…`)
   hereda la persona de esa sesión.
+
+## Persona en práctica (16-nov-2026)
+
+Para alguien que está conociendo el sistema (Yordanis): pregunta lo que quiera y puede pedir cambios, pero solo en
+su copia y sin tocar nada compartido ni dejar nada extra. Se marca con `practica` en la **columna 5** de `personas.tsv`.
+
+- **Su copia es un clon independiente** (`/var/www/megaisp-<persona>`), no un worktree: tiene su propia historia de git
+  y **sin remoto**, así que sus ramas `<persona>/…` no existen en el repositorio de los demás. Para revisar su trabajo,
+  quien lo pida hace `git fetch /var/www/megaisp-<persona> <persona>/<tema>`. Sin `.env` ni `node_modules`.
+- **Su Claude tiene su propia configuración** (`CLAUDE_CONFIG_DIR=~/.claude-<persona>`): ajustes, historial,
+  conversaciones y permisos aparte; el inicio de sesión es el compartido (enlace a `.credentials.json`). Modelo Sonnet,
+  modo manual, sin memoria automática, tareas programadas, workflows ni artifacts.
+- `deploy/persona/limites.py` (hooks `PreToolUse` y `SessionStart` en su configuración y también en la de usuario
+  compartida, por si se lanzara sin la suya): listas cerradas de herramientas y de comandos (solo leer: ls, cat, grep,
+  find, sed -n, git status/log/diff…; git switch/branch/commit solo en ramas `<persona>/…`); los archivos se cambian con
+  la edición de Claude y solo dentro de su clon, nunca bitácoras, reportes, `.claude/` ni `storage/`; nada de base de
+  datos, pruebas, builds, red, direcciones internas, credenciales ni conversaciones de otros. Falla abierto para los demás.
+- Su terminal web (`~/.bashrc`, rama de `TTYD_USER`) abre Claude directo en su clon con `exec`; su sesión tmux no tiene
+  tecla de prefijo ni ratón (no se puede abrir una ventana con shell). Si Claude se cierra, la terminal se cierra.
+- En el sistema web su cuenta tiene el rol «Solo lectura» (middleware `SoloLectura`): ve todo, no guarda nada.
+- **Lo que falta para que sea hermético (necesita root, lo hace Irving):**
+  1. `apt install socat`: con eso se enciende solo el sandbox ya configurado en su Claude, que también encierra lo que
+     él teclee con `!` (escribir solo en su clon, sin red, sin leer credenciales). Hoy `!` corre sin restricciones.
+  2. Que `/logout` no afecte a todos: su propio inicio de sesión de Claude (otra cuenta o llave), o una cuenta del
+     servidor propia. Hoy comparte el de todos.

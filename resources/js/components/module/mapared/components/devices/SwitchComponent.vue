@@ -25,34 +25,15 @@
                         {{ device.name }}
                     </q-item-label>
                 </q-item-section>
-                <q-item-section
-                    avatar
-                    @click.stop="(ev) => ev.preventDefault()"
-                    v-if="hasEdit"
-                >
-                    <form-switch-component
-                        :object="device"
+                <q-item-section avatar @click.stop="(ev) => ev.preventDefault()">
+                    <!-- #1676: cabecera única de acciones (helper/cabeceraEquipo.js): ver, editar, resto, eliminar al final -->
+                    <cabecera-equipo
+                        variante="lista"
+                        :device="device"
+                        :has-edit="hasEdit"
                         @update="(data) => emits('update', data)"
+                        @eliminar="showConfirm = true"
                     />
-                </q-item-section>
-                <q-item-section avatar>
-                    <change-connections-state :ports="device.ports"
-                /></q-item-section>
-                <q-item-section
-                    avatar
-                    @click.stop="(ev) => ev.preventDefault()"
-                    v-if="hasEdit"
-                >
-                    <q-btn
-                        round
-                        size="sm"
-                        color="danger"
-                        icon="delete"
-                        @click.stop="showConfirm = true"
-                        ><q-tooltip class="bg-danger"
-                            >Eliminar</q-tooltip
-                        ></q-btn
-                    >
                 </q-item-section>
             </template>
             <q-card v-if="expanded">
@@ -77,7 +58,7 @@
                                 />
                             </q-item-section>
                         </q-item>
-                        <q-item v-if="portsConsole.length > 0">
+                        <q-item class="mr-fila-puertos" v-if="portsConsole.length > 0">
                             <q-item-section>
                                 <q-item-label
                                     :style="{
@@ -113,7 +94,7 @@
                                 />
                             </q-item-section>
                         </q-item>
-                        <q-item v-if="ports1GB.length > 0">
+                        <q-item class="mr-fila-puertos" v-if="ports1GB.length > 0">
                             <q-item-section>
                                 <q-item-label
                                     :style="{
@@ -149,7 +130,7 @@
                                 />
                             </q-item-section>
                         </q-item>
-                        <q-item v-if="ports10GB.length > 0">
+                        <q-item class="mr-fila-puertos" v-if="ports10GB.length > 0">
                             <q-item-section>
                                 <q-item-label
                                     :style="{
@@ -185,7 +166,7 @@
                                 />
                             </q-item-section>
                         </q-item>
-                        <q-item v-if="ports100GB.length > 0">
+                        <q-item class="mr-fila-puertos" v-if="ports100GB.length > 0">
                             <q-item-section>
                                 <q-item-label
                                     :style="{
@@ -233,7 +214,7 @@
                                     </q-item-label>
                                 </q-item-section>
                             </q-item>
-                            <q-item
+                            <q-item class="mr-fila-puertos"
                                 v-for="(row, rowIndex) in groupedPorts"
                                 :key="`row-${rowIndex}`"
                             >
@@ -283,6 +264,7 @@ import { hideLoading, showLoading } from "../../../../../helpers/loading";
 import { message } from "../../../../../helpers/toastMsg";
 import { destroyDevice } from "../../helper/devices-request";
 import FormSwitchComponent from "./FormSwitchComponent.vue";
+import CabeceraEquipo from "../others/CabeceraEquipo.vue";
 import ChangeConnectionsState from "../others/ChangeConnectionsState.vue";
 import DialogConfirm from "../others/DialogConfirm.vue";
 import {

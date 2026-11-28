@@ -14,7 +14,11 @@ use App\Modules\Addons\MapaRed\Models\MapaRedLayerRoute;
 use App\Modules\Addons\MapaRed\Models\MapaRedProyect;
 use App\Modules\Addons\MapaRed\Repositories\MapaRedLayerRepository;
 use App\Modules\Addons\MapaRed\Repositories\MapaRedProyectRepository;
+use App\Modules\Addons\MapaRed\Services\ClasificacionCapaService;
+use App\Modules\Addons\MapaRed\Services\ClasificacionInvalidaException;
+use App\Modules\Addons\MapaRed\Support\FormaCoordenadas;
 use App\Modules\Addons\MapaRed\Support\LayerConfig;
+use App\Modules\Addons\MapaRed\Support\PermisoEscritura;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -43,7 +47,35 @@ class LayersController extends Controller
     public function configuration(Request $request, $id)
     {
         $layer = MapaRedLayer::find($id);
-        return $this->layerConfig($layer);
+        // #1338 — el site pide la carga ligera (sin las conexiones completas); las demás pantallas no.
+        // #2050: `estructura` = la misma carga ligera, empaquetada.
+        return $this->layerConfig($layer, $request->boolean('ligero') && $layer?->dialog === 'site', $request->boolean('estructura'));
+    }
+
+    /**
+     * #1338 — conexiones completas de uno o varios equipos/entradas del elemento, al encender su ojo
+     * (o todas de una vez con «Mostrar todos»). Solo consulta.
+     */
+    public function conexiones(Request $request, int $id)
+    {
+        $datos = $request->validate([
+            'equipos' => ['sometimes', 'array', 'max:1000'],
+            'equipos.*' => ['integer'],
+            'entradas' => ['sometimes', 'array', 'max:1000'],
+            'entradas.*' => ['integer'],
+            'solo_version' => ['sometimes', 'boolean'],
+        ]);
+        $layer = MapaRedLayer::findOrFail($id);
+        // #2065 — la marca se toma ANTES de leer: si algo cambia en medio, la siguiente comparación lo nota.
+        $version = $this->versionConexiones($layer);
+        if ($request->boolean('solo_version')) {
+            return response()->json(['version' => $version]);
+        }
+
+        return response()->json([
+            'version' => $version,
+            'connections' => $this->conexionesDe($layer, array_map('intval', $datos['equipos'] ?? []), array_map('intval', $datos['entradas'] ?? [])),
+        ]);
     }
 
     /**
@@ -126,10 +158,44 @@ class LayersController extends Controller
         return response()->json($processedResults);
     }
 
+    /**
+     * Item #1336 — la ruta solo exige algún permiso de edición; aquí se revisa el del tipo del
+     * elemento (maps_{dialog}_{accion}), el mismo que la pantalla revisa para mostrar el botón.
+     */
+    private function elementoConPermiso($id, string $accion): MapaRedLayer
+    {
+        $layer = MapaRedLayer::findOrFail($id);
+        PermisoEscritura::exigirElemento($layer->dialog, $accion);
+
+        return $layer;
+    }
+
+    /** #2239 — 422 si las coordenadas no tienen la forma del tipo. Se llama ANTES de escribir. */
+    private function exigirForma(?string $type, ?string $dialog, mixed $coords): void
+    {
+        $error = FormaCoordenadas::error($type, $dialog, $coords);
+        abort_if($error !== null, 422, (string) $error);
+    }
+
+    /** #2239 — las coordenadas que van a una ruta se revisan contra la forma de esa capa. */
+    private function exigirFormaDeRuta($rutaId, mixed $coords): MapaRedLayer
+    {
+        $ruta = is_numeric($rutaId) ? MapaRedLayer::find($rutaId) : null;
+        abort_if($ruta === null, 422, 'El cable indicado no existe.');
+        $this->exigirForma($ruta->type, $ruta->dialog, $coords);
+
+        return $ruta;
+    }
+
     public function store(Request $request)
     {
+        PermisoEscritura::exigirElemento($request->input('dialog'), 'add');
         $data = $request->all();
         $data['classification'] = 'project';
+        $this->exigirForma($request->input('type'), $request->input('dialog'), $request->input('coords'));
+        foreach ($request->input('selected_routes') ?? [] as $r) {
+            $this->exigirFormaDeRuta($r['route'] ?? null, $r['coords'] ?? null);
+        }
         $object = $this->repository->create($data);
         $object->refresh();
         if (isset($request->selected_routes)) {
@@ -152,14 +218,34 @@ class LayersController extends Controller
 
     public function update(Request $request, $id)
     {
-        $object = $this->repository->find($id);
-        $this->repository->update($object, $request->all());
+        $object = $this->elementoConPermiso($id, 'edit');
+        if ($request->filled('dialog') && $request->input('dialog') !== $object->dialog) {
+            PermisoEscritura::exigirElemento($request->input('dialog'), 'edit');
+        }
+        if ($request->has('coords')) {
+            $this->exigirForma(
+                $request->input('type') ?: $object->type,
+                $request->input('dialog') ?: $object->dialog,
+                $request->input('coords')
+            );
+        }
+        $datos = $request->all();
+        // #1615: editar el elemento reemplaza su «data» completo; la configuración de zonas del site
+        // (data.zonas: código y prefijo) se conserva si la petición no la trae.
+        if (array_key_exists('data', $datos) && is_array($object->data) && isset($object->data['zonas'])) {
+            $nueva = is_array($datos['data']) ? $datos['data'] : (json_decode((string) $datos['data'], true) ?: []);
+            if (! array_key_exists('zonas', $nueva)) {
+                $nueva['zonas'] = $object->data['zonas'];
+                $datos['data'] = $nueva;
+            }
+        }
+        $this->repository->update($object, $datos);
         return response()->json($this->projectsRepository->getDataFromObject($object));
     }
 
     public function destroy($id)
     {
-        $object = MapaRedLayer::find($id);
+        $object = $this->elementoConPermiso($id, 'remove');
         $object->delete();
         return response()->json($object);
     }
@@ -167,6 +253,10 @@ class LayersController extends Controller
     public function destroyMultiple(Request $request)
     {
         $layers = $request->input('layers');
+        // Se revisa todo antes de borrar nada, para no dejar la selección a medias.
+        foreach (MapaRedLayer::whereIn('id', (array) $layers)->pluck('dialog') as $dialog) {
+            PermisoEscritura::exigirElemento($dialog, 'remove');
+        }
         $deleted = [];
         foreach ($layers as $id) {
             $object = MapaRedLayer::find($id);
@@ -178,13 +268,24 @@ class LayersController extends Controller
 
     public function coords(Request $request, $id)
     {
-        $object = MapaRedLayer::find($id);
-        $object->coords = $request->input('coords');
+        $object = $this->elementoConPermiso($id, 'edit');
+        if ($request->has('coords')) {
+            $this->exigirForma($object->type, $object->dialog, $request->input('coords'));
+        }
+        // #2239: se revisan todas las rutas antes de escribir, para no dejar el movimiento a medias.
+        $rutas = [];
+        foreach ($request->input('updatesRoutes') ?? [] as $i => $r) {
+            $rutas[$i] = $this->exigirFormaDeRuta($r['id'] ?? null, $r['coords'] ?? null);
+        }
+        // Sin `coords` en la petición no se borran las guardadas.
+        if ($request->has('coords')) {
+            $object->coords = $request->input('coords');
+        }
         $object->distance = $request->input('distance');
         $object->save();
         if (isset($request->updatesRoutes)) {
-            foreach ($request->updatesRoutes as $r) {
-                MapaRedLayer::find($r['id'])->update([
+            foreach ($request->updatesRoutes as $i => $r) {
+                $rutas[$i]->update([
                     'coords' => $r['coords'],
                     'distance' => $r['distance'],
                 ]);
@@ -193,7 +294,7 @@ class LayersController extends Controller
         return response()->json($this->projectsRepository->getDataFromObject($object));
     }
 
-    public function changeClassification(Request $request)
+    public function changeClassification(Request $request, ClasificacionCapaService $clasificacion)
     {
         $map = [
             'MapLayer' => MapaRedLayer::class,
@@ -201,11 +302,17 @@ class LayersController extends Controller
         ];
         $class = $map[$request->type] ?? null;
         $object = $class ? $class::find($request->id) : null;
-        if ($object instanceof MapaRedProyect) {
-            DB::statement('with recursive subtree as (select id from mapared_proyects where id=? union all select p.id from mapared_proyects p join subtree s on p.parent_id=s.id) update mapared_layers set classification = ? where project_id in (select id from subtree)', [$object->id, $request->classification]);
-        } else {
-            $object->classification = $request->classification;
-            $object->save();
+        if (! $object) {
+            return response()->json(['message' => 'El elemento no existe.'], 404);
+        }
+        // Pasar cajas de segundo nivel a Red lo confirma quien instala (permiso aparte, aditivo).
+        if ($request->classification === 'network' && $clasificacion->incluyeCajasDeServicio($object)) {
+            abort_unless(PermisoEscritura::puede(auth()->user(), [PermisoEscritura::PERMISO_PASO_RED]), 403, 'No tienes permiso para confirmar el paso de una caja a Red.');
+        }
+        try {
+            $clasificacion->cambiar($object, (string) $request->classification);
+        } catch (ClasificacionInvalidaException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
         }
         return response()->json($this->projectsRepository->getNodes());
     }
@@ -360,15 +467,28 @@ class LayersController extends Controller
         $data['route_id'] = $request->route;
         $data['layer_id'] = $id;
         $data['input'] = $request->inputs;
+        // #2177 — con lado elegido, el cable nuevo queda al final de esa columna.
+        unset($data['lado'], $data['orden']);
+        if ($request->filled('lado')) {
+            $data['lado'] = $request->validate(['lado' => 'in:izq,der'])['lado'];
+            $data['orden'] = 1 + (int) MapaRedLayerRoute::where('layer_id', $object->id)->get()
+                ->filter(fn ($e) => ($e->lado ?: ((int) $e->input % 2 === 0 ? 'der' : 'izq')) === $data['lado'])
+                ->max(fn ($e) => $e->orden ?: (int) $e->input);
+        }
+        // #2239: `coords` es el trazo del CABLE (el elemento conserva su ubicación). Se revisa antes de escribir.
+        $traeTrazo = $request->filled('coords');
+        $layer = $traeTrazo
+            ? $this->exigirFormaDeRuta($request->route, $request->input('coords'))
+            : MapaRedLayer::find($request->route);
         MapaRedLayerRoute::create($data);
-        $object->coords = $request->coords;
         $object->distance = $request->total_distance;
         if ($request->update_layer) {
             $object->inputs = $request->inputs;
             $object->save();
         }
-        $layer = MapaRedLayer::find($request->route);
-        $layer->coords = $request->coords;
+        if ($traeTrazo) {
+            $layer->coords = $request->coords;
+        }
         $layer->distance = $request->total_distance;
         $layer->save();
         return $this->layerConfig($object);

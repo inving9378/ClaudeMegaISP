@@ -3,7 +3,6 @@
 namespace Tests\Feature\Roadmap;
 
 use App\Models\User;
-use App\Modules\Addons\Roadmap\Console\DestrabarCommand;
 use App\Modules\Addons\Roadmap\Models\RoadmapItem;
 use App\Modules\Addons\Roadmap\Services\JarvisService;
 use App\Modules\Addons\Roadmap\Services\RoadmapCircuitoService;
@@ -168,10 +167,11 @@ class VueltasVaciasTest extends TestCase
             'estado_aprobacion' => 'requiere_irving', 'worker_sid' => null]);
         $i->forceFill(['vueltas_vacias' => 2, 'ultima_vuelta_vacia_at' => now()->subMinutes(5)])->saveQuietly();
 
-        $columnas = (new \ReflectionClassConstant(DestrabarCommand::class, 'COLUMNAS_NECESARIAS'))->getValue();
-        $sinContador = array_values(array_diff($columnas, ['vueltas_vacias']));
+        // Sin la columna del contador (cualquier consulta recortada) el guard la lee de la BD.
+        $completas   = array_keys($i->fresh()->getAttributes());
+        $sinContador = array_values(array_diff($completas, ['vueltas_vacias']));
 
-        foreach ([$columnas, $sinContador] as $select) {
+        foreach ([$completas, $sinContador] as $select) {
             $r = app(JarvisService::class)->aprobarMecanico(RoadmapItem::select($select)->find($i->id));
             $this->assertFalse($r['aprobado']);
             $this->assertStringContainsString('[VUELTAS VACÍAS]', $r['motivo']);

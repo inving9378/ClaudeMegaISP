@@ -30,6 +30,16 @@ class MapaRedDevicePort extends Model
         'potencia_inicial_at',
         'zone',
         'data',
+        // #1399 — puerto desde el catálogo de equipos.
+        'conector_tipo',
+        'transceiver',
+        'estado',
+        'vista',
+        'pos_x',
+        'pos_y',
+        'encendido',
+        // #2231 — color TIA-598 de la cola en un splitter pintado.
+        'color_cola',
     ];
 
     /**
@@ -51,6 +61,7 @@ class MapaRedDevicePort extends Model
 
     protected $casts = [
         'connected' => 'boolean',
+        'encendido' => 'boolean',
         'data' => 'json',
     ];
 

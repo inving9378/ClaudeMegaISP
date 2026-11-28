@@ -543,7 +543,7 @@ export default {
     async load() {
       this.loading = true;
       try {
-        const params = { ...this.filters, per_page: 50 };
+        const params = { ...this.filters, per_page: 50, order: 'fecha' };
         if (this.colaboradorId) params.colaborador_id = this.colaboradorId;
         const { data } = await axios.get('/talento/api/ordenes', { params });
         this.orders = data?.data ?? [];

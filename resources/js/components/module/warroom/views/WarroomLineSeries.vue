@@ -52,6 +52,7 @@
 
 <script>
 import { Chart } from 'chart.js/auto';
+import { colorTema } from '../../../../helpers/colorTema';
 
 const PALETTE = [
   '#534AB7','#1D9E75','#BA7517','#D4537E','#185FA5',
@@ -218,10 +219,10 @@ export default {
             legend: { display: false }, // leyenda custom
             tooltip: {
               backgroundColor: '#12122a',
-              borderColor:     '#534AB7',
+              borderColor:     colorTema(),
               borderWidth:     1,
-              titleColor:      '#c0b8ff',
-              bodyColor:       '#e0deff',
+              titleColor:      colorTema('--mn-200', '#BBDEFB'),
+              bodyColor:       colorTema('--mn-100', '#DCEEFC'),
               padding:         10,
               callbacks: {
                 title: (items) => {
@@ -276,7 +277,7 @@ export default {
 .wls-title {
   font-size: 0.95rem;
   font-weight: 600;
-  color: #c0b8ff;
+  color: var(--mn-100);
 }
 
 .wls-controls {
@@ -306,12 +307,12 @@ export default {
   white-space: nowrap;
 }
 .wls-pill.active {
-  background: #534AB7;
+  background: var(--mn-principal);
   color: #fff;
 }
 .wls-pill:hover:not(.active) {
-  background: rgba(83,74,183,0.3);
-  color: #c0b8ff;
+  background: rgba(var(--mn-principal-rgb), 0.3);
+  color: var(--mn-100);
 }
 
 .wls-placeholder {
@@ -327,8 +328,8 @@ export default {
 .wls-spinner {
   width: 28px;
   height: 28px;
-  border: 3px solid rgba(83,74,183,0.3);
-  border-top-color: #534AB7;
+  border: 3px solid rgba(var(--mn-principal-rgb), 0.3);
+  border-top-color: var(--mn-principal);
   border-radius: 50%;
   animation: wls-spin 0.8s linear infinite;
 }
@@ -364,7 +365,7 @@ export default {
   cursor: pointer;
   transition: opacity 0.15s, background 0.15s;
   font-size: 0.78rem;
-  color: #c0b8ff;
+  color: var(--mn-100);
 }
 .wls-chip:hover {
   background: rgba(255,255,255,0.10);
@@ -378,7 +379,7 @@ export default {
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  background: var(--chip-color, #534AB7);
+  background: var(--chip-color, var(--mn-principal));
   flex-shrink: 0;
 }
 

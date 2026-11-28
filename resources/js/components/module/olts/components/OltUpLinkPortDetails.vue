@@ -1,6 +1,8 @@
 <template>
     <q-table
         v-table-resizable="visibleColumns"
+        class="tabla-listado"
+        @mouseover="tituloSiCorta"
         :columns="visibleColumns"
         :rows="props.object.rows"
         :loading="props.object.loading"
@@ -143,6 +145,7 @@
 import { ref, computed, onMounted } from "vue";
 import { darkMode } from "../../../../hook/appConfig";
 import { useDataTable } from "../../../../composables/useDataTable";
+import { tituloSiCorta } from "../../../../helpers/tablaListado.js";
 
 defineOptions({
     name: "OltUpLinkPortDetails",

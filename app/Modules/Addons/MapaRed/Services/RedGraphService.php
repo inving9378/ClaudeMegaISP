@@ -12,6 +12,9 @@ use App\Modules\Addons\MapaRed\Models\MapaRedPuerto;
 use App\Modules\Addons\MapaRed\Models\MapaRedSplitter;
 use App\Modules\Addons\MapaRed\Models\MapaRedDevicePort;
 use App\Modules\Addons\MapaRed\Models\MapaRedFiber;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\MorphTo;
+use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -26,6 +29,9 @@ use InvalidArgumentException;
  */
 class RedGraphService
 {
+    /** #1371: puertos que leyó el recorrido durante el paraDibujo() en curso (id => modelo). */
+    private array $puertosLeidos = [];
+
     private const CACHE_PREFIX = 'mapared:red_graph';
 
     private const CACHE_VERSION_KEY = self::CACHE_PREFIX.':version';
@@ -101,15 +107,20 @@ class RedGraphService
         return $this->recordar(
             $this->claveEnlace((int) $enlace->id).':dibujo',
             function () use ($enlace, $maxSaltos) {
+                // #1371 (punto 1): el recorrido ya leyó el puerto del NAP; se reusa en vez de buscarlo
+                // otra vez. Si el recorrido vino de caché, la memoria está vacía y se lee como antes.
+                $this->puertosLeidos = [];
                 $ruta = $this->trazar($enlace, $maxSaltos);
 
-                $puertoInicial = $enlace->puerto_nap_id ? MapaRedPuerto::find($enlace->puerto_nap_id) : null;
+                $idNap = (int) $enlace->puerto_nap_id;
+                $puertoInicial = $idNap ? ($this->puertosLeidos[$idNap] ?? MapaRedPuerto::find($idNap)) : null;
+                $this->puertosLeidos = [];
 
                 $elementos = [[
                     'tipo' => 'enlace_servicio',
                     'id' => (int) $enlace->id,
                     'etiqueta' => $enlace->cliente_nombre,
-                    'posicion' => $puertoInicial ? $this->posicionDeviceDe($puertoInicial->puertable) : null,
+                    'posicion' => $puertoInicial ? $this->posicionDeviceDe($this->duenoSiEsDevice($puertoInicial, 'puertable')) : null,
                 ]];
 
                 foreach ($ruta['segmentos'] as $segmento) {
@@ -126,7 +137,7 @@ class RedGraphService
                         'tipo' => 'puerto_pon',
                         'id' => (int) $ruta['puerto_pon']->id,
                         'etiqueta' => trim(($ruta['puerto_pon']->frame ?? '').'/'.($ruta['puerto_pon']->slot ?? '').'/'.($ruta['puerto_pon']->numero ?? ''), '/'),
-                        'posicion' => $this->posicionDeviceDe($ruta['puerto_pon']->puertable),
+                        'posicion' => $this->posicionDeviceDe($this->duenoSiEsDevice($ruta['puerto_pon'], 'puertable')),
                     ];
                 }
 
@@ -166,6 +177,264 @@ class RedGraphService
             self::CACHE_PREFIX.':v'.$this->version().':diagrama:puerto:'.$puertoId,
             fn () => $this->caminarDiagrama($puertoId, $maxNodos)
         );
+    }
+
+    /**
+     * Item #1367 (lámpara por puerto OLT, F1) — abanico AGUAS ABAJO desde un puerto PON del
+     * diagrama (`mapared_devices*`), con las mismas reglas de dirección que `caminarDiagrama`
+     * pero en sentido contrario: splitter entrando por la ENTRADA → se expande a todas sus
+     * SALIDAS; entrando por una salida es "hacia la OLT" y no se expande; organizador in↔out
+     * del mismo nombre; hilos por todas sus uniones; dispositivo `client` = hoja (cliente).
+     * Tolera ciclos (visitados) y rutas incompletas; tope de nodos. Solo lectura, sin caché
+     * (el abanico cambia al editar el diagrama). Sin `mapared_enlaces`.
+     *
+     * Cortes (`mapared_fibers_cut`): por #1237 son «abrir hilo para empalmar», no averías,
+     * así que por defecto solo se AVISA (`cortes`); con `$respetarCortes` un hilo con corte
+     * `open` no se atraviesa.
+     *
+     * @return array{puerto_id:int, origen:?array, tramos:array, cajas:array, clientes:array, total_clientes:int, cortes:array, truncado:bool, motivo:?string}
+     */
+    public function abanicoDesdePuertoPon(int $puertoId, int $maxNodos = 20000, bool $respetarCortes = false): array
+    {
+        $P = MapaRedDevicePort::class;
+        $F = MapaRedFiber::class;
+        $r = ['puerto_id' => $puertoId, 'origen' => null, 'tramos' => [], 'cajas' => [], 'clientes' => [], 'total_clientes' => 0, 'cortes' => [], 'truncado' => false, 'motivo' => null];
+        $ini = DB::table('mapared_devices_ports')->find($puertoId);
+        $dev = $ini ? DB::table('mapared_devices')->find($ini->device_id) : null;
+        if (! $ini || ! $dev || $dev->type !== 'olt' || $ini->type !== 'out') {
+            $r['motivo'] = 'El puerto no existe o no es un puerto PON (salida) de una OLT.';
+
+            return $r;
+        }
+        $r['origen'] = ['olt' => $dev->name, 'puerto' => $ini->name, 'tarjeta' => $ini->card];
+
+        $visitados = ['P'.$puertoId => true];
+        $cola = [['P', $puertoId, 'inicio']];
+        $dispositivos = [(int) $dev->id => $dev];
+        $capas = [];
+        $cajas = [];     // layer_id => ['id','etiqueta','tipo','clientes']
+        $tramosIds = []; // layer_id (cable) => true
+        $clientes = [];
+        $cortes = [];
+        $i = 0;
+        // #1555 — lecturas por NIVEL (whereIn) con memoria: puertos, dispositivos, hilos, cortes, uniones,
+        // hermanos de splitter/organizador y capas se piden una vez por frontera, no por nodo.
+        $puertos = [];   // id => fila|null
+        $fibras = [];    // id => fila|null
+        $cortesAbiertos = []; // fiber_id => fila de corte (la primera)
+        $unionesDe = ['P' => [], 'F' => []]; // id => filas
+        $porDispositivo = []; // device_id => puertos ordenados por id
+                $cargarCapas = function (array $ids) use (&$capas) {
+            $ids = array_values(array_unique(array_filter(array_map('intval', $ids), fn ($x) => $x > 0 && ! array_key_exists($x, $capas))));
+            if ($ids === []) {
+                return;
+            }
+            $filas = DB::table('mapared_layers')->whereIn('id', $ids)->get(['id', 'dialog', 'type', 'text', 'label', 'data', 'lat', 'lng'])->keyBy('id');
+            foreach ($ids as $x) {
+                $capas[$x] = $filas[$x] ?? null;
+            }
+        };
+        $precargar = function (array $frontera) use (&$puertos, &$fibras, &$cortesAbiertos, &$unionesDe, &$porDispositivo, &$dispositivos, $cargarCapas, $P, $F) {
+            $idsP = [];
+            $idsF = [];
+            foreach ($frontera as [$t, $id]) {
+                $t === 'P' ? $idsP[$id] = true : $idsF[$id] = true;
+            }
+            $faltaP = array_values(array_filter(array_keys($idsP), fn ($x) => ! array_key_exists($x, $puertos)));
+            if ($faltaP) {
+                $filas = DB::table('mapared_devices_ports')->whereIn('id', $faltaP)->get()->keyBy('id');
+                foreach ($faltaP as $x) {
+                    $puertos[$x] = $filas[$x] ?? null;
+                }
+            }
+            $faltaF = array_values(array_filter(array_keys($idsF), fn ($x) => ! array_key_exists($x, $fibras)));
+            $capasPorLeer = [];
+            if ($faltaF) {
+                $filas = DB::table('mapared_fibers')->whereIn('id', $faltaF)->get()->keyBy('id');
+                foreach ($faltaF as $x) {
+                    $fibras[$x] = $filas[$x] ?? null;
+                    $capasPorLeer[] = $fibras[$x]?->fiber_id;
+                }
+                foreach (DB::table('mapared_fibers_cut')->whereIn('fiber_id', $faltaF)->where('state', 'open')->get(['id', 'layer_id', 'fiber_id']) as $c) {
+                    $cortesAbiertos[$c->fiber_id] ??= $c;
+                }
+            }
+            // dispositivos de los puertos de la frontera
+            $devs = [];
+            foreach (array_keys($idsP) as $x) {
+                if ($puertos[$x] && ! isset($dispositivos[$puertos[$x]->device_id])) {
+                    $devs[$puertos[$x]->device_id] = true;
+                }
+            }
+            if ($devs) {
+                $filas = DB::table('mapared_devices')->whereIn('id', array_keys($devs))->get()->keyBy('id');
+                foreach (array_keys($devs) as $x) {
+                    $dispositivos[$x] = $filas[$x] ?? null;
+                }
+            }
+            // hermanos: salidas del splitter / par del organizador
+            $hermDevs = [];
+            foreach (array_keys($idsP) as $x) {
+                $p = $puertos[$x];
+                $d = $p ? ($dispositivos[$p->device_id] ?? null) : null;
+                if ($d) {
+                    $capasPorLeer[] = $d->layer_id;
+                    if (in_array($d->type, ['splitter', 'organizer'], true) && ! isset($porDispositivo[$d->id])) {
+                        $hermDevs[$d->id] = true;
+                    }
+                }
+            }
+            if ($hermDevs) {
+                foreach (array_keys($hermDevs) as $x) {
+                    $porDispositivo[$x] = [];
+                }
+                foreach (DB::table('mapared_devices_ports')->whereIn('device_id', array_keys($hermDevs))->orderBy('id')->get() as $h) {
+                    $porDispositivo[$h->device_id][] = $h;
+                }
+            }
+            // uniones (ambos sentidos) de la frontera
+            foreach (['P' => [$P, $idsP], 'F' => [$F, $idsF]] as $t => [$tc, $ids]) {
+                $ids = array_values(array_filter(array_keys($ids), fn ($x) => ! array_key_exists($x, $unionesDe[$t])));
+                if (! $ids) {
+                    continue;
+                }
+                foreach ($ids as $x) {
+                    $unionesDe[$t][$x] = [];
+                }
+                $filas = DB::table('mapared_devices_ports_connections')
+                    ->where(fn ($q) => $q->where('from_type', $tc)->whereIn('from_id', $ids))
+                    ->orWhere(fn ($q) => $q->where('to_type', $tc)->whereIn('to_id', $ids))
+                    ->get(['from_type', 'from_id', 'to_type', 'to_id', 'layer_id']);
+                $set = array_flip($ids);
+                foreach ($filas as $u) {
+                    $capasPorLeer[] = $u->layer_id;
+                    if ($u->from_type === $tc && isset($set[(int) $u->from_id])) {
+                        $unionesDe[$t][(int) $u->from_id][] = $u;
+                    }
+                    if ($u->to_type === $tc && isset($set[(int) $u->to_id])) {
+                        $unionesDe[$t][(int) $u->to_id][] = $u;
+                    }
+                }
+            }
+            $cargarCapas($capasPorLeer);
+        };
+        $capa = function (?int $id) use (&$capas) {
+            if (! $id) {
+                return null;
+            }
+            if (! array_key_exists($id, $capas)) {
+                $capas[$id] = DB::table('mapared_layers')->where('id', $id)->first(['id', 'dialog', 'type', 'text', 'label', 'data', 'lat', 'lng']);
+            }
+
+            return $capas[$id];
+        };
+        $caja = function (?int $layerId) use (&$cajas, $capa) {
+            $l = $capa($layerId);
+            if ($l && $l->type === 'marker' && ! isset($cajas[$layerId])) {
+                $cajas[$layerId] = ['id' => (int) $l->id, 'etiqueta' => self::nombreCapa($l), 'tipo' => $l->dialog === 'site' ? 'site' : ($l->dialog === 'junction_box' ? 'caja_empalme' : 'caja_servicio'), 'posicion' => $l->lat !== null ? ['lat' => (float) $l->lat, 'lng' => (float) $l->lng] : null, 'clientes' => 0];
+            }
+        };
+        $encolar = function (string $t, int $id, string $modo) use (&$visitados, &$cola) {
+            $k = $t.$id.($t === 'P' ? ':'.$modo : '');
+            if (! isset($visitados[$k])) {
+                $visitados[$k] = true;
+                $cola[] = [$t, $id, $modo];
+            }
+        };
+
+        while ($cola !== []) {
+            $nivel = $cola;
+            $cola = [];
+            $precargar($nivel);
+            foreach ($nivel as [$t, $id, $modo]) {
+            if ($i >= $maxNodos) {
+                $r['truncado'] = true;
+                $r['motivo'] = 'El abanico es demasiado extenso (límite de '.$maxNodos.' nodos).';
+                break 2;
+            }
+            $i++;
+
+            if ($t === 'F') {
+                $f = $fibras[$id] ?? null;
+                $lc = $f ? $capa((int) $f->fiber_id) : null;
+                if ($lc && ! isset($tramosIds[$lc->id])) {
+                    $tramosIds[$lc->id] = true;
+                }
+                $corte = $cortesAbiertos[$id] ?? null;
+                if ($corte) {
+                    $cortes[$id] = ['hilo_id' => $id, 'cable' => $lc?->text, 'layer_id' => $corte->layer_id ? (int) $corte->layer_id : null];
+                    if ($respetarCortes) {
+                        continue;
+                    }
+                }
+            } else {
+                $p = $puertos[$id] ?? null;
+                $d = $p ? ($dispositivos[$p->device_id] ?? null) : null;
+                if (! $p || ! $d) {
+                    continue;
+                }
+                if ($d->layer_id) {
+                    $caja((int) $d->layer_id);
+                }
+                if ($d->type === 'client') {
+                    $clientes[$id] = ['puerto_id' => $id, 'cliente_id' => $p->client_id ? (int) $p->client_id : null, 'dispositivo' => $d->name, 'caja_id' => $d->layer_id ? (int) $d->layer_id : null];
+                    if ($d->layer_id && isset($cajas[(int) $d->layer_id])) {
+                        $cajas[(int) $d->layer_id]['clientes']++;
+                    }
+
+                    continue;
+                }
+                if ($modo === 'conn' && $d->type === 'splitter' && $p->type === 'out') {
+                    continue; // entrar por una salida = hacia la OLT
+                }
+                if ($d->type === 'splitter' && $p->type === 'in' && $modo !== 'salto') {
+                    foreach ($porDispositivo[$d->id] ?? [] as $o) {
+                        if ($o->type === 'out') {
+                            $encolar('P', (int) $o->id, 'salto');
+                        }
+                    }
+                } elseif ($d->type === 'organizer' && $modo === 'conn') {
+                    $par = collect($porDispositivo[$d->id] ?? [])->first(fn ($h) => $h->name === $p->name && $h->type === ($p->type === 'in' ? 'out' : 'in'));
+                    if ($par) {
+                        $encolar('P', (int) $par->id, 'salto');
+                    }
+                }
+                if ($modo === 'salto' && $d->type === 'splitter') {
+                    // salida de splitter alcanzada por expansión: ahora sí sigue por sus uniones
+                } elseif ($modo === 'conn' && $d->type === 'splitter') {
+                    continue; // entrada ya expandida arriba
+                }
+            }
+
+            $tc = $t === 'P' ? $P : $F;
+            $uniones = $unionesDe[$t][$id] ?? [];
+            foreach ($uniones as $u) {
+                [$ot, $oid] = ($u->from_type === $tc && (int) $u->from_id === $id) ? [$u->to_type, (int) $u->to_id] : [$u->from_type, (int) $u->from_id];
+                if ($u->layer_id) {
+                    $caja((int) $u->layer_id);
+                }
+                if ($ot === $P) {
+                    $encolar('P', $oid, 'conn');
+                } elseif ($ot === $F) {
+                    $encolar('F', $oid, 'conn');
+                }
+            }
+            }
+        }
+
+        $coordsPorCapa = $tramosIds ? DB::table('mapared_layers')->whereIn('id', array_keys($tramosIds))->pluck('coords', 'id') : collect();
+        foreach (array_keys($tramosIds) as $lid) {
+            $l = $capa((int) $lid);
+            $c = $coordsPorCapa[$lid] ?? null;
+            $c = is_string($c) ? json_decode($c, true) : $c;
+            $r['tramos'][] = ['tipo' => 'cable', 'layer_id' => (int) $lid, 'etiqueta' => $l?->text, 'coords' => is_array($c) ? array_values($c) : []];
+        }
+        $r['cajas'] = array_values($cajas);
+        $r['clientes'] = array_values($clientes);
+        $r['total_clientes'] = count($clientes);
+        $r['cortes'] = array_values($cortes);
+
+        return $r;
     }
 
     /** Puertos del diagrama que tienen a este cliente (`client_main_information.id`). */
@@ -316,7 +585,7 @@ class RedGraphService
                 return;
             }
             $cajasVistas[$layerId] = true;
-            $puntos[] = ['tipo' => $l->dialog === 'site' ? 'site' : ($l->dialog === 'junction_box' ? 'caja_empalme' : 'caja_servicio'), 'id' => (int) $l->id, 'etiqueta' => $l->text, 'posicion' => $pos($l)];
+            $puntos[] = ['tipo' => $l->dialog === 'site' ? 'site' : ($l->dialog === 'junction_box' ? 'caja_empalme' : 'caja_servicio'), 'id' => (int) $l->id, 'etiqueta' => self::nombreCapa($l), 'posicion' => $pos($l)];
         };
         $ultimoDesc = null;
 
@@ -454,6 +723,7 @@ class RedGraphService
                     $motivoCorte = 'puerto_inexistente';
                     break;
                 }
+                $this->puertosLeidos[(int) $puerto->id] = $puerto; // #1371: lo reusa paraDibujo()
 
                 if ($puerto->rol === MapaRedPuerto::ROL_PON) {
                     $puertoPon = $puerto;
@@ -663,7 +933,7 @@ class RedGraphService
             'id' => $segmento['empalme_id'],
             'clase' => $segmento['clase'],
             'perdida_db' => $segmento['perdida_db'],
-            'posicion' => $empalme ? $this->posicionDeviceDe($empalme->elementoContenedor) : null,
+            'posicion' => $empalme ? $this->posicionDeviceDe($this->duenoSiEsDevice($empalme, 'elementoContenedor')) : null,
         ];
     }
 
@@ -686,6 +956,32 @@ class RedGraphService
      * columna propia de posición — heredan la de su `MapaRedDevice` contenedor. Sin device o sin
      * lat/lng cargado, `null` (el frontend decide qué hacer, no se inventa una posición).
      */
+    /**
+     * #1371 (punto 2): carga el dueño polimórfico (dueño de un puerto, contenedor de un empalme) solo
+     * si su tipo es MapaRedDevice, que es lo único con posición propia. Una capa (NAP, caja) o
+     * cualquier otro tipo darían `posicion = null` de todos modos, así que no se consulta.
+     */
+    private function duenoSiEsDevice(Model $modelo, string $relacion): ?MapaRedDevice
+    {
+        if ($modelo->relationLoaded($relacion)) {
+            $dueno = $modelo->getRelation($relacion);
+
+            return $dueno instanceof MapaRedDevice ? $dueno : null;
+        }
+
+        $rel = $modelo->{$relacion}();
+        if ($rel instanceof MorphTo) {
+            $tipo = (string) $modelo->getAttribute($rel->getMorphType());
+            if ($tipo === '' || (Relation::getMorphedModel($tipo) ?? $tipo) !== MapaRedDevice::class) {
+                return null;
+            }
+        }
+
+        $dueno = $modelo->{$relacion};
+
+        return $dueno instanceof MapaRedDevice ? $dueno : null;
+    }
+
     private function posicionDeviceDe($model): ?array
     {
         if (! $model instanceof MapaRedDevice) {
@@ -979,5 +1275,23 @@ class RedGraphService
     private function ttl(): \DateTimeInterface
     {
         return now()->addDays(self::CACHE_TTL_DIAS);
+    }
+
+    /** Nombre real de una capa: data[label] (p. ej. Z1C1), con text como respaldo. */
+    private static function nombreCapa(object $l): ?string
+    {
+        $clave = $l->label ?? null;
+        $data = $l->data ?? null;
+        if (is_string($data)) {
+            $data = json_decode($data, true);
+        }
+        if (is_string($clave) && $clave !== '' && is_array($data)) {
+            $v = $data[$clave] ?? null;
+            if (is_scalar($v) && trim((string) $v) !== '') {
+                return (string) $v;
+            }
+        }
+
+        return $l->text ?? null;
     }
 }

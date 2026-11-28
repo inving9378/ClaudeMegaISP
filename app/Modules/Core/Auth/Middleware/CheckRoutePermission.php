@@ -24,6 +24,7 @@ class CheckRoutePermission
         '/administracion/document_template' => 'documentos.view',
         '/administracion/document_template/table' => 'documentos.view',
         '/administracion/document_template/get_data_template/{id}' => 'documentos.view',
+        '/administracion/document_template/show_content_template/{id}' => 'documentos.view',
         '/administracion/document_type_template' => 'documentos.view',
         '/administracion/document_type_template/table' => 'documentos.view',
         '/administracion/document_template/add' => 'documentos.create',
@@ -64,7 +65,8 @@ class CheckRoutePermission
         $requestPath = parse_url($request->getRequestUri(), PHP_URL_PATH);
 
         // 1. Primero verificar si es una ruta pública (sin importar permisos o autenticación)
-        foreach (self::PUBLIC_ROUTES as $publicRoute) {
+        $publicas = array_merge(self::PUBLIC_ROUTES, array_keys((array) config('public_routes.rutas', [])));
+        foreach ($publicas as $publicRoute) {
             $regex = $this->convertRouteToRegex($publicRoute);
             if (preg_match($regex, $requestPath)) {
                 return $next($request); // Acceso directo sin verificar permisos

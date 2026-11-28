@@ -44,7 +44,7 @@ function getChartColorsArray(chartId) {
         var newValue = value.replace(' ', '');
         if(newValue.indexOf('--') != -1) {
             var color = getComputedStyle(document.documentElement).getPropertyValue(newValue);
-            if(color) return color;
+            if(color) return color.trim();
         } else {
             return newValue;
         }

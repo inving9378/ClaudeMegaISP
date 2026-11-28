@@ -15,7 +15,8 @@
         <div class="p-3">
           <p class="small text-muted mb-3">
             Sube la ruta que se grabó con Geo Tracker (GPX, KML o KMZ, o el GPX de una unidad de Flotas) y sus fotos.
-            Cada foto se vuelve un hallazgo en el mapa; clasifícalos y envía el recorrido.
+            Cada foto se vuelve un hallazgo en el mapa; clasifícalos y envía el recorrido. Las carpetas de pines que
+            mandan los técnicos desde la app llegan aquí ya enviadas: de cada pin sale una orden o se descarta.
           </p>
           <div class="row g-2 mb-3">
             <div class="col-6 col-md-2">
@@ -68,16 +69,19 @@
         <h5 class="mb-0 me-2">{{ rec.titulo || 'Recorrido #' + rec.id }}</h5>
         <span class="tc-status" :class="colorEstado(rec.estado)">{{ ESTADOS[rec.estado] }}</span>
         <div class="ms-auto d-flex gap-2 flex-wrap">
-          <a :href="`/talento/api/recorridos/${rec.id}/original`" class="tc-btn tc-btn-seg" data-spa-skip><i class="fa fa-download me-1"></i>Archivo original</a>
+          <a v-if="rec.archivo_nombre" :href="`/talento/api/recorridos/${rec.id}/original`" class="tc-btn tc-btn-seg" data-spa-skip><i class="fa fa-download me-1"></i>Archivo original</a>
           <button v-if="det.puede_editar" @click="eliminarRecorrido" class="tc-btn tc-btn-bad"><i class="fa fa-trash me-1"></i>Eliminar</button>
           <button v-if="det.puede_editar" @click="enviar" class="tc-btn tc-btn-ok" :disabled="ocupado"><i class="fa fa-paper-plane me-1"></i>Enviar recorrido</button>
         </div>
       </div>
 
       <div class="small text-muted mb-2">
-        {{ nombre(rec.colaborador) }} · {{ MODOS[rec.modo] }} · {{ km(rec.distancia_m) }}
+        {{ nombre(rec.colaborador) }}
+        <template v-if="rec.puntos_total"> · {{ MODOS[rec.modo] }} · {{ km(rec.distancia_m) }}</template>
         <template v-if="rec.iniciado_at"> · {{ fecha(rec.iniciado_at) }} a {{ hora(rec.terminado_at) }}</template>
-        · {{ rec.puntos }} de {{ rec.puntos_total }} puntos · {{ rec.iniciado_por === 'supervisor' ? 'Lo subió el supervisor' : 'Lo subió el colaborador' }}
+        <template v-if="rec.puntos_total"> · {{ rec.puntos }} de {{ rec.puntos_total }} puntos</template>
+        <template v-if="rec.paradas && rec.paradas.length"> · {{ rec.paradas.length }} {{ rec.paradas.length === 1 ? 'parada' : 'paradas' }} de más de 4 min</template>
+        · {{ rec.fuente === 'app' ? (rec.puntos_total ? 'Recorrido grabado en la app' : 'Carpeta de pines enviada desde la app') : (rec.iniciado_por === 'supervisor' ? 'Lo subió el supervisor' : 'Lo subió el colaborador') }}
         <template v-if="rec.tarea_id"> · Orden #{{ rec.tarea_id }}</template>
       </div>
       <div v-if="aviso" class="alert py-2 small" :class="aviso.tipo === 'error' ? 'alert-danger' : 'alert-success'">{{ aviso.texto }}</div>
@@ -136,7 +140,9 @@
                 <div class="col-7">
                   <select class="form-select form-select-sm tc-select" :value="h.categoria_id ?? ''" @change="guardarHallazgo(h, { categoria_id: $event.target.value || null })">
                     <option value="">Categoría…</option>
-                    <option v-for="c in categoriasDe(h)" :key="c.id" :value="c.id">{{ c.nombre }}</option>
+                    <optgroup v-for="g in gruposDe(h)" :key="g.nombre" :label="g.nombre">
+                      <option v-for="c in g.categorias" :key="c.id" :value="c.id">{{ c.nombre }}</option>
+                    </optgroup>
                   </select>
                 </div>
                 <div class="col-5">
@@ -161,6 +167,18 @@
             <div v-else class="small mt-1">
               <div><strong>{{ h.categoria || 'Sin categoría' }}</strong> · {{ SEVERIDADES[h.severidad] || 'Sin severidad' }}</div>
               <div class="rc-texto">{{ h.descripcion }}</div>
+              <!-- 19-nov-2026: de cada pin de una carpeta enviada sale una orden o se descarta. -->
+              <div v-if="h.ordenes?.length" class="mt-1 text-success fw-semibold">
+                <i class="fa fa-check-circle me-1"></i>{{ h.ordenes.length === 1 ? 'Orden' : 'Órdenes' }} {{ h.ordenes.map(o => '#' + o).join(', ') }}
+              </div>
+              <div v-else-if="h.estado === 'descartado'" class="mt-1 text-muted"><i class="fa fa-ban me-1"></i>Descartado: {{ h.motivo_descarte }}</div>
+              <!-- 26-nov-2026: el trabajo ya se hizo y se cerró sin orden. -->
+              <div v-else-if="h.estado === 'hecho'" class="mt-1 text-success fw-semibold"><i class="fa fa-check-circle me-1"></i>Ya estaba hecho<span v-if="h.motivo_descarte" class="fw-normal">: {{ h.motivo_descarte }}</span></div>
+              <div v-else-if="det.puede_evaluar" class="d-flex gap-1 mt-1 flex-wrap">
+                <a :href="`/talento/ordenes?desde_pin=${h.id}`" class="tc-btn tc-btn-ok btn-xs"><i class="fa fa-plus me-1"></i>Crear orden</a>
+                <button class="tc-btn tc-btn-seg btn-xs" :disabled="ocupado" @click="marcarHecho(h)"><i class="fa fa-check me-1"></i>Ya está hecho</button>
+                <button class="tc-btn tc-btn-seg btn-xs" :disabled="ocupado" @click="descartar(h)"><i class="fa fa-ban me-1"></i>Descartar</button>
+              </div>
             </div>
           </div>
         </div>
@@ -233,12 +251,13 @@
             <button @click="cat.show = false" type="button" class="btn-close"></button>
           </div>
           <div class="modal-body">
-            <p class="small text-muted">Las categorías no se borran: se desactivan. La severidad sugerida se propone al elegir la categoría.</p>
+            <p class="small text-muted">Las categorías no se borran: se desactivan. La severidad sugerida se propone al elegir la categoría. La carpeta agrupa las actividades al poner un pin en la app.</p>
             <table class="table table-sm align-middle">
-              <thead class="table-light"><tr><th style="width:70px">Orden</th><th>Nombre</th><th style="width:140px">Severidad sugerida</th><th style="width:70px">Activa</th><th style="width:90px"></th></tr></thead>
+              <thead class="table-light"><tr><th style="width:70px">Orden</th><th>Carpeta</th><th>Nombre</th><th style="width:140px">Severidad sugerida</th><th style="width:70px">Activa</th><th style="width:90px"></th></tr></thead>
               <tbody>
                 <tr v-for="c in cat.lista" :key="c.id ?? 'nueva'">
                   <td><input v-model.number="c.orden" type="number" min="0" class="form-control form-control-sm"></td>
+                  <td><input v-model="c.grupo" type="text" maxlength="120" list="rc-carpetas" class="form-control form-control-sm"></td>
                   <td><input v-model="c.nombre" type="text" maxlength="120" class="form-control form-control-sm"></td>
                   <td>
                     <select v-model="c.severidad_sugerida" class="form-select form-select-sm tc-select">
@@ -251,7 +270,8 @@
                 </tr>
               </tbody>
             </table>
-            <button class="tc-btn tc-btn-seg btn-xs" @click="cat.lista.push({ id: null, nombre: '', severidad_sugerida: null, activo: true, orden: null })"><i class="fa fa-plus me-1"></i>Agregar categoría</button>
+            <datalist id="rc-carpetas"><option v-for="g in carpetasCatalogo" :key="g" :value="g"></option></datalist>
+            <button class="tc-btn tc-btn-seg btn-xs" @click="cat.lista.push({ id: null, grupo: null, nombre: '', severidad_sugerida: null, activo: true, orden: null })"><i class="fa fa-plus me-1"></i>Agregar categoría</button>
             <div v-if="cat.mensaje" class="small mt-2" :class="cat.error ? 'text-danger' : 'text-success'">{{ cat.mensaje }}</div>
           </div>
         </div>
@@ -262,6 +282,7 @@
 
 <script>
 import L from 'leaflet';
+import { colorTema } from '../../../helpers/colorTema';
 import 'leaflet/dist/leaflet.css';
 import { darkMode } from "../../../hook/appConfig.js";
 import Permission from "../../../helpers/Permission.js";
@@ -303,6 +324,7 @@ export default {
   computed: {
     puedeImportar() { return new Permission(this.permisos).canDo('talento.recorridos.manage'); },
     puedeCategorias() { return new Permission(this.permisos).canDo('talento.recorridos.categorias.manage'); },
+    carpetasCatalogo() { return [...new Set((this.cat.lista ?? []).map(c => c.grupo).filter(Boolean))]; },
     rec() { return this.det?.recorrido ?? {}; },
     muestra() { return this.det?.recorrido?.muestra ?? []; },
   },
@@ -334,6 +356,16 @@ export default {
     colorEstado(e) { return { borrador: 'is-slate', enviado: 'is-info', evaluado: 'is-ok' }[e] || 'is-slate'; },
     numero(id) { return this.det.hallazgos.findIndex(h => h.id === id) + 1; },
     categoriasDe(h) { return this.det.categorias.filter(c => c.activo || c.id === h.categoria_id); },
+    // 25-nov-2026: las actividades por carpeta, como las ve la app al poner un pin.
+    gruposDe(h) {
+      const grupos = [];
+      this.categoriasDe(h).forEach(c => {
+        const nombre = c.grupo || 'Sin carpeta';
+        const g = grupos.find(x => x.nombre === nombre);
+        g ? g.categorias.push(c) : grupos.push({ nombre, categorias: [c] });
+      });
+      return grupos;
+    },
     otros(h) { return this.det.hallazgos.map((o, j) => ({ id: o.id, n: j + 1 })).filter(o => o.id !== h.id); },
 
     async cargar(pagina) {
@@ -397,6 +429,13 @@ export default {
         L.circleMarker(linea[0], { radius: 7, color: '#fff', weight: 2, fillColor: '#16a34a', fillOpacity: 1 }).bindTooltip('Inicio').addTo(this.capa);
         L.circleMarker(linea[linea.length - 1], { radius: 7, color: '#fff', weight: 2, fillColor: '#dc2626', fillOpacity: 1 }).bindTooltip('Fin').addTo(this.capa);
       }
+      // 23-nov-2026 (#1313): paradas de la ruta grabada en la app (más de 4 min en el mismo lugar).
+      const hhmm = (t) => new Date(t * 1000).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
+      (r.paradas || []).forEach((p, i) => {
+        L.circleMarker([p.lat, p.lng], { radius: 9, color: '#fff', weight: 2, fillColor: colorTema(), fillOpacity: 0.9 })
+          .bindTooltip(`Parada ${i + 1}: ${p.minutos} min (${hhmm(p.desde)} a ${hhmm(p.hasta)})`)
+          .addTo(this.capa);
+      });
 
       const puntos = [...linea];
       this.det.hallazgos.forEach((h, i) => {
@@ -512,6 +551,30 @@ export default {
         if (primero) this.enfocar(Number(primero));
       } finally { this.ocupado = false; }
     },
+    async descartar(h) {
+      const motivo = prompt(`¿Por qué se descarta el pin ${this.numero(h.id)}?`);
+      if (motivo === null) return;
+      this.ocupado = true;
+      try {
+        const { data } = await axios.post(`/talento/api/recorridos/${this.rec.id}/hallazgos/${h.id}/descartar`, { motivo });
+        this.aviso = { tipo: 'ok', texto: 'Pin descartado.' };
+        await this.ponerDetalle(data, false);
+      } catch (e) {
+        this.aviso = { tipo: 'error', texto: this.error(e, 'No se pudo descartar.') };
+      } finally { this.ocupado = false; }
+    },
+    async marcarHecho(h) {
+      const nota = prompt(`El pin ${this.numero(h.id)} se cierra sin orden porque ya está hecho.\nNota (opcional): quién lo hizo o qué se hizo.`, '');
+      if (nota === null) return;
+      this.ocupado = true;
+      try {
+        const { data } = await axios.post(`/talento/api/recorridos/${this.rec.id}/hallazgos/${h.id}/hecho`, { nota });
+        this.aviso = { tipo: 'ok', texto: 'Pin cerrado como hecho.' };
+        await this.ponerDetalle(data, false);
+      } catch (e) {
+        this.aviso = { tipo: 'error', texto: this.error(e, 'No se pudo cerrar.') };
+      } finally { this.ocupado = false; }
+    },
     async eliminarRecorrido() {
       if (!confirm('¿Eliminar este recorrido? Solo se puede mientras es borrador.')) return;
       try {
@@ -604,7 +667,7 @@ export default {
       this.cat = { show: true, lista: data ?? [], mensaje: '', error: false };
     },
     async guardarCategoria(c) {
-      const datos = { nombre: c.nombre, severidad_sugerida: c.severidad_sugerida, activo: !!c.activo };
+      const datos = { grupo: (c.grupo || '').trim() || null, nombre: c.nombre, severidad_sugerida: c.severidad_sugerida, activo: !!c.activo };
       if (c.orden !== null && c.orden !== '') datos.orden = c.orden;
       try {
         const { data } = c.id

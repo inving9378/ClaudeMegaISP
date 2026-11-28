@@ -156,7 +156,7 @@
                         <!-- Tickets -->
                         <div class="wr-cmp-card"
                             :class="{ 'wr-cmp-card-faded': !metricasVisibles[`${col.key}-tickets`] }"
-                            style="border-left-color: #3C3489">
+                            style="border-left-color: var(--mn-700)">
                             <div class="wr-cmp-label-row">
                                 <span class="wr-cmp-label">Tickets abiertos</span>
                                 <input type="checkbox"
@@ -164,7 +164,7 @@
                                     @change="toggleMetrica(`${col.key}-tickets`)"
                                     class="wr-cmp-check" />
                             </div>
-                            <div class="wr-cmp-value" style="color: #3C3489">
+                            <div class="wr-cmp-value" style="color: var(--mn-700)">
                                 {{ col.kpis.tickets_abiertos ?? 0 }}
                             </div>
                         </div>

@@ -23,6 +23,28 @@
             />
         </template>
 
+        <hr class="mb-2" />
+        <div class="mb-3" id="promo-sin-cobro">
+            <h6>MESES SIN COBRO (PROMOCIÓN)</h6>
+            <div v-if="promo.puede_editar" class="row g-2 align-items-end">
+                <div class="col-md-3">
+                    <label class="form-label">Meses que le quedan (0 a 6)</label>
+                    <input type="number" min="0" max="6" class="form-control" v-model.number="promo.meses" />
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label">Motivo {{ promo.meses > 0 ? "(obligatorio)" : "" }}</label>
+                    <input type="text" maxlength="255" class="form-control" v-model="promo.motivo" placeholder="Ej. Promoción 3x6" />
+                </div>
+                <div class="col-md-3">
+                    <button type="button" class="btn btn-primary" :disabled="promo.guardando" @click="guardarPromo">Guardar meses sin cobro</button>
+                </div>
+                <div v-if="promo.error" class="text-danger small mt-1">{{ promo.error }}</div>
+            </div>
+            <div v-else class="text-muted">
+                {{ promo.meses > 0 ? promo.meses + " mes(es) sin cobro — " + (promo.motivo || "sin motivo") : "Sin meses sin cobro." }}
+            </div>
+        </div>
+
         <div v-if="typeOfBillingId == 1">
             <hr class="mb-2" />
             <div class="row">
@@ -70,9 +92,40 @@ export default {
 
         const typeOfBillingId = ref(null);
 
+        const promo = reactive({ meses: 0, motivo: "", puede_editar: false, guardando: false, error: "" });
+
+        const cargarPromo = async (idClient) => {
+            try {
+                const { data } = await axios.get(`/cliente/billing/promo-sin-cobro/${idClient}`);
+                promo.meses = data.meses;
+                promo.motivo = data.motivo || "";
+                promo.puede_editar = data.puede_editar;
+            } catch (e) {}
+        };
+
+        const guardarPromo = async () => {
+            promo.error = "";
+            promo.guardando = true;
+            try {
+                const { data } = await axios.post(`/cliente/billing/promo-sin-cobro/${props.id}/guardar`, {
+                    meses: promo.meses === "" || promo.meses === null ? 0 : promo.meses,
+                    motivo: promo.motivo,
+                });
+                promo.meses = data.meses;
+                promo.motivo = data.motivo || "";
+                toastr.success("Meses sin cobro actualizados", "FACTURACIÓN");
+            } catch (e) {
+                const err = e.response?.data?.errors;
+                promo.error = err ? Object.values(err).flat().join(" ") : "No se pudo guardar.";
+            } finally {
+                promo.guardando = false;
+            }
+        };
+
         onMounted(async () => {
             let idClient = await getIdByAction();
             await getTypeOfBillingById(idClient);
+            if (idClient) await cargarPromo(idClient);
         });
 
         const initComponent = async (typeOfBilling, idClient) => {
@@ -123,7 +176,32 @@ export default {
             dataForm.data = new Form(fieldsJson.value);
         };
 
-        const onSubmit = () => {
+        // #1345 (D): si cambia el día de cobro y el cliente tiene saldo o meses adelantados,
+        // se muestran las fechas que quedarían y se pide confirmar antes de guardar.
+        const confirmarCambioDia = async () => {
+            const dia = Number(dataForm.data?.billing_date);
+            if (!(dia >= 1 && dia <= 31)) return true;
+            try {
+                const { data } = await axios.get(
+                    `/cliente/billing/vista-previa-dia-cobro/${props.id}`,
+                    { params: { billing_date: dia } }
+                );
+                if (!data.avisar) return true;
+                const f = (x) => String(x).substring(0, 10).split("-").reverse().join("/");
+                return window.confirm(
+                    `Este cliente tiene saldo o meses pagados por adelantado.\n` +
+                        `Al cambiar el día de cobro a ${dia}, su fecha de pago quedará el ${f(data.fecha_pago)} ` +
+                        `y su corte el ${f(data.fecha_corte)}` +
+                        (data.se_aplica ? "." : " (el ajuste automático está apagado: solo cambia el día).") +
+                        `\n\n¿Guardar el cambio?`
+                );
+            } catch (e) {
+                return true;
+            }
+        };
+
+        const onSubmit = async () => {
+            if (!(await confirmarCambioDia())) return;
             //TODO: Eliminar esta linea cuando se revise por que lo mandan null si arriba se le asigna el valor
             /* dataForm.data.originalData.type_billing_id = null; */
             dataForm.data
@@ -161,6 +239,8 @@ export default {
             showMiniCalendar,
             toogleMiniCalendar,
             typeOfBillingId,
+            promo,
+            guardarPromo,
         };
     },
 };

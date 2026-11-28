@@ -5,6 +5,9 @@ namespace App\Modules\Addons\Talento\Controllers;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Modules\Addons\Talento\Support\Actor;
+use App\Modules\Addons\Talento\Support\HechoEn;
+use App\Modules\Addons\Talento\Support\PermisosApp;
+use App\Modules\Addons\Talento\Support\SeccionesApp;
 use App\Modules\Addons\Talento\Services\AttendanceService;
 use App\Modules\Addons\Talento\Services\CorreccionEvidenciasService;
 use App\Modules\Addons\Talento\Models\TalentoCompensationRule;
@@ -16,6 +19,8 @@ use App\Modules\Addons\Talento\Services\GeocodingService;
 use App\Modules\Addons\Talento\Services\IncidenciasOrdenService;
 use App\Modules\Addons\Talento\Services\OrdenTrabajoUnifiedService;
 use App\Modules\Addons\Talento\Services\RevisionOrdenesAppService;
+use App\Modules\Addons\Talento\Services\MapaCampoService;
+use App\Modules\Addons\Talento\Services\EvaluacionHallazgosService;
 use App\Modules\Addons\Talento\Services\TalentoColaboradorSyncService;
 use App\Services\Security\PasswordService;
 use Illuminate\Http\Request;
@@ -226,9 +231,10 @@ class TalentoMobileApiController extends Controller
             if ($request->client_uuid) {
                 DB::table('talento_attendances')->where('id', $att->id)->update(['client_uuid' => $request->client_uuid]);
             }
+            $entrada = $this->horaSinSenal($request, $att->id, 'check_in');
             return response()->json([
                 'id'          => $att->id,
-                'check_in_at' => now()->toISOString(),
+                'check_in_at' => $entrada->toISOString(),
                 'geocerca'    => $att->site?->name,
                 'flagged'     => (bool) $att->check_in_flagged,
             ], 201);
@@ -264,9 +270,11 @@ class TalentoMobileApiController extends Controller
             'updated_at'               => now(),
         ]);
 
+        $entrada = $this->horaSinSenal($request, $id, 'check_in');
+
         return response()->json([
             'id'          => $id,
-            'check_in_at' => now()->toISOString(),
+            'check_in_at' => $entrada->toISOString(),
             'geocerca'    => $site?->name,
             'flagged'     => ! $withinSite,
         ], 201);
@@ -290,15 +298,17 @@ class TalentoMobileApiController extends Controller
             }
             DB::table('talento_attendances')->where('id', $res['attendance']->id)
                 ->update(['check_out_location_source' => $request->input('location_source', 'gps')]);
-            return response()->json(['check_out_at' => now()->toISOString()]);
+            $salida = $this->horaSinSenal($request, $res['attendance']->id, 'check_out');
+            return response()->json(['check_out_at' => $salida->toISOString()]);
         }
 
+        $salida = HechoEn::de($request) ?? now();
         $updated = DB::table('talento_attendances')
             ->where('colaborador_id', $colaborador->id)
-            ->whereDate('check_in_at', now()->toDateString())
+            ->whereDate('check_in_at', $salida->toDateString())
             ->whereNull('check_out_at')
             ->update([
-                'check_out_at'              => now(),
+                'check_out_at'              => $salida,
                 'check_out_lat'             => $request->lat,
                 'check_out_lng'             => $request->lng,
                 'check_out_location_source' => $request->input('location_source', 'gps'),
@@ -310,7 +320,30 @@ class TalentoMobileApiController extends Controller
             return response()->json(['message' => 'Sin check-in activo para cerrar.'], 422);
         }
 
-        return response()->json(['check_out_at' => now()->toISOString()]);
+        return response()->json(['check_out_at' => $salida->toISOString()]);
+    }
+
+    /**
+     * 23-nov-2026: la entrada o salida que se marcó sin señal y sube después lleva la hora del teléfono
+     * (X-Hecho-En). Si llegó más de 10 minutos tarde queda señalada con las dos horas, para que el supervisor
+     * la vea en Asistencia. Devuelve la hora que quedó.
+     */
+    private function horaSinSenal(Request $request, int $asistenciaId, string $campo): \Carbon\Carbon
+    {
+        $hecho = HechoEn::de($request);
+        if (! $hecho) {
+            return now();
+        }
+        $cambios = ["{$campo}_at" => $hecho, 'updated_at' => now()];
+        if ($campo === 'check_in' && now()->diffInMinutes($hecho) > 10) {
+            $previa = DB::table('talento_attendances')->where('id', $asistenciaId)->value('check_in_flag_reason');
+            $cambios['check_in_flagged'] = true;
+            $cambios['check_in_flag_reason'] = trim(($previa ? "{$previa}. " : '')
+                . "Marcada sin señal a las {$hecho->format('H:i')}; llegó a las " . now()->format('H:i'));
+        }
+        DB::table('talento_attendances')->where('id', $asistenciaId)->update($cambios);
+
+        return $hecho;
     }
 
     // ── Órdenes de Trabajo ────────────────────────────────────────────────────
@@ -393,6 +426,14 @@ class TalentoMobileApiController extends Controller
 
         $detail = $this->unified->detail($id, $colaborador->id);
         if (! $detail) {
+            // 27-nov-2026 (jefe de planta externa: «le pongo ver orden y me dice no se pudo cargar»): quien supervisa la
+            // ve sin poder trabajarla (`solo_ver`), con a quién se asignó, quién la cerró y cómo va. Mismo alcance que su
+            // revisión en la app (RevisionOrdenesAppService): quien gestiona órdenes, todas; un supervisor, las de su gente.
+            $deSuGente = app(RevisionOrdenesAppService::class)->detalle($request->user(), $id);
+            if ($deSuGente) {
+                return response()->json(['ot' => array_merge($deSuGente, ['solo_ver' => true])]);
+            }
+
             return response()->json(['message' => 'OT no encontrada.'], 404);
         }
 
@@ -632,7 +673,11 @@ class TalentoMobileApiController extends Controller
             'potencia_dbm'     => 'nullable|numeric',
             'justificacion'    => 'nullable|string|max:500',
             'is_mock_location' => 'nullable|boolean',
+            'origen_captura'   => 'nullable|in:camara,galeria',
+            'longitud_onda_nm' => 'nullable|in:1490,1310',
+            'captured_at'      => 'nullable|date',
             'client_uuid'      => 'nullable|string|max:36',
+            'serial'           => 'nullable|string|max:100',
         ]);
 
         $colaborador = $this->resolveColaborador($request);
@@ -655,7 +700,7 @@ class TalentoMobileApiController extends Controller
             $id,
             $colaborador->id,
             array_merge(
-                $request->only(['evidence_type_id', 'lat', 'lng', 'accuracy', 'potencia_dbm', 'justificacion', 'is_mock_location']),
+                $request->only(['evidence_type_id', 'lat', 'lng', 'accuracy', 'potencia_dbm', 'justificacion', 'is_mock_location', 'origen_captura', 'longitud_onda_nm', 'captured_at', 'serial']),
                 ['client_uuid' => $request->client_uuid]
             ),
             $request->file('foto'),
@@ -864,6 +909,102 @@ class TalentoMobileApiController extends Controller
                 $request->query('fecha')
             )
         );
+    }
+
+    /**
+     * Órdenes de la semana de pago (18-nov-2026, app 1.34): GET /talento/api/ots/semana[?semana=anterior].
+     * Los puntos son los del pago (countBillableUnits) y la cuota la de la regla vigente en el período,
+     * igual que LiquidationService::breakdown, sin simular la liquidación (la lista se abre a menudo).
+     */
+    public function otSemana(Request $request)
+    {
+        // 1.35: además de actual/anterior, una semana del historial por su sábado de apertura.
+        $data = $request->validate(['semana' => ['nullable', 'regex:/^(actual|anterior|\d{4}-\d{2}-\d{2})$/']]);
+
+        $colaborador = $this->resolveColaborador($request);
+        if (! $colaborador) return $this->noColaborador();
+
+        $semana = $data['semana'] ?? 'actual';
+        $actual = \App\Modules\Addons\Talento\Support\PayWeek::current();
+        $w      = match ($semana) {
+            'actual'   => $actual,
+            'anterior' => \App\Modules\Addons\Talento\Support\PayWeek::lastCompleted(),
+            default    => \App\Modules\Addons\Talento\Support\PayWeek::boundsFor(\Carbon\Carbon::parse($semana)->addDay()),
+        };
+        $enCurso = $w['period_start'] === $actual['period_start'];
+        $ordenes = collect($this->unified->semanaDe($colaborador->id, $w, $enCurso));
+        $grupos  = $ordenes->countBy('grupo');
+
+        return response()->json([
+            'semana'             => in_array($semana, ['actual', 'anterior'], true) ? $semana : $w['period_start'],
+            'periodo_inicio'     => $w['period_start'],
+            'periodo_fin'        => $w['period_end'],
+            'puntos'             => $this->puntosDeLaSemana($colaborador->id, $w),
+            'cuota'              => $this->cuotaDeLaSemana($colaborador->id, $w),
+            'puntos_por_validar' => round($ordenes->where('grupo', 'por_validar')->sum('puntos'), 1),
+            'conteo'             => [
+                'por_hacer'   => $grupos['por_hacer'] ?? 0,
+                'por_validar' => $grupos['por_validar'] ?? 0,
+                'validadas'   => $grupos['validada'] ?? 0,
+                'otras'       => $grupos['otra'] ?? 0,
+            ],
+            'ordenes'            => $ordenes->values(),
+        ]);
+    }
+
+    /**
+     * Órdenes de la app 1.35 (18-nov-2026): GET /talento/api/ots/por-pagar — lo terminado que aún no se
+     * paga: las que esperan validación y, por semana, las validadas cuya semana no está pagada. Cada
+     * semana con sus puntos del pago (countBillableUnits) y la cuota de la regla vigente entonces.
+     */
+    public function otPorPagar(Request $request)
+    {
+        $colaborador = $this->resolveColaborador($request);
+        if (! $colaborador) return $this->noColaborador();
+
+        $actual = \App\Modules\Addons\Talento\Support\PayWeek::current();
+        $lista  = $this->unified->porPagarDe($colaborador->id);
+
+        return response()->json([
+            'por_validar'        => $lista['por_validar'],
+            'puntos_por_validar' => round(collect($lista['por_validar'])->sum('puntos'), 1),
+            'semanas'            => collect($lista['semanas'])->map(fn (array $s) => [
+                'periodo_inicio' => $s['window']['period_start'],
+                'periodo_fin'    => $s['window']['period_end'],
+                'estado'         => $s['window']['period_start'] === $actual['period_start']
+                    ? 'en_curso'
+                    : ($s['liquidacion']?->status === 'closed' ? 'liquidada' : 'por_pagar'),
+                'puntos'         => $this->puntosDeLaSemana($colaborador->id, $s['window']),
+                'cuota'          => $this->cuotaDeLaSemana($colaborador->id, $s['window']),
+                'monto'          => $s['liquidacion'] ? (float) $s['liquidacion']->gross_pay : null,
+                'ordenes'        => $s['ordenes'],
+            ])->values(),
+        ]);
+    }
+
+    /** Historial de la app 1.35: GET /talento/api/ots/semanas — semanas cerradas y si ya se pagaron. */
+    public function otSemanas(Request $request)
+    {
+        $colaborador = $this->resolveColaborador($request);
+        if (! $colaborador) return $this->noColaborador();
+
+        return response()->json(['semanas' => $this->unified->historialSemanasDe($colaborador->id)]);
+    }
+
+    /** Puntos de la semana que entran al pago: el mismo número que la liquidación. */
+    private function puntosDeLaSemana(int $colaboradorId, array $w): int
+    {
+        return app(\App\Modules\Addons\Talento\Services\LiquidationService::class)
+            ->countBillableUnits($colaboradorId, $w)['total'];
+    }
+
+    /** Cuota semanal de la regla de pago vigente al cierre de esa semana (0 si no tiene). */
+    private function cuotaDeLaSemana(int $colaboradorId, array $w): int
+    {
+        $regla = app(\App\Modules\Addons\Talento\Services\ReglaDePagoService::class)
+            ->datos($colaboradorId, $w['period_end'] . ' 23:59:59');
+
+        return $regla ? (int) TalentoCompensationRule::cuotaSemanal($regla) : 0;
     }
 
     // ── Compensación ──────────────────────────────────────────────────────────
@@ -1190,6 +1331,8 @@ class TalentoMobileApiController extends Controller
         $user  = $col->user;
         $actor = Actor::for($user);
         $track = $actor->trackPrincipal();
+        $puedeRevisar = (bool) $user?->can(MapaCampoService::PERMISO_REVISAR);
+        $app = PermisosApp::de($user, $col);
 
         return [
             'id'           => $col->id,
@@ -1205,8 +1348,25 @@ class TalentoMobileApiController extends Controller
             'es_vendedor'  => $actor->esVendedorTrack(),
             'es_mostrador' => $actor->esMostradorTrack(),
             'tiene_equipo' => $actor->tieneEquipo(),
+            // 28-nov-2026: en el mapa de la app ve dónde va su gente que ya inició su día.
+            've_gente'     => TalentoMobileUbicacionController::alcance($user) !== [],
             // 13-nov-2026: revisa las órdenes terminadas de su equipo (validar o devolver con nota).
             'puede_validar_ordenes' => $user ? app(RevisionOrdenesAppService::class)->disponible($user) : false,
+            // 20-nov-2026: pestaña «Mapa» solo para planta externa y su supervisor.
+            've_mapa'      => $app['mapa'],
+            // 21-nov-2026: qué hace en la app, por su puesto o por los permisos «App de campo» de su rol.
+            'app'          => $app,
+            // 24-nov-2026: las secciones de Talento que le tocan (las demás no le salen en la app).
+            'secciones'    => $user ? SeccionesApp::de($user, $col, $app) : SeccionesApp::BASE,
+            // 20-nov-2026: el encargado revisa en la app los pines que le mandan (y cuántos esperan).
+            'puede_revisar_pines' => $puedeRevisar,
+            'pines_por_revisar'   => $puedeRevisar ? app(EvaluacionHallazgosService::class)->totalPendientes() : 0,
+            // 23-nov-2026 (#1314): el aviso de ubicación que acepta antes de grabar su primer recorrido.
+            'aviso_ubicacion' => $app['mapa'] && $user ? [
+                'version'  => (int) config('talento.recorridos.aviso_version', 1),
+                'aceptado' => DB::table('talento_avisos_ubicacion')->where('user_id', $user->id)
+                    ->where('version', (int) config('talento.recorridos.aviso_version', 1))->exists(),
+            ] : null,
             'email'        => $user?->email,
             'telefono'     => $user?->phone,
         ];

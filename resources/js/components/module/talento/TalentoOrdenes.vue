@@ -12,7 +12,7 @@
           </div>
           <!-- #1326: órdenes que el técnico no pudo completar y esperan al supervisor. -->
           <button v-if="conIncidencia > 0 && !vistaAgenda" type="button" class="tc-btn tc-btn-bad" @click="verIncidencias">
-            <i class="fa fa-exclamation-triangle me-1"></i>{{ conIncidencia }} con incidencia
+            <i class="fa fa-exclamation-triangle me-1"></i>{{ conIncidencia }} {{ conIncidencia === 1 ? 'pide' : 'piden' }} cancelar
           </button>
           <!-- #1286: terminadas que esperan la revisión del supervisor (solo con la revisión encendida). -->
           <button v-if="porValidar > 0 && !vistaAgenda" type="button" class="tc-btn tc-btn-warn" @click="verPorValidar">
@@ -44,7 +44,7 @@
                    class="form-control form-control-sm" placeholder="Buscar prospecto…">
           </div>
           <div class="col-6 col-sm-6 col-md-2">
-            <select v-model="filters.status" @change="load" class="form-select form-select-sm">
+            <select v-model="filters.status" @change="load()" class="form-select form-select-sm">
               <option value="">Todos los estados</option>
               <option value="pending">Pendiente</option>
               <option value="in_progress">En curso</option>
@@ -52,22 +52,22 @@
               <option value="validated">Validada</option>
               <option value="cancelled">Cancelada</option>
               <option value="atrasadas">Atrasadas (ya pasó su día)</option>
-              <option value="incidencia">Con incidencia (esperan al supervisor)</option>
+              <option value="incidencia">Piden cancelar (esperan tu aprobación)</option>
               <option value="correccion_pedida">Corrección pedida (espera al técnico)</option>
               <option value="correccion_revisar">Corrección enviada (por revisar)</option>
             </select>
           </div>
           <div class="col-6 col-sm-6 col-md-2">
-            <select v-model="filters.type_id" @change="load" class="form-select form-select-sm">
+            <select v-model="filters.type_id" @change="load()" class="form-select form-select-sm">
               <option value="">Todos los tipos</option>
               <option v-for="t in types" :key="t.id" :value="t.id">{{ t.name }}</option>
             </select>
           </div>
           <div class="col-6 col-sm-3 col-md-2">
-            <input v-model="filters.from" @change="load" type="date" class="form-control form-control-sm" title="Desde">
+            <input v-model="filters.from" @change="load()" type="date" class="form-control form-control-sm" title="Desde">
           </div>
           <div class="col-6 col-sm-3 col-md-2">
-            <input v-model="filters.to" @change="load" type="date" class="form-control form-control-sm" title="Hasta">
+            <input v-model="filters.to" @change="load()" type="date" class="form-control form-control-sm" title="Hasta">
           </div>
           <!-- #1225: órdenes eliminadas (borrado lógico), solo para quien puede eliminar. -->
           <div v-if="puedeEliminarOrden" class="col-12 col-md-auto d-flex align-items-center">
@@ -78,32 +78,40 @@
           </div>
         </div>
 
-        <!-- Tabla -->
-        <div v-if="loading" class="text-center py-5"><div class="spinner-border text-primary"></div></div>
-        <div v-else class="table-responsive">
-          <table class="table table-hover table-sm align-middle">
-            <thead class="table-light">
-              <tr>
-                <th>#</th>
-                <th>Colaborador</th>
-                <th>Cliente / prospecto</th>
-                <th>Tipo</th>
-                <th class="text-center">Pts</th>
-                <th>Agendada</th>
-                <th>Estado</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="o in orders" :key="o.id">
-                <td class="text-muted small">{{ o.id }}</td>
-                <td>
-                  <div class="fw-semibold small">{{ fullName(o.colaborador?.user) }}</div>
-                  <div v-if="o.auxiliares?.length" class="small text-muted" :title="'Auxiliares: ' + nombresAuxiliares(o)">
+        <!-- Tabla (#2222): mismo mecanismo de orden por columna que el listado de Clientes. -->
+        <q-table
+          v-model:pagination="pagination"
+          :rows="orders"
+          :columns="columnas"
+          :row-key="claveFila"
+          :loading="loading"
+          :dark="darkMode"
+          :rows-per-page-options="[25, 50, 100]"
+          rows-per-page-label="Elementos por página"
+          :pagination-label="etiquetaPagina"
+          no-data-label="No hay órdenes que mostrar."
+          loading-label="Cargando…"
+          binary-state-sort
+          wrap-cells
+          dense
+          flat
+          class="ord-tabla"
+          @request="alPedir"
+        >
+          <template #body="props">
+            <!-- «o» es la fila; el v-for va en q-tr porque cada q-td usa su key como nombre de columna. -->
+            <q-tr v-for="o in [props.row]" :key="claveFila(o)" :props="props">
+                <q-td key="id" :props="props" class="text-muted small">{{ o.id }}</q-td>
+                <q-td key="colaborador" :props="props">
+                  <!-- #1200 Fase E4: con equipo, el nombre del equipo, el líder y todos los integrantes. -->
+                  <div v-if="o.equipo" class="small fw-semibold ord-equipo"><i class="fa fa-users-cog me-1"></i>{{ o.equipo.nombre }}</div>
+                  <div class="fw-semibold small">{{ fullName(o.colaborador?.user) }}<span v-if="o.equipo" class="text-muted fw-normal"> · líder</span></div>
+                  <div v-if="o.equipo && o.auxiliares?.length" class="small text-muted">+ {{ nombresAuxiliares(o) }}</div>
+                  <div v-else-if="o.auxiliares?.length" class="small text-muted" :title="'Auxiliares: ' + nombresAuxiliares(o)">
                     + {{ o.auxiliares.length === 1 ? o.auxiliares[0].nombre : `${o.auxiliares.length} auxiliares` }}
                   </div>
-                </td>
-                <td>
+                </q-td>
+                <q-td key="cliente" :props="props">
                   <!-- Las órdenes asignadas desde la ficha del cliente no decían de quién eran (2026-10-27). -->
                   <span v-if="o.cliente?.nombre" class="small">
                     <i class="fa fa-user text-muted me-1" title="Cliente"></i>
@@ -115,16 +123,16 @@
                     <i class="fa fa-user-clock text-muted me-1" title="Prospecto CRM (aún no es cliente)"></i>{{ o.prospecto.nombre }}
                   </span>
                   <span v-else class="text-muted small">—</span>
-                </td>
-                <td>
+                </q-td>
+                <q-td key="tipo" :props="props">
                   <span class="tc-status is-slate">{{ o.type?.name }}</span>
                   <i v-if="o.is_billable" class="fa fa-dollar-sign text-success ms-1" title="Pagable"></i>
                   <!-- Item #1200: una orden de planta externa se reconoce por su caja/zona, no por un cliente. -->
                   <div v-if="identificadorOrden(o)" class="small text-muted mt-1">{{ identificadorOrden(o) }}</div>
-                </td>
-                <td class="text-center fw-bold">{{ o.points }}</td>
-                <td class="small">{{ fechaAgenda(o.scheduled_at) }}</td>
-                <td>
+                </q-td>
+                <q-td key="puntos" :props="props" class="fw-bold">{{ o.points }}</q-td>
+                <q-td key="agendada" :props="props" class="small">{{ fechaAgenda(o.scheduled_at) }}</q-td>
+                <q-td key="estado" :props="props">
                   <template v-if="o.eliminada">
                     <span class="tc-status is-bad">Eliminada</span>
                     <div class="small text-muted">{{ o.eliminada.motivo }}</div>
@@ -134,7 +142,7 @@
                     <span class="tc-status" :class="statusBadge(o.status)">{{ statusLabel(o.status) }}</span>
                     <span v-if="o.atrasada" class="ord-atrasada" title="Ya pasó su día y no se ha terminado">Atrasada</span>
                     <div v-if="o.incidencia" class="mt-1">
-                      <span class="ord-incidencia">Incidencia</span>
+                      <span class="ord-incidencia">Pide cancelar</span>
                       <div class="small text-muted">{{ o.incidencia.motivo_texto }}</div>
                     </div>
                     <!-- #1286: devuelta al técnico, o corrección pedida sobre la ya validada. -->
@@ -142,8 +150,8 @@
                       <span class="ord-correccion">{{ etiquetaCorreccion(o.correccion) }}</span>
                     </div>
                   </template>
-                </td>
-                <td class="text-end">
+                </q-td>
+                <q-td key="acciones" :props="props">
                   <button v-if="o.incidencia && !o.eliminada" @click="viewOrder(o)" class="tc-btn tc-btn-bad me-1">Atender</button>
                   <button v-else-if="(o.correccion?.estado === 'enviada' || (o.status === 'completed' && o._source === 'task')) && !o.eliminada"
                           @click="viewOrder(o)" class="tc-btn tc-btn-primary me-1">Revisar</button>
@@ -165,32 +173,16 @@
                   </button>
                   <!-- #1225: Editar y Eliminar solo mientras está Pendiente (Atrasada incluida), en un menú para no
                        apilar más botones. El servidor vuelve a revisar el estado y el permiso. -->
+                  <button v-if="o.eliminada && puedeEliminarOrden" @click="restaurarOrden(o)" class="tc-btn tc-btn-ok ms-1">Restaurar</button>
                   <button v-if="tieneAccionesPendiente(o)" type="button" class="tc-btn tc-btn-info ord-mas ms-1"
                           title="Más acciones" aria-label="Más acciones" aria-haspopup="menu"
                           :aria-expanded="menuOrden?.id === o.id ? 'true' : 'false'" @click.stop="abrirMenu(o, $event)">
                     <i class="fa fa-ellipsis-v"></i>
                   </button>
-                </td>
-              </tr>
-              <tr v-if="!orders.length">
-                <td colspan="8" class="text-center text-muted py-4">No hay órdenes que mostrar.</td>
-              </tr>
-            </tbody>
-          </table>
-          <div v-if="pagination.last_page > 1" class="d-flex justify-content-end">
-            <nav><ul class="pagination pagination-sm mb-0">
-              <li class="page-item" :class="{disabled: pagination.current_page <= 1}">
-                <button class="page-link" @click="goPage(pagination.current_page-1)">‹</button>
-              </li>
-              <li v-for="p in pagination.last_page" :key="p" class="page-item" :class="{active: p === pagination.current_page}">
-                <button class="page-link" @click="goPage(p)">{{ p }}</button>
-              </li>
-              <li class="page-item" :class="{disabled: pagination.current_page >= pagination.last_page}">
-                <button class="page-link" @click="goPage(pagination.current_page+1)">›</button>
-              </li>
-            </ul></nav>
-          </div>
-        </div>
+                </q-td>
+            </q-tr>
+          </template>
+        </q-table>
         </template>
       </div>
     </div>
@@ -204,6 +196,15 @@
             <button @click="createModal.show=false" type="button" class="btn-close"></button>
           </div>
           <div class="modal-body">
+            <!-- 19-nov-2026: la orden sale del pin que un técnico mandó en su carpeta (Recorridos). -->
+            <div v-if="createModal.pin" class="alert alert-info py-2 small">
+              <div class="fw-semibold"><i class="fa fa-map-marker-alt me-1"></i>Orden desde un pin de «{{ createModal.pin.carpeta }}»<span v-if="createModal.pin.reporto"> · lo reportó {{ createModal.pin.reporto }}</span></div>
+              <div><strong>{{ createModal.pin.categoria || 'Sin categoría' }}:</strong> {{ createModal.pin.descripcion }}</div>
+              <div class="text-muted">Ubicación {{ createModal.pin.lat }}, {{ createModal.pin.lng }}</div>
+              <div v-if="createModal.pin.fotos.length" class="d-flex gap-1 mt-1 flex-wrap">
+                <a v-for="f in createModal.pin.fotos" :key="f" :href="f" target="_blank" data-spa-skip><img :src="f" alt="Foto del pin" style="height:56px;border-radius:4px"></a>
+              </div>
+            </div>
             <div class="row g-3">
               <!-- #1322: primero el área y después el tipo de esa área, como en Tareas. Solo al crear y
                    cuando hay tipos de más de un área; los tipos de cliente son los de planta interna. -->
@@ -220,7 +221,15 @@
                 <select v-model="createModal.type_id" class="form-select tc-select" id="no_tipo" ref="tipoSelect"
                         :disabled="tipoFijo || (eligeArea && !createModal.area)">
                   <option :value="null">{{ eligeArea && !createModal.area ? '— Elige primero el área —' : '— Seleccionar —' }}</option>
-                  <option v-for="t in tiposDelFormulario" :key="t.id" :value="t.id">{{ t.name }}</option>
+                  <!-- #1200 Fase E6: los tipos de planta externa se agrupan por familia. -->
+                  <template v-if="gruposTipo">
+                    <optgroup v-for="g in gruposTipo" :key="g.familia" :label="g.familia">
+                      <option v-for="t in g.tipos" :key="t.id" :value="t.id">{{ t.name }}</option>
+                    </optgroup>
+                  </template>
+                  <template v-else>
+                    <option v-for="t in tiposDelFormulario" :key="t.id" :value="t.id">{{ t.name }}</option>
+                  </template>
                 </select>
                 <div v-if="selectedType" class="mt-1 small text-muted">
                   {{ selectedType.points }} pts
@@ -234,7 +243,7 @@
                   PTS: {{ createModal.puntosActuales }} → {{ selectedType.points }}
                 </div>
               </div>
-              <div class="col-md-6">
+              <div v-if="!bloqueAsignacion" class="col-md-6">
                 <label class="form-label">Colaborador <span class="text-danger">*</span></label>
                 <!-- Dentro de la ficha de un colaborador (colaboradorId presente): fija,
                      sin buscador — un supervisor sin acceso al roster completo no puede
@@ -260,10 +269,51 @@
                     <i class="fa fa-check-circle me-1"></i>{{ createModal.colaborador_name }}
                   </div>
                   <div v-else-if="presentesCargados && !presentes.length" class="form-text">Nadie ha marcado asistencia hoy; busca por nombre.</div>
+                  <!-- 18-nov-2026: garantía del trabajo de alguien en los últimos 6 meses: le toca a esa persona. -->
+                  <div v-if="garantiaOrden" class="alert py-2 px-2 mt-2 mb-0 small"
+                       :class="Number(createModal.colaborador_id) === Number(garantiaOrden.responsable.colaborador_id) ? 'alert-warning' : 'alert-danger'">
+                    <i class="fa fa-shield-alt me-1"></i>{{ garantiaOrden.mensaje }}
+                  </div>
                 </template>
               </div>
               <!-- #1325: auxiliares del responsable (equipos de 2 a 6). Solo con órdenes en equipo activas. -->
-              <div v-if="equipo.activo" class="col-12 position-relative">
+              <!-- #1200 Fase E3: asignar a un equipo fijo o a personas del área, con un líder. -->
+              <div v-if="bloqueAsignacion" class="col-12">
+                <label class="form-label">Asignación <span class="text-danger">*</span>
+                  <span class="text-muted small">· área {{ asignacionEquipo.area.nombre }}</span></label>
+                <div class="d-flex gap-2 mb-2" role="group" aria-label="Asignar a">
+                  <button type="button" class="tc-btn" :class="{ 'tc-btn-primary': createModal.modo === 'equipo' }"
+                          :disabled="!asignacionEquipo.equipos.length" @click="cambiarModo('equipo')">Equipo</button>
+                  <button type="button" class="tc-btn" :class="{ 'tc-btn-primary': createModal.modo === 'personas' }"
+                          @click="cambiarModo('personas')">Personas</button>
+                </div>
+                <template v-if="createModal.modo === 'equipo'">
+                  <select v-model="createModal.equipo_id" class="form-select tc-select" aria-label="Equipo" @change="elegirEquipo">
+                    <option :value="null">— Elegir equipo —</option>
+                    <option v-for="e in asignacionEquipo.equipos" :key="e.id" :value="e.id">{{ e.nombre }} · {{ e.integrantes.length }} {{ e.integrantes.length === 1 ? 'integrante' : 'integrantes' }}</option>
+                  </select>
+                  <div v-if="equipoSel" class="d-flex flex-wrap gap-1 mt-2" role="radiogroup" aria-label="Líder">
+                    <label v-for="i in equipoSel.integrantes" :key="i.colaborador_id" class="ord-aux ord-int" :class="{ 'ord-lider': createModal.colaborador_id === i.colaborador_id }">
+                      <input type="radio" class="form-check-input me-1" name="ord_lider" :checked="createModal.colaborador_id === i.colaborador_id" @change="marcarLider(i)">
+                      {{ i.nombre }}<span v-if="createModal.colaborador_id === i.colaborador_id">&nbsp;· líder</span>
+                    </label>
+                  </div>
+                </template>
+                <template v-else>
+                  <div v-if="!asignacionEquipo.personas.length" class="text-muted small">No hay personas activas en esta área.</div>
+                  <div class="d-flex flex-wrap gap-1">
+                    <label v-for="p in asignacionEquipo.personas" :key="p.colaborador_id" class="ord-aux ord-int" :class="{ 'ord-off': !createModal.personas.includes(p.colaborador_id), 'ord-lider': createModal.colaborador_id === p.colaborador_id }">
+                      <input type="checkbox" class="form-check-input me-1" :checked="createModal.personas.includes(p.colaborador_id)" @change="alternarPersona(p)">
+                      {{ p.nombre }}
+                      <button v-if="createModal.personas.includes(p.colaborador_id) && createModal.colaborador_id !== p.colaborador_id" type="button"
+                              class="ord-aux-quitar small" title="Hacer líder" @click.prevent="marcarLider(p)">★</button>
+                      <span v-if="createModal.colaborador_id === p.colaborador_id">&nbsp;· líder</span>
+                    </label>
+                  </div>
+                </template>
+                <div class="form-text">El líder queda como responsable de la orden; los demás la ven en su «Mi día» y reciben aviso. Hasta {{ asignacionEquipo.max }} personas. {{ textoReparto }}</div>
+              </div>
+              <div v-if="equipo.activo && !bloqueAsignacion" class="col-12 position-relative">
                 <label class="form-label" for="no_aux">Auxiliares <span class="text-muted small">(opcional, hasta {{ equipo.max_auxiliares }})</span></label>
                 <div v-if="createModal.auxiliares.length" class="d-flex flex-wrap gap-1 mb-1">
                   <span v-for="a in createModal.auxiliares" :key="a.id" class="ord-aux">
@@ -413,14 +463,21 @@
               <!-- Carga de trabajo (item #1158): cuántas órdenes tiene ya cada quien por día; tocar un día lo elige. -->
               <div class="col-12">
                 <label class="form-label">Trabajo ya asignado</label>
-                <CargaCalendario v-model="diaNuevaOrden" :colaborador-id="createModal.colaborador_id" />
+                <CargaCalendario v-model="diaNuevaOrden" :colaborador-id="idsCarga" />
               </div>
               <!-- El día es obligatorio, igual que en «Asignar trabajo» (2026-10-27): sin él la orden no le
                    salía al técnico en «Mi día». La hora es opcional. -->
               <div class="col-md-6">
                 <label class="form-label" for="no_fecha">Agendar para <span class="text-danger">*</span></label>
-                <FechaHoraOrden v-model="createModal.scheduled_at" input-id="no_fecha" />
+                <FechaHoraOrden v-model="createModal.scheduled_at" input-id="no_fecha" :colaborador-id="createModal.colaborador_id" :orden-id="createModal.editId" />
                 <div class="form-text">La hora es opcional.</div>
+              </div>
+              <div v-if="!createModal.editId" class="col-md-6">
+                <label class="form-label" for="no_prioridad">Prioridad</label>
+                <select id="no_prioridad" v-model="createModal.prioridad" class="form-select tc-select">
+                  <option v-for="p in PRIORIDADES" :key="p.valor" :value="p.valor">{{ p.texto }}</option>
+                </select>
+                <div class="form-text">Es el color con el que la ve el técnico en su calendario y en el mapa.</div>
               </div>
               <div class="col-12">
                 <label class="form-label">Notas</label>
@@ -459,7 +516,12 @@
               <div class="col-md-2"><strong>Pts:</strong> {{ detail.order.points }}</div>
               <div class="col-md-3"><strong>Estado:</strong> <span class="tc-status" :class="statusBadge(detail.order.status)">{{ statusLabel(detail.order.status) }}</span></div>
               <div class="col-md-3"><strong>Agendada:</strong> {{ fechaAgenda(detail.order.scheduled_at) }}</div>
-              <div class="col-12" v-if="detail.order.auxiliares?.length">
+              <div class="col-12" v-if="detail.order.equipo">
+                <strong>Equipo:</strong> {{ detail.order.equipo.nombre }}
+                · <strong>Líder:</strong> {{ fullName(detail.order.colaborador?.user) }}
+                <template v-if="detail.order.auxiliares?.length"> · <strong>Integrantes:</strong> {{ nombresAuxiliares(detail.order) }}</template>
+              </div>
+              <div class="col-12" v-else-if="detail.order.auxiliares?.length">
                 <strong>Auxiliares:</strong> {{ nombresAuxiliares(detail.order) }}
               </div>
               <div class="col-md-4" v-if="detail.order.cliente?.nombre">
@@ -482,13 +544,14 @@
                   por {{ detail.order.eliminada.por || 'alguien' }}. Motivo: {{ detail.order.eliminada.motivo }}
                 </div>
               </div>
-              <!-- #1326: el técnico no pudo completarla; la orden está con el supervisor. -->
+              <!-- #1326: el técnico no pudo completarla; la orden está con el supervisor. 21-nov-2026: el técnico pide
+                   cancelarla y el supervisor aprueba (se elimina con su motivo) o rechaza (se la regresa). -->
               <div class="col-12" v-if="detail.order.incidencia && !detail.order.eliminada">
                 <div class="alert alert-warning py-2 small mb-0">
-                  <div class="fw-semibold"><i class="fa fa-exclamation-triangle me-1"></i>No se pudo completar: {{ detail.order.incidencia.motivo_texto }}</div>
+                  <div class="fw-semibold"><i class="fa fa-exclamation-triangle me-1"></i>El técnico pide cancelarla: {{ detail.order.incidencia.motivo_texto }}</div>
                   <div v-if="detail.order.incidencia.nota">{{ detail.order.incidencia.nota }}</div>
                   <div class="text-muted">{{ detail.order.incidencia.por || 'El técnico' }} · {{ formatDatetime(detail.order.incidencia.cuando) }}</div>
-                  <div class="mt-1">Está con el supervisor: reprográmala, edítala para cambiar de persona, elimínala o regrésala al técnico como está.</div>
+                  <div class="mt-1">Aprueba la cancelación (la orden se elimina con su motivo) o recházala para regresársela al técnico. También puedes reprogramarla o pasarla a otra persona.</div>
                 </div>
               </div>
               <!-- #1286: devuelta al técnico (revisión del supervisor) o corrección sobre la ya validada. -->
@@ -539,6 +602,12 @@
                     <span v-if="m.cantidad_usada !== null && m.cantidad_usada !== undefined" class="text-muted">
                       · usó {{ Number(m.cantidad_usada) }}{{ m.unidad ? ' ' + m.unidad : '' }}
                     </span>
+                    <!-- #1202 punto 4: el material por pieza sale de la custodia del responsable al validar. -->
+                    <template v-if="m.inventory_item_id">
+                      <span v-if="m.custodia_at" class="text-muted"> · descontado de la custodia: {{ m.custodia_descontada }}</span>
+                      <span v-else class="text-muted"> · se descuenta de la custodia al validar</span>
+                      <span v-if="m.custodia_faltante > 0" class="text-danger fw-semibold"> · faltaron {{ m.custodia_faltante }} en la custodia</span>
+                    </template>
                   </li>
                 </ul>
               </div>
@@ -577,9 +646,12 @@
             <button v-if="esEditable(detail.order) && puedeEditarOrden" @click="abrirEditar(detail.order)" class="btn btn-outline-primary">
               <i class="fa fa-pencil-alt me-1"></i>Editar
             </button>
+            <button v-if="detail.order?.incidencia && esEliminable(detail.order) && puedeEliminarOrden" @click="aprobarCancelacion(detail.order)" class="btn btn-danger">
+              <i class="fa fa-check me-1"></i>Aprobar cancelación
+            </button>
             <button v-if="detail.order?.incidencia && !detail.order.eliminada && puedeEditarOrden" @click="regresarAlTecnico(detail.order)"
-                    class="btn btn-outline-secondary" :disabled="regresando">
-              <span v-if="regresando" class="spinner-border spinner-border-sm me-1"></span><i v-else class="fa fa-undo me-1"></i>Regresar al técnico
+                    class="btn btn-outline-secondary" :disabled="regresando" title="Se la regresa al técnico como estaba">
+              <span v-if="regresando" class="spinner-border spinner-border-sm me-1"></span><i v-else class="fa fa-undo me-1"></i>Rechazar cancelación
             </button>
             <!-- #1286: revisión del supervisor: validar (cuentan los puntos) o devolver con una nota. -->
             <template v-if="puedeValidar && detail.order?.puede_devolver">
@@ -604,8 +676,11 @@
                 Cancelar corrección
               </button>
             </template>
-            <button v-if="esEditable(detail.order) && puedeEliminarOrden" @click="abrirEliminar(detail.order)" class="btn btn-danger">
-              <i class="fa fa-trash-alt me-1"></i>Eliminar
+            <button v-if="esEliminable(detail.order) && puedeEliminarOrden && !detail.order.incidencia" @click="abrirEliminar(detail.order)" class="btn btn-danger">
+              <i class="fa fa-trash-alt me-1"></i>Eliminar orden
+            </button>
+            <button v-if="detail.order?.eliminada && puedeEliminarOrden" @click="restaurarOrden(detail.order)" class="btn btn-success">
+              <i class="fa fa-undo me-1"></i>Restaurar
             </button>
             <button @click="detail.show=false" class="btn btn-secondary">Cerrar</button>
           </div>
@@ -615,7 +690,9 @@
 
     <ReprogramarOrden v-if="reprogramar" :orden="reprogramar" :fecha-inicial="reprogramar.fechaInicial"
                       :url="`/talento/api/ordenes/${reprogramar.id}/reprogramar`"
-                      @cerrar="reprogramar = null" @reprogramada="trasReprogramar" />
+                      :cancelacion="reprogramar.fuente === 'task' ? (puedeEliminarOrden ? 'eliminar' : 'supervisor') : null"
+                      :url-cancelada="`/talento/api/ordenes/${reprogramar.id}/cancelada`"
+                      @cerrar="reprogramar = null" @reprogramada="trasReprogramar" @cancelada="eliminarDesdeReprogramar" />
 
     <!-- Modal devolver con nota / pedir corrección al técnico (#1286) -->
     <div v-if="correccionModal.show" class="modal d-block" tabindex="-1" style="background:rgba(0,0,0,.5);z-index:9999"
@@ -703,10 +780,22 @@
           <div class="modal-body">
             <p>¿Confirmar validación de la orden <strong>#{{ validateModal.order?.id }}</strong> — <em>{{ validateModal.order?.type?.name }}</em> ({{ validateModal.order?.points }} pts)?</p>
             <p class="text-muted small mb-0">Una vez validada se contabiliza para la liquidación semanal.</p>
+            <!-- 18-nov-2026 (F2c): la regla del puesto de quien la hizo paga por la calidad del trabajo. -->
+            <div v-if="validateModal.pideCalificacion" class="mt-3">
+              <div class="fw-semibold small mb-1">¿Cómo quedó el trabajo? <span class="text-danger">*</span></div>
+              <div class="d-flex gap-1" role="radiogroup" aria-label="Calificación del trabajo de 1 a 5">
+                <button v-for="n in 5" :key="n" type="button" role="radio" :aria-checked="validateModal.calificacion === n"
+                        class="btn btn-sm" :class="validateModal.calificacion >= n ? 'btn-warning' : 'btn-outline-secondary'"
+                        :title="`${n} de 5`" @click="validateModal.calificacion = n">
+                  <i class="fa fa-star"></i>
+                </button>
+                <span class="small text-muted align-self-center ms-2">{{ validateModal.calificacion ? `${validateModal.calificacion} de 5` : 'Elige de 1 a 5' }}</span>
+              </div>
+            </div>
           </div>
           <div class="modal-footer">
             <button @click="validateModal.show=false" class="btn btn-secondary" :disabled="validateModal.saving">Cancelar</button>
-            <button @click="confirmValidate" class="btn btn-success" :disabled="validateModal.saving">
+            <button @click="confirmValidate" class="btn btn-success" :disabled="validateModal.saving || (validateModal.pideCalificacion && !validateModal.calificacion)">
               <span v-if="validateModal.saving"><span class="spinner-border spinner-border-sm me-1"></span></span>
               Sí, validar
             </button>
@@ -766,11 +855,11 @@
     <template v-if="menuOrden">
       <div class="ord-menu-fondo" @click="cerrarMenu" @wheel="cerrarMenu" @touchmove="cerrarMenu"></div>
       <ul class="ord-menu" role="menu" :style="{ top: menuPos.top + 'px', left: menuPos.left + 'px' }" @keydown.esc="cerrarMenu">
-        <li v-if="puedeEditarOrden" role="none">
+        <li v-if="puedeEditarOrden && esEditable(menuOrden)" role="none">
           <button type="button" role="menuitem" @click="abrirEditar(menuOrden)"><i class="fa fa-pencil-alt me-2"></i>Editar</button>
         </li>
         <li v-if="puedeEliminarOrden" role="none">
-          <button type="button" role="menuitem" class="ord-menu-peligro" @click="abrirEliminar(menuOrden)"><i class="fa fa-trash-alt me-2"></i>Eliminar</button>
+          <button type="button" role="menuitem" class="ord-menu-peligro" @click="abrirEliminar(menuOrden)"><i class="fa fa-trash-alt me-2"></i>Eliminar orden</button>
         </li>
       </ul>
     </template>
@@ -783,6 +872,8 @@ import Swal from "sweetalert2";
 import { darkMode } from "../../../hook/appConfig.js";
 import Permission from "../../../helpers/Permission.js";
 import { allViewHasPermission } from "../../../helpers/Request.js";
+import { currentSearch } from "../../../hook/comunValues.js";
+import { useTableUrlState } from "../../../hook/useTableUrlState.js";
 import FechaHoraOrden from "./FechaHoraOrden.vue";
 import CargaCalendario from "./CargaCalendario.vue";
 import ReprogramarOrden from "./ReprogramarOrden.vue";
@@ -796,6 +887,13 @@ import {
 
 const VISTA_KEY = "talento.ordenes.vista";
 
+// Mismos colores que el calendario (app y web): Alta rojo, Media naranja, Baja azul.
+const PRIORIDADES = [
+  { valor: "Alta", texto: "Alta (urgente)" },
+  { valor: "Media", texto: "Media" },
+  { valor: "Baja", texto: "Baja" },
+];
+
 // #1225: mismas claves que OrdenPendienteService::MOTIVOS_ELIMINACION.
 const MOTIVOS_ELIMINACION = [
   { valor: "creada_por_error", texto: "Creada por error" },
@@ -803,6 +901,13 @@ const MOTIVOS_ELIMINACION = [
   { valor: "cliente_cancelo", texto: "Cliente canceló" },
   { valor: "otro", texto: "Otro" },
 ];
+
+// #2222: los nombres son los que acepta el servidor (OrdenTrabajoUnifiedService::ORDEN_COLUMNAS).
+const PAGINACION_INICIAL = { sortBy: "id", descending: true, page: 1, rowsPerPage: 25, rowsNumber: 0 };
+const COLUMNAS = [
+  ["id", "#"], ["colaborador", "Colaborador"], ["cliente", "Cliente / prospecto"], ["tipo", "Tipo"],
+  ["puntos", "Pts", "center"], ["agendada", "Agendada"], ["estado", "Estado"], ["acciones", "", "right"],
+].map(([name, label, align = "left"]) => ({ name, label, align, field: name, sortable: name !== "acciones" }));
 
 export default {
   name: 'TalentoOrdenes',
@@ -826,7 +931,14 @@ export default {
     puedeGestionar: { type: Boolean, default: false },
   },
   setup() {
-    return { darkMode };
+    // #2222: el orden elegido sobrevive a atrás y F5, como en Clientes. Prefijo propio: la ficha del
+    // colaborador también usa parámetros en la URL.
+    const tablaUrl = useTableUrlState({ parametros: ["sortBy", "descending"], prefijo: "ord_" });
+    const { url } = tablaUrl.leer();
+    const ordenGuardado = {};
+    if (COLUMNAS.some((c) => c.sortable && c.name === url.sortBy)) ordenGuardado.sortBy = url.sortBy;
+    if (url.descending === "0") ordenGuardado.descending = false;
+    return { darkMode, PRIORIDADES, tablaUrl, ordenGuardado };
   },
   data() {
     return {
@@ -850,10 +962,13 @@ export default {
       cerrandoCorreccion: false,
       versionDocumentacion: 0,
       loading: true,
-      pagination: { current_page: 1, last_page: 1 },
+      // #2222: igual que Clientes; por defecto la orden más reciente (número mayor) arriba.
+      pagination: { ...PAGINACION_INICIAL, ...this.ordenGuardado },
+      columnas: COLUMNAS,
       filters: { search: '', prospecto: '', status: '', type_id: '', from: '', to: '', eliminadas: false },
       searchTimeout: null,
-      createModal: { show: false, editId: null, colaborador_id: null, colaborador_name: '', type_id: null, scheduled_at: '', notes: '', saving: false, error: '', choque: null, crm_lead_id: null, crm_lead_name: '', client_id: null, client_name: '', client_dir: null, vinculos: [], original: null, tipoOriginal: null, puntosActuales: null, desdeDetalle: false, template_id: null, datos: {}, cliente_ref: null, conPlantilla: false, area: null, auxiliares: [] },
+      createModal: { show: false, editId: null, colaborador_id: null, colaborador_name: '', type_id: null, scheduled_at: '', notes: '', saving: false, error: '', choque: null, crm_lead_id: null, crm_lead_name: '', client_id: null, client_name: '', client_dir: null, vinculos: [], original: null, tipoOriginal: null, puntosActuales: null, desdeDetalle: false, template_id: null, datos: {}, cliente_ref: null, conPlantilla: false, area: null, auxiliares: [], modo: null, equipo_id: null, personas: [] },
+      garantiaOrden: null, // 18-nov-2026: { mensaje, responsable } si la orden es la garantía del trabajo de alguien
       // #1225: editar / eliminar una orden pendiente.
       eliminarModal: { show: false, order: null, motivo: '', detalle: '', saving: false, error: '' },
       motivosEliminacion: MOTIVOS_ELIMINACION,
@@ -875,7 +990,7 @@ export default {
       detail: { show: false, order: null },
       vistaAgenda: (() => { try { return localStorage.getItem(VISTA_KEY) === "agenda"; } catch (e) { return false; } })(),
       reprogramar: null,
-      validateModal: { show: false, order: null, saving: false },
+      validateModal: { show: false, order: null, saving: false, pideCalificacion: false, calificacion: null },
       corregirModal: { show: false, order: null, tipo_id: null, puntos: '', motivo: '', saving: false, error: '', resultado: '' },
       colSearch: '',
       colSuggestions: [],
@@ -887,6 +1002,8 @@ export default {
       colCloseTimeout: null,
       // #1325: órdenes en equipo (lo dice GET /talento/api/ordenes/asignacion) y el buscador de auxiliares.
       equipo: { activo: false, max_auxiliares: 5, reparto: { activo: false, responsable: 100, auxiliar: 100 } },
+      // #1200 Fase E3: equipos y personas del área del tipo elegido (bloque «Asignación»).
+      asignacionEquipo: { tipoId: null, area: null, equipos: [], personas: [], max: 6 },
       auxSearch: '',
       auxSuggestions: [],
       auxSearchTimeout: null,
@@ -991,7 +1108,33 @@ export default {
       if (!this.eligeArea) return this.activeTypes;
       return this.activeTypes.filter(t => (t.area || 'cliente') === this.createModal.area);
     },
+    // #1200 Fase E6: grupos por familia cuando todos los tipos de la lista son de planta externa y
+    // alguno tiene familia; los que no tienen van al final, en «Sin familia». Si no, lista simple.
+    gruposTipo() {
+      const tipos = this.tiposDelFormulario || [];
+      if (!tipos.length || tipos.some(t => t.area !== 'planta_externa') || !tipos.some(t => t.familia)) return null;
+      const grupos = {};
+      tipos.forEach(t => { (grupos[t.familia || ''] = grupos[t.familia || ''] || []).push(t); });
+      return Object.keys(grupos)
+        .sort((a, b) => (a === '') - (b === '') || a.localeCompare(b))
+        .map(f => ({ familia: f || 'Sin familia', tipos: grupos[f] }));
+    },
     esPlantaExterna() { return this.selectedType?.area === 'planta_externa'; },
+    // #1200 Fase E3: el bloque «Asignación» sale al crear una orden de un tipo con área, si las órdenes
+    // en equipo están activas y el usuario tiene talento.work_orders.assign_team. Si no, todo es como antes.
+    puedeAsignarEquipo() { return new Permission(this.permisosOrdenes).canDo('talento.work_orders.assign_team'); },
+    tipoParaAsignacion() { return this.createModal.show && !this.createModal.editId ? this.createModal.type_id : null; },
+    bloqueAsignacion() {
+      return !this.createModal.editId && this.esPlantaExterna && this.equipo.activo && this.puedeAsignarEquipo
+        && !!this.asignacionEquipo.area && this.asignacionEquipo.tipoId === this.createModal.type_id;
+    },
+    equipoSel() { return this.asignacionEquipo.equipos.find(e => e.id === this.createModal.equipo_id) || null; },
+    // Personas cuya carga se ve en el calendario: la del equipo o las elegidas, o la persona de siempre.
+    idsCarga() {
+      if (!this.bloqueAsignacion) return this.createModal.colaborador_id;
+      if (this.createModal.modo === 'equipo') return this.equipoSel ? this.equipoSel.integrantes.map(i => i.colaborador_id) : null;
+      return this.createModal.personas.length ? this.createModal.personas : null;
+    },
     plantillaSel() { return this.plantillas.find(p => p.id === this.createModal.template_id) || null; },
     camposCreacion() { return camposDe(this.plantillaSel?.fields, 'creacion'); },
     camposCierre() { return camposDe(this.plantillaSel?.fields, 'cierre'); },
@@ -1005,6 +1148,10 @@ export default {
       return { ...this.erroresServidor, ...locales };
     },
     selectedType() { return this.types.find(t => t.id === this.createModal.type_id) || null; },
+    consultaGarantia() {
+      const m = this.createModal;
+      return m.show && m.type_id && m.client_id ? { type_id: m.type_id, client_id: m.client_id, excluir: m.editId || undefined } : null;
+    },
     puedeCrear() {
       // David (29-sep): mismo criterio de staff que el backend
       // (esStaffOrdenes en TalentoWorkOrderController) — talento.employees
@@ -1040,7 +1187,37 @@ export default {
     // #1227: el aviso de choque deja de ser cierto en cuanto se cambia la fecha o la persona. Hasta el
     // 11-nov este par vivía en un segundo `watch:` del componente, que este de abajo pisaba.
     'createModal.scheduled_at'() { this.limpiarChoque(); },
+    // 19-nov-2026: al elegir plantilla se toma su prioridad (salvo que la orden venga de un pin) y, si la
+    // plantilla pide coordenadas, se llenan con las del pin.
+    'createModal.template_id'() {
+      const p = this.plantillaSel;
+      if (!p || this.createModal.editId) return;
+      if (!this.createModal.pin && p.priority) this.createModal.prioridad = p.priority;
+      const pin = this.createModal.pin;
+      if (pin && pin.lat !== null) {
+        for (const c of this.camposCreacion) {
+          if (c.type === 'coordenadas' && !this.createModal.datos[c.key]) this.createModal.datos = { ...this.createModal.datos, [c.key]: `${pin.lat},${pin.lng}` };
+        }
+      }
+    },
     'createModal.colaborador_id'() { this.limpiarChoque(); },
+    // 18-nov-2026: si es la garantía del trabajo de alguien (6 meses), al crearla se deja elegida esa persona.
+    consultaGarantia: {
+      handler(q) {
+        this.garantiaOrden = null;
+        if (!q) return;
+        const pedido = JSON.stringify(q);
+        this.pedidoGarantia = pedido;
+        axios.get('/talento/api/ordenes/garantia', { params: q }).then(({ data }) => {
+          if (this.pedidoGarantia !== pedido || !data?.aplica || !data.responsable?.activo) return;
+          this.garantiaOrden = data;
+          if (!this.createModal.editId && !this.bloqueAsignacion) {
+            this.createModal.colaborador_id = data.responsable.colaborador_id;
+            this.createModal.colaborador_name = data.responsable.nombre;
+          }
+        }).catch(() => {}); // sin el aviso: el servidor lo revisa al guardar
+      },
+    },
     // Item #1200: al cambiar de tipo se limpian plantilla y datos; si se perdería algo ya capturado,
     // se pide confirmación. Entre tipos de cliente no se pierde nada: se comporta como siempre.
     'createModal.type_id'(nuevo, viejo) {
@@ -1083,13 +1260,35 @@ export default {
       this.intentoGuardar = false;
     },
     'createModal.datos'() { this.erroresServidor = {}; },
+    tipoParaAsignacion(id) { this.cargarAsignacion(id); },
   },
   async mounted() {
     this.loadTypes();
     this.load();
     this.permisosOrdenes = await allViewHasPermission();
+    this.abrirDesdePin();
   },
   methods: {
+    // 19-nov-2026: «Crear orden» en el pin de una carpeta (Recorridos) llega aquí con ?desde_pin=ID.
+    async abrirDesdePin() {
+      const id = new URLSearchParams(currentSearch()).get('desde_pin');
+      if (!id || !this.puedeCrear) return;
+      try {
+        const { data } = await axios.get(`/talento/api/recorridos/pin/${id}/para-orden`);
+        if (data.estado !== 'pendiente') {
+          Swal.fire({ icon: 'info', text: 'Ese pin ya tiene orden o se descartó.' });
+          return;
+        }
+        this.openCreate();
+        Object.assign(this.createModal, {
+          pin: data,
+          prioridad: data.prioridad,
+          notes: [data.categoria, data.descripcion].filter(Boolean).join(': '),
+        });
+      } catch (e) {
+        Swal.fire({ icon: 'error', text: e.response?.data?.message || 'No se pudo abrir el pin.' });
+      }
+    },
     // El aviso va al final de un formulario largo (debajo del calendario de carga): llevarlo a la vista.
     verError() {
       this.$nextTick(() => this.$refs.errorOrden?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }));
@@ -1103,23 +1302,40 @@ export default {
     },
     async load(page = 1) {
       this.loading = true;
+      // Con clics seguidos en los encabezados solo cuenta la última respuesta.
+      const turno = (this.turnoCarga = (this.turnoCarga || 0) + 1);
       try {
-        const params = { ...this.filters, page };
+        const { sortBy, descending, rowsPerPage } = this.pagination;
+        const params = { ...this.filters, page, per_page: rowsPerPage, order: sortBy, dir: descending ? 1 : 0 };
         params.eliminadas = this.filters.eliminadas && this.puedeEliminarOrden ? 1 : undefined;
         if (this.colaboradorId) params.colaborador_id = this.colaboradorId;
         const { data } = await axios.get('/talento/api/ordenes', { params });
+        if (turno !== this.turnoCarga) return;
         this.orders = data?.data ?? [];
         this.conIncidencia = data?.con_incidencia ?? 0;
         this.correccionesPorRevisar = data?.correcciones_por_revisar ?? 0;
         this.porValidar = data?.por_validar ?? 0;
-        this.pagination = { current_page: data?.current_page ?? 1, last_page: data?.last_page ?? 1 };
-      } finally { this.loading = false; }
+        this.pagination = { ...this.pagination, page: data?.current_page ?? 1, rowsNumber: data?.total ?? 0 };
+        this.tablaUrl.restaurarScroll();
+      } finally { if (turno === this.turnoCarga) this.loading = false; }
     },
     async loadTypes() {
       const { data } = await axios.get('/talento/api/order-types');
       this.types = data ?? [];
     },
-    goPage(p) { if (p >= 1 && p <= this.pagination.last_page) this.load(p); },
+    alPedir({ pagination }) {
+      const { page, rowsPerPage, sortBy, descending } = pagination;
+      this.pagination = { ...this.pagination, page, rowsPerPage, sortBy, descending };
+      // Los valores por defecto se omiten para mantener la URL limpia.
+      this.tablaUrl.guardar({
+        sortBy: sortBy !== PAGINACION_INICIAL.sortBy ? sortBy : null,
+        descending: descending ? null : "0",
+      });
+      this.load(page);
+    },
+    // Una orden antigua puede repetir el número de una vigente: la clave lleva el origen.
+    claveFila(o) { return `${o._source}-${o.id}`; },
+    etiquetaPagina(desde, hasta, total) { return `${desde}-${hasta} de ${total}`; },
     openCreate() {
       this.createModal = {
         show: true,
@@ -1130,6 +1346,7 @@ export default {
         type_id: null, scheduled_at: '', notes: '', saving: false, error: '', choque: null, crm_lead_id: null, crm_lead_name: '',
         editId: null, client_id: null, client_name: '', client_dir: null, vinculos: [], original: null, tipoOriginal: null, puntosActuales: null, desdeDetalle: false,
         template_id: null, datos: {}, cliente_ref: null, conPlantilla: false, area: null, auxiliares: [],
+        modo: null, equipo_id: null, personas: [], prioridad: 'Media', pin: null,
       };
       this.auxSearch = '';
       this.auxSuggestions = [];
@@ -1160,6 +1377,47 @@ export default {
       }
     },
     presente(id) { return this.presentes.find(p => p.id === id) || null; },
+    // ── Asignación a equipo (#1200 Fase E3) ─────────────────────────
+    async cargarAsignacion(tipoId) {
+      this.asignacionEquipo = { tipoId: null, area: null, equipos: [], personas: [], max: 6 };
+      Object.assign(this.createModal, { modo: null, equipo_id: null, personas: [] });
+      const tipo = this.types.find(t => t.id === tipoId);
+      if (!tipo || tipo.area !== 'planta_externa' || !tipo.talento_area_id || !this.equipo.activo || !this.puedeAsignarEquipo) return;
+      try {
+        const { data } = await axios.get('/talento/api/equipos-asignables', { params: { type_id: tipoId } });
+        if (this.createModal.type_id !== tipoId || !data?.area) return;
+        this.asignacionEquipo = { tipoId, area: data.area, equipos: data.equipos || [], personas: data.personas || [], max: data.max_integrantes || 6 };
+        this.cambiarModo(this.asignacionEquipo.equipos.length ? 'equipo' : 'personas');
+      } catch (e) {
+        // Sin el bloque, la orden se asigna como siempre (una persona y sus auxiliares).
+      }
+    },
+    cambiarModo(modo) {
+      Object.assign(this.createModal, { modo, equipo_id: null, personas: [], auxiliares: [], colaborador_id: null, colaborador_name: '' });
+    },
+    elegirEquipo() {
+      const primero = this.equipoSel?.integrantes?.[0] || null;
+      this.createModal.colaborador_id = primero?.colaborador_id || null;
+      this.createModal.colaborador_name = primero?.nombre || '';
+    },
+    marcarLider(persona) {
+      this.createModal.colaborador_id = persona.colaborador_id;
+      this.createModal.colaborador_name = persona.nombre;
+    },
+    alternarPersona(persona) {
+      const m = this.createModal;
+      if (m.personas.includes(persona.colaborador_id)) {
+        m.personas = m.personas.filter(id => id !== persona.colaborador_id);
+        if (m.colaborador_id === persona.colaborador_id) {
+          const sigue = this.asignacionEquipo.personas.find(p => p.colaborador_id === m.personas[0]);
+          this.marcarLider(sigue || { colaborador_id: null, nombre: '' });
+        }
+        return;
+      }
+      if (m.personas.length >= this.asignacionEquipo.max) { m.error = `Una orden lleva como máximo ${this.asignacionEquipo.max} personas.`; return; }
+      m.personas = [...m.personas, persona.colaborador_id];
+      if (!m.colaborador_id) this.marcarLider(persona);
+    },
     // ── Auxiliares (#1325) ───────────────────────────────────────────
     nombresAuxiliares(o) { return (o.auxiliares || []).map(a => a.nombre).join(', '); },
     abrirListaAux() {
@@ -1350,7 +1608,9 @@ export default {
     async saveOrder() {
       this.createModal.error = '';
       this.createModal.choque = null;
-      if (!this.createModal.colaborador_id) { this.createModal.error = 'Selecciona un colaborador.'; return; }
+      if (this.bloqueAsignacion && this.createModal.modo === 'equipo' && !this.createModal.equipo_id) { this.createModal.error = 'Elige el equipo.'; return; }
+      if (this.bloqueAsignacion && this.createModal.modo === 'personas' && !this.createModal.personas.length) { this.createModal.error = 'Elige a las personas de la orden.'; return; }
+      if (!this.createModal.colaborador_id) { this.createModal.error = this.bloqueAsignacion ? 'Marca al líder de la orden.' : 'Selecciona un colaborador.'; return; }
       if (this.eligeArea && !this.createModal.area) { this.createModal.error = 'Elige el área de la orden.'; return; }
       if (!this.createModal.type_id) { this.createModal.error = 'Selecciona un tipo de orden.'; return; }
       if (!this.createModal.scheduled_at) { this.createModal.error = 'Elige el día de la orden.'; return; }
@@ -1361,8 +1621,16 @@ export default {
         scheduled_at:   this.createModal.scheduled_at || null,
         notes:          this.createModal.notes || null,
         crm_lead_id:    this.createModal.crm_lead_id || null,
+        priority:       this.createModal.prioridad || null,
       };
+      if (this.createModal.pin) payload.hallazgo_ids = [this.createModal.pin.hallazgo_id];
       if (this.equipo.activo && this.createModal.auxiliares.length) payload.auxiliares = this.createModal.auxiliares.map(a => a.id);
+      // #1200 Fase E3: con equipo, los integrantes los pone el servidor; con personas, van como auxiliares.
+      if (this.bloqueAsignacion) {
+        payload.modo_asignacion = this.createModal.modo;
+        if (this.createModal.modo === 'equipo') payload.equipo_id = this.createModal.equipo_id;
+        else payload.auxiliares = this.createModal.personas.filter(id => id !== this.createModal.colaborador_id);
+      }
       // Item #1200: planta externa manda plantilla, datos y cliente de referencia (sin prospecto).
       if (this.esPlantaExterna) {
         if (this.plantillas.length && !this.createModal.template_id) { this.createModal.error = 'Elige la plantilla de la orden.'; return; }
@@ -1411,11 +1679,23 @@ export default {
         m.error = e.response?.data?.error ?? 'Error al corregir.';
       } finally { m.saving = false; }
     },
-    openValidate(o) { this.validateModal = { show: true, order: o, saving: false }; },
+    openValidate(o) {
+      this.validateModal = { show: true, order: o, saving: false, pideCalificacion: false, calificacion: null };
+      // Si la regla del puesto de quien la hizo usa la calificación, se piden las estrellas.
+      axios.get(`/talento/api/ordenes/${o.id}/calificacion`)
+        .then(({ data }) => {
+          if (this.validateModal.order?.id === o.id) {
+            this.validateModal.pideCalificacion = !!data?.pide;
+            this.validateModal.calificacion = data?.calificacion ?? null;
+          }
+        })
+        .catch(() => {});
+    },
     async confirmValidate() {
       this.validateModal.saving = true;
       try {
-        const { data } = await axios.post(`/talento/api/ordenes/${this.validateModal.order.id}/validate`);
+        const { data } = await axios.post(`/talento/api/ordenes/${this.validateModal.order.id}/validate`,
+          this.validateModal.calificacion ? { calificacion: this.validateModal.calificacion } : {});
         this.validateModal.show = false;
         // #1286: si se validó desde el detalle, el detalle muestra ya la orden validada.
         if (this.detail.show && this.detail.order?.id === this.validateModal.order.id && data?.id) {
@@ -1462,7 +1742,16 @@ export default {
         fecha,
         atrasada: !!o.atrasada,
         fechaInicial,
+        fuente: o._source || null,
+        orden: o,
       };
+    },
+    // #1860: «Me la cancelaron» con permiso → modal de eliminar con «Cliente canceló» precargado.
+    eliminarDesdeReprogramar({ orden }) {
+      const o = this.reprogramar?.orden || orden;
+      this.reprogramar = null;
+      this.abrirEliminar(o);
+      this.eliminarModal.motivo = 'cliente_cancelo';
     },
     abrirReprogramarAgenda({ orden, fecha }) {
       this.abrirReprogramar(orden, fecha);
@@ -1477,8 +1766,12 @@ export default {
     esEditable(o) {
       return !!o && o._source === 'task' && o.status === 'pending' && !o.eliminada;
     },
+    // #1860: eliminar también En curso y Atrasada (Editar sigue solo Pendiente).
+    esEliminable(o) {
+      return !!o && o._source === 'task' && ['pending', 'in_progress'].includes(o.status) && !o.eliminada;
+    },
     tieneAccionesPendiente(o) {
-      return this.esEditable(o) && (this.puedeEditarOrden || this.puedeEliminarOrden);
+      return (this.esEditable(o) && this.puedeEditarOrden) || (this.esEliminable(o) && this.puedeEliminarOrden);
     },
     abrirMenu(o, ev) {
       if (this.menuOrden?.id === o.id) { this.cerrarMenu(); return; }
@@ -1530,7 +1823,7 @@ export default {
     },
     refrescar() {
       if (this.vistaAgenda) this.$refs.agenda?.recargar();
-      else this.load(this.pagination.current_page);
+      else this.load(this.pagination.page);
     },
     async abrirEditar(o) {
       this.cerrarMenu();
@@ -1655,7 +1948,27 @@ export default {
         m.error = this.mensajeError(e, 'No se pudo eliminar la orden.');
       } finally { m.saving = false; }
     },
+    async restaurarOrden(o) {
+      try {
+        await axios.post(`/talento/api/ordenes/${o.id}/restaurar`);
+        this.detail.show = false;
+        this.refrescar();
+        Swal.fire({ icon: 'success', title: `Orden #${o.id} restaurada`, timer: 1800, showConfirmButton: false });
+      } catch (e) {
+        Swal.fire({ icon: 'error', title: this.mensajeError(e, 'No se pudo restaurar la orden.') });
+        this.refrescar();
+      }
+    },
     // ── Bandeja de incidencias (#1326) ───────────────────────────────
+    // 21-nov-2026: aprobar lo que pidió el técnico = eliminar con su motivo ya puesto.
+    aprobarCancelacion(o) {
+      const i = o.incidencia || {};
+      this.abrirEliminar(o);
+      if (i.motivo !== 'cliente_cancelo') {
+        this.eliminarModal.motivo = 'otro';
+        this.eliminarModal.detalle = `Cancelación pedida por el técnico: ${i.motivo_texto || ''}${i.nota ? `: ${i.nota}` : ''}`.slice(0, 250);
+      }
+    },
     verIncidencias() {
       this.filters.status = 'incidencia';
       this.load();
@@ -1666,7 +1979,7 @@ export default {
         const { data } = await axios.post(`/talento/api/ordenes/${o.id}/incidencia/regresar`);
         this.detail = { show: true, order: data, ref: o.id };
         this.refrescar();
-        Swal.fire({ icon: 'success', title: `Orden #${o.id} regresada al técnico`, timer: 1800, showConfirmButton: false });
+        Swal.fire({ icon: 'success', title: `Cancelación rechazada: la orden #${o.id} volvió al técnico`, timer: 2200, showConfirmButton: false });
       } catch (e) {
         Swal.fire({ icon: 'error', title: this.mensajeError(e, 'No se pudo regresar la orden.') });
         this.refrescar();
@@ -1763,6 +2076,19 @@ export default {
 /* Grupo "Prospectos de X" / "Otros prospectos" dentro del dropdown de
    prospecto: NO se usa .bg-light (Bootstrap, sin tratamiento oscuro
    verificado) — se recolorea con los tokens --tc-* como el resto. */
+/* #2222: la tabla toma el fondo de la tarjeta (claro, oscuro y alto contraste). */
+.ord-tabla {
+  background: transparent;
+  color: inherit;
+}
+.ord-tabla :deep(thead th) {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ord-tabla :deep(tbody td) {
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
 .ord-vista {
   display: inline-flex;
   border: 1px solid var(--tc-border, #dee2e6);
@@ -1826,6 +2152,9 @@ export default {
   font-size: 12px;
   font-weight: 600;
 }
+.ord-int { padding-right: 10px; cursor: pointer; }
+.ord-int.ord-off { background: transparent; border: 1px solid rgba(13, 71, 161, .35); font-weight: 500; }
+.ord-lider { background: #0d47a1; color: #fff; }
 .ord-aux-quitar {
   border: 0;
   background: transparent;

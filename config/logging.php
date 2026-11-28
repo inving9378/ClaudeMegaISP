@@ -185,6 +185,14 @@ return [
             'days'   => 30,
         ],
 
+        // #1458 — una línea JSON por petición medida (middleware RegistroRendimiento).
+        'rendimiento' => [
+            'driver' => 'daily',
+            'path'   => storage_path('logs/rendimiento.log'),
+            'level'  => 'debug',
+            'days'   => env('RENDIMIENTO_DIAS_LOG', 7),
+        ],
+
         'backup' => [
             'driver' => 'daily',
             'path'   => storage_path('logs/backup-db.log'),

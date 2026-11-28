@@ -193,6 +193,41 @@ class RecorridoImportService
         return ['hallazgo' => $hallazgo, 'duplicada' => false];
     }
 
+    /**
+     * Foto de un pin puesto desde la app (19-nov-2026): el pin ya trae su ubicación del GPS, así que la
+     * foto solo se reduce y se guarda; no mueve el pin.
+     */
+    public function agregarFotoAHallazgo(TalentoHallazgo $hallazgo, UploadedFile $foto, User $por): TalentoHallazgoFoto
+    {
+        $origen = $foto->getRealPath();
+        $exif = ExifFoto::leer($origen);
+        [$jpg, $ancho, $alto] = $this->reducir($origen);
+
+        $ruta = "talento/recorridos/{$hallazgo->recorrido_id}/fotos/" . Str::uuid() . '.jpg';
+        Storage::disk(self::DISCO)->put($ruta, $jpg);
+
+        try {
+            return TalentoHallazgoFoto::create([
+                'hallazgo_id'     => $hallazgo->id,
+                'ruta'            => $ruta,
+                'nombre_original' => Str::limit($foto->getClientOriginalName(), 250, ''),
+                'bytes'           => strlen($jpg),
+                'bytes_original'  => filesize($origen) ?: null,
+                'ancho'           => $ancho,
+                'alto'            => $alto,
+                'sha256'          => hash_file('sha256', $origen),
+                'exif_lat'        => $exif['lat'],
+                'exif_lng'        => $exif['lng'],
+                'exif_tomada_at'  => $exif['tomada_at'],
+                'created_by'      => $por->id,
+                'updated_by'      => $por->id,
+            ]);
+        } catch (\Throwable $e) {
+            Storage::disk(self::DISCO)->delete($ruta);
+            throw $e;
+        }
+    }
+
     /** @return array{0: string, 1: int, 2: int} JPEG reducido, ancho y alto. */
     private function reducir(string $ruta): array
     {

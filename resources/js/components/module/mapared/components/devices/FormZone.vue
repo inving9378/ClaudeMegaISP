@@ -61,7 +61,7 @@
 </template>
 
 <script setup>
-import { onMounted, ref, watch } from "vue";
+import { ref, watch } from "vue";
 import { errorValidation } from "../../../../../helpers/toastMsg";
 import { rules } from "../../../../../helpers/validations";
 import { zones } from "../../helper/request";
@@ -82,17 +82,20 @@ const currentObject = ref(null);
 const form = ref(null);
 const options = ref([]);
 
-onMounted(async () => {
+// #2050: las zonas se piden al abrir el formulario (una vez), no al montarlo.
+const cargarZonas = async () => {
+    if (options.value.length) return;
     const result = await zones();
     if (result) {
         options.value = result;
     }
-});
+};
 
 watch(
     () => props.show,
     (n) => {
         dialog.value = n;
+        if (n) cargarZonas();
     }
 );
 
@@ -119,17 +122,15 @@ const save = () => {
 };
 </script>
 
-<style scope>
-.q-field.row,
-.q-field__control.row {
+<style scoped>
+:deep(.q-field.row),
+:deep(.q-field__control.row) {
     margin-left: 0px !important;
     margin-right: 0px !important;
     --bs-gutter-x: 0px !important;
 }
-.q-item__section.column {
+:deep(.q-item__section.column) {
     width: auto !important;
-}
-.q-item__section.column {
     min-width: 10px !important;
 }
 </style>

@@ -61,8 +61,13 @@ class AppServiceProvider extends ServiceProvider
         // lanza RuntimeException en el primer intento de I/O.
         $this->app->bind(
             \App\Services\OltDriver\Huawei\HuaweiDriver::class,
-            function ($app) {
+            function ($app, array $params = []) {
                 $cfg  = config('services.huawei_olt', []);
+                // Por OLT (#1605): olt_id = olts.id (misma clave de candado que el cron),
+                // host/puerto y nombre de prompt de esa OLT.
+                if (($params['olt'] ?? null) instanceof \App\Models\Olt) {
+                    $cfg = \App\Services\OltDriver\Huawei\HuaweiOltConfig::paraOlt($params['olt'], $cfg);
+                }
                 $host = trim((string) ($cfg['host']     ?? ''));
                 $user = trim((string) ($cfg['username'] ?? ''));
                 $pass = (string)       ($cfg['password'] ?? '');
@@ -116,6 +121,8 @@ class AppServiceProvider extends ServiceProvider
                 'base_uri' => "https://{$domain}.smartolt.com/api/",
                 'headers'  => ['X-Token' => $token],
                 'verify'   => config('services.smartolt.verify_ssl'),
+                'connect_timeout' => (float) config('services.smartolt.connect_timeout', 10),
+                'timeout'         => (float) config('services.smartolt.timeout', 120),
             ];
             if (config('services.smartolt.proxy') !== null) {
                 $data['proxy'] = config('services.smartolt.proxy');
@@ -136,6 +143,16 @@ class AppServiceProvider extends ServiceProvider
     {
         // View::share('configLayout', …) y View::share('logoMeganet', …)
         // se movieron a app/Modules/Core/Layout/ModuleServiceProvider::boot().
+        // #1458 — N+1: solo se registra en log, nunca lanza; solo con su interruptor.
+        if (config('rendimiento.registro') && config('rendimiento.lazy_loading')) {
+            \Illuminate\Database\Eloquent\Model::preventLazyLoading();
+            \Illuminate\Database\Eloquent\Model::handleLazyLoadingViolationUsing(function ($model, $relation) {
+                \Illuminate\Support\Facades\Log::channel('rendimiento')->warning('lazy_loading', [
+                    'modelo' => get_class($model), 'relacion' => $relation,
+                ]);
+            });
+        }
+
         Lead::observe(LeadObserver::class);
         \App\Models\Marketing\Message::observe(\App\Observers\Marketing\MessageObserver::class);
 

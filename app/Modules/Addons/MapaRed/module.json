@@ -16,7 +16,12 @@
         { "name": "mapa_red_fotos_subir", "description": "Subir fotos a nodos/enlaces del Mapa de Red" },
         { "name": "mapa_red_fotos_eliminar", "description": "Eliminar fotos de nodos/enlaces del Mapa de Red" },
         { "name": "mapa_red_catalogo_view", "description": "Ver catálogos del Mapa de Red" },
-        { "name": "mapa_red_catalogo_manage", "description": "Gestionar catálogos del Mapa de Red (crear/editar/eliminar)" }
+        { "name": "mapa_red_catalogo_manage", "description": "Gestionar catálogos del Mapa de Red (crear/editar/eliminar)" },
+        { "name": "mapa_red_sectores_manage", "description": "Gestionar sectores inalámbricos del Mapa de Red (crear/editar/eliminar/importar)" },
+        { "name": "mapa_red_equipos_catalogo_manage", "description": "Gestionar el catálogo de equipos del Mapa de Red (marcas, modelos y plantillas de puertos)" },
+        { "name": "mapa_red_medicion_registrar", "description": "Mapa de Red: registrar y corregir sus propias mediciones de potencia (técnicos; no edita el mapa)" },
+        { "name": "mapa_red_medicion_marcar_dudosa", "description": "Mapa de Red: ver todas las mediciones de potencia y marcarlas como dudosas (supervisor)" },
+        { "name": "mapa_red.clientes_sin_ubicacion.ver", "description": "Mapa de Red: ver y exportar los clientes sin ubicación de las rutas encendidas" }
     ],
 
     "menu": [
@@ -28,7 +33,8 @@
             "badge": "beta",
             "children": [
                 { "label": "Mapa", "url": "/mapa-red", "permission": "mapa_red_view" },
-                { "label": "Catálogos", "url": "/mapa-red/catalogos", "permission": "mapa_red_catalogo_view" }
+                { "label": "Catálogos", "url": "/mapa-red/catalogos", "permission": "mapa_red_catalogo_view" },
+                { "label": "Catálogo de equipos", "url": "/mapa-red/equipos-catalogo", "permission": "mapa_red_equipos_catalogo_manage" }
             ]
         }
     ],

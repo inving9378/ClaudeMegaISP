@@ -15,6 +15,8 @@
 
                 <q-table
                     v-table-resizable="visibleColumns"
+                    class="tabla-listado"
+                    @mouseover="tituloSiCorta"
                     row-key="id"
                     v-model:pagination="pagination"
                     ref="tableRef"
@@ -184,6 +186,7 @@ import Modal from "../../../../shared/ModalSimple.vue";
 import { getAllRules, deleteVendorRule } from "./helper/helper";
 import { darkMode } from "../../../../hook/appConfig";
 import { useDataTable } from "../../../../composables/useDataTable";
+import { tituloSiCorta } from "../../../../helpers/tablaListado.js";
 
 const columns = ref([
     {

@@ -1,7 +1,9 @@
 <?php
 
 use App\Modules\Addons\PortalCliente\Controllers\Admin\AparienciaController;
+use App\Modules\Addons\PortalCliente\Controllers\Admin\PromocionesAppController;
 use App\Modules\Addons\PortalCliente\Controllers\AparienciaImagenController;
+use App\Modules\Addons\PortalCliente\Controllers\AppPromocionesController;
 use App\Modules\Addons\PortalCliente\Controllers\AuthController;
 use App\Modules\Addons\PortalCliente\Controllers\PasswordOtpController;
 use App\Modules\Addons\PortalCliente\Controllers\OpenpayWebhookController;
@@ -87,6 +89,12 @@ $portalRoutes = function () {
     // Imágenes de las pantallas de acceso: solo las de la versión publicada (Configuración → Portal Cliente).
     Route::get('/apariencia/imagen/{uuid}', [AparienciaImagenController::class, 'mostrar'])
         ->name('apariencia.imagen');
+
+    // App de clientes (25-nov-2026): promociones vigentes para el aviso al abrir y el carrusel de abajo.
+    Route::get('/app/promociones', [AppPromocionesController::class, 'lista'])
+        ->middleware('throttle:60,1,portal-app-promociones')->name('app.promociones');
+    Route::get('/app/promociones/imagen/{uuid}', [AppPromocionesController::class, 'imagen'])
+        ->name('app.promociones.imagen');
 
     // ── Rutas protegidas (guard cliente) ──────────────────────────────────
     Route::middleware(['auth.portal'])->group(function () {
@@ -348,6 +356,43 @@ Route::middleware(['web', 'auth'])
             ->middleware('can:portal-cliente.apariencia.publicar')
             ->name('publicar');
     });
+
+// Configuración → Portal Cliente → Promociones de la app (25-nov-2026): aviso al abrir y carrusel de la app de clientes.
+Route::middleware(['web', 'auth'])
+    ->prefix('configuracion/portal-cliente/promociones')
+    ->name('admin.portal-cliente.promociones.')
+    ->group(function () {
+        Route::middleware('can:portal-cliente.promociones.ver')->group(function () {
+            Route::get('/', [PromocionesAppController::class, 'index'])->name('index');
+            Route::get('/lista', [PromocionesAppController::class, 'lista'])->name('lista');
+            Route::get('/imagenes/{uuid}', [PromocionesAppController::class, 'imagen'])->name('imagen');
+        });
+
+        Route::middleware('can:portal-cliente.promociones.editar')->group(function () {
+            Route::post('/', [PromocionesAppController::class, 'guardar'])->middleware('throttle:30,1')->name('crear');
+            Route::post('/{promocion}', [PromocionesAppController::class, 'guardar'])
+                ->whereNumber('promocion')->middleware('throttle:30,1')->name('actualizar');
+            Route::delete('/{promocion}', [PromocionesAppController::class, 'eliminar'])
+                ->whereNumber('promocion')->name('eliminar');
+        });
+    });
+
+// Aviso de privacidad para clientes (25-nov-2026): lo pide Google Play para la app «Mi Meganet», con la sección para
+// pedir que se borre la cuenta (#eliminar-cuenta). Público, sin sesión, como /legal/privacidad-talento.
+Route::get('/legal/privacidad-clientes', function () {
+    $ci = \Illuminate\Support\Facades\DB::table('company_information')->first();
+
+    return view('addon-portal-cliente::legal.privacidad-clientes', [
+        'rfc'         => $ci->rfc ?? null,
+        'cp'          => $ci->company_postal_code ?? null,
+        'email'       => $ci->email ?? null,
+        // 10 dígitos se muestran como «55 4210 6277».
+        'telefono'    => isset($ci->atention_client_phone)
+            ? preg_replace('/^(\d{2})(\d{4})(\d{4})$/', '$1 $2 $3', trim((string) $ci->atention_client_phone))
+            : null,
+        'actualizado' => '25 de noviembre de 2026',
+    ]);
+})->name('legal.privacidad-clientes');
 
 // Item #553 — «Entrar como este cliente» (admin con permiso portal.impersonar)
 Route::middleware(['web', 'auth', 'can:portal.impersonar'])

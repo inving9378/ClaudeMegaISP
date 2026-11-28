@@ -1,0 +1,22 @@
+/* #1947 — panel «Rutas encendidas» y última caja resaltada. Claro por defecto; oscuro con --oscuro. */
+.mapared-rutas-enc { background: rgba(255,255,255,.96); color: #222; padding: 8px 10px; border-radius: 6px; box-shadow: 0 1px 5px rgba(0,0,0,.4); font-size: 12px; min-width: 220px; max-width: 300px; max-height: 50vh; overflow: auto; }
+.leaflet-left .mapared-rutas-enc.leaflet-control { margin-left: 52px; } /* libra la columna de botones */
+.mapared-rutas-enc--oscuro { background: rgba(24,28,36,.96); color: #e8ecf2; box-shadow: 0 1px 6px rgba(0,0,0,.7); }
+.mapared-rutas-enc__titulo { font-weight: 600; margin-bottom: 4px; }
+.mapared-rutas-enc__titulo small { font-weight: 400; opacity: .8; }
+.mapared-rutas-enc__fila { display: flex; align-items: center; gap: 6px; margin: 3px 0; }
+.mapared-rutas-enc__color { width: 14px; height: 4px; border-radius: 2px; flex: none; }
+.mapared-rutas-enc__nombre { flex: 1; color: inherit; text-decoration: none; display: flex; flex-direction: column; line-height: 1.2; min-width: 0; overflow-wrap: anywhere; }
+.mapared-rutas-enc__nombre small { opacity: .75; }
+.mapared-rutas-enc__apagar, .mapared-rutas-enc__todas { color: #1976d2; text-decoration: none; font-size: 11px; }
+.mapared-rutas-enc--oscuro .mapared-rutas-enc__apagar, .mapared-rutas-enc--oscuro .mapared-rutas-enc__todas { color: #7fb8ff; }
+.mapared-rutas-enc__todas { display: block; text-align: right; margin-top: 4px; }
+.mapared-ultima-caja__tip { font-weight: 600; border-radius: 4px; }
+body.body--dark .mapared-ultima-caja__tip, [data-layout-mode="dark"] .mapared-ultima-caja__tip { background: #181c24; color: #e8ecf2; border-color: #3a4252; }
+.mapared-rutas-enc__sin { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 4px 20px; font-size: 11px; }
+.mapared-rutas-enc__sin span { flex: 1; opacity: .85; }
+.mapared-rutas-enc__sin a { color: #1976d2; text-decoration: none; }
+.mapared-rutas-enc__lista { list-style: none; margin: 0 0 6px 20px; padding: 0; max-height: 160px; overflow: auto; font-size: 11px; }
+.mapared-rutas-enc__lista li { padding: 2px 0; border-top: 1px solid rgba(128,128,128,.3); overflow-wrap: anywhere; }
+.mapared-rutas-enc__lista small { display: block; opacity: .75; }
+.mapared-rutas-enc--oscuro .mapared-rutas-enc__sin a { color: #7fb8ff; }

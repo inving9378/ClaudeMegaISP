@@ -21,7 +21,7 @@
                     }`
                     " v-model:selected="selectedRows" v-model:pagination="pagination" binary-state-sort
                 @request="onRequest" :rows-per-page-options="rowPerPageOptions" :loading="loading"
-                :selection="selectedTableMultiple ? 'multiple' : 'single'" class="q-pa-sm">
+                :selection="selectedTableMultiple ? 'multiple' : 'single'" class="q-pa-sm tabla-listado" @mouseover="tituloSiCorta">
                 <template v-slot:top="props">
                     <div class="d-flex flex-wrap gap-2 mb-2">
                         <div class="text-h6">{{ list }}</div>
@@ -156,7 +156,7 @@
                                         <q-separator />
                                         <q-item clickable v-close-popup @click="props.toggleFullscreen">
                                             <q-item-section avatar>
-                                                <q-icon name="mdi-fullscreen" style="color: #9B7EDE" />
+                                                <q-icon name="mdi-fullscreen" style="color: var(--mn-principal-texto)" />
                                             </q-item-section>
                                             <q-item-section>
                                                 {{ props.inFullscreen ? 'Salir de pantalla completa' : 'Expandir pantalla' }}
@@ -298,6 +298,7 @@ import {
 } from "../../../helpers/Request";
 import { deleteRowDatatable } from "../../../hook/datatableHook";
 import { useTableUrlState } from "../../../hook/useTableUrlState";
+import { tituloSiCorta } from "../../../helpers/tablaListado";
 import ComponentFormDefault from "../../../components/ComponentFormDefault";
 import Form from "../../../helpers/Form";
 import ModalCentrado from "../../../shared/ModalCentrado.vue";

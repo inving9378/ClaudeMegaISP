@@ -556,6 +556,9 @@ class ClientController extends Controller
         $this->data['allColumnsByModule'] = $this->getAllColumnsByModule();
         $this->data['columnsByUserAuthAndModule'] = $this->getColumnsByUserAndModule();
 
+        $this->data['busquedaV2Habilitado'] = (bool) config('clientes_busqueda.v2_habilitado');
+        $this->data['busquedaCamposBuscables'] = array_keys(config('clientes_busqueda.campos', []));
+
         $filters[] = ["fecha_pago_today" => Carbon::now()->toDateString()];
 
         $this->data['filters'] = json_encode($filters);
@@ -571,6 +574,9 @@ class ClientController extends Controller
         $this->data['color_datatable'] = $this->getColorDatatable();
         $this->data['allColumnsByModule'] = $this->getAllColumnsByModule();
         $this->data['columnsByUserAuthAndModule'] = $this->getColumnsByUserAndModule();
+
+        $this->data['busquedaV2Habilitado'] = (bool) config('clientes_busqueda.v2_habilitado');
+        $this->data['busquedaCamposBuscables'] = array_keys(config('clientes_busqueda.campos', []));
 
         $filters[] = ["fecha_corte_today" => Carbon::now()->toDateString()];
 

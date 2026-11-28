@@ -1181,9 +1181,13 @@ class RoadmapController extends Controller
         // #1030 paso B — la cola sale del MISMO cálculo que el despachador (`queSigue()`): primero lo
         // que toma en su próxima ronda, luego lo listo que espera turno de su módulo. `sale_ahora`
         // distingue las dos. Antes era `autoEjecutable()`, que no miraba dependencias ni el revisor.
-        $colaEjecutable = $this->bloque('cola_ejecutable', fn () => $this->svc
+        // #1466 — `compact()` hace ~4 consultas por item (espera de dependencias, paraguas, motivo de
+        // no-despachable): 114 consultas / ~400 ms por petición con 25 items. `queSigue()` ya vive 20 s en
+        // caché, así que el bloque armado se cachea el mismo tiempo (nunca esconde una ronda del despachador).
+        $colaEjecutable = $this->bloque('cola_ejecutable', fn () => Cache::remember('roadmap:torre:cola_ejecutable', 15, fn () => $this->svc
             ->queSigueItems(25, RoadmapItem::COLUMNAS_COMPACT)
-            ->map(fn (RoadmapItem $i) => $this->svc->compact($i) + ['sale_ahora' => (bool) $i->sale_ahora]), collect());
+            ->map(fn (RoadmapItem $i) => $this->svc->compact($i) + ['sale_ahora' => (bool) $i->sale_ahora])
+            ->values()->all()), []);
 
         // #348: resumen de la cola — cuántos auto-corre el circuito vs cuántos esperan tu decisión
         // (+ los sin clasificar que el circuito aún triará). Cuentan sobre TODA la cola, no el limit.
@@ -1245,16 +1249,22 @@ class RoadmapController extends Controller
             }), collect());
 
         // Riesgos de la última auditoría registrada en el log (fase1_auditoria).
-        $riesgos = [];
-        $audit = RoadmapItem::whereNotNull('log')->where('log', 'like', '%fase1_auditoria%')
-            ->orderBy('id', 'desc')->first();
-        if ($audit) {
-            foreach (($audit->log ?? []) as $entry) {
-                if (isset($entry['fase1_auditoria']['riesgos'])) {
-                    $riesgos = $entry['fase1_auditoria']['riesgos'];
+        // #1449 — el LIKE sobre la columna JSON `log` recorría la tabla entera en cada petición (~75 ms
+        // con la máquina libre); la última auditoría cambia una vez por ciclo, así que 60 s sobran.
+        [$riesgos, $auditId] = Cache::remember('roadmap:torre:riesgos_auditoria', 60, function () {
+            $riesgos = [];
+            $audit = RoadmapItem::whereNotNull('log')->where('log', 'like', '%fase1_auditoria%')
+                ->orderBy('id', 'desc')->first();
+            if ($audit) {
+                foreach (($audit->log ?? []) as $entry) {
+                    if (isset($entry['fase1_auditoria']['riesgos'])) {
+                        $riesgos = $entry['fase1_auditoria']['riesgos'];
+                    }
                 }
             }
-        }
+
+            return [$riesgos, $audit?->id];
+        });
 
         $ejecuciones = $this->bloque('ejecuciones', fn () => CircuitoEjecucion::orderByDesc('id')->limit(12)->get()
             ->map(fn (CircuitoEjecucion $e) => [
@@ -1314,7 +1324,7 @@ class RoadmapController extends Controller
                 ->where('pendiente_validacion_irving', false)->orderByDesc('updated_at')->limit(50)
                 ->get(['id', 'title', 'modulo', 'nivel_riesgo', 'merge_commit', 'validado_at'])->values(), collect()),
             'riesgos_auditoria'    => $riesgos,
-            'auditoria_item_id'    => $audit?->id,
+            'auditoria_item_id'    => $auditId,
             'ejecuciones'          => $ejecuciones,
             // Estado EN VIVO de la vuelta (#335): corriendo/inactivo + heartbeat + próxima.
             'live'                 => $this->bloque('live', fn () => $this->svc->liveState(), null),
@@ -1364,9 +1374,22 @@ class RoadmapController extends Controller
     {
         $this->authorize('roadmap_view');
 
+        // #1467: la parte pesada (idéntica para todos los usuarios) se cachea 5 s; lo que depende
+        // del usuario (permisos) se calcula aparte. Se invalida al guardar/borrar un item.
+        $base = Cache::remember('torre.circuito_estado', 5, fn () => $this->estadoBase());
+
+        return response()->json($base + [
+            'can_disparar'      => (bool) auth()->user()?->can('circuito.disparar'),
+            // #854: gate del ícono de cámara (subir avatar) — mismo payload del poll, sin llamada nueva.
+            'puede_editar_avatar' => (bool) auth()->user()?->can('torre.terminales.editar_avatar'),
+        ]);
+    }
+
+    private function estadoBase(): array
+    {
         $ultima = CircuitoEjecucion::orderByDesc('id')->first();
 
-        return response()->json([
+        return [
             'generated_at'      => now()->toIso8601String(),
             'circuito_pausado'  => $this->svc->isPaused(),
             // #343: salvaguarda de "pausa olvidada" en el polling ligero (el banner se actualiza solo).
@@ -1385,10 +1408,7 @@ class RoadmapController extends Controller
             // Watchdog del equipo (#334): salud por slot + alertas para el polling en vivo.
             'watchdog'          => $this->watchdog->estado(),
             'supervisor'        => $this->supervisor->estado(),   // Jarvis T + su feed (#334)
-            'can_disparar'      => (bool) auth()->user()?->can('circuito.disparar'),
-            // #854: gate del ícono de cámara (subir avatar) — mismo payload del poll, sin llamada nueva.
-            'puede_editar_avatar' => (bool) auth()->user()?->can('torre.terminales.editar_avatar'),
-        ]);
+        ];
     }
 
     /**
@@ -2020,6 +2040,30 @@ class RoadmapController extends Controller
     }
 
     /**
+     * POST /api/roadmap/items/{id}/orden-directa — «orden directa de Irving» por sesión (#1416).
+     * Además de circuito.decidir, OrdenDirectaIrving::marcar() exige esta ruta (por nombre) y un
+     * login de circuito.orden_directa.logins; cualquier rechazo responde 403 sin marcar.
+     */
+    public function ordenDirecta(int $id): JsonResponse
+    {
+        $this->authorize('circuito.decidir');
+
+        $item = RoadmapItem::find($id);
+        if (! $item) {
+            return response()->json(['error' => 'Item no encontrado'], 404);
+        }
+
+        try {
+            app(\App\Modules\Addons\Roadmap\Services\OrdenDirectaIrving::class)
+                ->marcar($item, \App\Modules\Addons\Roadmap\Services\OrdenDirectaIrving::VIA_SESION);
+        } catch (\DomainException $e) {
+            return response()->json(['error' => $e->getMessage()], 403);
+        }
+
+        return response()->json(['ok' => true, 'id' => $id, 'orden_directa_por' => $item->orden_directa_por]);
+    }
+
+    /**
      * POST /api/roadmap/circuito/decidir — DECISIÓN HUMANA de Irving sobre un item
      * requiere_irving (bandeja de la Torre). Gateado por circuito.decidir. Escribe
      * aprobado_irving | rechazado (o solo comenta), la opción elegida, el comentario,
@@ -2520,6 +2564,13 @@ class RoadmapController extends Controller
                 'url'             => '/api/roadmap/adjuntos/' . $a->id . '/descargar',
             ])->values()->all(),
             'log'                => $i->log,
+            // #1821 — visto bueno visual: botones Aprobar/Rechazar solo con permiso y item 'listo-para-ver'.
+            'visto_bueno'        => [
+                'pendiente'  => $i->estado_aprobacion === 'listo-para-ver',
+                'puede'      => (bool) auth()->user()?->can('roadmap.visto_bueno'),
+                'desde'      => $i->estado_aprobacion === 'listo-para-ver' ? optional($i->revisado_at)->toIso8601String() : null,
+                'rechazos'   => collect($i->log ?: [])->where('evento', 'visto_bueno_rechazado')->count(),
+            ],
             'worker_sid'         => $i->worker_sid,
             'worker_nombre'      => $i->worker_sid ? $this->svc->nombreWorker($i->worker_sid) : null,
             'diagnostico'        => $this->diagnosticoDe($i), // #982 — ver diagnosticoDe()
@@ -3398,6 +3449,64 @@ class RoadmapController extends Controller
             'truncado' => $git['truncado'],
             'bytes'    => $git['bytes'],
         ]);
+    }
+
+    /** #1821 — POST /api/roadmap/item/{id}/visto-bueno/aprobar: encola el merge por el mecanismo existente. */
+    public function vistoBuenoAprobar(int $id): JsonResponse
+    {
+        $this->authorize('roadmap.visto_bueno');
+        $item = RoadmapItem::findOrFail($id);
+
+        if ($item->estado_aprobacion !== 'listo-para-ver' || ! $item->branch) {
+            return response()->json(['ok' => false, 'mensaje' => 'El item no está esperando visto bueno visual.'], 409);
+        }
+
+        $actor = $this->actor();
+        $item->estado_aprobacion = 'aprobado_irving';
+        $item->aprobado_por = $actor;
+        $item->log = array_merge($item->log ?: [], [[
+            'ts' => now()->toIso8601String(), 'por' => $actor, 'evento' => 'visto_bueno_aprobado',
+            'branch' => $item->branch,
+        ]]);
+        $item->save();
+
+        // El merge real lo hace el runner on-box (meganet); la regresión previa corre ahí igual que siempre.
+        $this->svc->enqueueMerge($item->id, $actor, 'boton');
+        Log::channel('roadmap_externo')->info('visto-bueno-aprobado', ['item' => $item->id, 'por' => $actor]);
+
+        return response()->json(['ok' => true, 'mensaje' => 'Aprobado: el merge se aplica en unos segundos.']);
+    }
+
+    /** #1821 — POST /api/roadmap/item/{id}/visto-bueno/rechazar: comentario obligatorio, vuelve a ejecución. */
+    public function vistoBuenoRechazar(Request $request, int $id): JsonResponse
+    {
+        $this->authorize('roadmap.visto_bueno');
+        $data = $request->validate(['comentario' => ['required', 'string', 'min:3', 'max:4000']]);
+        $item = RoadmapItem::findOrFail($id);
+
+        if ($item->estado_aprobacion !== 'listo-para-ver') {
+            return response()->json(['ok' => false, 'mensaje' => 'El item no está esperando visto bueno visual.'], 409);
+        }
+
+        $actor = $this->actor();
+        $n = collect($item->log ?: [])->where('evento', 'visto_bueno_rechazado')->count() + 1;
+        // Vuelve a la cola de ejecución conservando su rama (el ejecutor continúa sobre lo ya commiteado).
+        $item->estado_aprobacion = 'aprobado_irving';
+        $item->status = 'pending';
+        $item->worker_sid = null;
+        $item->claimed_at = null;
+        $item->revision_ui = null;
+        $item->comentarios_claude = (string) $item->comentarios_claude
+            . "\n\n--- VISTO BUENO VISUAL RECHAZADO #{$n} ({$actor}, " . now()->toDateTimeString() . ") ---\n"
+            . $data['comentario'] . "\n(Corrige esto sobre la misma rama y vuelve a integrar.)\n";
+        $item->log = array_merge($item->log ?: [], [[
+            'ts' => now()->toIso8601String(), 'por' => $actor, 'evento' => 'visto_bueno_rechazado',
+            'comentario' => $data['comentario'], 'rechazo_n' => $n,
+        ]]);
+        $item->save();
+        Log::channel('roadmap_externo')->info('visto-bueno-rechazado', ['item' => $item->id, 'por' => $actor, 'n' => $n]);
+
+        return response()->json(['ok' => true, 'mensaje' => 'Rechazado: vuelve a ejecución con tu comentario.']);
     }
 
     private function actor(): string

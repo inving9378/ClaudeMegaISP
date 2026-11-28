@@ -1,6 +1,7 @@
 require("dotenv").config();
 const mix = require("laravel-mix");
 const webpack = require("webpack");
+const path = require("path");
 
 mix.webpackConfig({
     plugins: [
@@ -10,6 +11,25 @@ mix.webpackConfig({
         }),
     ],
 });
+// #2059: caché persistente del empaquetador, SOLO con MIX_CACHE=1 (la pone quien compila en dev;
+// `npm run prod` de producción no la define). Directorio propio por checkout: node_modules puede ser
+// un enlace compartido entre worktrees. Apagar: MIX_CACHE=0. Borrar: rm -rf .webpack-cache
+if (process.env.MIX_CACHE === "1") {
+    mix.webpackConfig({
+        cache: {
+            type: "filesystem",
+            cacheDirectory: path.resolve(__dirname, ".webpack-cache"),
+            buildDependencies: {
+                config: [__filename, path.resolve(__dirname, "package-lock.json")],
+            },
+        },
+    });
+}
+// #2059: tiempos por etapa, solo al medir (deploy/circuito/medicion/medir-build.sh).
+if (process.env.MIX_PROFILE) {
+    const PerfilWebpack = require("./deploy/circuito/medicion/perfil-webpack");
+    mix.webpackConfig({ plugins: [new PerfilWebpack(process.env.MIX_PROFILE)] });
+}
 if (mix.inProduction()) {
     mix.version()
         .sourceMaps(false)

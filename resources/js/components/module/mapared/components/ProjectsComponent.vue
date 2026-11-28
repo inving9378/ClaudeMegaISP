@@ -148,18 +148,17 @@
             >
         </q-item-section>
     </q-item>
-    <q-item dense style="padding: 0">
-        <q-input
-            ref="filterRef"
-            dense
-            filled
-            v-model="filter"
-            placeholder="Filtrar..."
+    <!-- #2057: único buscador (consulta al servidor); reemplaza al filtro local del árbol. -->
+    <div class="mapared-buscador-arbol">
+        <buscador-mapa-red
             :dark="darkMode"
-            clearable
-            @update:model-value="(val) => setToLocalStorage('filter-tree', val)"
+            @texto="onBuscadorTexto"
+            @elegir="onElegirResultado"
         />
-    </q-item>
+        <div v-if="filtro" class="mapared-filtro-resumen" role="status">
+            {{ resumenCoincidencias(filtro) }}
+        </div>
+    </div>
 
     <q-virtual-scroll
         style="max-height: 76vh"
@@ -171,19 +170,18 @@
             ref="treeRef"
             :nodes="[item]"
             :dark="darkMode"
-            :filter="filter"
             node-key="key"
             label-key="text_node"
             tick-strategy="leaf"
-            no-nodes-label="No se encontraron coincidencias"
-            no-results-label="No existen proyectos"
+            no-nodes-label="No existen proyectos"
             selected-color="primary"
             v-model:selected="selected"
             v-model:ticked="tickedNodes"
             v-model:expanded="expandedNodes"
             no-transition
             @update:selected="onSelectedNode"
-            @update:expanded="(val) => setToLocalStorage('expanded-nodes', val)"
+            @update:expanded="guardarRamas"
+            @lazy-load="onLazyLoad"
         >
             <template v-slot:default-header="prop">
                 <q-item
@@ -225,8 +223,77 @@
                     </q-item-section>
                     <q-item-section>
                         <q-item-label lines="1" class="q-ml-sm">
-                            {{ prop.node.name }}
+                            <span :class="{ 'mapared-coincidencia': filtro?.claves.has(prop.node.key) }">
+                                {{ prop.node.name }}
+                            </span>
                         </q-item-label>
+                    </q-item-section>
+                    <q-item-section
+                        side
+                        style="padding-left: 2px !important"
+                        v-if="filtro?.porRama[prop.node.key]"
+                    >
+                        <q-badge color="blue-8" class="mapared-coincidencias-rama" title="Coincidencias dentro">
+                            {{ filtro.porRama[prop.node.key] }}
+                        </q-badge>
+                    </q-item-section>
+                    <q-item-section
+                        side
+                        style="padding-left: 2px !important"
+                        v-if="clavesPorRuta.has(prop.node.key)"
+                    >
+                        <q-badge outline color="amber-9" class="marca-por-ruta">
+                            por ruta encendida
+                        </q-badge>
+                    </q-item-section>
+                    <q-item-section
+                        avatar
+                        side
+                        style="padding-left: 2px !important"
+                        v-if="tieneRama(prop.node)"
+                    >
+                        <q-btn
+                            icon="mdi-dots-vertical"
+                            size="sm"
+                            flat
+                            dense
+                            color="primary"
+                            class="menu-rama"
+                            :loading="ramaOcupada === prop.node.key"
+                            :disable="loading || hasLayerEdit"
+                            @click.stop
+                        >
+                            <q-menu>
+                                <q-list dense style="min-width: 220px">
+                                    <q-item
+                                        clickable
+                                        v-close-popup
+                                        @click="onEncenderRama(prop.node)"
+                                    >
+                                        <q-item-section avatar>
+                                            <q-icon size="xs" name="mdi-file-tree" />
+                                        </q-item-section>
+                                        <q-item-section>
+                                            <q-item-label>Encender toda la rama</q-item-label>
+                                            <q-item-label caption v-if="prop.node.dialog === 'site'">
+                                                Todo lo de su carpeta «{{ ramaDe(prop.node)?.name }}»
+                                            </q-item-label>
+                                        </q-item-section>
+                                    </q-item>
+                                    <q-item
+                                        clickable
+                                        v-close-popup
+                                        :disable="!ramaEncendida(prop.node)"
+                                        @click="onApagarRama(prop.node)"
+                                    >
+                                        <q-item-section avatar>
+                                            <q-icon size="xs" name="mdi-file-tree-outline" />
+                                        </q-item-section>
+                                        <q-item-section>Apagar toda la rama</q-item-section>
+                                    </q-item>
+                                </q-list>
+                            </q-menu>
+                        </q-btn>
                     </q-item-section>
                     <q-item-section
                         avatar
@@ -345,7 +412,7 @@
                         style="padding-left: 2px !important"
                         v-if="
                             prop.node.key !== 'root-node' &&
-                            !prop.node.coords &&
+                            !tienePosicion(prop.node) &&
                             prop.node.classification === 'project'
                         "
                     >
@@ -565,7 +632,8 @@
 </template>
 
 <script setup>
-import { ref, watch, computed, nextTick, onMounted } from "vue";
+import { ref, shallowRef, watch, computed, nextTick, onMounted, onBeforeUnmount } from "vue";
+import { debounce } from "lodash";
 import {
     getProjects,
     saveProject,
@@ -576,11 +644,16 @@ import {
     convertFromProject,
     convertFromLayer,
     convertFromTickeds,
+    zonaActiva,
+    getEsqueleto,
 } from "../helper/request";
+import { arbolLigeroActivo, tienePosicion } from "../helper/arbolLigero";
 import { message } from "../../../../helpers/toastMsg";
 import { menuOptions, hasLayerEdit, currentMarker } from "../helper/mapUtils";
 import ElementSidePanel from "./others/ElementSidePanel.vue";
+import BuscadorMapaRed from "./BuscadorMapaRed.vue";
 import ImportKmlWizard from "./ImportKmlWizard.vue";
+import { avisarOmitidos } from "../helper/avisarOmitidos";
 import ImportCsvWizard from "./ImportCsvWizard.vue";
 import { openElementSidePanel } from "../../../../composables/useElementSidePanel";
 import Swal from "sweetalert2";
@@ -588,6 +661,13 @@ import { darkMode } from "../../../../hook/appConfig";
 import { isFullScreen } from "../../../../composables/useFullScreen";
 import {
     nodeMap,
+    allNodes,
+    cargarRama,
+    cargarRaiz,
+    asegurarArbolCompleto,
+    completarNodos,
+    esLigero,
+    ramaCargada,
     deleteNode,
     getNodeByKey,
     addNode,
@@ -599,7 +679,13 @@ import {
     selectedNodeId,
     deriveThreeLevelTree,
     arbolDerivadoVisible,
+    marcadosPorRuta,
+    ramasEncendidas,
+    nodoEncontrado,
 } from "../../../../composables/useNodeMap";
+import { hojasDeRama, encenderRama, apagarRama } from "../helper/permitidoMapa"; // #2048
+import { consultaValida } from "../helper/buscadorArbol";
+import { filtrarArbol, resumenCoincidencias, memoriaDeRamas } from "../helper/filtroArbol"; // #2096
 
 import {
     getFromLocalStorage,
@@ -626,6 +712,7 @@ const emits = defineEmits([
     "draw-layers",
     "show-on-map",
     "trazar-ruta",
+    "buscar-elegir",
 ]);
 
 const excludes = [
@@ -649,8 +736,6 @@ const formData = ref({
 const selected = ref(null);
 
 const expanded = ref(true);
-const filter = ref("");
-const filterRef = ref(null);
 const projectNode = ref(null);
 const draggedNode = ref(null);
 const nodeUploadKmz = ref(null);
@@ -684,10 +769,68 @@ onMounted(() => {
         (m) => !excludes.includes(m.dialog)
     );
 
-    filter.value = getFromLocalStorage("filter-tree");
     expandedNodes.value = getFromLocalStorage("expanded-nodes") ?? [
         "root-node",
     ];
+});
+
+// #2096: al escribir en el buscador se abren las ramas con coincidencias y se cuentan; al limpiar la caja
+// el árbol vuelve a como estaba.
+const ESPERA_FILTRO_MS = 300;
+const textoBusqueda = ref("");
+const filtro = shallowRef(null);
+const memoria = memoriaDeRamas();
+
+const aplicarFiltro = () => {
+    filtro.value = filtrarArbol(allNodes.value, textoBusqueda.value);
+    expandedNodes.value = filtro.value
+        ? memoria.abrir(expandedNodes.value, filtro.value.ramas)
+        : memoria.limpiar(expandedNodes.value);
+};
+
+const filtrarConEspera = debounce(async () => {
+    // Con el árbol por ramas hace falta tenerlo completo para buscar en todo.
+    await asegurarArbolCompleto().catch(() => {});
+    aplicarFiltro();
+}, ESPERA_FILTRO_MS);
+
+const onBuscadorTexto = (texto) => {
+    textoBusqueda.value = texto;
+    if (consultaValida(texto)) {
+        filtrarConEspera();
+        return;
+    }
+    filtrarConEspera.cancel();
+    aplicarFiltro();
+};
+
+// El árbol puede terminar de cargar (o recibir nodos) con la búsqueda ya escrita.
+watch(
+    () => allNodes.value.length,
+    () => {
+        if (filtro.value || consultaValida(textoBusqueda.value)) aplicarFiltro();
+    }
+);
+
+const guardarRamas = (abiertas) => setToLocalStorage("expanded-nodes", memoria.guardar(abiertas));
+
+const onElegirResultado = (resultado) => {
+    memoria.elegir(resultado.ramas ?? []);
+    emits("buscar-elegir", resultado);
+};
+
+onBeforeUnmount(() => filtrarConEspera.cancel());
+
+// #2057: el resultado elegido en el buscador queda resaltado y a la vista.
+watch(nodoEncontrado, async (n) => {
+    if (!n) return;
+    selected.value = n.key;
+    guardarRamas(expandedNodes.value);
+    await nextTick();
+    setTimeout(
+        () => document.getElementById(`node-${n.key}`)?.scrollIntoView({ block: "center" }),
+        100
+    );
 });
 
 watch(
@@ -722,7 +865,7 @@ watch(
             } else {
                 addNode(n);
             }
-            if (n.coords) {
+            if (tienePosicion(n)) {
                 treeRef.value?.setTicked(n.key, true);
             }
         }
@@ -741,6 +884,7 @@ watch(currentMarker, async (n) => {
         currentMarker.value = null;
         nextTick(() => {
             const el = document.getElementById(`node-${n.key}`);
+            if (!el) return;
             el.scrollIntoView({
                 behavior: "smooth",
                 block: "center",
@@ -782,6 +926,49 @@ watch(
     }
 );
 
+// #2048 — rótulo «por ruta encendida» y «Encender toda la rama» (en el site, la rama es su carpeta).
+const clavesPorRuta = computed(() => new Set(marcadosPorRuta.value));
+const ramaOcupada = ref(null);
+const ramaDe = (node) =>
+    node.dialog === "site" ? nodeMap.value[node.parent_key] : nodeMap.value[node.key];
+const tieneRama = (node) => node.dialog === "site" || (!tienePosicion(node) && !node.is_layer);
+const ramaEncendida = (node) => !!ramasEncendidas.value[ramaDe(node)?.key];
+
+const onEncenderRama = async (node) => {
+    ramaOcupada.value = node.key;
+    // Con el árbol por ramas hace falta tenerlo completo para saber qué cuelga (acción pedida por la persona).
+    await asegurarArbolCompleto();
+    await nextTick();
+    ramaOcupada.value = null;
+    const rama = ramaDe(node);
+    if (!rama) {
+        return;
+    }
+    const r = encenderRama({
+        marcados: tickedNodes.value,
+        porRuta: marcadosPorRuta.value,
+        hojas: hojasDeRama(rama),
+    });
+    const previas = ramasEncendidas.value[rama.key] ?? [];
+    ramasEncendidas.value = {
+        ...ramasEncendidas.value,
+        [rama.key]: [...new Set([...previas, ...r.agregadas])],
+    };
+    marcadosPorRuta.value = r.porRuta;
+    tickedNodes.value = r.marcados;
+    message(`${r.agregadas.length} elemento(s) encendidos de «${rama.name}»`, "info");
+};
+
+const onApagarRama = (node) => {
+    const key = ramaDe(node)?.key;
+    const { [key]: agregadas, ...resto } = ramasEncendidas.value;
+    if (!agregadas) {
+        return;
+    }
+    tickedNodes.value = apagarRama({ marcados: tickedNodes.value, agregadas });
+    ramasEncendidas.value = resto;
+};
+
 const getParentNodes = (n, keys = []) => {
     let k = n?.parent_key;
     if (k) {
@@ -792,9 +979,55 @@ const getParentNodes = (n, keys = []) => {
     return keys;
 };
 
+// M2 F1c paso 2 (#1546): con el interruptor mapared-zona prendido el árbol carga por ramas.
+const cargarRamaYTildes = async (key) => {
+    const hijos = await cargarRama(key);
+    // Una carpeta tildada que aún no estaba cargada se reemplaza por sus hijos: así lo que
+    // contiene se pinta en el mapa igual que con el árbol completo (tick-strategy "leaf").
+    const i = tickedNodes.value.indexOf(key);
+    if (i >= 0 && hijos.length) {
+        tickedNodes.value = [
+            ...tickedNodes.value.filter((k) => k !== key),
+            ...hijos.map((h) => h.key),
+        ];
+    }
+};
+
+const onLazyLoad = async ({ key, done }) => {
+    await cargarRamaYTildes(key);
+    done();
+};
+
+// Carpetas ya abiertas (guardadas del día anterior o con hijos que llegaron por la zona) y
+// carpetas tildadas: se pide su rama aunque el q-tree no la considere perezosa.
+const pedirRamasPendientes = () => {
+    if (!zonaActiva()) {
+        return;
+    }
+    const claves = new Set([...expandedNodes.value, ...tickedNodes.value]);
+    claves.forEach((k) => {
+        const n = getNodeByKey(k);
+        if (n && !n.is_layer && !tienePosicion(n) && !ramaCargada(k)) {
+            cargarRamaYTildes(k);
+        }
+    });
+};
+
+watch([expandedNodes, tickedNodes, () => allNodes.value.length], pedirRamasPendientes, {
+    deep: true,
+});
+
 const loadData = async () => {
     loading.value = true;
-    const nodes = await getProjects();
+    if (zonaActiva()) {
+        await cargarRaiz();
+        loading.value = false;
+        pedirRamasPendientes();
+        emits("loaded", allNodes.value);
+        return;
+    }
+    // #2226: con el árbol ligero llega el esqueleto; si falla, el árbol completo de siempre.
+    const nodes = (arbolLigeroActivo() && (await getEsqueleto())) || (await getProjects());
     setNodes(nodes);
     loading.value = false;
     emits("loaded", nodes);
@@ -803,9 +1036,14 @@ const loadData = async () => {
 const onSelectedNode = async (key) => {
     let node = nodeMap.value[key];
     if (node && node.id != null && node.classification != null) {
-        openElementSidePanel(node);
+        // #2226: la ficha se abre cuando el nodo ya tiene sus datos.
+        if (esLigero(node)) {
+            completarNodos([node]).then(() => !esLigero(node) && openElementSidePanel(node));
+        } else {
+            openElementSidePanel(node);
+        }
     }
-    if (node && node.classification === "project" && !node.coords) {
+    if (node && node.classification === "project" && !tienePosicion(node)) {
         projectNode.value = node;
         emits("selected", node);
     } else {
@@ -911,7 +1149,7 @@ const onDrop = (event, targetNode) => {
     let positionsLayers = [];
     for (let i = 0; i < nodes.length; i++) {
         const n = nodes[i];
-        if (n.coords) {
+        if (tienePosicion(n)) {
             positionsLayers.push({
                 id: n.id,
                 level: i,
@@ -983,7 +1221,7 @@ const moveNode = async (sourceNode, targetNode, positions) => {
     const data = await moveNodeDB(
         sourceNode.id,
         targetNode?.id ?? null,
-        sourceNode.coords ? "marker" : "folder",
+        tienePosicion(sourceNode) ? "marker" : "folder",
         positions
     );
     if (data) {
@@ -1009,7 +1247,7 @@ const removeNodeFromTree = (key, nodes) => {
 };
 
 const editNode = (node) => {
-    if (node.coords) {
+    if (tienePosicion(node)) {
         treeRef.value.setTicked([node.key], true);
         emits("edit-component", node);
     } else {
@@ -1023,18 +1261,15 @@ const showOnMap = (node) => {
     emits("show-on-map", node);
 };
 
-const toggleTree = () => {
+const toggleTree = async () => {
     expanded.value = !expanded.value;
     if (expanded.value) {
+        // «Expandir todo» necesita todas las ramas (con el interruptor mapared-zona prendido).
+        await asegurarArbolCompleto();
         treeRef.value.expandAll();
     } else {
         treeRef.value.collapseAll();
     }
-};
-
-const resetFilter = () => {
-    filter.value = "";
-    filterRef.value.focus();
 };
 
 const onShowDialog = () => {
@@ -1044,10 +1279,14 @@ const onShowDialog = () => {
 const changeClassification = async (node) => {
     const data = await convertToNetwork({
         id: node.id,
-        type: node.coords ? "MapLayer" : "MapProyect",
+        type: tienePosicion(node) ? "MapLayer" : "MapProyect",
         classification:
             node.classification === "project" ? "network" : "project",
     });
+    if (!data || data.error) {
+        message(data?.error || "No se pudo cambiar la clasificación.", "error");
+        return;
+    }
     setNodes(data);
 };
 
@@ -1064,8 +1303,9 @@ const onSelectKMZ = async (val) => {
     let data = await loadKMZ(nodeUploadKmz.value.id, val);
     loading.value = false;
     if (data && data.success) {
-        const { tickeds, nodes } = data;
+        const { tickeds, nodes, omitidos } = data;
         setNodes(nodes);
+        avisarOmitidos(omitidos);
         nextTick(() => {
             tickeds.forEach((key) => {
                 const el = document.getElementById(`node-${key}`);
@@ -1251,7 +1491,22 @@ const isDropTarget = (node, position) => {
 };
 </script>
 
-<style lang="scss" scope>
+<style lang="scss">
+/* #2096: filtro del árbol. La lista de resultados se acorta para dejar a la vista las ramas abiertas. */
+.mapared-buscador-arbol .buscador-mapa-red .buscador-mapa-red__lista {
+    max-height: 30vh;
+}
+.mapared-filtro-resumen {
+    padding: 4px 12px;
+    font-size: 12px;
+    font-weight: 700;
+    overflow-wrap: anywhere;
+}
+.mapared-coincidencia {
+    background: rgba(255, 193, 7, 0.35);
+    border-radius: 3px;
+    padding: 0 2px;
+}
 .q-field.row,
 .q-field__control.row {
     margin-left: 0px !important;

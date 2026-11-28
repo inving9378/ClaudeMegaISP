@@ -80,11 +80,12 @@ class OrdenIncidenciaSupervisorTest extends TestCase
             ->assertJsonPath('status', 'incidencia');
     }
 
-    private function estadoEnApp(): string
+    /** Estado con el que la orden sale en «Hoy» de la app, o null si no sale. */
+    private function estadoEnApp(): ?string
     {
         $this->comoTecnico();
 
-        return collect($this->getJson('/talento/api/ots/hoy')->assertOk()->json('ots'))->firstWhere('id', $this->orden->id)['status'];
+        return collect($this->getJson('/talento/api/ots/hoy')->assertOk()->json('ots'))->firstWhere('id', $this->orden->id)['status'] ?? null;
     }
 
     public function test_el_cliente_cancelo_manda_la_orden_al_supervisor(): void
@@ -92,7 +93,9 @@ class OrdenIncidenciaSupervisorTest extends TestCase
         $this->reportarCancelacion();
 
         $this->assertSame('ToDo', $this->orden->fresh()->status, 'en curso vuelve a pendiente para poder editarla o eliminarla');
-        $this->assertSame('incidencia', $this->estadoEnApp());
+        // 21-nov-2026: mientras el supervisor decide, la orden sale de las listas del técnico (el detalle sí abre).
+        $this->assertNull($this->estadoEnApp());
+        $this->getJson("/talento/api/ots/{$this->orden->id}")->assertOk()->assertJsonPath('ot.status', 'incidencia');
 
         $this->comoTecnico();
         $this->postJson("/talento/api/ots/{$this->orden->id}/iniciar")->assertStatus(422);

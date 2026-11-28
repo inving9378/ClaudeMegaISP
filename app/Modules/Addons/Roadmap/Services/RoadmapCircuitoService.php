@@ -119,6 +119,19 @@ class RoadmapCircuitoService
      */
     public const MERGE_QUEUE_KEY = 'circuito_merge_cola';
 
+    /**
+     * #1391 — PAUSA DEL AUTO-MERGE DE B Y C (orden de Irving tras el incidente de la Fase E6, 12-nov):
+     * '1' = ningún camino automático integra un item que no sea nivel A; solo una persona desde la
+     * Torre. Se pone y se quita con `circuito:automerge-bc`. Sin la llave no hay pausa.
+     */
+    public const AUTOMERGE_BC_PAUSA_KEY = 'circuito_automerge_bc_pausado';
+
+    /** #1724 — igual que la de B/C pero para el auto-merge de nivel A: '1' = A también lo integra una persona. */
+    public const AUTOMERGE_A_PAUSA_KEY = 'circuito_automerge_a_pausado';
+
+    /** #1805 — interruptor «opción recomendada (dev-only)»: '1' encendido, '0' apagado; sin llave rige el default de config. */
+    public const OPCION_RECOMENDADA_DEV_KEY = 'circuito_opcion_recomendada_dev';
+
     /** Resultado del último intento de merge por item: `circuito_merge_result:<id>` (para la UI). */
     public const MERGE_RESULT_PREFIX = 'circuito_merge_result:';
 
@@ -690,6 +703,9 @@ class RoadmapCircuitoService
             $falloReciente = is_array($fallo) && isset($fallo['ts'])
                 && \Illuminate\Support\Carbon::parse($fallo['ts'])->gt(now()->subHours(max(1, $maxH)));
 
+            // Apagado a propósito (`apagado` + `motivo_apagado` en su config): no es un motor roto.
+            $apagado = (bool) ($cfg['apagado'] ?? false);
+
             $out[] = [
                 'comando'     => $comando,
                 'at'          => $at?->toDateTimeString(),
@@ -697,7 +713,9 @@ class RoadmapCircuitoService
                 'nunca'       => $at === null,
                 // Roto = latido viejo O fallo reciente. La segunda mitad caza los intermitentes,
                 // que son los que más tiempo pasan sin que nadie los vea.
-                'vencido'        => $at === null || $horas > $maxH || $falloReciente,
+                'vencido'        => ! $apagado && ($at === null || $horas > $maxH || $falloReciente),
+                'apagado'        => $apagado,
+                'motivo_apagado' => (string) ($cfg['motivo_apagado'] ?? ''),
                 'fallo_reciente' => $falloReciente,
                 'ultimo_fallo'   => is_array($fallo) ? $fallo : null,
                 'max_horas'   => $maxH,
@@ -750,8 +768,9 @@ class RoadmapCircuitoService
             $motor = (string) ($cfg['motor'] ?? $p['comando']);
             $cadenciaHoras = $cfg['cadencia_horas'] ?? null;
 
-            // Hoy el ÚNICO motor con flag propio de encendido es el Auditor (`torre_config`).
-            $apagadoAProposito = $pausado || ($p['comando'] === 'circuito:auditor' && ! $this->auditorActivo());
+            // El Auditor trae su flag de encendido en `torre_config`; los demás, `apagado` en su config.
+            $apagadoAProposito = $pausado || $p['apagado']
+                || ($p['comando'] === 'circuito:auditor' && ! $this->auditorActivo());
 
             if ($apagadoAProposito) {
                 $icono = '⚫';
@@ -776,6 +795,7 @@ class RoadmapCircuitoService
                 'cadencia'         => $p['cadencia'] !== '' ? $p['cadencia'] : '—',
                 'agendado'         => $p['agendado'],
                 'si_no_corre'      => $p['si_no_corre'],
+                'motivo_apagado'   => $p['motivo_apagado'],
                 // #947 — Procedencia (Regla 3 de la épica #874): de dónde sale cada dato de la fila,
                 // para que "confía en el semáforo" no dependa de leer el código.
                 'procedencia'      => [
@@ -973,8 +993,30 @@ class RoadmapCircuitoService
         return max(0.5, min(2.0, $rate));
     }
 
+    /** @var array<string,array{0:float,1:mixed}> #1449 — memo de vida corta de lecturas de `settings`. */
+    private array $settingMemo = [];
+
+    /**
+     * #1449 — lectura de un setting con memo de 2 s dentro de la instancia. Una petición de la Torre
+     * leía `circuito_paralelismo`/`worker_nombres`/`worker_avatars` ~70 veces (N+1 por slot). Los
+     * workers de larga vida no se quedan con un valor viejo: a los 2 s se vuelve a consultar, y
+     * `putSetting()` lo invalida al escribir.
+     */
+    private function settingCorto(string $key): mixed
+    {
+        $m = $this->settingMemo[$key] ?? null;
+        if ($m !== null && (microtime(true) - $m[0]) < 2.0) {
+            return $m[1];
+        }
+        $v = DB::table('settings')->where('key', $key)->value('value');
+        $this->settingMemo[$key] = [microtime(true), $v];
+
+        return $v;
+    }
+
     private function putSetting(string $key, string $val): void
     {
+        unset($this->settingMemo[$key]);
         if (DB::table('settings')->where('key', $key)->exists()) {
             DB::table('settings')->where('key', $key)->update(['value' => $val, 'updated_at' => now()]);
         } else {
@@ -1201,6 +1243,11 @@ class RoadmapCircuitoService
      */
     public function applyWrite(RoadmapItem $item, array $data, string $actor): RoadmapItem
     {
+        // #2099 — la escritura reemplaza la columna: antes se deja en el historial lo nuevo (y lo
+        // que se pisa, si aún no estaba). Va antes de tocar `aprobado_por`, que firma lo anterior.
+        $comentario = array_key_exists('comentarios_claude', $data)
+            ? (string) $data['comentarios_claude'] : null;
+
         $data['revisado_at']  = now();
         $data['aprobado_por'] = $actor;
 
@@ -1208,7 +1255,12 @@ class RoadmapCircuitoService
             $data['nivel_riesgo_origen'] = 'externo';
         }
 
-        $item->update($data);
+        DB::transaction(function () use ($item, $data, $actor, $comentario) {
+            if ($comentario !== null) {
+                app(RoadmapReportService::class)->registrarComentario($item, $actor, $comentario);
+            }
+            $item->update($data);
+        });
 
         return $item->fresh();
     }
@@ -2088,6 +2140,131 @@ class RoadmapCircuitoService
         return $this->getModoIntegracion() === 'auto-merge';
     }
 
+    /** #1391 — ¿está en pausa el auto-merge de B y C? Ante un error de base, sí (fail-closed). */
+    public function autoMergeBCPausado(): bool
+    {
+        try {
+            return (string) DB::table('settings')->where('key', self::AUTOMERGE_BC_PAUSA_KEY)->value('value') === '1';
+        } catch (\Throwable $e) {
+            return true;
+        }
+    }
+
+    /** #1803 — misma clave que #1805 (OPCION_RECOMENDADA_DEV_KEY). Dos terminales hicieron el mismo interruptor: se
+     *  conserva la API de las dos y la de #1803 delega en la de #1805 (que además guarda quién y cuándo). */
+    public const OPCION_RECOMENDADA_KEY = self::OPCION_RECOMENDADA_DEV_KEY;
+
+    /** #1803 — alias de opcionRecomendadaDev(). */
+    public function opcionRecomendadaActiva(): bool
+    {
+        return $this->opcionRecomendadaDev();
+    }
+
+    /** #1803 — alias de setOpcionRecomendadaDev(). */
+    public function setOpcionRecomendada(bool $on, string $por): void
+    {
+        $this->setOpcionRecomendadaDev($on, $por);
+    }
+
+    /** #1805 — ¿está encendida la regla «opción recomendada» (dev-only)? Sin llave: default de config (ON). */
+    public function opcionRecomendadaDev(): bool
+    {
+        try {
+            $v = DB::table('settings')->where('key', self::OPCION_RECOMENDADA_DEV_KEY)->value('value');
+        } catch (\Throwable $e) {
+            $v = null;
+        }
+
+        return $v === null ? (bool) config('circuito.opcion_recomendada_dev.enabled', true) : (string) $v === '1';
+    }
+
+    /** #1805 — enciende/apaga la regla y deja quién y cuándo. */
+    public function setOpcionRecomendadaDev(bool $on, string $por): void
+    {
+        $this->putSetting(self::OPCION_RECOMENDADA_DEV_KEY, $on ? '1' : '0');
+        $this->putSetting(self::OPCION_RECOMENDADA_DEV_KEY . '_meta', json_encode([
+            'on' => $on, 'at' => now()->toIso8601String(), 'por' => $por,
+        ], JSON_UNESCAPED_UNICODE));
+        Log::channel('roadmap_externo')->warning('opcion-recomendada-dev-' . ($on ? 'on' : 'off'), ['por' => $por]);
+    }
+
+    /** #1724 — ¿está en pausa el auto-merge de nivel A? Fail-closed ante error de base. */
+    public function autoMergeAPausado(): bool
+    {
+        try {
+            return (string) DB::table('settings')->where('key', self::AUTOMERGE_A_PAUSA_KEY)->value('value') === '1';
+        } catch (\Throwable $e) {
+            return true;
+        }
+    }
+
+    /** #1391/#1724 — ¿la pausa retiene el auto-merge de este item? A mira su pausa; todo lo demás, la de B/C. */
+    public function autoMergeRetenidoPorPausaBC(RoadmapItem $item): bool
+    {
+        return $item->nivel_riesgo === 'A' ? $this->autoMergeAPausado() : $this->autoMergeBCPausado();
+    }
+
+    /** #1391/#1724 — pone o quita la pausa del grupo indicado ('bc' | 'a'), con quién y por qué. */
+    public function setAutoMergeBCPausado(bool $pausado, string $por, string $motivo, string $grupo = 'bc'): void
+    {
+        $key = $grupo === 'a' ? self::AUTOMERGE_A_PAUSA_KEY : self::AUTOMERGE_BC_PAUSA_KEY;
+        $this->putSetting($key, $pausado ? '1' : '0');
+        $this->putSetting($key . '_meta', json_encode([
+            'pausado' => $pausado, 'at' => now()->toIso8601String(), 'por' => $por, 'motivo' => $motivo,
+        ], JSON_UNESCAPED_UNICODE));
+        Log::channel('roadmap_externo')->warning(($grupo === 'a' ? 'automerge-a-' : 'automerge-bc-') . ($pausado ? 'pausado' : 'reanudado'), [
+            'por' => $por, 'motivo' => $motivo,
+        ]);
+    }
+
+    /**
+     * #1724 — FASE 1: candados del auto-merge. Devuelve el motivo si el item NO puede mezclarse solo
+     * (lo integra una persona), o null si pasa. Nivel A: sin migraciones (ninguna), permisos Spatie,
+     * seguridad/contraseñas, ni módulos Seguridad/GestionRed. B (y sin nivel): no en fase 1 salvo el
+     * interruptor `automerge.nivel_b.enabled` (fase 2, apagado). `$diff` = archivos de la rama.
+     */
+    public function candadoFase1(RoadmapItem $item, array $diff): ?string
+    {
+        if ($item->nivel_riesgo !== 'A' && ! config('circuito.jarvis.automerge.nivel_b.enabled', false)) {
+            return 'Fase 1 de la mezcla automática: solo nivel A (B queda manual hasta la fase 2).';
+        }
+        $modulo = mb_strtolower((string) $item->modulo . ' ' . (string) $item->modulo_slug);
+        foreach ((array) config('circuito.jarvis.automerge.modulos_manuales', []) as $m) {
+            if ($m !== '' && str_contains($modulo, mb_strtolower($m))) {
+                return "Módulo «{$m}»: siempre manual, lo integra una persona.";
+            }
+        }
+        foreach ((array) config('circuito.jarvis.automerge.rutas_manuales_fase1', []) as $ruta) {
+            foreach ($diff as $archivo) {
+                if ($ruta !== '' && str_contains($archivo, $ruta)) {
+                    return "La rama toca «{$archivo}» (migración/permisos/seguridad): lo integra una persona.";
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /** #1391 — quién y cuándo movió la pausa por última vez. */
+    public function autoMergeBCPausaDetalle(string $grupo = 'bc'): ?array
+    {
+        $key = $grupo === 'a' ? self::AUTOMERGE_A_PAUSA_KEY : self::AUTOMERGE_BC_PAUSA_KEY;
+        $raw = DB::table('settings')->where('key', $key . '_meta')->value('value');
+        $d = $raw ? json_decode((string) $raw, true) : null;
+
+        return is_array($d) ? $d : null;
+    }
+
+    /**
+     * #1391 — ¿la solicitud de merge viene de una persona? Solo el botón de la Torre: encola con trigger
+     * 'boton' y `by` = 'irving:<login>' (sesión web con circuito.decidir). `circuito:integrar --force`
+     * encola 'boton' con by='boton' desde consola: no cuenta como persona.
+     */
+    public static function solicitudDePersona(array $req): bool
+    {
+        return ($req['trigger'] ?? null) === 'boton' && str_starts_with((string) ($req['by'] ?? ''), 'irving:');
+    }
+
     /** Encola un merge (idempotente por item). trigger: 'boton' (Irving, autoridad) | 'auto'. */
     public function enqueueMerge(int $itemId, string $by, string $trigger = 'boton'): void
     {
@@ -2164,7 +2341,7 @@ class RoadmapCircuitoService
     /** N = cuántas sesiones a la vez (setting runtime; default de config). Clamp 1..12. */
     public function getParalelismo(): int
     {
-        $v = DB::table('settings')->where('key', self::PARALELISMO_KEY)->value('value');
+        $v = $this->settingCorto(self::PARALELISMO_KEY);
         $n = $v !== null ? (int) $v : (int) config('circuito.paralelismo', 6);
 
         return max(1, min(12, $n));
@@ -2198,7 +2375,7 @@ class RoadmapCircuitoService
     {
         $defaults = (array) config('circuito.worker_nombres', []);
         $over = [];
-        $raw = DB::table('settings')->where('key', self::WORKER_NOMBRES_KEY)->value('value');
+        $raw = $this->settingCorto(self::WORKER_NOMBRES_KEY);
         if ($raw !== null && is_array($d = json_decode((string) $raw, true))) {
             $over = $d;
         }
@@ -2257,7 +2434,7 @@ class RoadmapCircuitoService
 
     public function avatarsWorkers(): array
     {
-        $raw = DB::table('settings')->where('key', self::WORKER_AVATARS_KEY)->value('value');
+        $raw = $this->settingCorto(self::WORKER_AVATARS_KEY);
 
         return ($raw !== null && is_array($d = json_decode((string) $raw, true))) ? $d : [];
     }
@@ -2614,7 +2791,7 @@ class RoadmapCircuitoService
      * MR-36 (#9990373) — ¿este id cuenta como CERRADO para efectos de `depende_de`?
      *
      * Único punto de verdad, compartido por `dependenciasCerradas()` y `esperandoDependencias()`
-     * (antes armaban el mismo mapa por separado y podían divergir). Dos casos:
+     * (antes armaban el mismo mapa por separado y podían divergir). Casos:
      *
      *  (a) hoja: `completado` + `merge_commit` propio — protege el incidente original de MR-03
      *      (#9990081), una rama que quedó `completado` sin llegar nunca a `main`.
@@ -2626,6 +2803,10 @@ class RoadmapCircuitoService
      */
     private function estaCerradoParaDependencia(object $d): bool
     {
+        // (d) #2247 — paraguas con su propio trabajo ya en main: no espera a sus partes.
+        if (config('circuito.dependencia_paraguas_mezclado.enabled', true) && $this->esParaguasMezcladoYAprobado($d)) {
+            return true;
+        }
         if (($d->estado_aprobacion ?? null) !== 'completado') {
             return false;
         }
@@ -2644,6 +2825,59 @@ class RoadmapCircuitoService
     }
 
     /**
+     * #2247 — paraguas (sub-items abiertos) cuyo trabajo propio ya está mezclado y aprobado. Sigue
+     * abierto para su cierre; solo cambia cómo lo ven sus dependientes. Un merge revertido deja
+     * `merge_commit` en null y deja de cumplir.
+     */
+    private function esParaguasMezcladoYAprobado(object $d): bool
+    {
+        return ! empty($d->merge_commit)
+            && empty($d->esperando_merge_irving)
+            && in_array($d->estado_aprobacion ?? null, ['aprobado_irving', 'aprobado_revisor', 'aprobado_claude'], true)
+            && (bool) RoadmapItem::find((int) $d->id)?->tieneSubItemsAbiertos();
+    }
+
+    /**
+     * #2247 — items listos para correr que siguen frenados SOLO por paraguas que ya cumplen la regla:
+     * por `depende_de` (con el interruptor apagado) o por el orden de secciones (`DependenciaGate`,
+     * que sigue exigiendo `completado`). Solo lectura; lo consume la vigilia de JARVIS.
+     *
+     * @return array<int,array<int>> id => ids de los paraguas que lo frenan
+     */
+    public function frenadosPorParaguasMezclado(): array
+    {
+        $gate = config('circuito.dependencia_gate.enabled', true)
+            ? app(\App\Modules\Addons\Roadmap\Services\Descomposicion\DependenciaGate::class) : null;
+        $items = RoadmapItem::query()->whereNull('archivado_at')
+            ->whereIn('estado_aprobacion', ['aprobado_irving', 'aprobado_revisor', 'aprobado_claude'])
+            ->where('excluir_pool_automatico', false)
+            ->where('esperando_merge_irving', false)
+            ->where('bloqueado_por_bucle', false)
+            ->where(fn ($q) => $q->whereNull('automatizacion_override')->orWhere('automatizacion_override', '!=', 'manual'))
+            ->where(fn ($q) => $q->whereNotNull('depende_de')->orWhereNotNull('origen_item_id'))
+            ->get();
+
+        $out = [];
+        foreach ($items as $i) {
+            $faltan = $this->esperandoDependencias((int) $i->id)['faltan'] ?? [];
+            $previos = $faltan === [] ? collect() : RoadmapItem::whereIn('id', $faltan)->get();
+            $completo = $previos->count() === count($faltan);
+
+            if ($gate && $i->origen_item_id && ($posiciones = $gate->dependeDeDe($i)) !== []) {
+                $previos = $previos->concat(RoadmapItem::where('origen_item_id', $i->origen_item_id)
+                    ->whereIn('position', $posiciones)
+                    ->where('estado_aprobacion', '!=', 'completado')->get());
+            }
+
+            if ($completo && $previos->isNotEmpty() && $previos->every(fn ($p) => $this->esParaguasMezcladoYAprobado($p))) {
+                $out[(int) $i->id] = $previos->pluck('id')->map(fn ($v) => (int) $v)->unique()->values()->all();
+            }
+        }
+
+        return $out;
+    }
+
+    /**
      * MR-36 (#9990332) — ¿este item tiene sus dependencias CERRADAS?
      *
      * «Cerrada» = ver `estaCerradoParaDependencia()`. Ver el docblock de `Support\DependenciaItems`
@@ -2653,6 +2887,8 @@ class RoadmapCircuitoService
      */
     private function dependenciasCerradas(object $fila): bool
     {
+        // #1824 — para EMPEZAR basta con que el previo esté terminado y esperando el merge de Irving
+        // (`estaListoParaEmpezar`); para MEZCLAR sigue mandando `estaCerradoParaDependencia` (MergeRunner).
         // Decodificación por el punto ÚNICO: antes cada método lo hacía por su cuenta y discrepaban
         // ante un valor doble-codificado (ver docblock de `DependenciaItems::ids()`).
         $ids = \App\Modules\Addons\Roadmap\Support\DependenciaItems::ids($fila->depende_de ?? null);
@@ -2663,12 +2899,51 @@ class RoadmapCircuitoService
         $cerrados = [];
         foreach (
             DB::table('roadmap_items')->whereIn('id', $ids)
-                ->get(['id', 'estado_aprobacion', 'merge_commit']) as $d
+                ->get(['id', 'estado_aprobacion', 'merge_commit', 'esperando_merge_irving', 'branch']) as $d
         ) {
-            $cerrados[(int) $d->id] = $this->estaCerradoParaDependencia($d);
+            $cerrados[(int) $d->id] = $this->estaListoParaEmpezar($d);
         }
 
         return \App\Modules\Addons\Roadmap\Support\DependenciaItems::evaluar($ids, $cerrados)['puede'];
+    }
+
+    /**
+     * #1824 — ¿el previo permite EMPEZAR al dependiente? Cerrado de verdad, o terminado con su rama
+     * lista y esperando el merge visual de Irving (`esperando_merge_irving`): nadie se queda parado.
+     * NO sirve para mezclar: el dependiente se rebasa/encadena sobre la rama del previo y MergeRunner
+     * exige al previo en main primero.
+     */
+    private function estaListoParaEmpezar(object $d): bool
+    {
+        if ($this->estaCerradoParaDependencia($d)) {
+            return true;
+        }
+
+        // Estados reales de «terminado y esperando merge»: `completado`, o `aprobado_*` cuando el
+        // guard del modelo (nivel C sin merge_commit) lo parquea sin cerrarlo.
+        return in_array($d->estado_aprobacion ?? null, ['completado', 'aprobado_irving', 'aprobado_revisor', 'aprobado_claude'], true)
+            && ! empty($d->esperando_merge_irving)
+            && trim((string) ($d->branch ?? '')) !== '';
+    }
+
+    /**
+     * #1824 — ramas de los previos (`depende_de`) que terminaron pero aún NO están en main
+     * (esperan merge). id => rama. Lo usan `circuito:rama` (encadenar) y MergeRunner (orden).
+     *
+     * @return array<int,string>
+     */
+    public function previosPendientesDeMerge(int $itemId): array
+    {
+        $ids = \App\Modules\Addons\Roadmap\Support\DependenciaItems::ids(DB::table('roadmap_items')->where('id', $itemId)->value('depende_de'));
+        $out = [];
+        foreach (DB::table('roadmap_items')->whereIn('id', $ids)
+            ->get(['id', 'estado_aprobacion', 'merge_commit', 'esperando_merge_irving', 'branch']) as $d) {
+            if (! $this->estaCerradoParaDependencia($d) && $this->estaListoParaEmpezar($d)) {
+                $out[(int) $d->id] = (string) $d->branch;
+            }
+        }
+
+        return $out;
     }
 
     /**
@@ -2705,9 +2980,9 @@ class RoadmapCircuitoService
         $titulos  = [];
         foreach (
             DB::table('roadmap_items')->whereIn('id', $ids)
-                ->get(['id', 'title', 'estado_aprobacion', 'merge_commit']) as $d
+                ->get(['id', 'title', 'estado_aprobacion', 'merge_commit', 'esperando_merge_irving', 'branch']) as $d
         ) {
-            $cerrados[(int) $d->id] = $this->estaCerradoParaDependencia($d);
+            $cerrados[(int) $d->id] = $this->estaListoParaEmpezar($d);
             $titulos[(int) $d->id]  = (string) $d->title;
         }
 
@@ -2918,7 +3193,7 @@ class RoadmapCircuitoService
      */
     public function queSigue(): array
     {
-        return Cache::remember('circuito.que_sigue', 10, function () {
+        return Cache::remember('circuito.que_sigue', 20, function () {
             $enVuelo = $this->modulosEnVuelo();
             $ronda   = array_map(fn ($f) => (int) $f['id'], $this->ejecutablesParalelo($enVuelo, 200));
             $enTurno = [];

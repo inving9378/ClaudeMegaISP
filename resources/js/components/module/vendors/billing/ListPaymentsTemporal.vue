@@ -10,6 +10,8 @@
                 </q-card-section>
 
                 <q-table
+                    class="tabla-listado"
+                    @mouseover="tituloSiCorta"
                     v-table-resizable="visibleColumns"
                     row-key="id"
                     v-model:pagination="pagination"
@@ -219,6 +221,7 @@
 </template>
 
 <script setup>
+import { tituloSiCorta } from "../../../../helpers/tablaListado.js";
 import { ref, onMounted, watch, computed } from "vue";
 import VueDatePicker from "@vuepic/vue-datepicker";
 import "@vuepic/vue-datepicker/dist/main.css";

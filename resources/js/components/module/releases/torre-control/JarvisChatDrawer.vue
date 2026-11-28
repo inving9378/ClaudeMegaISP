@@ -714,10 +714,10 @@ export default {
     --jcd-head-bg: #0f172a; --jcd-head-fg: #e2e8f0; --jcd-tab-fg: #cbd5e1;
     --jcd-tab-active-bg: #fff; --jcd-tab-active-fg: #0f172a;
     --jcd-soft: #f8fafc; --jcd-hover: #f1f5f9;
-    --jcd-chip-bg: #eef2ff; --jcd-chip-bd: #c7d2fe; --jcd-chip-fg: #3730a3;
+    --jcd-chip-bg: var(--mn-50); --jcd-chip-bd: var(--mn-100); --jcd-chip-fg: var(--mn-700);
     --jcd-me-bg: #0f172a; --jcd-me-fg: #fff; --jcd-bot-bg: #f1f5f9; --jcd-bot-fg: #0f172a;
     --jcd-field-bg: #fff; --jcd-field-fg: #0f172a; --jcd-field-bd: #cbd5e1; --jcd-ph: #64748b;
-    --jcd-ok: #15803d; --jcd-link: #1d4ed8; --jcd-cat-bg: #e0e7ff; --jcd-cat-fg: #3730a3;
+    --jcd-ok: #15803d; --jcd-link: #1d4ed8; --jcd-cat-bg: var(--mn-100); --jcd-cat-fg: var(--mn-700);
     color-scheme: light;
 }
 .jcd-drawer.jcd-dark {
@@ -725,10 +725,10 @@ export default {
     --jcd-head-bg: #0b1220; --jcd-head-fg: #e2e8f0; --jcd-tab-fg: #cbd5e1;
     --jcd-tab-active-bg: #1e293b; --jcd-tab-active-fg: #f8fafc;
     --jcd-soft: #172033; --jcd-hover: #273449;
-    --jcd-chip-bg: #312e81; --jcd-chip-bd: #4f46e5; --jcd-chip-fg: #e0e7ff;
-    --jcd-me-bg: #4f46e5; --jcd-me-fg: #fff; --jcd-bot-bg: #334155; --jcd-bot-fg: #f1f5f9;
+    --jcd-chip-bg: var(--mn-800); --jcd-chip-bd: var(--mn-principal); --jcd-chip-fg: var(--mn-100);
+    --jcd-me-bg: var(--mn-principal); --jcd-me-fg: #fff; --jcd-bot-bg: #334155; --jcd-bot-fg: #f1f5f9;
     --jcd-field-bg: #0f172a; --jcd-field-fg: #f1f5f9; --jcd-field-bd: #475569; --jcd-ph: #94a3b8;
-    --jcd-ok: #4ade80; --jcd-link: #93c5fd; --jcd-cat-bg: #3730a3; --jcd-cat-fg: #e0e7ff;
+    --jcd-ok: #4ade80; --jcd-link: #93c5fd; --jcd-cat-bg: var(--mn-700); --jcd-cat-fg: var(--mn-100);
     color-scheme: dark;
 }
 .jcd-close { filter: invert(1) grayscale(100%) brightness(200%); }
@@ -736,7 +736,7 @@ export default {
 .jcd-drawer .text-muted { color: var(--jcd-muted) !important; }
 .jcd-drawer .form-control { background: var(--jcd-field-bg); color: var(--jcd-field-fg); border-color: var(--jcd-field-bd); }
 .jcd-drawer .form-control::placeholder { color: var(--jcd-ph); opacity: 1; }
-.jcd-drawer .form-control:focus { background: var(--jcd-field-bg); color: var(--jcd-field-fg); border-color: #818cf8; box-shadow: 0 0 0 .2rem rgba(129, 140, 248, .35); }
+.jcd-drawer .form-control:focus { background: var(--jcd-field-bg); color: var(--jcd-field-fg); border-color: var(--mn-300); box-shadow: 0 0 0 .2rem rgba(var(--mn-principal-rgb), .35); }
 .jcd-drawer .form-label { color: var(--jcd-fg); }
 .jcd-drawer .btn-outline-success { color: var(--jcd-ok); border-color: var(--jcd-ok); }
 .jcd-drawer .btn-outline-success:hover { background: var(--jcd-ok); color: var(--jcd-bg); }
@@ -835,7 +835,7 @@ export default {
 /* espacio libre abajo: el robotsito, la ayuda y la telefonía no tapan el campo de texto */
 .jcd-drawer.jcd-acoplado .jcd-body, .jcd-drawer.jcd-hoja .jcd-body { padding-bottom: 150px; }
 .jcd-resize { position: absolute; left: 0; top: 0; bottom: 0; width: 6px; cursor: ew-resize; z-index: 2; }
-.jcd-resize:hover { background: rgba(129, 140, 248, .5); }
+.jcd-resize:hover { background: rgba(var(--mn-principal-rgb), .5); }
 .jcd-drawer.jcd-pestana-delgada { width: 38px; }
 .jcd-pestana {
     border: 0; background: var(--jcd-head-bg); color: var(--jcd-head-fg); width: 100%; height: 100%;

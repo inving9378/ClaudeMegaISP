@@ -1,3 +1,5 @@
+import { nombreFijo } from "./etiquetasMapa";
+import { crearReserva } from "./reservaCapas";
 import { ref, reactive, nextTick } from "vue";
 import L from "leaflet";
 import "leaflet.awesome-markers/dist/leaflet.awesome-markers.css";
@@ -23,40 +25,24 @@ import {
     currentNode,
     getNodeByKey,
     nodeMap,
+    asegurarGeometrias,
     tickedNodes,
 } from "../../../../composables/useNodeMap";
 import { eq, isEqual } from "lodash";
 import { hideLoading, showLoading } from "../../../../helpers/loading";
+import { estiloMarcadorCaja } from "./cajaServicio";
 import { updateMarkersDistanceFromRoute } from "./layers-request";
 import { openElementSidePanel } from "../../../../composables/useElementSidePanel";
+import { enlaceNodo } from "./enlaceNodo";
+import { copiarEnlaceNodo } from "./copiarEnlaceNodo";
 
 const permissions = reactive({
     data: new Permission({}),
 });
 
-export const dialogs = ref({
-    folder: null,
-    region: false,
-    route: false,
-    junction_box: false,
-    service_box: false,
-    pack: false,
-    cupboard: false,
-    source: false,
-    pole: false,
-    client: false,
-    building: false,
-    site: false,
-    note: false,
-    client_to_project: false,
-    elements_in_serie: false,
-    kmz: false,
-    junction_box_config: false,
-    service_box_config: false,
-    cupboard_config: false,
-    site_config: false,
-});
-export const currentObject = ref(null);
+import { dialogs, currentObject } from "./estadoMapaRed";
+import { puntoDe, dibujable } from "./geometriaNodo";
+export { dialogs, currentObject };
 export const currentMarker = ref(null);
 
 // MR flujo animado (item roadmap #9990733): config del piloto, fijada por LeafletMapRed.vue
@@ -78,6 +64,10 @@ export const drawnItems = L.markerClusterGroup({
     maxClusterRadius: 80,
     disableClusteringAtZoom: 17,
 });
+
+// #2048: lo oculto sale de `drawnItems`; para recorrer lo dibujado se usa `capasDibujadas`, no el grupo.
+export const reserva = crearReserva(drawnItems);
+export const capasDibujadas = { eachLayer: (fn) => reserva.todas().forEach(fn) };
 
 export const drawClientsServiceBox = new L.FeatureGroup();
 export const layerClientServiceBox = ref(null);
@@ -106,68 +96,7 @@ export const awesomeColors = [
     { name: "black", hex: "#000000", rgb: "rgb(0, 0, 0)" },
 ];
 
-export const colors = [
-    {
-        css: "blue-7",
-        hex: "#1e88e5",
-        text: "white",
-    },
-    {
-        css: "orange-7",
-        hex: "#fb8c00",
-        text: "white",
-    },
-    {
-        css: "green-7",
-        hex: "#43a047",
-        text: "white",
-    },
-    {
-        css: "brown-7",
-        hex: "#6d4c41",
-        text: "white",
-    },
-    {
-        css: "grey-5",
-        hex: "#bdbdbd",
-        text: "black",
-    },
-    {
-        css: "white",
-        hex: "#fff",
-        text: "black",
-    },
-    {
-        css: "red-7",
-        hex: "#e53935",
-        text: "white",
-    },
-    {
-        css: "black",
-        hex: "#000",
-        text: "white",
-    },
-    {
-        css: "yellow-7",
-        hex: "#fdd835",
-        text: "black",
-    },
-    {
-        css: "purple-7",
-        hex: "#8e24aa",
-        text: "white",
-    },
-    {
-        css: "pink-4",
-        hex: "#f06292",
-        text: "white",
-    },
-    {
-        css: "indigo-11",
-        hex: "#8c9eff",
-        text: "black",
-    },
-];
+export { colors } from "../../../../helpers/coloresFibra";
 
 export const menuOptions = [
     {
@@ -355,7 +284,7 @@ export const addAllPermissions = (perms) => {
 
 export const getLayerByKeyProperty = (key) => {
     let layer = null;
-    drawnItems.eachLayer((l) => {
+    capasDibujadas.eachLayer((l) => {
         if (l.properties?.key === key) {
             layer = l;
         }
@@ -449,6 +378,7 @@ const applyFlujoAnimadoPilotClass = (layer, obj) => {
 export const createLayerFromObject = (obj, searched = false) => {
     let layer = null;
     let { type, coords } = obj;
+    if (!dibujable(obj)) return null;
     if (type === "marker") {
         layer = L.marker(coords);
     } else if (type === "polyline") {
@@ -569,6 +499,7 @@ export const setContextMenu = (layer, obj) => {
                 text: "Recalcular distancia de marcadores",
                 iconCls: `mdi mdi-pencil-ruler`,
                 callback: async function () {
+                    await asegurarGeometrias();
                     const nodes = allNodes.value.filter(
                         (n) => n.is_layer && n.layers?.includes(obj.id)
                     );
@@ -624,6 +555,18 @@ export const setContextMenu = (layer, obj) => {
                 dialogs.value[`${obj.dialog}_config`] = true;
             },
         });
+        if (["service_box", "junction_box"].includes(obj.dialog)) {
+            // #1697: ventana «Configurar caja de <tipo>» (convive con la configuración actual).
+            content.push({
+                text: "Caja de servicio (nueva vista)",
+                iconCls: `mdi mdi-package-variant`,
+                callback: function () {
+                    window.dispatchEvent(
+                        new CustomEvent("mapared:caja-servicio", { detail: { layerId: obj.id } })
+                    );
+                },
+            });
+        }
     } else if (obj.dialog === "client") {
         content.push({
             text: "Ir al cliente",
@@ -633,6 +576,16 @@ export const setContextMenu = (layer, obj) => {
                     `/cliente/editar/${obj.properties.client_id}`,
                     "_blank"
                 );
+            },
+        });
+    }
+    // #2147: sin permiso propio, quien ve el elemento puede copiar su enlace.
+    if (obj.dialog !== "client" && enlaceNodo(location.origin, obj)) {
+        content.push({
+            text: "Copiar enlace",
+            iconCls: `mdi mdi-link-variant`,
+            callback: function () {
+                copiarEnlaceNodo(obj);
             },
         });
     }
@@ -694,7 +647,11 @@ export const updateLayerFromObject = (layer, obj, searched = false) => {
     layer.properties = obj;
     const { color, icon_color, icon, type } = obj;
     if (type === "marker") {
-        const markerColor = getColorByHex(color);
+        // #1697: estilo por tipo de caja (solo si ya tiene `data.tipo_caja`).
+        const estiloCaja = ["service_box", "junction_box"].includes(obj.dialog)
+            ? estiloMarcadorCaja(obj.data?.tipo_caja)
+            : null;
+        const markerColor = estiloCaja ? { name: estiloCaja.color } : getColorByHex(color);
         layer.setIcon(
             searched
                 ? L.icon({
@@ -704,7 +661,7 @@ export const updateLayerFromObject = (layer, obj, searched = false) => {
                       className: "z-index-marker",
                   })
                 : L.AwesomeMarkers.icon({
-                      icon: icon,
+                      icon: estiloCaja ? estiloCaja.icono : icon,
                       markerColor: markerColor.name,
                       iconColor: icon_color ?? "#FFFFFF",
                       prefix: "mdi",
@@ -761,10 +718,11 @@ export const openTooltipsFromGoup = (group, open = true) => {
 
 export const openTooltips = (layer, open = true) => {
     if (open) {
-        const { text_node, type } = layer.properties;
+        const { text_node, type, dialog } = layer.properties;
+        const fijo = nombreFijo(dialog);
         layer.bindTooltip(text_node, {
-            permanent: true,
-            direction: "top",
+            permanent: fijo,
+            direction: fijo ? "top" : "auto",
             offset: [0, type === "marker" ? -30 : 0],
         });
     } else {
@@ -793,9 +751,10 @@ export const getLayersInPolygon = async (polygon) => {
     let layersInside = [];
     var polyTurf = polygon.toGeoJSON();
     const type = getLayerType(polygon);
+    await asegurarGeometrias();
     for (let key in nodeMap.value) {
         const layer = nodeMap.value[key];
-        if (layer.is_layer) {
+        if (layer.is_layer && dibujable(layer)) {
             const inside = await layerInsideInPolygon(
                 layer,
                 polyTurf,
@@ -811,7 +770,9 @@ export const getLayersInPolygon = async (polygon) => {
 
 export const layerInsideInPolygon = (layer, polyTurf, circle = null) => {
     if (layer.type === "marker") {
-        var point = turf.point([layer.coords.lng, layer.coords.lat]);
+        const p = puntoDe(layer.coords);
+        if (!p) return false;
+        const point = turf.point([p[1], p[0]]);
         if (circle) {
             const circlePolygon = turf.circle(
                 [circle.getLatLng().lng, circle.getLatLng().lat],
@@ -865,6 +826,7 @@ const getInsidePoint = (pointCoords, polylineCoords) => {
 
 export const getRoutesByLayer = async (layer) => {
     let updatedRoutes = [];
+    await asegurarGeometrias();
     if (layer.properties.layers) {
         const markerPosition = layer.getLatLng();
         const markerGeoJSON = turf.point([
@@ -1041,6 +1003,7 @@ export const getNearbyRoutes = async (m) => {
     const marker = L.marker(m.coords);
     const markerGeoJSON = marker.toGeoJSON();
     let routesErrors = [];
+    await asegurarGeometrias();
     for (const key in nodeMap.value) {
         const object = nodeMap.value[key];
         let { dialog, coords } = object;
@@ -1090,6 +1053,7 @@ export const getNearbyRoutes = async (m) => {
 export const getNearestRoutePoint = async (latlng) => {
     const markerGeoJSON = L.marker(latlng).toGeoJSON();
     let closest = null;
+    await asegurarGeometrias();
     for (const key in nodeMap.value) {
         const object = nodeMap.value[key];
         const { dialog, coords } = object;
@@ -1117,6 +1081,9 @@ export const getNearestRoutePoint = async (latlng) => {
 export const getNearestCableEndpoint = (latlng) => {
     const origin = L.latLng(latlng);
     let closest = null;
+    // Función síncrona (cada mousemove): con el interruptor mapared-zona prendido pide el árbol
+    // completo sin esperar; las siguientes llamadas ya lo encuentran.
+    asegurarGeometrias();
     for (const key in nodeMap.value) {
         const object = nodeMap.value[key];
         const { dialog, coords } = object;

@@ -14,6 +14,8 @@ use App\Modules\Addons\Talento\Controllers\TalentoCajaController;
 use App\Modules\Addons\Talento\Controllers\TalentoWarrantyController;
 use App\Modules\Addons\Talento\Controllers\TalentoRouteController;
 use App\Modules\Addons\Talento\Controllers\TalentoRecorridoController;
+use App\Modules\Addons\Talento\Controllers\TalentoEncuestaAtencionController;
+use App\Modules\Addons\Talento\Controllers\EncuestaAtencionPublicaController;
 use App\Modules\Addons\Talento\Controllers\TalentoProjectController;
 use App\Modules\Addons\Talento\Controllers\TalentoQualityController;
 use App\Modules\Addons\Talento\Controllers\TalentoPenaltyController;
@@ -26,7 +28,11 @@ use App\Modules\Addons\Talento\Controllers\TalentoEmbajadoresController;
 use App\Modules\Addons\Talento\Controllers\TalentoVentasController;
 use App\Modules\Addons\Talento\Controllers\TalentoMobileApiController;
 use App\Modules\Addons\Talento\Controllers\TalentoMobileRevisionController;
+use App\Modules\Addons\Talento\Controllers\TalentoMobileMapaController;
+use App\Modules\Addons\Talento\Controllers\TalentoMobilePinesController;
+use App\Modules\Addons\Talento\Controllers\TalentoMobileProspectosController;
 use App\Modules\Addons\Talento\Controllers\TalentoMobileEquipoController;
+use App\Modules\Addons\Talento\Controllers\TalentoMobileUbicacionController;
 use App\Modules\Addons\Talento\Controllers\TalentoEvidenciaConfigController;
 use App\Modules\Addons\Talento\Controllers\TalentoPaqueteDocumentoController;
 use App\Modules\Addons\Talento\Controllers\TalentoSellerItemsController;
@@ -83,6 +89,8 @@ Route::middleware(['web', 'auth', 'check_route_permission'])
         Route::get('/rutas',          [TalentoRouteController::class,       'index']);
         // Item #1311: recorridos de planta externa (importar Geo Tracker, hallazgos con foto y pin).
         Route::get('/recorridos',     [TalentoRecorridoController::class,   'index']);
+        // 23-nov-2026: encuestas de atención de Mostrador (por llamar, contestadas y promedio de la semana).
+        Route::get('/encuestas',      [TalentoEncuestaAtencionController::class, 'index']);
         Route::get('/proyectos',      [TalentoProjectController::class,     'index']);
         Route::get('/calidad',        fn() => view('addon-talento::talento.calidad'));
         Route::get('/penalizaciones', [TalentoPenaltyController::class, 'index']);
@@ -160,6 +168,9 @@ Route::middleware(['web', 'auth', 'check_route_permission'])
             Route::post('/colaboradores/{id}/regla',       [TalentoCompensacionController::class, 'assignRule']);
             Route::get('/colaboradores/{id}/regla',        [TalentoCompensacionController::class, 'currentRule']);
             Route::get('/colaboradores/{id}/regla/historial', [TalentoCompensacionController::class, 'historyForColaborador']);
+            // 17-nov-2026: excepción a la regla de su puesto, y quitarla.
+            Route::post('/colaboradores/{id}/regla-propia',  [TalentoCompensacionController::class, 'reglaPropia']);
+            Route::post('/colaboradores/{id}/regla-puesto',  [TalentoCompensacionController::class, 'reglaDePuesto']);
             Route::get('/colaboradores/{id}/metas',        [TalentoCompensacionController::class, 'metasVigentes']);
 
             // ── Avance semanal (endpoint para app) ───────────────────────────
@@ -185,6 +196,10 @@ Route::middleware(['web', 'auth', 'check_route_permission'])
             Route::post('/ordenes',                         [TalentoWorkOrderController::class, 'store']);
             Route::post('/ordenes/asignables',              [TalentoWorkOrderController::class, 'asignables']);
             Route::get('/ordenes/carga',                    [TalentoWorkOrderController::class, 'carga']);
+            // 18-nov-2026: medias horas libres y ocupadas de una persona en un día (antes de /ordenes/{id}).
+            Route::get('/ordenes/horario',                  [TalentoWorkOrderController::class, 'horario']);
+            // 18-nov-2026: a quién le toca una garantía (la del trabajo de alguien en los últimos 6 meses).
+            Route::get('/ordenes/garantia',                 [TalentoWorkOrderController::class, 'garantia']);
             // #1324: quiénes marcaron asistencia hoy, para elegir a quién asignar (antes de /ordenes/{id}).
             Route::get('/ordenes/asignacion',               [TalentoWorkOrderController::class, 'asignacion']);
             Route::post('/ordenes/{id}/reprogramar',        [TalentoWorkOrderController::class, 'reprogramar'])->whereNumber('id');
@@ -193,6 +208,8 @@ Route::middleware(['web', 'auth', 'check_route_permission'])
             Route::put('/ordenes/{id}',                     [TalentoWorkOrderController::class, 'update']);
             // #1225: eliminar (borrado lógico con motivo) una orden pendiente; el controller exige talento.ordenes.eliminar.
             Route::delete('/ordenes/{id}',                  [TalentoWorkOrderController::class, 'destroy']);
+            Route::post('/ordenes/{id}/restaurar',          [TalentoWorkOrderController::class, 'restaurar'])->whereNumber('id'); // #1860
+            Route::post('/ordenes/{id}/cancelada',          [TalentoWorkOrderController::class, 'cancelada'])->whereNumber('id'); // #1860
             // #1326: regresar al técnico una orden que reportó con «No puedo completar» (el controller exige talento.ordenes.editar).
             Route::post('/ordenes/{id}/incidencia/regresar', [TalentoWorkOrderController::class, 'regresarIncidencia'])->whereNumber('id');
             // #1286: pedir al técnico fotos de corrección sobre una orden terminada, y darla por buena o cancelarla
@@ -201,6 +218,7 @@ Route::middleware(['web', 'auth', 'check_route_permission'])
             Route::post('/ordenes/{id}/correccion/cerrar',  [TalentoWorkOrderController::class, 'cerrarCorreccion'])->whereNumber('id');
             Route::put('/ordenes/{id}/status',              [TalentoWorkOrderController::class, 'changeStatus']);
             Route::post('/ordenes/{id}/validate',           [TalentoWorkOrderController::class, 'validateOrder']);
+            Route::get('/ordenes/{id}/calificacion',        [TalentoWorkOrderController::class, 'calificacion']);
             Route::post('/ordenes/{id}/return',             [TalentoWorkOrderController::class, 'returnOrder']);
             Route::post('/ordenes/{id}/corregir-validada',  [TalentoWorkOrderController::class, 'corregirValidada']);
             Route::post('/ordenes/{id}/actividades',        [TalentoWorkOrderController::class, 'addActivity']);
@@ -233,6 +251,11 @@ Route::middleware(['web', 'auth', 'check_route_permission'])
             // ── Asistencia — Admin endpoints ──────────────────────────────────
             Route::get('/asistencia',              [TalentoAttendanceController::class, 'data']);
             Route::get('/asistencia/{id}',         [TalentoAttendanceController::class, 'show'])->where('id', '[0-9]+');
+            // 18-nov-2026: ausencias justificadas y resumen semanal de asistencia y puntualidad.
+            Route::get('/asistencia/ausencias',          [TalentoAttendanceController::class, 'ausencias']);
+            Route::post('/asistencia/ausencias',         [TalentoAttendanceController::class, 'guardarAusencia']);
+            Route::delete('/asistencia/ausencias/{id}',  [TalentoAttendanceController::class, 'borrarAusencia'])->where('id', '[0-9]+');
+            Route::get('/asistencia/semanas',            [TalentoAttendanceController::class, 'semanas']);
             Route::put('/asistencia/{id}',         [TalentoAttendanceController::class, 'updateAdmin'])->where('id', '[0-9]+');
             Route::post('/asistencia/{id}/extension', [TalentoAttendanceController::class, 'addExtension'])->where('id', '[0-9]+');
 
@@ -244,6 +267,14 @@ Route::middleware(['web', 'auth', 'check_route_permission'])
             // Media
             Route::post('/campo/{workOrderId}/media',          [TalentoFieldFlowController::class, 'uploadMedia']);
             Route::get('/campo/{workOrderId}/media',           [TalentoFieldFlowController::class, 'listMedia']);
+
+            // #1710 (R1/F1): revisión de evidencia (solo alerta) — alertas por orden y reglas por tipo de orden
+            Route::get('/evidencia-alertas/{origen}/{ordenId}', [\App\Modules\Addons\Talento\Controllers\EvidenciaRevisionController::class, 'alertas'])->where('ordenId', '[0-9]+');
+            Route::post('/evidencia-alertas/{alertaId}/resolver', [\App\Modules\Addons\Talento\Controllers\EvidenciaRevisionController::class, 'resolver'])->where('alertaId', '[0-9]+');
+            Route::get('/evidencia-ia/estado', [\App\Modules\Addons\Talento\Controllers\EvidenciaRevisionController::class, 'iaEstado']);
+            Route::get('/evidencia-foto/{mediaId}', [\App\Modules\Addons\Talento\Controllers\EvidenciaRevisionController::class, 'foto'])->where('mediaId', '[0-9]+');
+            Route::get('/evidencia-reglas', [\App\Modules\Addons\Talento\Controllers\EvidenciaRevisionController::class, 'reglas']);
+            Route::put('/evidencia-reglas/{id}', [\App\Modules\Addons\Talento\Controllers\EvidenciaRevisionController::class, 'guardarRegla'])->where('id', '[0-9]+');
 
             // IA Validation
             Route::post('/campo/{workOrderId}/ia-validacion',  [TalentoFieldFlowController::class, 'runIaValidation']);
@@ -292,6 +323,11 @@ Route::middleware(['web', 'auth', 'check_route_permission'])
             Route::post('/rutas/{id}/analizar-desvios', [TalentoRouteController::class, 'analyzeDeviations']);
             Route::put('/rutas/{id}/stops/reordenar',   [TalentoRouteController::class, 'reorderStops']);
 
+            // ── Encuestas de atención de Mostrador (23-nov-2026) ─────────────
+            Route::get('/encuestas',                    [TalentoEncuestaAtencionController::class, 'data']);
+            Route::post('/encuestas/{id}/responder',    [TalentoEncuestaAtencionController::class, 'responder'])->whereNumber('id');
+            Route::post('/encuestas/{id}/no-contesto',  [TalentoEncuestaAtencionController::class, 'noContesto'])->whereNumber('id');
+
             // ── Recorridos de planta externa (item #1311, fase a) ─────────────
             Route::get('/hallazgo-categorias',          [TalentoRecorridoController::class, 'categorias']);
             Route::post('/hallazgo-categorias',         [TalentoRecorridoController::class, 'guardarCategoria']);
@@ -299,6 +335,8 @@ Route::middleware(['web', 'auth', 'check_route_permission'])
             Route::get('/recorridos',                   [TalentoRecorridoController::class, 'data']);
             Route::post('/recorridos',                  [TalentoRecorridoController::class, 'store']);
             Route::get('/recorridos/colaboradores',     [TalentoRecorridoController::class, 'colaboradores']);
+            // 19-nov-2026: del pin de una carpeta enviada sale una orden («Nueva orden» ya llenada) o se descarta.
+            Route::get('/recorridos/pin/{hid}/para-orden', [TalentoRecorridoController::class, 'paraOrden'])->whereNumber('hid');
             Route::get('/recorridos/{id}',              [TalentoRecorridoController::class, 'show']);
             Route::put('/recorridos/{id}',              [TalentoRecorridoController::class, 'update']);
             Route::delete('/recorridos/{id}',           [TalentoRecorridoController::class, 'destroy']);
@@ -309,6 +347,8 @@ Route::middleware(['web', 'auth', 'check_route_permission'])
             Route::put('/recorridos/{id}/hallazgos/{hid}',        [TalentoRecorridoController::class, 'actualizarHallazgo']);
             Route::delete('/recorridos/{id}/hallazgos/{hid}',     [TalentoRecorridoController::class, 'eliminarHallazgo']);
             Route::post('/recorridos/{id}/hallazgos/{hid}/unir',  [TalentoRecorridoController::class, 'unirHallazgo']);
+            Route::post('/recorridos/{id}/hallazgos/{hid}/descartar', [TalentoRecorridoController::class, 'descartarHallazgo']);
+            Route::post('/recorridos/{id}/hallazgos/{hid}/hecho',     [TalentoRecorridoController::class, 'hechoHallazgo']);
 
             // ── Proyectos planta externa (Fase 5a) ────────────────────────────
             // Tipos de actividad
@@ -376,6 +416,10 @@ Route::middleware(['web', 'auth', 'check_route_permission'])
 
             // ── Reglas de desempeño semanal (piso/techo por combinación de roles) ──
             Route::get('/reglas-desempeno',                  [TalentoReglaDesempenoController::class, 'rulesIndex']);
+            Route::get('/reglas-desempeno/puestos',          [TalentoReglaDesempenoController::class, 'puestos']);
+            Route::get('/reglas-desempeno/asistencia-pendientes', [TalentoReglaDesempenoController::class, 'asistenciaPendientes']);
+            Route::post('/reglas-desempeno/asistencia/{id}/confirmar', [TalentoReglaDesempenoController::class, 'confirmarDescuentoAsistencia']);
+            Route::post('/reglas-desempeno/asistencia/{id}/descartar', [TalentoReglaDesempenoController::class, 'descartarDescuentoAsistencia']);
             Route::post('/reglas-desempeno',                 [TalentoReglaDesempenoController::class, 'storeRule']);
             Route::put('/reglas-desempeno/{id}',             [TalentoReglaDesempenoController::class, 'updateRule']);
             Route::get('/reglas-desempeno/evaluaciones',     [TalentoReglaDesempenoController::class, 'evaluationsIndex']);
@@ -571,12 +615,20 @@ Route::get('/legal/privacidad-talento', function () {
     ]);
 })->middleware([]);
 
+// 23-nov-2026: encuesta de atención que el cliente abre desde la liga del correo. Sin sesión de usuario; con
+// `web` para el token CSRF del formulario y un límite de intentos.
+Route::middleware(['web', 'throttle:30,1'])->group(function () {
+    Route::get('/encuesta/{token}', [EncuestaAtencionPublicaController::class, 'show']);
+    Route::post('/encuesta/{token}', [EncuestaAtencionPublicaController::class, 'responder']);
+});
+
 // Página pública a la que apunta el QR de descarga -- detecta Android/iPhone/
 // escritorio (sin auth, cualquiera la puede abrir desde un link compartido).
 Route::get('/app/descargar', [TalentoMobileEquipoController::class, 'descargarApp'])->middleware([]);
 
 // Rutas protegidas con Sanctum
-Route::middleware(['auth:sanctum', 'talento.cuenta_activa'])
+// 23-nov-2026: talento.idempotente — lo que la app reintenta al volver la señal no se ejecuta dos veces.
+Route::middleware(['auth:sanctum', 'talento.cuenta_activa', 'talento.idempotente'])
     ->prefix('talento/api')
     ->group(function () {
         Route::post('/auth/logout',          [TalentoMobileApiController::class, 'logout']);
@@ -585,6 +637,9 @@ Route::middleware(['auth:sanctum', 'talento.cuenta_activa'])
         Route::get('/asistencia/hoy',        [TalentoMobileApiController::class, 'asistenciaHoy']);
         Route::post('/asistencia/checkin',   [TalentoMobileApiController::class, 'checkin']);
         Route::post('/asistencia/checkout',  [TalentoMobileApiController::class, 'checkout']);
+        // 28-nov-2026: la ubicación del día (desde «Iniciar mi día» hasta «Terminar mi día») y dónde va la gente.
+        Route::post('/asistencia/ubicacion', [TalentoMobileUbicacionController::class, 'guardar'])->middleware('throttle:30,1');
+        Route::get('/equipo/ubicaciones',    [TalentoMobileUbicacionController::class, 'equipo']);
         Route::get('/geocodificar',          [TalentoMobileApiController::class, 'geocodificar']);
 
         Route::get('/cambios',                         [TalentoMobileApiController::class, 'cambios']);
@@ -593,6 +648,10 @@ Route::middleware(['auth:sanctum', 'talento.cuenta_activa'])
         // 5-nov-2026: la pantalla de calendario de la app (solo lo de la persona en sesión).
         Route::get('/calendario',                      [TalentoMobileApiController::class, 'calendario']);
         Route::get('/ots/historial',                  [TalentoMobileApiController::class, 'otHistorial']);
+        Route::get('/ots/semana',                     [TalentoMobileApiController::class, 'otSemana']);
+        // App 1.35 (18-nov-2026): Órdenes = lo terminado que aún no se paga + historial por semana.
+        Route::get('/ots/por-pagar',                  [TalentoMobileApiController::class, 'otPorPagar']);
+        Route::get('/ots/semanas',                    [TalentoMobileApiController::class, 'otSemanas']);
         Route::get('/ots/hoy',                        [TalentoMobileApiController::class, 'otsHoy']);
         Route::get('/ots/{id}',                       [TalentoMobileApiController::class, 'otShow']);
         Route::get('/ots/{id}/tipos-evidencia',       [TalentoMobileApiController::class, 'tiposEvidencia']);
@@ -614,6 +673,40 @@ Route::middleware(['auth:sanctum', 'talento.cuenta_activa'])
         Route::get('/revision/ordenes/{id}',          [TalentoMobileRevisionController::class, 'show'])->whereNumber('id');
         Route::post('/revision/ordenes/{id}/validar', [TalentoMobileRevisionController::class, 'validar'])->whereNumber('id');
         Route::post('/revision/ordenes/{id}/devolver', [TalentoMobileRevisionController::class, 'devolver'])->whereNumber('id');
+        // 19-nov-2026: pestaña «Mapa» — la red para ver, mis órdenes como pines y las carpetas de pines
+        // que el técnico envía al encargado de planta externa.
+        Route::get('/mapa/red',                       [TalentoMobileMapaController::class, 'red']);
+        Route::get('/mapa/ordenes',                   [TalentoMobileMapaController::class, 'ordenes']);
+        Route::get('/carpetas',                       [TalentoMobileMapaController::class, 'carpetas']);
+        Route::get('/carpetas/categorias',            [TalentoMobileMapaController::class, 'categorias']);
+        Route::get('/carpetas/archivadas',            [TalentoMobileMapaController::class, 'archivadas']);
+        Route::post('/carpetas',                      [TalentoMobileMapaController::class, 'crear']);
+        Route::post('/carpetas/{id}/pines',           [TalentoMobileMapaController::class, 'agregarPin'])->whereNumber('id');
+        Route::delete('/carpetas/{id}/pines/{pinId}', [TalentoMobileMapaController::class, 'quitarPin'])->whereNumber(['id', 'pinId']);
+        Route::post('/carpetas/{id}/enviar',          [TalentoMobileMapaController::class, 'enviar'])->whereNumber('id');
+        // 27-nov-2026 (jefe de planta externa): cambiar el nombre y archivar (sin borrar) una carpeta.
+        Route::patch('/carpetas/{id}',                [TalentoMobileMapaController::class, 'renombrar'])->whereNumber('id');
+        Route::post('/carpetas/{id}/archivar',        [TalentoMobileMapaController::class, 'archivar'])->whereNumber('id');
+        Route::post('/carpetas/{id}/desarchivar',     [TalentoMobileMapaController::class, 'desarchivar'])->whereNumber('id');
+        // 23-nov-2026 (#1313): la ruta que graba el teléfono durante el recorrido, por tandas.
+        Route::post('/carpetas/{id}/puntos',          [TalentoMobileMapaController::class, 'puntos'])->whereNumber('id');
+        // 26-nov-2026: la ruta que el jefe dibuja en la carpeta para su gente (se mide al guardar).
+        Route::post('/carpetas/{id}/ruta',            [TalentoMobileMapaController::class, 'ruta'])->whereNumber('id');
+        // 23-nov-2026 (#1314): el técnico aceptó el aviso de ubicación del recorrido.
+        Route::post('/aviso-ubicacion',               [TalentoMobileMapaController::class, 'aceptarAviso']);
+        // 20-nov-2026: el encargado revisa los pines desde la app; la orden sale del mismo store() de «Nueva orden».
+        Route::get('/pines/por-revisar',              [TalentoMobilePinesController::class, 'porRevisar']);
+        Route::get('/pines/catalogo-orden',           [TalentoMobilePinesController::class, 'catalogo']);
+        Route::get('/pines/fotos/{fotoId}',           [TalentoMobilePinesController::class, 'foto'])->whereNumber('fotoId');
+        Route::get('/pines/{hid}/para-orden',         [TalentoMobilePinesController::class, 'paraOrden'])->whereNumber('hid');
+        Route::post('/pines/{hid}/descartar',         [TalentoMobilePinesController::class, 'descartar'])->whereNumber('hid');
+        Route::post('/pines/{hid}/hecho',             [TalentoMobilePinesController::class, 'hecho'])->whereNumber('hid');
+        Route::post('/pines/ordenes',                 [TalentoWorkOrderController::class, 'store'])->middleware('can:talento.recorridos.manage');
+        // 21-nov-2026: prospectar desde la app (mismo alta que «Crear prospecto» del CRM).
+        // (/prospectos ya es el ranking de la web: estas van en /mis-prospectos.)
+        Route::get('/mis-prospectos',                 [TalentoMobileProspectosController::class, 'index']);
+        Route::get('/mis-prospectos/colonias',        [TalentoMobileProspectosController::class, 'colonias']);
+        Route::post('/mis-prospectos',                [TalentoMobileProspectosController::class, 'store']);
 
         Route::get('/compensacion/semana',    [TalentoMobileApiController::class, 'compensacionSemana']);
 
@@ -708,6 +801,12 @@ Route::middleware(['web', 'auth', 'can:portal.colaborador'])
 
         // Mi día — OTs del día (delega en OrdenTrabajoUnifiedService::summaryForHoy).
         Route::get('/ots/hoy', [PortalTecnicoController::class, 'otsHoy']);
+
+        // Mis tareas (UNI-T N3.1, SOLO LECTURA, self-scoped). 404 con el interruptor apagado.
+        Route::get('/mis-tareas', [PortalTecnicoController::class, 'misTareas']);
+
+        // Mis tickets (UNI-T N3.2, SOLO LECTURA, self-scoped). 404 con el interruptor apagado.
+        Route::get('/mis-tickets', [PortalTecnicoController::class, 'misTickets']);
 
         // Acuses reabiertos pendientes de re-firma (SOLO LECTURA, self-scoped). Item #9990818
         // (q3 de #9990806): badge/notificación in-app, reusa AcuseReopeningService.
@@ -837,3 +936,25 @@ Route::middleware(['web', 'auth', 'check_route_permission'])
         Route::get('/plantillas/{id}/exportar',   [$plantillasOrden, 'exportar'])->whereNumber('id');
         Route::post('/importar',                  [$plantillasOrden, 'importar']);
     });
+
+// Item #1200 Fase E2: «Equipos» (equipos fijos de planta externa y supervisor del área). Todas exigen
+// talento.teams.manage (aquí, en config/route_permission.php y en el constructor del controlador).
+$equiposArea = \App\Modules\Addons\Talento\Controllers\TalentoEquiposController::class;
+Route::middleware(['web', 'auth', 'check_route_permission'])
+    ->get('/talento/equipos', [$equiposArea, 'index']);
+Route::middleware(['web', 'auth', 'check_route_permission'])
+    ->prefix('talento/api')
+    ->group(function () use ($equiposArea) {
+        Route::get('/equipos',                                     [$equiposArea, 'estado']);
+        Route::post('/equipos',                                    [$equiposArea, 'crear']);
+        Route::put('/equipos/{id}',                                [$equiposArea, 'renombrar'])->whereNumber('id');
+        Route::patch('/equipos/{id}/desactivar',                   [$equiposArea, 'desactivar'])->whereNumber('id');
+        Route::post('/equipos/{id}/integrantes',                   [$equiposArea, 'agregar'])->whereNumber('id');
+        Route::delete('/equipos/{id}/integrantes/{colaboradorId}', [$equiposArea, 'quitar'])->whereNumber('id')->whereNumber('colaboradorId');
+        Route::put('/areas/{id}/supervisor',                       [$equiposArea, 'supervisor'])->whereNumber('id');
+    });
+
+// Item #1200 Fase E3: equipos y personas del área para asignar una orden (bloque «Asignación»).
+// Exige talento.work_orders.assign_team (aquí, en config/route_permission.php y en el controlador).
+Route::middleware(['web', 'auth', 'check_route_permission'])
+    ->get('/talento/api/equipos-asignables', [\App\Modules\Addons\Talento\Controllers\TalentoOrdenEquiposController::class, 'index']);

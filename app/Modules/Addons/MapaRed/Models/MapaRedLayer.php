@@ -41,6 +41,9 @@ class MapaRedLayer extends Model
         'potencia_instalacion_dbm',
     ];
 
+    /** #2177 — solo la carga de la caja la entrega (LayerConfig); no engorda las demás respuestas. */
+    protected $hidden = ['capacidad_entradas'];
+
     protected $appends = [
         'key',
         'properties',
@@ -65,6 +68,9 @@ class MapaRedLayer extends Model
         static::created(function ($l) {
             if ($l->dialog === 'service_box' || $l->dialog === 'junction_box') {
                 $l->createCharolas();
+                if ($l->dialog === 'service_box') {
+                    app(\App\Modules\Addons\MapaRed\Services\NomenclaturaCajaServicioService::class)->generar($l);
+                }
             } elseif ($l->dialog === 'route') {
                 $l->createFibers();
             }

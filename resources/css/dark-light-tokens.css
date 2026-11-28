@@ -44,7 +44,7 @@
     --shadow-card:    0 2px 8px rgba(0, 0, 0, 0.08);
 
     /* === Accent (de marca) === */
-    --accent:         var(--bs-primary, #556ee6);
+    --accent:         var(--bs-primary, var(--mn-principal));
 
     /* === Semantic === */
     --success:        #10b981;
@@ -69,7 +69,7 @@
     --shadow-card:    0 2px 8px rgba(0, 0, 0, 0.5);
 
     /* === Accent (de marca) === */
-    --accent:         var(--bs-primary, #6c84f7);
+    --accent:         var(--bs-primary, var(--mn-400));
 
     /* === Semantic === */
     --success:        #34d399;

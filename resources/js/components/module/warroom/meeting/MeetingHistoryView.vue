@@ -332,7 +332,7 @@ loadList();
     min-width: 90px;
 }
 .mhv-input-date { flex: 0 0 110px; }
-.mhv-input:focus { border-color: #534AB7; }
+.mhv-input:focus { border-color: var(--mn-principal); }
 .mhv-select {
     background: rgba(255,255,255,0.05);
     border: 1px solid rgba(255,255,255,0.1);
@@ -371,7 +371,7 @@ loadList();
     flex-shrink: 0;
     font-weight: 600;
 }
-.mhv-type-ordinaria { background: rgba(83,74,183,0.25); color: #a89ff5; }
+.mhv-type-ordinaria { background: rgba(var(--mn-principal-rgb), 0.25); color: var(--mn-300); }
 .mhv-type-acta      { background: rgba(29,158,117,0.25); color: #5ddbb3; }
 
 .mhv-item-info { display: flex; flex-direction: column; min-width: 0; }
@@ -408,7 +408,7 @@ loadList();
 .mhv-back {
     background: none;
     border: none;
-    color: #534AB7;
+    color: var(--mn-principal-texto);
     font-size: 12px;
     cursor: pointer;
     padding: 0;
@@ -416,7 +416,7 @@ loadList();
     display: flex;
     align-items: center;
 }
-.mhv-back:hover { color: #a89ff5; }
+.mhv-back:hover { color: var(--mn-300); }
 
 .mhv-detail-header {
     background: rgba(255,255,255,0.03);
@@ -487,7 +487,7 @@ loadList();
     padding: 6px 8px;
     font-size: 11px;
 }
-.mhv-note-pregunta  { border-left-color: #534AB7; }
+.mhv-note-pregunta  { border-left-color: var(--mn-principal); }
 .mhv-note-respuesta { border-left-color: #1D9E75; }
 .mhv-note-nota      { border-left-color: #BA7517; }
 .mhv-note-header {
@@ -495,7 +495,7 @@ loadList();
     margin-bottom: 3px; flex-wrap: wrap;
 }
 .mhv-note-kind    { font-size: 9px; text-transform: uppercase; color: #6b6b85; }
-.mhv-note-section { font-size: 9px; color: #534AB7; background: rgba(83,74,183,0.1); border-radius: 3px; padding: 1px 5px; }
+.mhv-note-section { font-size: 9px; color: var(--mn-principal-texto); background: rgba(var(--mn-principal-rgb), 0.1); border-radius: 3px; padding: 1px 5px; }
 .mhv-note-author  { font-size: 9px; color: #9896b8; }
 .mhv-note-time    { font-size: 9px; color: #4a4a6a; margin-left: auto; }
 .mhv-note-body    { color: #c0c0e0; line-height: 1.35; word-break: break-word; }
@@ -520,9 +520,9 @@ loadList();
 }
 .mhv-status-pending  { background: rgba(255,255,255,0.06); color: #6b6b85; }
 .mhv-status-done     { background: rgba(29,158,117,0.15); color: #5ddbb3; }
-.mhv-status-in_progress { background: rgba(83,74,183,0.15); color: #a89ff5; }
+.mhv-status-in_progress { background: rgba(var(--mn-principal-rgb), 0.15); color: var(--mn-300); }
 .mhv-action-assignee {
-    font-size: 9px; color: #534AB7; background: rgba(83,74,183,0.15);
+    font-size: 9px; color: var(--mn-principal-texto); background: rgba(var(--mn-principal-rgb), 0.15);
     border-radius: 3px; padding: 1px 5px; flex-shrink: 0;
 }
 .mhv-action-deadline { font-size: 9px; color: #6b6b85; }

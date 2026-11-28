@@ -1,5 +1,7 @@
 <template>
     <q-table
+        class="tabla-listado"
+        @mouseover="tituloSiCorta"
         v-table-resizable="visibleColumns"
         :columns="visibleColumns"
         :rows="rows"
@@ -233,6 +235,7 @@
 </template>
 
 <script setup>
+import { tituloSiCorta } from "../../../../../../helpers/tablaListado.js";
 import { watch, ref, onMounted, computed } from "vue";
 import {
     getPaymentsBySeller,

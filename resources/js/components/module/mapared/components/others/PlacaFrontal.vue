@@ -1,0 +1,1027 @@
+<template>
+    <!-- #1423: la placa frontal ES el equipo en el rack. #1595: mide exactamente sus U (`alto`), con la
+         cabecera compacta dentro; los puertos llenan el ancho en bahías y su tamaño sale del espacio
+         (helper/placaRack.js). Lo que no quepa con el mínimo se recorta y se avisa; nunca se encima. -->
+    <div
+        class="mr-placa-equipo"
+        :id="`${device.type}-${device.id}`"
+        :style="{ height: plegado ? 'auto' : `${alto}px` }"
+        :class="{ 'mr-placa-equipo--plegado': plegado }"
+    >
+        <div class="mr-placa-equipo__barra draggable">
+            <q-icon v-if="hasEdit" name="drag_indicator" size="14px" class="mr-placa-equipo__asa" />
+            <span class="mr-placa-equipo__nombre" :title="`${device.name} · ${tipoTexto} · ${totalPuertos} puertos`"
+                >{{ device.name }}<span class="mr-placa-equipo__tipo"> · {{ tipoTexto }} · {{ totalPuertos }} p</span></span
+            >
+            <!-- #1663: regla de numeración del motor único («1 → 24», «24 ← 1», «2 filas · impares arriba») -->
+            <span v-if="reglaCabecera" class="mr-placa-equipo__regla" :title="`Numeración: ${reglaCabecera} (el puerto 1 lleva la marca «1º»)`">{{ reglaCabecera }}</span>
+            <!-- #1607: el aviso de que no caben los puertos va en la cabecera (antes flotaba sobre los puertos).
+                 #1601: el aviso abre la vista detalle (el acercamiento del equipo, con TODOS sus puertos y sin recorte);
+                 no cambia U, posiciones ni racks. -->
+            <span class="mr-placa-equipo__botones" @pointerdown.stop>
+                <!-- #1671: cabecera única (ojito, editar, resto, eliminar al final); plegar/U se quedan aquí -->
+                <cabecera-equipo
+                    :device="device"
+                    :has-edit="hasEdit"
+                    :aviso-u="avisoU"
+                    movible
+                    @mover="emit('mover')"
+                    :olt-datos="oltDatos"
+                    @update="(d) => emit('update', d)"
+                    @acercar="emit('acercar')"
+                    @change-direction="emit('change-direction')"
+                    @ligar-olt="emit('ligar-olt')"
+                    @eliminar="confirmar = true"
+                />
+                <q-btn flat round dense size="xs" :icon="plegado ? 'unfold_more' : 'unfold_less'" @click.stop="alternarPlegado"
+                    ><q-tooltip>{{ plegado ? "Desplegar" : "Plegar" }}</q-tooltip></q-btn
+                >
+            </span>
+            <!-- Sin slots a propósito: un slot con variables del v-for del rack obliga a re-pintar cada placa
+                 cada vez que el lienzo cambia (p. ej. en cada cuadro al arrastrar un rack). -->
+            <span v-if="rango" class="mr-placa-equipo__u" @pointerdown.stop>
+                <q-btn v-if="hasEdit" flat dense round size="xs" icon="remove" :disable="unidades <= 1" @click.stop="emit('cambiar-alto', -1)"
+                    ><q-tooltip>Quitar 1U de altura</q-tooltip></q-btn
+                >
+                <span class="mr-placa-equipo__rango">{{ rango }}</span>
+                <q-btn v-if="hasEdit" flat dense round size="xs" icon="add" @click.stop="emit('cambiar-alto', 1)"><q-tooltip>Agregar 1U de altura</q-tooltip></q-btn>
+            </span>
+        </div>
+        <!-- #2165: clic, doble clic y teclado de TODOS los puertos y puntitos se atienden aquí (data-puerto /
+             data-punto); ningún puerto lleva escuchas propias. -->
+        <div v-show="!plegado" ref="cuerpo" class="mr-placa-equipo__cuerpo" v-on="eventosDeCuerpo">
+            <!-- Equipo con imagen de catálogo y puertos en su posición real: el dibujo cabe en su alto. -->
+            <svg v-if="conPosicion" class="mr-placa mr-placa--catalogo" :viewBox="`0 0 ${anchoSvg} ${altoSvg}`" preserveAspectRatio="xMidYMid meet" role="img" :aria-label="device.name">
+                <image v-if="url" :href="url" x="0" y="0" :width="anchoSvg" :height="altoSvg" preserveAspectRatio="xMidYMid slice" />
+                <rect v-else x="0" y="0" :width="anchoSvg" :height="altoSvg" rx="2" fill="#2b3042" stroke="#4a5170" />
+                <g v-for="c in celdasCatalogo" :key="c.p.id" :data-puerto="c.p.element_id">
+                    <rect :id="c.p.element_id" :x="c.x" :y="c.y" :width="c.w" :height="12" rx="1.5" :class="{ 'map-port-active': c.p.selected }" :fill="c.usado || c.hilos.length ? c.color : '#11141f'" :stroke="puertoResaltado(c.p.id) ? '#1e88e5' : COLOR_FUSION[c.hilos[0]?.calidad] ?? c.color" :stroke-width="puertoResaltado(c.p.id) ? 3.2 : 1.6" />
+                    <title>{{ c.texto }}</title>
+                    <!-- #2158: punto del color del hilo conectado -->
+                    <circle v-if="c.hilos.length" class="mr-puerto__hilo-svg" :cx="c.x + c.w / 2" :cy="c.y + 6" r="2.8" :fill="c.hilos[0].hex" />
+                    <!-- #2053: el puntito es el control de la ruta (doble clic, Enter o Espacio) -->
+                    <circle
+                        class="mr-puerto__lampara-svg"
+                        :class="{ 'mr-puerto__lampara-svg--on': puertoEncendido(c.p.id) }"
+                        :style="tonoRuta(c.p.id)"
+                        :cx="c.x + c.w"
+                        :cy="c.y"
+                        r="2.8"
+                        tabindex="0"
+                        role="button"
+                        :aria-label="etiquetaPunto(puertoEncendido(c.p.id))"
+                        :aria-pressed="puertoEncendido(c.p.id) ? 'true' : 'false'"
+                        data-punto
+                    ><title>{{ TITULO_PUNTO }}</title></circle>
+                </g>
+            </svg>
+            <!-- #1607: la OLT se ve como chasis (un bloque por tarjeta, con su encabezado; uplink y consola aparte). -->
+            <div
+                v-else
+                class="mr-placa mr-puertos"
+                :class="{ 'mr-puertos--tarjetas': esOlt, 'mr-puertos--ancla-der': anclaDer }"
+                :data-ancla-der="anclaDer ? 1 : null"
+                :style="[{ padding: `${PAD_Y}px ${esOlt ? PAD_X_OLT : PAD_X}px`, gap: `${esOlt ? GAP_TARJETAS : GAP_BAHIA}px` }, estiloFuentes]"
+                @mouseover="ponerTitulo"
+                @mouseleave="cruce = null"
+            >
+                <div v-for="(b, k) in bloquesVista" :key="b.clave ?? k" :class="{ 'mr-tarjeta': esOlt }">
+                <div v-if="b.titulo" class="mr-tarjeta__cab" :title="b.titulo">
+                    <span class="mr-tarjeta__titulo">{{ b.titulo }}</span>
+                    <!-- #1614: sentido de numeración de la tarjeta, a simple vista; con permiso, clic = invertir (solo orden visual) -->
+                    <span
+                        v-if="b.sentido"
+                        class="mr-tarjeta__sentido"
+                        :class="{ 'mr-tarjeta__sentido--editable': hasEdit }"
+                        :title="`Numeración ${b.sentido.invertido ? 'de derecha a izquierda' : 'de izquierda a derecha'}${hasEdit ? ' · clic para invertir' : ''}`"
+                        @pointerdown.stop
+                        @click.stop="hasEdit && invertirSentido(b)"
+                        >{{ b.sentido.texto }}</span
+                    >
+                </div>
+                <!-- #1663: encabezado de colores de fibra (modo buffer de 12): franja + dos letras sobre cada columna -->
+                <div v-if="b.fibras" class="mr-fibras" :style="estiloFibras(b)" aria-hidden="true">
+                    <span v-if="b.rotulos" />
+                    <span v-for="f in b.fibras" :key="f.columna" class="mr-fibra" :class="{ 'mr-fibra--cruce': cruce?.columna === f.columna }" :title="`Fibra ${f.columna} · ${f.nombre}`">
+                        <span class="mr-fibra__color" :style="{ background: f.hex }" /><span class="mr-fibra__codigo">{{ f.codigo }}</span>
+                    </span>
+                </div>
+                <div
+                    class="mr-bahia"
+                    :class="{ 'mr-bahia--servicio': b.secundaria }"
+                    :style="{ width: esOlt ? '100%' : `${b.ancho}px`, gridTemplateColumns: b.rotulos ? `${disposicion.anchoRotulo}px repeat(${b.cols}, 1fr)` : `repeat(${b.cols}, 1fr)`, gridAutoRows: `${altoPuertoVista}px`, gap: `${esOlt ? GAP_TARJETA : GAP}px` }"
+                >
+                    <template v-for="c in b.celdas" :key="c.rotulo ? `buffer-${c.n}` : c.p.id">
+                    <!-- #1657: rótulo del buffer (la fila), con su color si el preset lo tiene -->
+                    <div v-if="c.rotulo" class="mr-buffer" :class="{ 'mr-buffer--corto': rotuloCorto, 'mr-buffer--cruce': cruce?.fila === c.n }" :title="c.color ? `Buffer ${c.n} · ${c.color.nombre}` : `Buffer ${c.n}`">
+                        <span v-if="c.color" class="mr-buffer__chip" :style="{ background: c.color.hex }" />{{ textoBuffer(c.n, rotuloCorto) }}
+                    </div>
+                    <div
+                        v-else
+                        :id="c.p.element_id"
+                        :data-puerto="c.p.element_id"
+                        class="mr-puerto"
+                        :style="estiloPuerto(c)"
+                        :class="[
+                            `mr-puerto--${c.clase}`,
+                            `mr-puerto--${c.forma}`,
+                            {
+                                'mr-puerto--ocupado': c.usado || c.hilos.length,
+                                'mr-puerto--con-hilo': c.hilos.length,
+                                [`mr-puerto--fusion-${c.hilos[0]?.calidad}`]: !!c.hilos[0]?.calidad,
+                                'mr-puerto--resaltado': puertoResaltado(c.p.id),
+                                'mr-puerto--servicio': c.p.type === 'console',
+                                'mr-puerto--cero': esOlt && esPuertoCero(c.p),
+                                'mr-puerto--detalle': detalleId === c.p.element_id,
+                                'mr-puerto--origen': c.p.selected,
+                                'map-port-active': c.p.selected,
+                                'mr-puerto--primero': c.numero === 1,
+                                'mr-puerto--fuera': fuera.has(c.p.element_id),
+                                'mr-puerto--entrada': !!tinteEntrada(c),
+                                'mr-puerto--entrada-atenuado': tinteEntrada(c)?.atenuado,
+                                'mr-puerto--cruce': cruce && c.hilo && (c.hilo.fila === cruce.fila || c.hilo.columna === cruce.columna),
+                            },
+                        ]"
+                    >
+                        <!-- #2054: tamaño y lugar del número salen de la regla única (helper/numeroPuerto.js) -->
+                        <span class="mr-puerto__num" :style="estiloNumero.get(c.p.element_id)">{{ c.etiqueta }}</span>
+                        <!-- #2158: punto del color del hilo conectado (cable, buffer e hilo en el recuadro del puerto) -->
+                        <span v-if="c.hilos.length" class="mr-puerto__hilo" :style="{ background: c.hilos[0].hex }" aria-hidden="true" />
+                        <!-- #1663: el puerto 1 de un equipo con disposición lleva la marca ámbar «1º» -->
+                        <span v-if="c.numero === 1" class="mr-puerto__primero">1º</span>
+                        <!-- #1615: zona del puerto PON (código del site + zona guardada) -->
+                        <span v-if="esOlt && c.p.type === 'out' && c.p.zone" class="mr-puerto__zona">{{ etiquetaZona(zonas?.codigo, c.p.zone) }}</span>
+                        <!-- #2053: el puntito es el control de la ruta (doble clic, Enter o Espacio) -->
+                        <span
+                            role="button"
+                            tabindex="0"
+                            data-punto
+                            data-no-arrastre
+                            class="mr-puerto__lampara"
+                            :class="{ 'mr-puerto__lampara--on': puertoEncendido(c.p.id) }"
+                            :style="tonoRuta(c.p.id)"
+                            :title="TITULO_PUNTO"
+                            :aria-label="etiquetaPunto(puertoEncendido(c.p.id))"
+                            :aria-pressed="puertoEncendido(c.p.id) ? 'true' : 'false'"
+                        />
+                    </div>
+                    </template>
+                </div>
+                <!-- #1663: la MISMA franja de fibras debajo del equipo -->
+                <div v-if="b.fibras && fibrasAbajo" class="mr-fibras mr-fibras--abajo" :style="estiloFibras(b)" aria-hidden="true">
+                    <span v-if="b.rotulos" />
+                    <span v-for="f in b.fibras" :key="f.columna" class="mr-fibra" :class="{ 'mr-fibra--cruce': cruce?.columna === f.columna }" :title="`Fibra ${f.columna} · ${f.nombre}`">
+                        <span class="mr-fibra__color" :style="{ background: f.hex }" /><span class="mr-fibra__codigo">{{ f.codigo }}</span>
+                    </span>
+                </div>
+                </div>
+            </div>
+            <!-- #2079: los puertos que no caben enteros no se dibujan partidos; aquí llegan sus cables -->
+            <button
+                v-if="fuera.size"
+                type="button"
+                class="mr-fuera"
+                :class="{ 'mr-fuera--izq': anclaDer }"
+                :title="`${fuera.size} ${fuera.size === 1 ? 'puerto no cabe' : 'puertos no caben'} a lo ancho · clic para verlos todos`"
+                @pointerdown.stop
+                @click.stop="emit('acercar')"
+            >
+                +{{ fuera.size }}
+            </button>
+        </div>
+        <dialog-confirm :show="confirmar" message="Seguro que deseas eliminar este dispositivo" @yes="eliminar" @no="confirmar = false" />
+    </div>
+</template>
+
+<script>
+import axios from "axios";
+// Catálogo compartido entre todas las placas: una sola petición por carga de página.
+let promesaCatalogo = null;
+const cargarCatalogo = () => (promesaCatalogo ??= axios.get("/mapa-red/api/equipos-catalogo").then((r) => r.data?.modelos ?? []).catch(() => []));
+</script>
+
+<script setup>
+import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from "vue";
+import { anchoPlaca } from "../../helper/lienzoSite";
+import { devices, getConnectionByPort, routes } from "../../../../../composables/useMapConnections";
+import { changeCardOLTDirection, destroyDevice } from "../../helper/devices-request";
+import { hideLoading, showLoading } from "../../../../../helpers/loading";
+import { message } from "../../../../../helpers/toastMsg";
+import { puertoEncendido, eventosPunto, conectorDePuerto } from "../../../../../composables/useRutasFijas";
+import { colorRuta } from "../../helper/trazoSite";
+import { hilosDePuerto, puertoResaltado } from "../../../../../composables/useHilosPuerto";
+import { textoHiloPuerto } from "../../helper/hilosPuerto";
+import { etiquetaPunto, TITULO_PUNTO } from "../../helper/rutasFijas";
+import { eventosDelegados } from "../../helper/puertosDelegados";
+import {
+    CABECERA,
+    COLOR_CONECTOR,
+    GAP,
+    GAP_BAHIA,
+    GAP_TARJETA,
+    GAP_TARJETAS,
+    PAD_X_OLT,
+    disposicionTarjetas,
+    esPuertoCero,
+    etiquetaTarjetaPuerto,
+    etiquetaZona,
+    fuentesCelda,
+    tarjetasDeOlt,
+    PAD_X,
+    PAD_Y,
+    conectorDe,
+    disposicionPuertos,
+    etiquetaPuerto,
+    separarPuertos,
+    textoDetalle,
+    ANCHO_BUFFER_CORTO,
+    ENCABEZADO_FIBRA,
+    encabezadoFibras,
+    puertosConDisposicion,
+    colorHiloBuffer,
+    textoBuffer,
+    cuadriculaDe,
+    espejarFilas,
+    columnaUltimaFila,
+    anclaRejilla,
+    columnasEnteras,
+} from "../../helper/placaRack";
+import { coloresFibra } from "../../../../../helpers/coloresFibra";
+import { etiquetaRegla, normalizarDisposicion } from "../../helper/disposicionRack";
+import CabeceraEquipo from "./CabeceraEquipo.vue";
+import { puertosDeCara } from "../../helper/caraPuerto";
+import DialogConfirm from "./DialogConfirm.vue";
+import { numeroDeCelda, tinteDePuerto } from "../../helper/entradasOdf.js";
+import { numeroEnPuerto } from "../../helper/numeroPuerto";
+
+const COLOR_FUSION = { buena: "#2e7d32", regular: "#f9a825", mala: "#c62828" };
+
+const props = defineProps({
+    device: { type: Object, required: true },
+    hasEdit: Boolean,
+    cara: { type: String, default: "frente" },
+    /** Alto total del equipo en px (U × alto de 1U); la cabecera va dentro. */
+    alto: { type: Number, default: 57 },
+    /** element_id del puerto cuyo detalle se muestra bajo el rack (se resalta con contorno). */
+    detalleId: { type: String, default: null },
+    /** #1608: datos de la OLT ligada (contrato FuenteDatosOlt): { olt, tarjetas: [{slot, tipo, …}] } o null. */
+    oltDatos: { type: Object, default: null },
+    /** #1615: configuración de zonas del site: { codigo, prefijo } (la etiqueta de zona = codigo + zona). */
+    zonas: { type: Object, default: null },
+    /** «U2–5 · 4U» y su alto en U (para los botones −/+). */
+    rango: { type: String, default: "" },
+    unidades: { type: Number, default: 1 },
+    /** #1690 (E2c): troncales del plan de entradas con su color ({id,color,hilos,desfase}); tintan SOLO los puertos que alimentan. */
+    tintes: { type: Array, default: () => [] },
+    /** #1690 (E2c): id de la troncal resaltada (cursor o clic); las demás se atenúan. */
+    entradaResaltada: { type: String, default: null },
+});
+const emit = defineEmits(["toggle", "detalle", "redraw", "removed", "update", "change-direction", "acercar", "cambiar-alto", "ligar-olt", "mover"]);
+
+const TIPOS = { organizer: "ODF", router: "Router", switch: "Switch", olt: "OLT", splitter: "Splitter" };
+const tipoTexto = computed(() => TIPOS[props.device.type] ?? props.device.type);
+
+const url = ref(null);
+const plegado = ref(false);
+const confirmar = ref(false);
+const cuerpo = ref(null);
+const anchoCuerpo = ref(0);
+
+// #2067: la vista trasera de un organizador muestra su lado trasero (regla única en helper/caraPuerto.js).
+const puertos = computed(() => puertosDeCara(props.device, props.cara));
+const totalPuertos = computed(() => puertos.value.length);
+
+// ── Detalle de un puerto (tooltip y línea bajo el rack) ─────────────────────────────────────────
+const nombreDe = (lista, id) => lista.find((x) => x.id === id)?.name ?? null;
+const destinoDe = (p) => {
+    const con = getConnectionByPort(p);
+    if (!con) return null;
+    const otro = con.from_element === p.element_id ? con.to : con.from;
+    if (!otro) return null;
+    if (otro.device_id) {
+        const equipo = nombreDe(devices.value, otro.device_id) ?? "Equipo";
+        return `${equipo} · Puerto ${otro.card ? etiquetaTarjetaPuerto(otro.card, otro.name) : etiquetaPuerto(otro.name, 0, 2)}`;
+    }
+    if (otro.fiber_id) {
+        const ruta = routes.value.find((r) => r.id === otro.fiber_id);
+        return `${ruta?.name ?? ruta?.text_node ?? "Troncal"} · Hilo ${otro.number ?? otro.name ?? ""}`.trim();
+    }
+    return null;
+};
+// #2218: la lámpara encendida toma el color del conector (verde APC, azul UPC, neutro sin dato).
+const tonoRuta = (id) => ({ "--mr-ruta-ambar": colorRuta(conectorDePuerto(id)) });
+const celda = (p, i, total, extra = {}, etiquetaFija = null) => {
+    const usado = getConnectionByPort(p) !== null;
+    const conector = conectorDe(props.device.type, p.conector_tipo);
+    // #1663: en un router/switch con disposición, el tipo del grupo (Cobre, SFP, SFP+, QSFP) dice el conector.
+    if (extra.tipoGrupo) conector.texto = extra.tipoGrupo.texto;
+    const etiqueta = etiquetaFija ?? etiquetaPuerto(p.name, i, total);
+    // #2158: hilo(s) conectados a este puerto; `usado` sigue siendo solo la conexión del lienzo viejo (jumpers).
+    const hilos = hilosDePuerto(p.id);
+    const ocupado = usado || hilos.length > 0;
+    const origenHilos = hilos.map(textoHiloPuerto).join(" / ");
+    return {
+        p,
+        usado,
+        hilos,
+        etiqueta,
+        clase: conector.clase,
+        forma: conector.forma,
+        color: COLOR_CONECTOR[conector.clase],
+        get texto() {
+            return textoDetalle({ etiqueta, conector: conector.texto, ocupado, destino: origenHilos || (usado ? destinoDe(p) : null), hilo: extra.hilo ?? null });
+        },
+        /** Tooltip: con la zona delante en los puertos PON de una OLT (#1615). */
+        get titulo() {
+            const z = esOlt.value && p.type === "out" && p.zone ? `Zona ${etiquetaZona(props.zonas?.codigo, p.zone)} · ` : "";
+            return z + this.texto;
+        },
+        ...extra,
+    };
+};
+
+// ── Puertos en bahías (todo equipo sin posiciones de catálogo) ──────────────────────────────────
+// separarPuertos ya los devuelve ordenados por número (los de servicio que no caben aparte, al final).
+// #1663: router/switch con data.disposicion → motor único (filas, origen, orden; grupos extra al final del camino).
+const motorPuertos = computed(() => (conPosicion.value ? null : puertosConDisposicion(props.device.type, puertos.value, props.device.data)));
+const grupos = computed(() =>
+    motorPuertos.value
+        ? { principales: motorPuertos.value.principales.map((x) => x.p), secundarios: motorPuertos.value.secundarios }
+        : separarPuertos(props.device.type, puertos.value)
+);
+// La regla de numeración en la cabecera: la del motor (router/switch) o, en un panel con el puerto 1 a la derecha, «N ← 1».
+const reglaCabecera = computed(
+    () => motorPuertos.value?.regla ?? (cuadricula.value?.origen === "der" ? etiquetaRegla({ filas: 1, origen: "der" }, 1, grupos.value.principales.length) : null)
+);
+// Resaltado de la columna y la fila del puerto bajo el cursor (modo buffer).
+const cruce = ref(null);
+const estiloFibras = (b) => ({
+    width: `${b.ancho}px`,
+    gridTemplateColumns: b.rotulos ? `${disposicion.value.anchoRotulo}px repeat(${b.cols}, 1fr)` : `repeat(${b.cols}, 1fr)`,
+    columnGap: `${GAP}px`,
+    height: `${ENCABEZADO_FIBRA - 1}px`,
+});
+// #1657: ODF guardado con su cuadrícula (data.cuadricula): se dibuja tal cual, una sola, numerada por filas
+// (puerto = (fila − 1) × columnas + columna); en modo buffer de 12, rótulo «Buffer N» por fila y color del hilo.
+const cuadricula = computed(() => cuadriculaDe(props.device.type, props.device.data));
+// #1690 (E2c): tinte del puerto según la troncal que lo alimenta (solo ODF en modo buffer; solo clase y color, nada de datos).
+const tinteEntrada = (c) => (props.tintes.length && c.hilo ? tinteDePuerto(props.tintes, numeroDeCelda(c.hilo, cuadricula.value?.cols ?? 12), props.entradaResaltada) : null);
+const estiloPuerto = (c) => {
+    const t = tinteEntrada(c);
+    const pos = c.pos ? { gridRow: c.pos.fila, gridColumn: c.pos.columna } : null;
+    return t ? { ...pos, "--mr-tinte-entrada": t.color } : pos;
+};
+// #1672: la franja de colores de fibra repetida debajo del equipo es opcional (data.fibras_abajo, por defecto sí).
+const fibrasAbajo = computed(() => props.device.data?.fibras_abajo !== false);
+const coloresHilo = computed(() => (cuadricula.value?.buffer && cuadricula.value.preset === "tia598_12" ? coloresFibra : null));
+const numeroDePuerto = (p, i) => {
+    const m = String(p?.name ?? "").match(/(\d+)\s*$/);
+    return m ? Number(m[1]) : i + 1;
+};
+const disposicion = computed(() =>
+    disposicionPuertos({
+        tipo: props.device.type,
+        principales: grupos.value.principales.length,
+        secundarios: grupos.value.secundarios.length,
+        ancho: anchoCuerpo.value || 600,
+        alto: props.alto - CABECERA,
+        cuadricula: cuadricula.value,
+        motor: motorPuertos.value,
+        fibrasAbajo: fibrasAbajo.value,
+    })
+);
+const rotuloCorto = computed(() => disposicion.value.anchoRotulo === ANCHO_BUFFER_CORTO);
+const bahias = computed(() => {
+    const { principales, secundarios } = grupos.value;
+    const cq = cuadricula.value;
+    return disposicion.value.bahias.map((b) => {
+        const lista = b.secundaria ? secundarios : principales.slice(b.desde, b.desde + b.n);
+        const total = b.secundaria ? secundarios.length : principales.length;
+        const base = b.secundaria ? 0 : b.desde;
+        const conBuffer = !!cq?.buffer && !b.secundaria;
+        const motor = !b.secundaria ? motorPuertos.value : null;
+        if (motor) {
+            // #1663: número del camino (25, 26… para los grupos extra) y lugar del motor; el puerto no cambia.
+            const digitos = Math.max(2, String(motor.principales.length).length);
+            const celdas = motor.principales.map((x, i) =>
+                celda(x.p, i, total, { pos: { fila: x.fila, columna: x.columna }, numero: x.numero, tipoGrupo: x.tipo }, String(x.numero).padStart(digitos, "0"))
+            );
+            return { ...b, rotulos: false, fibras: null, celdas };
+        }
+        // #1673: panel con el puerto 1 a la derecha → su marca «1º» (el número del puerto no cambia).
+        const extraPanel = (p, i) => (cq?.origen === "der" ? { numero: numeroDePuerto(p, base + i) } : {});
+        let celdas = lista.map((p, i) => celda(p, base + i, total, conBuffer ? { hilo: colorHiloBuffer(numeroDePuerto(p, base + i), coloresHilo.value) } : extraPanel(p, i)));
+        if (cq && !b.secundaria) {
+            celdas = espejarFilas(celdas, b.cols, cq.origen); // #1673: panel con el puerto 1 a la derecha
+            // #1693: la última fila incompleta también pegada a la derecha (columna explícita, solo dibujo).
+            celdas = celdas.map((c, i) => {
+                const col = columnaUltimaFila(i, celdas.length, b.cols, cq.origen);
+                return col ? { ...c, pos: { fila: Math.floor(i / b.cols) + 1, columna: col } } : c;
+            });
+        }
+        if (!conBuffer) return { ...b, rotulos: false, fibras: null, celdas };
+        // Un rótulo al inicio de cada fila (la fila es un buffer completo de 12 hilos).
+        const conRotulos = [];
+        for (let f = 0; f < b.filas; f++) {
+            const color = coloresHilo.value ? coloresHilo.value[f % coloresHilo.value.length] : null;
+            conRotulos.push({ rotulo: true, n: f + 1, color });
+            conRotulos.push(...celdas.slice(f * b.cols, (f + 1) * b.cols));
+        }
+        return { ...b, rotulos: true, fibras: encabezadoFibras(coloresHilo.value), celdas: conRotulos };
+    });
+});
+
+// ── #1607: OLT como chasis — un bloque por tarjeta (puertos con su tarjeta: «2/09»), uplink y consola aparte ──
+const esOlt = computed(() => props.device.type === "olt" && !conPosicion.value);
+const tarjetasOlt = computed(() => {
+    if (!esOlt.value) return [];
+    const bloques = tarjetasDeOlt(puertos.value, props.device.data?.service_cards ?? [], props.device.data?.primera_tarjeta ?? 1);
+    // #1608: con la OLT ligada, la k-ésima tarjeta PON del mapa muestra el slot y el tipo reales del módulo OLTs.
+    const reales = props.oltDatos?.tarjetas ?? [];
+    return bloques.map((b) => {
+        const r = b.indice !== null ? reales[b.indice] : null;
+        return r ? { ...b, titulo: `${b.titulo} · slot ${r.slot}${r.tipo ? ` · ${r.tipo}` : ""}` } : b;
+    });
+});
+/** #1614: invierte el sentido de numeración de una tarjeta (orden visual; números y conexiones no cambian). */
+const invertirSentido = async (b) => {
+    const tarjetas = props.device.data?.service_cards;
+    if (b.indice === null || !tarjetas?.[b.indice]) return;
+    const antes = tarjetas[b.indice].order ?? "asc";
+    const nuevo = antes === "desc" ? "asc" : "desc";
+    tarjetas[b.indice].order = nuevo;
+    await nextTick();
+    emit("redraw"); // las líneas se vuelven a anclar a los puertos en su nuevo lugar
+    const r = await changeCardOLTDirection(props.device.id, b.indice, nuevo);
+    if (!r) {
+        tarjetas[b.indice].order = antes;
+        await nextTick();
+        emit("redraw");
+        message("No se pudo guardar el sentido de numeración de la tarjeta", "error");
+    }
+};
+const dispTarjetas = computed(() =>
+    disposicionTarjetas({ bloques: tarjetasOlt.value.map((b) => ({ n: b.puertos.length })), ancho: anchoCuerpo.value || 600, alto: props.alto - CABECERA })
+);
+/** Lo que pinta la plantilla: bahías en fila o, en una OLT, tarjetas apiladas (misma celda de puerto). */
+const bloquesVista = computed(() =>
+    esOlt.value
+        ? tarjetasOlt.value.map((b) => ({ ...b, cols: dispTarjetas.value.cols, celdas: b.puertos.map((p, i) => celda(p, i, b.puertos.length, {}, b.etiquetas[i])) }))
+        : bahias.value
+);
+const altoPuertoVista = computed(() => (esOlt.value ? dispTarjetas.value.altoPuerto : disposicion.value.altoPuerto));
+/** #1615: letra de la zona según el ancho real de la celda (en racks angostos baja para no encimarse). */
+const estiloFuentes = computed(() => {
+    const f = fuentesCelda(esOlt.value ? dispTarjetas.value.anchoLibre : disposicion.value.anchoLibre);
+    return { "--mr-fuente-zona": `${f.zona}px` };
+});
+
+/** #2054: estilo del número de cada puerto según el tamaño real de su celda (LC = 70 % del ancho). */
+const estiloNumero = computed(() => {
+    const d = esOlt.value ? dispTarjetas.value : disposicion.value;
+    const ancho = esOlt.value ? d.anchoLibre : d.anchoPuerto;
+    const zonaLetra = parseFloat(estiloFuentes.value["--mr-fuente-zona"]);
+    const m = new Map();
+    for (const b of bloquesVista.value)
+        for (const c of b.celdas) {
+            if (!c.p) continue;
+            const conZona = esOlt.value && c.p.type === "out" && c.p.zone;
+            const n = numeroEnPuerto({ ancho: c.forma === "lc" ? ancho * 0.7 : ancho, alto: altoPuertoVista.value, texto: c.etiqueta, zona: conZona ? zonaLetra : 0 });
+            m.set(c.p.element_id, { fontSize: `${n.fuente}px`, left: `calc(50% + ${n.dx.toFixed(2)}px)`, top: `calc(50% + ${n.dy.toFixed(2)}px)` });
+        }
+    return m;
+});
+
+/** #1607: ¿no caben los puertos con el mínimo? (se avisa en la cabecera). */
+const avisoU = computed(() => !conPosicion.value && (esOlt.value ? dispTarjetas.value.aviso : disposicion.value.aviso));
+
+/**
+ * #1691: con el puerto 1 a la derecha y sin ancho suficiente, la rejilla se ancla al borde DERECHO del cuerpo: el recorte
+ * cae a la izquierda (los números altos y los grupos extra al final del camino), no sobre los puertos 1, 2…
+ */
+const origenDer = computed(() => (motorPuertos.value ? normalizarDisposicion(props.device.data?.disposicion).origen === "der" : cuadricula.value?.origen === "der"));
+const anclaDer = computed(() => !esOlt.value && !conPosicion.value && anclaRejilla(origenDer.value ? "der" : "izq", avisoU.value) === "der");
+
+// ── Equipo de catálogo con puertos en su posición real (M-S3) ───────────────────────────────────
+const conPosicion = computed(() => puertos.value.length > 0 && puertos.value.every((p) => p.pos_x != null && p.pos_y != null));
+const anchoSvg = computed(() => anchoPlaca(props.device));
+const altoSvg = computed(() => Math.max(24, ...puertos.value.map((p) => Number(p.pos_y) + 18)));
+const celdasCatalogo = computed(() =>
+    puertos.value.map((p, i) => {
+        const c = celda(p, i, puertos.value.length);
+        return { ...c, texto: c.texto, x: 6 + Number(p.pos_x), y: Number(p.pos_y), w: c.forma === "lc" ? 8 : 12 };
+    })
+);
+
+/**
+ * #2079: element_id de los puertos que no caben ENTEROS a lo ancho (se ocultan; nunca uno partido en el borde).
+ * La OLT reparte sus columnas en el ancho disponible y el equipo de catálogo se escala: no recortan.
+ */
+const fuera = computed(() => {
+    const ids = new Set();
+    if (esOlt.value || conPosicion.value) return ids;
+    const rangos = columnasEnteras({ bahias: disposicion.value.bahias, anchoRotulo: disposicion.value.anchoRotulo, ancho: anchoCuerpo.value, anclaDer: anclaDer.value });
+    rangos &&
+        bloquesVista.value.forEach((b, k) => {
+            b.celdas
+                .filter((c) => c.p)
+                .forEach((c, i) => {
+                    const col = c.pos?.columna ?? (i % b.cols) + 1;
+                    if (col < rangos[k].desde || col > rangos[k].hasta) ids.add(c.p.element_id);
+                });
+        });
+    return ids;
+});
+// Cambió qué puertos se ven (ancho del rack): los cables se vuelven a anclar.
+watch(
+    () => [...fuera.value].join(),
+    () => emit("redraw"),
+    { flush: "post" }
+);
+
+// ── Interacción ─────────────────────────────────────────────────────────────────────────────────
+// El tooltip se arma al pasar el cursor (no en cada pintada): buscar la conexión de cientos de puertos en
+// cada render volvía lento todo lo que re-pinta el lienzo, como arrastrar un rack.
+const celdaPorId = computed(() => {
+    const m = new Map();
+    for (const b of bloquesVista.value) for (const c of b.celdas) if (c.p) m.set(c.p.element_id, c);
+    return m;
+});
+const ponerTitulo = (e) => {
+    const el = e.target?.closest?.(".mr-puerto");
+    const c = el && celdaPorId.value.get(el.id);
+    if (c) el.title = c.titulo;
+    // #1663: resaltar su columna y su fila (solo puertos de un buffer)
+    const nuevo = c?.hilo ? { fila: c.hilo.fila, columna: c.hilo.columna } : null;
+    if (nuevo?.fila !== cruce.value?.fila || nuevo?.columna !== cruce.value?.columna) cruce.value = nuevo;
+};
+/** Clic en un puerto: siempre muestra su detalle; con permiso y libre, además lo elige como origen. */
+const clicPuerto = (c) => {
+    const libre = !c.usado && !c.hilos.length;
+    emit("detalle", {
+        id: c.p.element_id,
+        texto: c.texto,
+        forzar: libre && props.hasEdit,
+        // #1615: la zona se ve y se edita en la línea de detalle (solo puertos PON de una OLT)
+        portId: c.p.id,
+        zonaEditable: esOlt.value && c.p.type === "out",
+        zona: c.p.zone ?? null,
+    });
+    if (props.hasEdit && libre) emit("toggle", c.p);
+};
+// #2165: un solo juego de escuchas por placa; la celda se busca al hacer clic (catálogo o bahías).
+const eventosDeCuerpo = eventosDelegados({
+    eventosPunto,
+    alPuerto: (elementId) => {
+        const c = conPosicion.value ? celdasCatalogo.value.find((x) => x.p.element_id === elementId) : celdaPorId.value.get(elementId);
+        if (c) clicPuerto(c);
+    },
+});
+
+const alternarPlegado = () => {
+    plegado.value = !plegado.value;
+    emit("redraw");
+};
+
+const eliminar = async () => {
+    showLoading();
+    const result = await destroyDevice(props.device.id);
+    hideLoading();
+    if (result) {
+        emit("removed", result);
+        message("Dispositivo eliminado correctamente", "success");
+    } else {
+        message("No se ha podido eliminar este dispositivo", "error");
+    }
+    confirmar.value = false;
+};
+
+// El ancho real del cuerpo (no depende del zoom: es ancho de layout) decide el tamaño de los puertos.
+let observador = null;
+onMounted(async () => {
+    if (cuerpo.value) {
+        anchoCuerpo.value = cuerpo.value.clientWidth;
+        observador = new ResizeObserver(() => {
+            const w = cuerpo.value?.clientWidth ?? 0;
+            if (w && w !== anchoCuerpo.value) anchoCuerpo.value = w;
+        });
+        observador.observe(cuerpo.value);
+    }
+    if (!props.device.modelo_id) return;
+    const m = (await cargarCatalogo()).find((x) => x.id === props.device.modelo_id);
+    url.value = m?.imagen_frontal || null;
+});
+onBeforeUnmount(() => observador?.disconnect());
+</script>
+
+<style scoped>
+.mr-placa-equipo {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: #2b3042;
+    box-shadow: inset 0 0 0 1px #4a5170;
+    border-radius: 2px;
+}
+.mr-placa-equipo__barra {
+    flex: 0 0 20px;
+    height: 20px;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 0 4px;
+    background: #11141b;
+    color: #cdd3e6;
+    font-size: 11px;
+    line-height: 20px;
+}
+.mr-placa-equipo__asa {
+    color: #7e869e;
+}
+.mr-placa-equipo__nombre {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font-weight: 600;
+}
+.mr-placa-equipo__tipo {
+    font-weight: 400;
+    color: #9aa3bd;
+}
+.mr-placa-equipo__botones,
+.mr-placa-equipo__u {
+    display: inline-flex;
+    align-items: center;
+    gap: 1px;
+    flex: 0 0 auto;
+}
+.mr-placa-equipo__u {
+    margin-left: 4px;
+    font-family: monospace;
+    color: #9aa3bd;
+}
+/* Botones de la cabecera (incluido el «Editar» de cada formulario) a 18 px para caber en la U. */
+.mr-placa-equipo__barra :deep(.q-btn) {
+    font-size: 6px !important;
+    min-height: 18px;
+    min-width: 18px;
+}
+.mr-placa-equipo__barra :deep(.q-btn .q-icon) {
+    font-size: 12px !important;
+}
+.mr-placa-equipo__cuerpo {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: hidden;
+}
+.mr-puertos {
+    display: flex;
+    align-items: flex-start;
+    height: 100%;
+}
+.mr-puertos--ancla-der {
+    justify-content: flex-end;
+}
+.mr-bahia {
+    display: grid;
+    flex: 0 0 auto;
+}
+/* #1607: chasis de la OLT — tarjetas apiladas, cada una con su encabezado. */
+.mr-puertos--tarjetas {
+    flex-direction: column;
+    align-items: stretch;
+}
+.mr-tarjeta {
+    padding: 2px;
+    border: 1px solid #4a5170;
+    border-radius: 3px;
+    background: #232838;
+}
+.mr-tarjeta__cab {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 14px;
+    line-height: 14px;
+    padding: 0 4px;
+    font-size: 10px;
+    font-weight: 600;
+    color: #c5cbe0;
+    white-space: nowrap;
+}
+.mr-tarjeta__titulo {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+/* #1614: «0 → 15» / «15 ← 0» */
+.mr-tarjeta__sentido {
+    flex: 0 0 auto;
+    padding: 0 5px;
+    border-radius: 7px;
+    background: #3a4054;
+    color: #fff;
+    font-family: monospace;
+}
+.mr-tarjeta__sentido--editable {
+    cursor: pointer;
+}
+.mr-tarjeta__sentido--editable:hover {
+    background: var(--mn-principal);
+}
+/* #1614: el puerto 0 de cada tarjeta lleva una marca distinta (esquina inferior izquierda). */
+.mr-puerto--cero::before {
+    content: "";
+    position: absolute;
+    left: 1px;
+    bottom: 1px;
+    width: 0;
+    height: 0;
+    border-left: 7px solid #ffb300;
+    border-top: 7px solid transparent;
+    pointer-events: none;
+}
+.mr-bahia--servicio .mr-puerto,
+.mr-puerto--servicio {
+    border-style: dashed;
+}
+.mr-puerto {
+    --c: #639922;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+    border: 2px solid var(--c);
+    border-radius: 3px;
+    background: #eef0ea;
+    color: #1f2430;
+    font: 700 12px / 1 system-ui, sans-serif;
+    overflow: hidden;
+    cursor: pointer;
+    user-select: none;
+}
+.mr-puerto--apc { --c: #639922; }
+.mr-puerto--upc { --c: #378add; }
+.mr-puerto--cobre { --c: #888780; }
+/* Estrecho = LC (cuadrado = SC), como dice la leyenda. */
+/* #2079: puerto que no cabe entero a lo ancho: conserva su lugar (ancla de su cable) pero no se dibuja. */
+.mr-puerto--fuera {
+    visibility: hidden;
+}
+.mr-puerto--fuera .mr-puerto__num {
+    display: none;
+}
+.mr-fuera {
+    position: absolute;
+    top: 2px;
+    bottom: 11px;
+    right: 2px;
+    width: 22px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 1px solid #ffb300;
+    border-radius: 3px;
+    background: #11141b;
+    color: #ffd54f;
+    font: 700 9px / 1 system-ui, sans-serif;
+    cursor: pointer;
+}
+.mr-fuera--izq {
+    right: auto;
+    left: 2px;
+}
+.mr-puerto--lc {
+    width: 70%;
+    justify-self: center;
+}
+.mr-puerto--ocupado {
+    background: var(--c);
+    color: #fff;
+}
+/* #2178: borde según la calidad de la fusión del hilo colocado (mismos colores que la bandeja de llegada). */
+.mr-puerto.mr-puerto--fusion-buena { border-color: #2e7d32; }
+.mr-puerto.mr-puerto--fusion-regular { border-color: #f9a825; }
+.mr-puerto.mr-puerto--fusion-mala { border-color: #c62828; }
+/* El aro claro separa el borde del relleno del puerto ocupado, sin usar box-shadow (resaltado, cruce y tinte de entrada). */
+.mr-puerto[class*="mr-puerto--fusion-"]::before { content: ""; position: absolute; inset: 0; border: 1px solid #fff; border-radius: 1px; pointer-events: none; }
+/* #2158: punto del color del hilo, con aro blanco y sombra para verse sobre cualquier relleno (blanco y negro incluidos). */
+.mr-puerto__hilo {
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    border: 1px solid #fff;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6);
+    pointer-events: none;
+}
+.mr-puerto__hilo-svg {
+    stroke: #fff;
+    stroke-width: 0.8px;
+    pointer-events: none;
+}
+.mr-puerto.mr-puerto--resaltado {
+    outline: 3px solid #1e88e5;
+    outline-offset: 0;
+    box-shadow: 0 0 8px 3px #1e88e5;
+    overflow: visible;
+    z-index: 2;
+}
+.mr-puerto--origen {
+    outline: 2px solid var(--mn-principal);
+    outline-offset: 1px;
+}
+.mr-puerto--detalle {
+    outline: 2px solid #ffb300;
+    outline-offset: 1px;
+}
+.mr-puerto__num {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    pointer-events: none;
+}
+/* #1615: zona del puerto PON, chica, bajo el número (#2054: pegada al pie) */
+.mr-puerto__zona {
+    position: absolute;
+    bottom: 0;
+    font-size: var(--mr-fuente-zona, 8.5px);
+    font-weight: 600;
+    line-height: 1;
+    opacity: 0.85;
+    pointer-events: none;
+    white-space: nowrap;
+}
+/* #1582: lámpara de encendido, punto dentro de la celda (esquina superior derecha), con aro blanco y
+   sombra para verse igual sobre puerto libre (claro) u ocupado (relleno de color). */
+.mr-puerto__lampara {
+    display: block;
+    box-sizing: border-box;
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    width: 7px;
+    height: 7px;
+    padding: 0;
+    border-radius: 50%;
+    background: #9e9e9e;
+    border: 1px solid #fff;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
+    cursor: pointer;
+    z-index: 1;
+}
+/* #2053: blanco para el doble clic más grande que el dibujo, sin mover el número. */
+.mr-puerto__lampara::after {
+    content: "";
+    position: absolute;
+    inset: -4px;
+    border-radius: 50%;
+}
+.mr-puerto__lampara--on {
+    background: var(--mr-ruta-ambar, #ffb300);
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.7), 0 0 5px 2px var(--mr-ruta-ambar, #ffb300);
+}
+.mr-puerto__lampara:focus-visible {
+    outline: 2px solid #1e88e5;
+    outline-offset: 1px;
+}
+.mr-puerto__lampara-svg {
+    fill: #9e9e9e;
+    stroke: #fff;
+    stroke-width: 0.8px;
+    cursor: pointer;
+}
+.mr-puerto__lampara-svg--on {
+    fill: var(--mr-ruta-ambar, #ffb300);
+    filter: drop-shadow(0 0 3px var(--mr-ruta-ambar, #ffb300));
+}
+.mr-puerto__lampara-svg:focus-visible {
+    outline: 2px solid #1e88e5;
+}
+/* #1657: franja del color del hilo (TIA-598) en la orilla de abajo de la celda, con contorno para que el
+   blanco y el negro se distingan sobre puerto libre u ocupado. */
+/* #1663: encabezado de colores de fibra (arriba y abajo del equipo en modo buffer): franja + dos letras. */
+.mr-fibras {
+    display: grid;
+    flex: 0 0 auto;
+    margin: 0 0 1px;
+}
+.mr-fibras--abajo {
+    margin: 1px 0 0;
+}
+.mr-fibra {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-width: 0;
+    line-height: 1;
+}
+.mr-fibra__color {
+    width: 100%;
+    height: 3px;
+    border-radius: 1px;
+    /* borde fino en todos: así el blanco y el negro sobre el fondo oscuro se distinguen (#1672) */
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.6);
+}
+.mr-fibra__codigo {
+    margin-top: 1px;
+    font: 700 6.5px / 1 system-ui, sans-serif;
+    letter-spacing: 0.3px;
+    color: #cdd3e6;
+}
+.mr-fibra--cruce .mr-fibra__codigo,
+.mr-buffer--cruce {
+    color: #90caf9;
+}
+/* #1672: resaltado de fila y columna en azul suave, solo contorno (el puerto lleno conserva su verde y su número blanco). */
+.mr-puerto--entrada {
+    box-shadow: inset 0 0 0 2px var(--mr-tinte-entrada), inset 0 0 0 99px color-mix(in srgb, var(--mr-tinte-entrada) 28%, transparent);
+    transition: opacity 0.12s;
+}
+.mr-puerto--entrada-atenuado {
+    opacity: 0.25;
+}
+.mr-puerto--cruce {
+    box-shadow: 0 0 0 2px rgba(100, 181, 246, 0.9);
+}
+/* #1663: puerto 1 de un equipo con disposición (marca ámbar «1º»), y la regla en la cabecera. */
+.mr-puerto--primero::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 0;
+    border-left: 8px solid #ffb300;
+    border-bottom: 8px solid transparent;
+    pointer-events: none;
+}
+.mr-puerto__primero {
+    position: absolute;
+    left: 0;
+    top: 0;
+    font: 700 7px / 1 system-ui, sans-serif;
+    color: #3e2a00;
+    pointer-events: none;
+}
+.mr-placa-equipo__regla {
+    flex: 0 0 auto;
+    margin-left: 4px;
+    padding: 0 5px;
+    border-radius: 7px;
+    background: #3a4054;
+    color: #fff;
+    font: 600 10px / 14px monospace;
+    white-space: nowrap;
+}
+.mr-buffer {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    color: #cdd3e6;
+    font: 600 10px / 1 system-ui, sans-serif;
+    white-space: nowrap;
+}
+.mr-buffer--corto {
+    gap: 2px;
+    font-size: 9.5px;
+}
+.mr-buffer__chip {
+    flex: 0 0 auto;
+    width: 9px;
+    height: 9px;
+    border-radius: 2px;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.55);
+}
+.mr-placa-equipo__ligada :deep(.q-icon) {
+    color: #7ee08a;
+}
+.mr-placa-equipo__avisoU {
+    flex: 0 0 auto;
+    color: #ffb300;
+    cursor: pointer;
+}
+.mr-placa-equipo__avisoU:hover,
+.mr-placa-equipo__avisoU:focus-visible {
+    color: #ffd54f;
+    outline: none;
+}
+.mr-placa--catalogo {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+.mr-placa--catalogo g {
+    cursor: pointer;
+}
+</style>

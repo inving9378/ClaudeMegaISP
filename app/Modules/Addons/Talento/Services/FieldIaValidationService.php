@@ -82,7 +82,7 @@ class FieldIaValidationService
                 if ($pct < 60) {
                     $flags[] = [
                         'field'    => 'ine_name',
-                        'issue'    => "Nombre en INE ({$ineText}) difiere del cliente registrado",
+                        'issue'    => 'El nombre de la INE difiere del cliente registrado',
                         'severity' => 'warning',
                     ];
                 }
@@ -164,10 +164,10 @@ class FieldIaValidationService
             }
 
             $contents = Storage::disk('local')->get($path);
-            $base64   = base64_encode($contents);
             $mimeType = Storage::disk('local')->mimeType($path) ?: 'image/jpeg';
+            $imagen   = \App\Services\Fotos\FotoComunService::paraIa($contents, $mimeType);
 
-            $r = IA::enviar(self::CLAVE_IA, $instruction, [['mime' => $mimeType, 'data' => $base64]], null, [], [
+            $r = IA::enviar(self::CLAVE_IA, $instruction, [$imagen], null, [], [
                 'max_tokens' => 256,
             ]);
 

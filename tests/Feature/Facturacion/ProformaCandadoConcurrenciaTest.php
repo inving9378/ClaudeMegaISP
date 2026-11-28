@@ -37,7 +37,7 @@ class ProformaCandadoConcurrenciaTest extends TestCase
         if (! function_exists('pcntl_fork')) {
             $this->markTestSkipped('pcntl no disponible');
         }
-        $this->assertSame('megaisp_test', DB::connection()->getDatabaseName());
+        $this->assertTrue(\Tests\GuardBaseDePruebas::esBaseDePruebas(DB::connection()->getDatabaseName()));
         Queue::fake();
 
         $u = (int) DB::table('users')->value('id');

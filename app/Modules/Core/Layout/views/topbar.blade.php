@@ -150,7 +150,8 @@
                  la carga inicial sigue viniendo server-side, sin esperar al primer poll.
                  2026-10-27: se dibuja siempre. Solo salía donde el controlador pasaba $notifications
                  y en Talento (donde vive el técnico) no salía; ahí pide los avisos al cargar. --}}
-            <notification-bell initial="{{ json_encode($notifications ?? []) }}"></notification-bell>
+            <notification-bell initial="{{ json_encode($notifications ?? []) }}"
+                initial-total="{{ $notificationsTotal ?? 0 }}"></notification-bell>
 
             <div class="dropdown d-inline-block">
                 <button type="button" class="btn header-item bg-soft-light border-start border-end"

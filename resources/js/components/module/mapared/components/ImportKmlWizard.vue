@@ -152,7 +152,7 @@
                                     @update:model-value="(val) => (propRow.row.omitir = val)"
                                 />
                                 <div v-if="!propRow.row.soportado" class="text-caption text-negative">
-                                    Geometría no soportada
+                                    {{ propRow.row.motivo || "Geometría no soportada" }}
                                 </div>
                             </q-td>
                         </template>
@@ -186,6 +186,7 @@ import { ref, computed, watch } from "vue";
 import { previsualizarKml, confirmarKml } from "../helper/request";
 import { menuOptions, titleLayers } from "../helper/mapUtils";
 import { message } from "../../../../helpers/toastMsg";
+import { avisarOmitidos } from "../helper/avisarOmitidos";
 
 defineOptions({
     name: "ImportKmlWizard",
@@ -305,6 +306,11 @@ const onConfirm = async () => {
     );
     emits("imported", reporte);
     close();
+    avisarOmitidos(
+        reporte.omitidos
+            .filter((o) => o.motivo === "forma_invalida")
+            .map((o) => ({ nombre: o.nombre, motivo: o.detalle }))
+    );
 };
 
 const resetToUpload = () => {

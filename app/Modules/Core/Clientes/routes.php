@@ -119,6 +119,10 @@ Route::middleware(['web', 'auth', 'check_route_permission'])
             Route::post('/bundle/get-plans-to-change/{id}', [ClientBundleServiceController::class, 'getPlansToChangeById']);
         });
 
+        // #1931 buscador de cajas en Red con puertos libres (alta de servicio)
+        Route::get('nomenclatura-cajas/buscar', [\App\Modules\Core\Clientes\Controllers\NomenclaturaCajaBuscadorController::class, 'buscar']);
+        // #1933 caja ligada a la nomenclatura del cliente (enlace en la ficha)
+        Route::get('nomenclatura-cajas/de-cliente/{id}', [\App\Modules\Core\Clientes\Controllers\NomenclaturaCajaBuscadorController::class, 'deCliente'])->whereNumber('id');
         // Servicios internet
         Route::prefix('clientinternetservice')->group(function () {
             Route::post('/table', [ClientInternetServiceController::class, 'table']);
@@ -154,6 +158,10 @@ Route::middleware(['web', 'auth', 'check_route_permission'])
         // Billing
         Route::prefix('billing')->group(function () {
             Route::post('/update-billing-configuration/{id}', [ClientBillingConfigurationController::class, 'update']);
+            // #1361 (promo 3x6): meses sin cobro que le quedan al cliente (ver / capturar con permiso propio).
+            Route::get('/vista-previa-dia-cobro/{id}', [ClientBillingConfigurationController::class, 'vistaPreviaDiaCobro']);
+            Route::get('/promo-sin-cobro/{id}', [ClientBillingConfigurationController::class, 'promoSinCobro']);
+            Route::post('/promo-sin-cobro/{id}/guardar', [ClientBillingConfigurationController::class, 'guardarPromoSinCobro']);
             Route::post('/client-debit-rectification-agreement/{id}', [ClientBillingConfigurationController::class, 'getClientDebitRectificationAgreement']);
 
             // FR-01 (#535): «Dirección de facturación» se unificó en «Datos de facturación» (datos-fiscales).

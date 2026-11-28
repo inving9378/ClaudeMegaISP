@@ -84,6 +84,20 @@
                         v-if="hasEdit && tabDevice === 'marker-config'"
                     />
 
+                    <q-btn
+                        color="primary"
+                        icon="add"
+                        no-caps
+                        dense
+                        label="Equipo del catálogo"
+                        v-if="hasEdit && tabDevice === 'marker-config'"
+                        @click="$refs.agregarEquipoCatalogo.abrir()"
+                    />
+                    <agregar-equipo-catalogo-dialog
+                        ref="agregarEquipoCatalogo"
+                        :rack="object"
+                        @created="loadData"
+                    />
                     <form-splitter-component
                         :box="object"
                         :btn="true"
@@ -353,6 +367,7 @@ import TroncalInput from "../others/TroncalInput.vue";
 import FormSplitterComponent from "../devices/FormSplitterComponent.vue";
 import SplitterComponent from "../devices/SplitterComponent.vue";
 import EmpalmeConfigDialog from "./EmpalmeConfigDialog.vue";
+import AgregarEquipoCatalogoDialog from "./AgregarEquipoCatalogoDialog.vue";
 import {
     changeRoutePosition,
     getLayerConfig,
@@ -820,7 +835,13 @@ const setConfigToStorage = () => {
 };
 </script>
 
-<style scope>
+<style>
+/* #2054: número del puerto grande y en negritas en los equipos de la vista de rack (OLT, switch, router). */
+.mr-fila-puertos .q-btn[id] .q-btn__content {
+    font-size: 1.75em;
+    font-weight: 800;
+    line-height: 1;
+}
 .q-field.row,
 .q-field__control.row {
     margin-left: 0px !important;

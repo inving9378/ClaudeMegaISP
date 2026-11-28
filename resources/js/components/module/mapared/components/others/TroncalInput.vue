@@ -16,21 +16,23 @@
                         <q-item-label class="text-center">
                             {{ t.route.text_node }}
                         </q-item-label>
-                        <q-item-label
-                            caption
-                            class="text-bold text-center q-pt-xs"
-                        >
-                            Distancia
-                        </q-item-label>
-                        <q-item-label caption>
-                            Total: {{ t.route.distance }} m</q-item-label
-                        >
-                        <q-item-label caption>
-                            Calculada:
-                            {{ t.route.calculate_distance }} m</q-item-label
-                        ><q-item-label caption>
-                            Real: {{ t.route.real_distance }} m</q-item-label
-                        >
+                        <template v-if="!compacto">
+                            <q-item-label
+                                caption
+                                class="text-bold text-center q-pt-xs"
+                            >
+                                Distancia
+                            </q-item-label>
+                            <q-item-label caption>
+                                Total: {{ t.route.distance }} m</q-item-label
+                            >
+                            <q-item-label caption>
+                                Calculada:
+                                {{ t.route.calculate_distance }} m</q-item-label
+                            ><q-item-label caption>
+                                Real: {{ t.route.real_distance }} m</q-item-label
+                            >
+                        </template>
                     </q-item-section>
                 </q-item>
             </q-card-section>
@@ -84,6 +86,7 @@ import { hideLoading, showLoading } from "../../../../../helpers/loading";
 import { message } from "../../../../../helpers/toastMsg";
 import { unassignRoute } from "../../helper/layers-request";
 import DialogConfirm from "./DialogConfirm.vue";
+import { enOrden, ladoDeCable } from "../../helper/fusionesCaja";
 import { inputs, routes } from "../../../../../composables/useMapConnections";
 
 defineOptions({
@@ -97,6 +100,8 @@ const props = defineProps({
         default: "left",
     },
     hasEdit: Boolean,
+    // #1983: sin los datos de distancia (van en el detalle de cada cable, dentro de su entrada).
+    compacto: Boolean,
 });
 
 const emits = defineEmits(["update"]);
@@ -104,32 +109,17 @@ const emits = defineEmits(["update"]);
 const showConfirm = ref(false);
 const route = ref(null);
 
+// #2177 — una entrada con cable va en su lado y lugar guardados; las vacías, por la paridad de su número.
 const allInputs = computed(() => {
-    let temp = [];
+    const lado = props.position === "left" ? "izq" : "der";
+    const temp = [];
     for (let i = 1; i <= inputs.value; i++) {
-        if (props.position === "left") {
-            if (i % 2 !== 0) {
-                const route =
-                    routes.value.find((r) => r.current_input === i) || null;
-                temp.push({
-                    name: `ENTRADA ${i}`,
-                    route,
-                    input: i,
-                });
-            }
-        } else {
-            if (i % 2 === 0) {
-                const route =
-                    routes.value.find((r) => r.current_input === i) || null;
-                temp.push({
-                    name: `ENTRADA ${i}`,
-                    route,
-                    input: i,
-                });
-            }
-        }
+        const route = routes.value.find((r) => r.current_input === i) || null;
+        if (ladoDeCable(route ?? { current_input: i }) !== lado) continue;
+        temp.push({ name: `ENTRADA ${i}`, route, input: i });
     }
-    return temp;
+    const puesto = (t) => t.route ?? { current_input: t.input };
+    return temp.sort((a, b) => enOrden(puesto(a), puesto(b)));
 });
 
 const destroy = async () => {

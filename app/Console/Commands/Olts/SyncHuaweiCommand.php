@@ -121,6 +121,12 @@ class SyncHuaweiCommand extends Command
         }
     }
 
+    /** Rx positiva = lectura físicamente inválida (#1685): se guarda como '-' (sin dato). */
+    private function rxValida($valor)
+    {
+        return (is_numeric($valor) && (float) $valor > 0) ? '-' : $valor;
+    }
+
     private function persistOnus(array $onus, Olt $olt): void
     {
         if (empty($onus)) {
@@ -137,8 +143,8 @@ class SyncHuaweiCommand extends Command
             'onu'                => $o['onu'],
             'status'             => $o['status'],
             'signal'             => $o['signal'],
-            'signal_1310'        => $o['signal_1310'],
-            'signal_1490'        => $o['signal_1490'],
+            'signal_1310'        => $this->rxValida($o['signal_1310']),
+            'signal_1490'        => $this->rxValida($o['signal_1490']),
             'updated_at'         => $now,
             'last_synced_at'     => $now,
         ], $onus);
@@ -162,8 +168,8 @@ class SyncHuaweiCommand extends Command
         $rows = array_map(fn($s) => [
             'unique_external_id' => $s['unique_external_id'],
             'signal'             => $s['signal'],
-            'signal_1310'        => $s['signal_1310'],
-            'signal_1490'        => $s['signal_1490'],
+            'signal_1310'        => $this->rxValida($s['signal_1310']),
+            'signal_1490'        => $this->rxValida($s['signal_1490']),
             'updated_at'         => $now,
             'last_synced_at'     => $now,
         ], $signals);

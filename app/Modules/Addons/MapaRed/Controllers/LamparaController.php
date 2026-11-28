@@ -35,4 +35,10 @@ class LamparaController extends Controller
 
         return response()->json($mejor);
     }
+
+    /** Item #1367 — abanico aguas abajo desde un puerto PON de OLT (solo lectura). */
+    public function puerto(int $puertoId, \Illuminate\Http\Request $request)
+    {
+        return response()->json($this->grafo->abanicoDesdePuertoPon($puertoId, 20000, $request->boolean('cortes')));
+    }
 }

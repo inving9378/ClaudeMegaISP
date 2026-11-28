@@ -49,6 +49,13 @@ return [
             'throw'  => false,
         ],
 
+        // #1732 — fotos sensibles: fuera de public/, solo se sirven por rutas con permiso (FotosPrivadasService).
+        'fotos_privadas' => [
+            'driver' => 'local',
+            'root'   => storage_path('app/private/fotos'),
+            'throw'  => false,
+        ],
+
         'public' => [
             'driver' => 'local',
             'root' => storage_path('app/public'),

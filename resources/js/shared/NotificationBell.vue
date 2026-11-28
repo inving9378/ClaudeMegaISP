@@ -11,7 +11,7 @@
         </button>
         <div v-if="count > 0" class="dropdown-menu dropdown-menu-lg dropdown-menu-end p-0"
             aria-labelledby="page-header-notifications-dropdown">
-            <notification-topbar :notifications="notificationsJson"></notification-topbar>
+            <notification-topbar :notifications="notificationsJson" :total="count"></notification-topbar>
         </div>
     </div>
 </template>
@@ -29,10 +29,13 @@ const props = defineProps({
     // Lista inicial ya renderizada por el servidor (JSON string), para no esperar
     // al primer poll y no duplicar la carga que ya hizo el controlador.
     initial: { type: String, default: "[]" },
+    // Total de avisos sin leer; la lista solo trae los más recientes (#2073).
+    initialTotal: { type: [String, Number], default: 0 },
 });
 
 const notifications = ref([]);
-const count = computed(() => notifications.value.length);
+const total = ref(0);
+const count = computed(() => Math.max(total.value, notifications.value.length));
 const notificationsJson = computed(() => JSON.stringify(notifications.value));
 
 let timer = null;
@@ -44,12 +47,14 @@ const parseInitial = () => {
     } catch (e) {
         notifications.value = [];
     }
+    total.value = Number(props.initialTotal) || 0;
 };
 
 async function poll() {
     try {
         const { data } = await window.axios.get(ENDPOINT);
         notifications.value = data.notifications || [];
+        total.value = Number(data.count) || 0;
     } catch (e) {
         // Silencioso: la campana nunca debe romper el header.
     }

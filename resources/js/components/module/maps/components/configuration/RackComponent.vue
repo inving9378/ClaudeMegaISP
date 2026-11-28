@@ -148,17 +148,17 @@ const storeOrSave = async () => {
 };
 </script>
 
-<style scope>
-.q-field.row,
-.q-field__control.row {
+<style scoped>
+:deep(.q-field.row),
+:deep(.q-field__control.row) {
     margin-left: 0px !important;
     margin-right: 0px !important;
     --bs-gutter-x: 0px !important;
 }
-.q-item__section.column {
+:deep(.q-item__section.column) {
     width: auto !important;
 }
-.q-item__section.column {
+:deep(.q-item__section.column) {
     min-width: 10px !important;
 }
 </style>

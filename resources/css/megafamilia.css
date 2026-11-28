@@ -8,7 +8,7 @@
                 heredan automáticamente la variante dark del sistema.
 
    Categoría B: colores de marca MegaFamilia (teal #0d9488, púrpura
-                #7c3aed) y escala de grays Slate (--mf-gray-*).
+                var(--mn-principal)) y escala de grays Slate (--mf-gray-*).
                 Mantienen sus valores originales en light.
                 Variante dark agregada en este refactor.
 
@@ -34,8 +34,8 @@
     --mf-primary-light: #ccfbf1;
 
     /* === Categoría B: colores de marca MegaFamilia (accent púrpura) === */
-    --mf-accent:        #7c3aed;
-    --mf-accent-light:  #ede9fe;
+    --mf-accent:        var(--mn-principal);
+    --mf-accent-light:  var(--mn-50);
 
     /* === Categoría B: escala de grays Slate (identidad visual MF) === */
     --mf-gray-50:  #f8fafc;
@@ -63,8 +63,8 @@
     --mf-primary-light: rgba(13, 148, 136, 0.15);
 
     /* Accent púrpura: se aclara para legibilidad */
-    --mf-accent:        #a78bfa;
-    --mf-accent-light:  rgba(124, 58, 237, 0.15);
+    --mf-accent:        var(--mn-300);
+    --mf-accent-light:  rgba(var(--mn-principal-rgb), 0.15);
 
     /* === Categoría B: escala de grays Slate → versiones dark === */
     /* Los valores dark están alineados con los tokens globales para coherencia */

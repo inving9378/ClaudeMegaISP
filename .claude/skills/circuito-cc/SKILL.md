@@ -110,6 +110,12 @@ confirmación, permisos Spatie, fechas legacy DD/MM/YYYY, caché/warm-up, etc.).
 Todo pendiente, bug o decisión diferida se registra de inmediato como item en
 la Hoja de Ruta. Respuestas y commits en español.
 
+## Regla — permisos (#1880, incidente 19-nov)
+
+«Las terminales nunca hacen `chmod`/`chown`/`chgrp`/`rm -r` fuera de su worktree ni sobre `storage/` o `bootstrap/cache` del principal. Para sesiones de navegador: `php deploy/circuito/sesion-navegador.php <login_user>` (usa el manejador de sesión de Laravel; la carpeta tiene setgid www-data, no hace falta chmod). Las pruebas usan `SESSION_DRIVER=array` (ya en `phpunit.xml`).»
+
+Incidente: un `chmod 660 "$f"` con `$f` vacía dejó `storage/framework/sessions` en 2660 y dev dio 500. El guardia es `deploy/circuito/guardia-permisos.py`, que bloquea en las vueltas del circuito (prueba: `python3 -B deploy/circuito/prueba-guardia-permisos.py`; detalle en `docs/contexto/08-circuito.md` §8.Y). Si bloquea algo que de verdad hace falta fuera del worktree, se anota en el item y lo hace la guardia.
+
 ## Pendientes vigentes del circuito
 
 1. Allowlistear `dev.meganett.com.mx` en el entorno de Cowork que actúe como lector.
@@ -122,3 +128,43 @@ la Hoja de Ruta. Respuestas y commits en español.
 - Proyecto Laravel en `/var/www/megaisp` (docroot `/var/www/megaisp/public`), vhost dev `megaisp-dev-tls.conf`.
 - DNS del dominio en Neubox (cPanel Zone Editor). Cert Let's Encrypt vía DNS-01 (registro TXT `_acme-challenge.dev`).
 - MikroTik de borde: regla forward que permite `tcp dst=38.123.192.199 dport=80,443`.
+
+## Reparto estándar de la clasificación con >20 items (#1788 → #1806, doc #1807)
+
+**Regla permanente (Irving, 2026-11-18):** cuando hay **más de 20 items por clasificar** (backlog
+`pendiente_revision`, `nivel_riesgo` nulo o B, tomables por el circuito), la clasificación del
+revisor **se reparte entre las terminales libres**: **un grupo de módulos por terminal, sin
+traslapes** (un módulo completo cae en un solo grupo). Con ≤20 todo sigue igual que antes.
+
+**Qué cambió (código en #1806):**
+- `RepartoClasificacionService` (`app/Modules/Addons/Roadmap/Services/`): función pura y
+  determinista — mismo backlog ⇒ mismo plan, así dos terminales calculan lo mismo sin
+  coordinarse. Umbral `UMBRAL = 20`. Agrupa por `modulo`, ordena los módulos de mayor a menor
+  (desempate por nombre) y cada uno va al grupo más ligero. Máx. grupos = terminales libres.
+- `circuito:revisar-backlog` ganó `--grupo=K` y `--terminales=N` (default 3): con `--grupo` y >20
+  por clasificar solo toma los módulos del grupo K. Sin `--grupo` (o con ≤20) no cambia nada.
+- Ejemplo con 3 terminales libres: `circuito:revisar-backlog --grupo=1 --terminales=3 --apply`,
+  `--grupo=2 …`, `--grupo=3 …`.
+
+**Cómo revertirlo:** es aditivo. Dejar de pasar `--grupo` restaura el comportamiento anterior; para
+quitarlo del todo, revertir el commit de #1806 (borra el servicio y las dos opciones del comando).
+No toca BD, `.env`, dinero, permisos ni producción.
+
+## Encadenar sobre el previo que espera merge (#1824, orden de Irving 18-nov)
+
+**Regla:** si una terminal queda libre y hay algo tomable o encadenable, lo toma; no se espera a
+Irving para nada que sea solo desarrollo. Nunca debe haber una terminal sin trabajo.
+
+Cuando un item depende (`depende_de`) de otro TERMINADO (`completado`) cuya rama espera el merge
+visual de Irving (`esperando_merge_irving`):
+1. **Empezar sí:** `RoadmapCircuitoService::estaListoParaEmpezar()` lo cuenta como satisfecho en la
+   compuerta de dependencias (despacho y texto de la Torre). «Cerrado para mezclar»
+   (`estaCerradoParaDependencia`: completado + `merge_commit`) no cambia.
+2. **Rama encadenada:** `circuito:rama` crea la rama desde main y mezcla primero la del previo
+   (`previosPendientesDeMerge()`); queda en el log (`rama_encadenada_sobre_previo`). Si hay
+   conflicto lo aborta (`encadenado_fallido`) y la rama sigue desde main.
+3. **Mezclar en orden:** `MergeRunner::performMerge` rechaza (sin escalar, se reintenta solo) al
+   dependiente mientras la rama del previo no sea ancestro de main: primero el previo, luego el
+   que encadenó.
+
+Reversible: revertir los tres commits de #1824; no toca BD, `.env`, dinero ni producción.

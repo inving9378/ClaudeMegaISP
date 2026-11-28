@@ -5,9 +5,12 @@ namespace App\Modules\Addons\Roadmap\Controllers;
 use App\Http\Controllers\Controller;
 use App\Modules\Addons\Roadmap\Models\RoadmapItem;
 use App\Modules\Addons\Roadmap\Services\RoadmapCircuitoService;
+use App\Modules\Addons\Roadmap\Services\RoadmapIntakeService;
+use App\Modules\Addons\Roadmap\Services\RoadmapReportService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Validator;
 
 /**
@@ -33,8 +36,11 @@ use Illuminate\Support\Facades\Validator;
  */
 class RoadmapMcpController extends Controller
 {
-    public function __construct(private RoadmapCircuitoService $svc)
-    {
+    public function __construct(
+        private RoadmapCircuitoService $svc,
+        private RoadmapIntakeService $intake,
+        private RoadmapReportService $reportes,
+    ) {
     }
 
     /**
@@ -120,7 +126,8 @@ class RoadmapMcpController extends Controller
             ],
             'instructions' => 'Hoja de Ruta de MegaISP (Circuito de Mejora Continua). '
                 . 'Usa roadmap_resumen para el panorama, roadmap_listar para explorar (filtros y '
-                . 'paginación), roadmap_leer_item para el detalle y roadmap_escribir_item para fijar '
+                . 'paginación), roadmap_leer_item para el detalle, roadmap_crear_item para dar de alta '
+                . 'trabajo nuevo (nace sin aprobar) y roadmap_escribir_item para fijar '
                 . 'estado_aprobacion / nivel_riesgo / comentarios_claude. Guards: solo un item nivel A '
                 . 'puede quedar aprobado_claude; nivel_riesgo solo se endurece (A→B→C); B y C topan en '
                 . 'requiere_irving; y el A que habilita aprobado_claude debe haber sido fijado por Claude '
@@ -167,13 +174,38 @@ class RoadmapMcpController extends Controller
             [
                 'name'        => 'roadmap_leer_item',
                 'description' => 'Detalle completo de un item por id, incluyendo description, prompt_para_claude, '
-                    . 'comentarios_claude y log (bitácora).',
+                    . 'comentarios_claude (el último), log (bitácora) y los reportes anteriores, del más '
+                    . 'nuevo al más viejo (10 por página; pagina_reportes para ver más).',
                 'inputSchema' => [
                     'type'       => 'object',
                     'properties' => [
                         'id' => ['type' => 'integer', 'minimum' => 1, 'description' => 'ID del item.'],
+                        'reportes'        => ['type' => 'integer', 'minimum' => 0, 'maximum' => 50, 'description' => 'Reportes por página (def 10, 0 = ninguno).'],
+                        'pagina_reportes' => ['type' => 'integer', 'minimum' => 1, 'description' => 'Página de reportes (def 1).'],
                     ],
                     'required'   => ['id'],
+                    'additionalProperties' => false,
+                ],
+            ],
+            [
+                'name'        => 'roadmap_crear_item',
+                'description' => 'Crea un item nuevo en la Hoja de Ruta y devuelve su id. Nace en '
+                    . 'pendiente_revision o requiere_irving (nunca aprobado ni en progreso). Sin nivel_riesgo '
+                    . 'queda B; un A se guarda como B. Si ya hay un item abierto con el mismo título, devuelve '
+                    . 'ese (ya_existia=true). El servidor agrega el bloque «Canal de respuesta».',
+                'inputSchema' => [
+                    'type'       => 'object',
+                    'properties' => [
+                        'titulo'            => ['type' => 'string', 'maxLength' => 255, 'description' => 'Título del item.'],
+                        'modulo'            => ['type' => 'string', 'maxLength' => 100, 'description' => 'Módulo (sin él queda marcado como intake incompleto).'],
+                        'descripcion'       => ['type' => 'string', 'maxLength' => 20000, 'description' => 'Qué hay que hacer. Obligatoria si no va prompt.'],
+                        'prompt'            => ['type' => 'string', 'maxLength' => 20000, 'description' => 'Plan para quien ejecuta (opcional si va descripcion).'],
+                        'nivel_riesgo'      => ['type' => 'string', 'enum' => $niveles, 'description' => 'A|B|C (def B).'],
+                        'tipo'              => ['type' => 'string', 'enum' => RoadmapIntakeService::TIPOS_ALTA_EXTERNA, 'description' => 'def manual; respuesta exige origen_item_id y queda requiere_irving.'],
+                        'estado_aprobacion' => ['type' => 'string', 'enum' => RoadmapIntakeService::ESTADOS_ALTA_EXTERNA, 'description' => 'Estado inicial (def pendiente_revision).'],
+                        'origen_item_id'    => ['type' => 'integer', 'minimum' => 1, 'description' => 'Item del que nace este.'],
+                    ],
+                    'required'   => ['titulo'],
                     'additionalProperties' => false,
                 ],
             ],
@@ -217,6 +249,7 @@ class RoadmapMcpController extends Controller
             'roadmap_listar'        => $this->toolListar($id, $args),
             'roadmap_leer_item'     => $this->toolLeerItem($id, $args),
             'roadmap_escribir_item' => $this->toolEscribirItem($id, $args),
+            'roadmap_crear_item'    => $this->toolCrearItem($id, $args),
             default                 => $this->rpcError($id, -32602, "Tool desconocida: {$name}"),
         };
     }
@@ -256,7 +289,9 @@ class RoadmapMcpController extends Controller
     private function toolLeerItem(mixed $id, array $args): JsonResponse
     {
         $v = $this->validateArgs($args, [
-            'id' => ['required', 'integer', 'min:1'],
+            'id'              => ['required', 'integer', 'min:1'],
+            'reportes'        => ['sometimes', 'integer', 'min:0', 'max:50'],
+            'pagina_reportes' => ['sometimes', 'integer', 'min:1'],
         ]);
         if (is_string($v)) {
             return $this->toolError($id, $v);
@@ -267,7 +302,18 @@ class RoadmapMcpController extends Controller
             return $this->toolError($id, "Item {$v['id']} no encontrado.");
         }
 
-        return $this->toolOk($id, ['item' => $this->svc->serialize($item)]);
+        $porPagina = (int) ($v['reportes'] ?? 10);
+        $pagina    = (int) ($v['pagina_reportes'] ?? 1);
+
+        return $this->toolOk($id, [
+            'item'     => $this->svc->serialize($item),
+            'reportes' => [
+                'total'      => $this->reportes->conteo($item->id),
+                'pagina'     => $pagina,
+                'por_pagina' => $porPagina,
+                'filas'      => $porPagina > 0 ? $this->reportes->pagina($item->id, $pagina, $porPagina) : [],
+            ],
+        ]);
     }
 
     private function toolEscribirItem(mixed $id, array $args): JsonResponse
@@ -299,6 +345,62 @@ class RoadmapMcpController extends Controller
         $this->audit(request(), 'updated', ['id' => (int) $v['id'], 'campos' => array_keys($data)]);
 
         return $this->toolOk($id, ['ok' => true, 'item' => $this->svc->serialize($fresh)]);
+    }
+
+    /** Alta de un item: mismas reglas, tope diario y rate limit de creación que la API externa. */
+    private function toolCrearItem(mixed $id, array $args): JsonResponse
+    {
+        $v = $this->validateArgs($this->intake->aliasAlta($args), $this->intake->reglasAltaExterna());
+        if (is_string($v)) {
+            return $this->toolError($id, $v);
+        }
+        if ($this->intake->sinContenido($v)) {
+            return $this->toolError($id, 'Parámetros inválidos: falta la descripcion (o el prompt).');
+        }
+
+        $ventanas = [
+            'mcp-roadmap-crea-min'  => [(int) config('roadmap_externo.rate_create_min', 10), 60],
+            'mcp-roadmap-crea-hora' => [(int) config('roadmap_externo.rate_create_hora', 60), 3600],
+        ];
+        foreach ($ventanas as $clave => [$max]) {
+            if (RateLimiter::tooManyAttempts($clave, $max)) {
+                $this->audit(request(), 'rejected_rate', ['ventana' => $clave]);
+
+                return $this->toolError($id, 'Límite de creación alcanzado: reintenta en '
+                    . RateLimiter::availableIn($clave) . ' s.');
+            }
+        }
+        foreach ($ventanas as $clave => [, $segundos]) {
+            RateLimiter::hit($clave, $segundos);
+        }
+
+        if ($motivo = $this->intake->topeDiarioExterno()) {
+            $this->audit(request(), 'rejected_tope', ['motivo' => $motivo]);
+
+            return $this->toolError($id, $motivo);
+        }
+
+        try {
+            $item = $this->intake->crear($v, 'claude-mcp', false);
+        } catch (\InvalidArgumentException $e) {
+            $this->audit(request(), 'rejected_validacion', ['motivo' => $e->getMessage()]);
+
+            return $this->toolError($id, $e->getMessage());
+        }
+
+        $nuevo = $item->wasRecentlyCreated;
+        $this->audit(request(), $nuevo ? 'created' : 'idempotent_hit', ['id' => $item->id]);
+
+        return $this->toolOk($id, [
+            'ok'                => true,
+            'id'                => $item->id,
+            'ya_existia'        => ! $nuevo,
+            'estado_aprobacion' => $item->estado_aprobacion,
+            'nivel_riesgo'      => $item->nivel_riesgo,
+            'aviso'             => $nuevo
+                ? $this->intake->avisoAlta($item, $v['nivel_riesgo'] ?? null)
+                : 'Ya había un item abierto con el mismo título: se devuelve ese, sin duplicar.',
+        ]);
     }
 
     // ── Helpers de validación y respuesta ────────────────────────────────

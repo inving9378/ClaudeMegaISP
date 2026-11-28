@@ -14,15 +14,16 @@
         </div>
         <select class="form-select" v-model="hora" aria-label="Hora" :disabled="!fecha">
             <option value="">Hora</option>
-            <option v-for="h in horas" :key="h.valor" :value="h.valor">{{ h.texto }}</option>
+            <option v-for="h in opciones" :key="h.valor" :value="h.valor" :disabled="h.ocupada">{{ h.texto }}</option>
         </select>
-        <select class="form-select" v-model="minuto" aria-label="Minutos" :disabled="hora === ''">
-            <option v-for="m in minutos" :key="m" :value="m">:{{ m }}</option>
-        </select>
+        <div v-if="horaOcupada" class="fho-aviso text-danger small">
+            <i class="fa fa-exclamation-circle me-1"></i>A esa hora ya tiene la orden {{ horaOcupada }}.
+        </div>
     </div>
 </template>
 
 <script>
+import axios from "axios";
 import { darkMode } from "../../../hook/appConfig.js";
 
 const CALENDARIO_ES = {
@@ -34,17 +35,24 @@ const CALENDARIO_ES = {
     format24h: false,
     pluralDay: "días",
 };
-// Hora en el formato con que se lee aquí (8 a.m., 1 p.m.); el valor es la hora de 0 a 23.
-const HORAS = Array.from({ length: 24 }, (_, h) => ({
-    valor: String(h),
-    texto: `${h % 12 === 0 ? 12 : h % 12} ${h < 12 ? "a.m." : "p.m."}`,
-}));
-const MINUTOS = Array.from({ length: 12 }, (_, i) => String(i * 5).padStart(2, "0"));
+// 18-nov-2026 (plática Irving–David): la hora va en punto o a la media, sin minutos sueltos. Las mismas
+// medias horas que ofrece el servidor (ChoqueAgendaOrdenes::franjas): de 7:00 a.m. a 8:00 p.m.
+const textoHora = (hhmm) => {
+    const [h, m] = hhmm.split(":").map(Number);
+    return `${h % 12 === 0 ? 12 : h % 12}:${String(m).padStart(2, "0")} ${h < 12 ? "a.m." : "p.m."}`;
+};
+const MEDIAS_HORAS = Array.from({ length: 27 }, (_, i) => {
+    const min = 7 * 60 + i * 30;
+    return `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
+});
 
 /**
- * Día y hora de una orden de trabajo de Talento (2026-10-27): calendario en español y hora en dos
- * listas, sin segundos. Lo usan «Asignar trabajo» (fichas de cliente y prospecto) y «Nueva orden»
- * (Talento › Órdenes). El valor es null, "YYYY-MM-DD" o "YYYY-MM-DD HH:mm".
+ * Día y hora de una orden de trabajo de Talento (2026-10-27): calendario en español y hora sin segundos.
+ * Lo usan «Asignar trabajo» (fichas de cliente, prospecto y ticket), «Nueva orden» (Talento › Órdenes)
+ * y «Reprogramar». El valor es null, "YYYY-MM-DD" o "YYYY-MM-DD HH:mm".
+ * Desde el 18-nov-2026 la hora es una sola lista de medias horas; con colaboradorId (o ordenId al
+ * reprogramar) pide al servidor cuáles tiene ocupadas esa persona ese día y no deja elegirlas.
+ * Una hora vieja fuera de la lista (10:05) se conserva al editar.
  */
 export default {
     name: "FechaHoraOrden",
@@ -53,6 +61,9 @@ export default {
         inputId: { type: String, default: "fho_fecha" },
         // "YYYY-MM-DD": primer día que se puede elegir (reprogramar no deja ir hacia atrás). Sin él, cualquiera.
         desde: { type: String, default: null },
+        // Para marcar las horas ocupadas: la persona a quien se agenda, o la orden que se reprograma/edita.
+        colaboradorId: { type: [Number, String], default: null },
+        ordenId: { type: [Number, String], default: null },
     },
     emits: ["update:modelValue"],
     setup() {
@@ -62,10 +73,9 @@ export default {
         return {
             fecha: "",
             hora: "",
-            minuto: "00",
             calendarioEs: CALENDARIO_ES,
-            horas: HORAS,
-            minutos: MINUTOS,
+            ocupadas: {}, // "HH:mm" → "#1720 Instalación a las 10:00"
+            pedido: null,
         };
     },
     computed: {
@@ -73,10 +83,27 @@ export default {
             // q-date pasa "YYYY/MM/DD".
             return this.desde ? (d) => d.replace(/\//g, "-") >= this.desde : undefined;
         },
+        opciones() {
+            const horas = MEDIAS_HORAS.includes(this.hora) || this.hora === "" ? MEDIAS_HORAS : [...MEDIAS_HORAS, this.hora].sort();
+            return horas.map((h) => ({
+                valor: h,
+                ocupada: !!this.ocupadas[h] && h !== this.hora,
+                texto: textoHora(h) + (this.ocupadas[h] ? " · ocupada" : ""),
+            }));
+        },
+        horaOcupada() {
+            return this.hora ? this.ocupadas[this.hora] || null : null;
+        },
         valor() {
             if (!this.fecha) return null;
             if (this.hora === "") return this.fecha;
-            return `${this.fecha} ${this.hora.padStart(2, "0")}:${this.minuto}`;
+            return `${this.fecha} ${this.hora}`;
+        },
+        consultaHorario() {
+            if (!this.fecha || (!this.colaboradorId && !this.ordenId)) return null;
+            return this.ordenId && !this.colaboradorId
+                ? { fecha: this.fecha, orden_id: this.ordenId }
+                : { fecha: this.fecha, colaborador_id: this.colaboradorId, excluir: this.ordenId || undefined };
         },
         fechaTexto() {
             if (!this.fecha) return "";
@@ -93,16 +120,28 @@ export default {
                 if ((v || null) === this.valor) return;
                 const m = /^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}):(\d{2}))?/.exec(v || "");
                 this.fecha = m ? m[1] : "";
-                this.hora = m && m[2] ? String(parseInt(m[2], 10)) : "";
-                this.minuto = m && m[3] ? m[3] : "00";
+                this.hora = m && m[2] ? `${m[2]}:${m[3]}` : "";
             },
         },
         // Al quitar el día en el calendario (clic sobre el día elegido) se va también la hora.
         fecha(v) {
-            if (!v) {
-                this.hora = "";
-                this.minuto = "00";
-            }
+            if (!v) this.hora = "";
+        },
+        consultaHorario: {
+            immediate: true,
+            handler(q) {
+                this.ocupadas = {};
+                if (!q) return;
+                const pedido = JSON.stringify(q);
+                this.pedido = pedido;
+                axios
+                    .get("/talento/api/ordenes/horario", { params: q })
+                    .then(({ data }) => {
+                        if (this.pedido !== pedido) return; // ya se cambió el día o la persona
+                        this.ocupadas = Object.fromEntries((data.franjas || []).filter((f) => f.ocupada).map((f) => [f.hora, f.por]));
+                    })
+                    .catch(() => {}); // sin permiso o sin red: se elige sin el aviso; el servidor revisa al guardar
+            },
         },
         valor(v) {
             if (v !== (this.modelValue || null)) this.$emit("update:modelValue", v);
@@ -114,8 +153,11 @@ export default {
 <style scoped>
 .fho {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 112px 80px;
+    grid-template-columns: minmax(0, 1fr) 150px;
     gap: 8px;
+}
+.fho-aviso {
+    grid-column: 1 / -1;
 }
 .fho-fecha {
     position: relative;
@@ -146,10 +188,7 @@ export default {
 }
 @media (max-width: 420px) {
     .fho {
-        grid-template-columns: 1fr 1fr;
-    }
-    .fho-fecha {
-        grid-column: 1 / -1;
+        grid-template-columns: 1fr;
     }
 }
 </style>

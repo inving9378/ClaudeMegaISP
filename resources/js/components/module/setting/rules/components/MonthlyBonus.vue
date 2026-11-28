@@ -55,7 +55,7 @@
                         <q-btn
                             label="Añadir condiciones"
                             no-caps
-                            color="indigo-7"
+                            color="primary"
                             style="margin-top: 6px"
                             @click="newBonus"
                             v-if="index === 0"

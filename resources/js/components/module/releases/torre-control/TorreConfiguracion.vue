@@ -17,6 +17,10 @@
       </div>
     </div>
 
+    <div v-if="ritmoLinea" class="alert py-2 px-3 small" :class="ritmo && ritmo.max === 0 ? 'alert-warning' : 'alert-info'">
+      <i class="bi bi-speedometer2 me-1"></i><b>Ritmo:</b> {{ ritmoLinea }}
+    </div>
+
     <div v-if="avisoConsolidacion" class="alert alert-secondary py-2 px-3 small">
       <i class="bi bi-signpost-split me-1"></i>
       Ésta es la <b>única</b> pantalla de configuración de la Torre. El engrane de la barra de
@@ -709,20 +713,26 @@
             <thead><tr><th>Motor</th><th>Cadencia</th><th>Última ejecución</th><th>Tope</th><th>Agendado</th></tr></thead>
             <tbody>
               <template v-for="m in config.motores" :key="m.comando">
-                <tr :class="{ 'table-danger': m.vencido }">
+                <tr :class="{ 'table-danger': m.vencido, 'text-muted': m.apagado }">
                   <td class="small"><code>{{ m.comando }}</code></td>
-                  <td class="small">{{ m.cadencia || '—' }}</td>
+                  <td class="small">
+                    {{ m.cadencia || '—' }}
+                    <!-- 2026-11-12: apagado a propósito (config), no un motor roto. -->
+                    <span v-if="m.apagado" class="d-block"><b>Apagado a propósito.</b> {{ m.motivo_apagado }}</span>
+                  </td>
                   <td class="small">
                     <b v-if="m.at">hace {{ Math.round(m.horas) }} h</b>
+                    <b v-else-if="m.apagado">nunca</b>
                     <b v-else class="text-danger">NUNCA</b>
                   </td>
                   <td class="small">{{ m.max_horas }} h</td>
                   <td class="small">
-                    <span v-if="m.agendado === false" class="text-danger">NO está en el crontab</span>
+                    <span v-if="m.apagado">no hace falta</span>
+                    <span v-else-if="m.agendado === false" class="text-danger">NO está en el crontab</span>
                     <span v-else-if="m.agendado">sí</span><span v-else>—</span>
                   </td>
                 </tr>
-                <tr v-if="m.ultimo_fallo" class="table-warning">
+                <tr v-if="m.ultimo_fallo && !m.apagado" class="table-warning">
                   <td colspan="5" class="small">
                     <b>último fallo</b> {{ m.ultimo_fallo.ts }} — <code>{{ m.ultimo_fallo.error }}</code>
                   </td>
@@ -1059,6 +1069,16 @@ export default {
         const permisos = ref(null);
         const identidad = ref(null);
         const interruptoresSistema = ref(null);
+        const ritmo = ref(null);
+        const ritmoLinea = computed(() => {
+            const r = ritmo.value;
+            if (!r) return "";
+            if (r.motivo === "sin_medicion") return "sin medición reciente de la cuota del plan — hasta " + r.max + " terminales por ahora.";
+            const hora = r.at ? new Date(r.at).toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit", hour12: false }) : null;
+            const medida = hora ? " medida a las " + hora : "";
+            if (r.max === 0) return "0 terminales (no se toma trabajo nuevo) — cuota " + r.semana + " %" + medida;
+            return "hasta " + r.max + " terminales — cuota " + r.semana + " %" + medida;
+        });
         const interruptoresPorGrupo = computed(() => {
             const g = {};
             (interruptoresSistema.value || []).forEach((i) => { (g[i.grupo] ||= []).push(i); });
@@ -1124,6 +1144,7 @@ export default {
             axios.get("/api/roadmap/torre/compuertas/permisos").then((r) => { permisos.value = r.data; }).catch(() => {});
             axios.get("/api/roadmap/torre/interruptores-sistema").then((r) => { interruptoresSistema.value = r.data.interruptores; }).catch(() => {});
             axios.get("/api/roadmap/torre/jarvis-identidad").then((r) => { identidad.value = r.data; }).catch(() => {});
+            axios.get("/api/roadmap/torre/cola").then((r) => { ritmo.value = r.data?.ritmo || null; }).catch(() => {});
         }
 
         // ── Confirmación en dos pasos ────────────────────────────────────────────────────
@@ -1332,7 +1353,7 @@ export default {
 
         return {
             iaModos, iaErr, iaPost,
-            secciones, seccion, interruptoresSistema, interruptoresPorGrupo, cargando, guardando, aplicando, error, puedeEditar, avisoConsolidacion,
+            secciones, seccion, interruptoresSistema, ritmo, ritmoLinea, interruptoresPorGrupo, cargando, guardando, aplicando, error, puedeEditar, avisoConsolidacion,
             fronteras, config, compuertas, permisos, identidad, form, nuevoTermino, nuevoExacto,
             confirmacion, toast, toastError, valorSel, etiquetaControl, etiquetaOrigen,
             cargarTodo, pedirConfirmacion, cancelarConfirmacion, confirmar,

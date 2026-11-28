@@ -90,9 +90,13 @@ class SeguimientoItemArbolTest extends TestCase
 
     public function test_cada_situacion_trae_la_accion_que_la_mueve(): void
     {
-        $merge = $this->item(['esperando_merge_irving' => true, 'excluir_pool_automatico' => true, 'branch' => 'circuito/item-x']);
+        // En `requiere_irving` el previo sin mezclar sí frena; en `aprobado_*` con rama lista ya
+        // libera al dependiente (#1824) y no sale en la lista.
+        $merge = $this->item(['estado_aprobacion' => 'requiere_irving', 'esperando_merge_irving' => true,
+            'excluir_pool_automatico' => true, 'branch' => 'circuito/item-x']);
+        $listo = $this->item(['esperando_merge_irving' => true, 'excluir_pool_automatico' => true, 'branch' => 'circuito/item-y']);
         $bloqueante = $this->item(['estado_aprobacion' => 'requiere_irving']);
-        $dependiente = $this->item(['depende_de' => [$bloqueante->id, $merge->id]]);
+        $dependiente = $this->item(['depende_de' => [$bloqueante->id, $merge->id, $listo->id]]);
         $padre = $this->item();
         $hijo = $this->item(['origen_item_id' => $padre->id, 'excluir_pool_automatico' => true]);
 
@@ -101,6 +105,7 @@ class SeguimientoItemArbolTest extends TestCase
         $dep = $this->seguimiento()->diagnostico($dependiente);
         $this->assertSame(['forzar'], array_column($dep['acciones'], 'tipo'), 'Lo que espera a otro item ofrece «Iniciar sin esperar».');
         $filas = collect($dep['dependencias'])->keyBy('id');
+        $this->assertEqualsCanonicalizing([$bloqueante->id, $merge->id], $filas->keys()->all());
         $this->assertSame('meter', $filas[$bloqueante->id]['accion']['tipo'], 'El item que lo frena trae su propio botón.');
         $this->assertSame('mergear', $filas[$merge->id]['accion']['tipo']);
 

@@ -253,10 +253,12 @@ class JarvisService
             return $no('Circuito en pausa o Jarvis apagado: no se aprueba nada.');
         }
 
-        // Rótulo de frontera dura: es de Irving por definición, sin importar el contenido.
-        // FASE 2A.3 — punto único: freno HUMANO frena, el del clasificador sólo informa.
-        if ($item->tieneFrenoHumano()) {
-            return $no('Item con freno humano vigente: decisión de Irving por definición.');
+        // #2155 — lo que retuvo una persona (o está fuera del pool) no lo aprueba ningún carril.
+        if ($motivo = $item->retenidoPorPersona()) {
+            return $no($motivo);
+        }
+        if ($item->excluir_pool_automatico) {
+            return $no('Item fuera del pool automático: aprobarlo no le toca a este carril.');
         }
 
         // Un C es una decisión de diseño; un item sin nivel no está triado.
@@ -445,6 +447,16 @@ class JarvisService
             'ablandada'           => false,
         ];
 
+        // #1413 — ORDEN DIRECTA DE IRVING (campo verificable, no texto): levanta solo las categorías
+        // de OrdenDirectaIrving::CATEGORIAS_LEVANTADAS. Producción/borrar datos/dinero siguen frenando.
+        if (OrdenDirectaIrving::vigente($item)
+            && in_array($det['categoria'], OrdenDirectaIrving::CATEGORIAS_LEVANTADAS, true)) {
+            return array_merge($base, [
+                'categoria' => null,
+                'motivo'    => "Dispara «{$det['termino']}» ({$det['categoria']}), pero el item lleva orden directa de Irving ({$item->orden_directa_por}, {$item->orden_directa_irving_at}).",
+            ]);
+        }
+
         // EFECTO `avisar`: la categoría dispara y se registra, pero no retiene a nadie. Es la
         // posición más suave de la perilla y por eso se nombra explícitamente en el motivo — un
         // item que pasa sin freno tiene que decir por qué pasó.
@@ -535,6 +547,10 @@ class JarvisService
      */
     private function mensajeTechoOFrontera(RoadmapItem $item, string $actor, string $etiquetaCarril): string
     {
+        if ($motivo = $item->retenidoPorPersona()) {
+            return "[RETENIDO POR PERSONA] {$motivo}";
+        }
+
         if ($item->agotoVueltasVacias()) {
             return "[VUELTAS VACÍAS] Salió vacío {$item->vueltas_vacias} veces sin que nadie lo volviera a aprobar: "
                 . "lo vuelve a meter Irving, no el carril «{$etiquetaCarril}».";
@@ -589,9 +605,6 @@ class JarvisService
             'aprobado_por'            => self::APROBADOR_YA_DECIDIDO,
             'revisado_at'             => now(),
             'log'                     => $log,
-            // Sale del parqueo: lo que lo retenía no era una decisión pendiente.
-            'excluir_pool_automatico' => false,
-            'bloqueado_por_bucle'     => false,
         ])->save();
 
         $this->reportes->append(
@@ -633,16 +646,10 @@ class JarvisService
         if (! config('circuito.jarvis.enabled', true) || $this->circuito->isPaused()) {
             return $no('Circuito en pausa o Jarvis apagado.');
         }
-        // FASE 2A.3 — punto único: freno HUMANO frena, el del clasificador sólo informa.
-        if ($item->tieneFrenoHumano()) {
-            return $no('Item con freno humano vigente: decisión de Irving por definición.');
-        }
-        // #893 — `requiere_sesion_supervisada` es un flag que Irving fija EXPLÍCITAMENTE para decir
-        // «esto no se auto-despacha, necesito estar presente». No vive dentro de `tieneFrenoHumano()`
-        // (es una columna aparte, ver Models/RoadmapItem.php), así que este carril lo ignoraba por
-        // completo y aprobaba items que Irving había marcado para verse en persona. Guard propio.
-        if ($item->requiere_sesion_supervisada) {
-            return $no('Item marcado `requiere_sesion_supervisada`: Irving pidió estar presente, no se auto-despacha.');
+        // #2155 — PRIMERA condición: freno humano, `solo_humano`, `manual`,
+        // `requiere_sesion_supervisada` (#893) o rótulo en el título; ver `retenidoPorPersona()`.
+        if ($motivo = $item->retenidoPorPersona()) {
+            return $no($motivo);
         }
         // #710 — `bloqueado_por_bucle` existe PARA ESTO, y este carril lo ignoraba por completo.
         // El bug real (#626, 9 escalaciones idénticas entre 15:13 y 16:59 del 2026-08-28): el
@@ -670,6 +677,10 @@ class JarvisService
                     . 'sigue contestado igual que antes. Solo Irving o un cambio material '
                     . '(rama/opción/nivel/preguntas distintos) lo destraba.');
             }
+        }
+        // #2155 — la exclusión del pool no se borra: quien sacó el item lo devuelve.
+        if ($item->excluir_pool_automatico) {
+            return $no('Item fuera del pool automático: este carril no lo devuelve a la cola.');
         }
         // #757 — un PARAGUAS con sub-items abiertos no está retenido por una decisión pendiente:
         // puede tener el brief 100% contestado (a veces desde hace días, sin cambiar nunca) y aun
@@ -1041,6 +1052,16 @@ class JarvisService
             return $no('El auto-merge está apagado (circuito.jarvis.automerge.enabled).');
         }
 
+        // #1391 — pausa del auto-merge de B y C (orden de Irving tras el incidente de la Fase E6):
+        // mientras esté puesta, Jarvis solo auto-integra items de nivel A.
+        if ($this->circuito->autoMergeRetenidoPorPausaBC($item)) {
+            Log::channel('roadmap_externo')->info('jarvis-automerge-bloqueado', [
+                'item' => $item->id, 'motivo' => 'pausa_bc',
+            ]);
+
+            return $no('Auto-merge de items B y C en pausa (circuito:automerge-bc): lo integra una persona.');
+        }
+
         // #756 — GUARD nivel_riesgo=C / preguntas[].requiere_irving: `elegibleAutoMerge()` decidía
         // mirando el diff (rutas sensibles, migraciones, frontera dura por texto) pero NUNCA estos
         // dos campos, así que un item C o con una pregunta que se escaló a Irving podía marcarse
@@ -1078,9 +1099,10 @@ class JarvisService
         if ($this->circuito->isPaused()) {
             return $no('Circuito en pausa (kill switch): no se auto-mergea nada.');
         }
-        // FASE 2A.3 — punto único: freno HUMANO frena, el del clasificador sólo informa.
-        if ($item->tieneFrenoHumano()) {
-            return $no('Item con freno humano vigente: frontera dura.');
+        // #2155 — mismo predicado que los carriles de aprobación: `autoMergear()` quita la
+        // exclusión del pool, y eso no se le hace a un item retenido por una persona.
+        if ($motivo = $item->retenidoPorPersona()) {
+            return $no($motivo);
         }
         // #637 — `bloqueado_por_bucle` existe para frenar reintentos automáticos de la MISMA causa
         // (`RoadmapItem::contarEscalacion()` lo sella tras 3+ escalaciones idénticas), pero este
@@ -1115,6 +1137,10 @@ class JarvisService
         }
         if (! $diff) {
             return $no('La rama no trae cambios: no hay nada que integrar.');
+        }
+
+        if ($motivo = $this->circuito->candadoFase1($item, $diff)) {
+            return $no($motivo);
         }
 
         $rutasSensibles = (array) config('circuito.jarvis.automerge.rutas_sensibles', []);
@@ -1402,6 +1428,17 @@ class JarvisService
             return ['cabe' => true, 'motivo' => 'ya_descompuesto', 'eta_segundos' => null];
         }
 
+        // #1463 — dos casos en los que descomponer ya no es opción: no se pregunta, se trabaja por
+        // bloques (un commit por bloque; si la vuelta se corta, el circuito la reanuda).
+        $maxProf = (int) config('roadmap_externo.max_profundidad_creacion', 3);
+        if ($maxProf > 0 && app(RoadmapIntakeService::class)->profundidadDesdeRaiz($item) >= $maxProf) {
+            return ['cabe' => true, 'motivo' => 'profundidad_maxima_no_se_divide', 'eta_segundos' => null];
+        }
+
+        if ($this->ramaConCommitsPropios($item)) {
+            return ['cabe' => true, 'motivo' => 'rama_con_commits_propios_continua', 'eta_segundos' => null];
+        }
+
         if ((int) $item->veces_timeouteo >= 1) {
             return ['cabe' => false, 'motivo' => 'ya_timeouteo_antes', 'eta_segundos' => null];
         }
@@ -1426,6 +1463,39 @@ class JarvisService
         }
 
         return ['cabe' => true, 'motivo' => 'sin_senal_de_riesgo', 'eta_segundos' => $crudo];
+    }
+
+    /**
+     * #1463 — ¿la rama del item (o una `circuito/item-{id}-*` existente) ya trae commits que main
+     * no tiene? Si sí, hay trabajo previo: se continúa desde ahí, no se descompone ni se rehace.
+     */
+    protected function ramaConCommitsPropios(RoadmapItem $item): bool
+    {
+        try {
+            $ramas = [];
+            if ($item->branch) {
+                $ramas[] = (string) $item->branch;
+            }
+            $r = new \Symfony\Component\Process\Process(
+                ['git', 'for-each-ref', '--format=%(refname:short)', 'refs/heads/circuito/item-' . (int) $item->id . '-*'],
+                base_path()
+            );
+            $r->setTimeout(10)->run();
+            if ($r->isSuccessful()) {
+                $ramas = array_merge($ramas, array_filter(array_map('trim', explode("\n", $r->getOutput()))));
+            }
+            foreach (array_unique($ramas) as $rama) {
+                $p = new \Symfony\Component\Process\Process(['git', 'rev-list', '--count', 'main..' . $rama], base_path());
+                $p->setTimeout(10)->run();
+                if ($p->isSuccessful() && (int) trim($p->getOutput()) > 0) {
+                    return true;
+                }
+            }
+        } catch (\Throwable $e) {
+            return false;
+        }
+
+        return false;
     }
 
     /**
@@ -1600,6 +1670,51 @@ class JarvisService
 
             return $requiere && ! $elegida;
         }));
+    }
+
+    /**
+     * #1823 (fase de #1796) — regla «opción recomendada (solo dev)» aplicada a los seguimientos de
+     * #1008. Separa las preguntas sin resolver en las que se resuelven solas con su opción
+     * recomendada (interruptor ON, no frontera dura, hay opción `recomendada`) y las que siguen
+     * yendo a Irving. Interruptor apagado = todo va a Irving (comportamiento anterior). PURA salvo
+     * por leer el interruptor.
+     *
+     * @return array{resueltas:array<int,array>,pendientes:array<int,array>}
+     */
+    public function resolverConOpcionRecomendada(RoadmapItem $item, array $sinResolver): array
+    {
+        if ($sinResolver === [] || ! app(RoadmapCircuitoService::class)->opcionRecomendadaDev()) {
+            return ['resueltas' => [], 'pendientes' => array_values($sinResolver)];
+        }
+
+        $clasificador = new FronteraDuraClassifier();
+        $resueltas = [];
+        $pendientes = [];
+
+        foreach ($sinResolver as $p) {
+            $texto = trim($item->title . ' ' . ($p['pregunta'] ?? '') . ' ' . implode(' ', array_map(
+                fn ($o) => is_array($o) ? (string) ($o['texto'] ?? '') : '',
+                (array) ($p['opciones'] ?? [])
+            )));
+            $rec = null;
+            foreach ((array) ($p['opciones'] ?? []) as $i => $o) {
+                if (is_array($o) && RoadmapItem::boolEstricto($o, 'recomendada') === true) {
+                    $rec = [(string) ($o['clave'] ?? ('opcion_' . ($i + 1))), (string) ($o['texto'] ?? '')];
+                    break;
+                }
+            }
+
+            if ($rec === null || $clasificador->clasificar([], $texto)['frontera']) {
+                $pendientes[] = $p;
+                continue;
+            }
+
+            $p['opcion_elegida'] = $rec[0];
+            $p['_texto_elegido'] = $rec[1];
+            $resueltas[] = $p;
+        }
+
+        return ['resueltas' => $resueltas, 'pendientes' => $pendientes];
     }
 
     /**

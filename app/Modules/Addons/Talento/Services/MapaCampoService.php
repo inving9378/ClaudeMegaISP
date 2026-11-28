@@ -1,0 +1,338 @@
+<?php
+
+namespace App\Modules\Addons\Talento\Services;
+
+use App\Models\Task;
+use App\Models\User;
+use App\Modules\Addons\Talento\Models\TalentoArea;
+use App\Modules\Addons\Talento\Models\TalentoColaborador;
+use App\Modules\Addons\Talento\Models\TalentoWorkOrderType;
+use App\Modules\Addons\Talento\Support\AreaColaborador;
+use App\Modules\Addons\Talento\Support\PermisosApp;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
+
+/**
+ * Pestaña «Mapa» de la app de campo (19-nov-2026, plática con el encargado de planta externa): la red
+ * de fibra para ubicarse, solo para ver, y las órdenes de la persona como pines. Lo de editar la red
+ * sigue solo en Mapa de red (web).
+ *
+ * 20-nov-2026: el mapa y los pines son solo de planta externa y de quien revisa sus carpetas.
+ */
+class MapaCampoService
+{
+    // dialog de mapared_layers → tipo que dibuja la app. Las notas internas y los clientes no se mandan.
+    private const PUNTOS = [
+        'service_box'  => 'caja',
+        'junction_box' => 'empalme',
+        'pole'         => 'poste',
+        'site'         => 'site',
+        'cupboard'     => 'gabinete',
+        'kmz'          => 'otro',
+    ];
+
+    // Lo terminado se sigue viendo en verde unos días para que el técnico vea lo que ya cerró.
+    private const DIAS_TERMINADAS = 7;
+
+    public const AREA = 'Planta externa';
+
+    /** Permiso de quien revisa las carpetas de pines (Talento → Recorridos). */
+    public const PERMISO_REVISAR = 'talento.recorridos.manage';
+
+    /**
+     * Quién tiene la pestaña (20-nov-2026): el personal del área «Planta externa» (la asignada en su ficha o,
+     * sin área, la de su departamento: Support/AreaColaborador, la misma regla de Equipos), el supervisor del
+     * área, quien revisa las carpetas en Recorridos y el rol con talento.app.mapa.
+     */
+    public function veMapa(?User $user, ?TalentoColaborador $colaborador): bool
+    {
+        if (! $user || ! $colaborador || $colaborador->status !== 'active') {
+            return false;
+        }
+        // Quien revisa las carpetas, o el rol con el permiso de la app (Roles y permisos → «App de campo»).
+        if ($user->can(self::PERMISO_REVISAR) || $user->can(PermisosApp::MAPA)) {
+            return true;
+        }
+        $area = $this->area();
+        if (! $area) {
+            return Str::lower(Str::ascii(trim((string) $colaborador->department))) === Str::lower(self::AREA);
+        }
+
+        return AreaColaborador::pertenece($colaborador, $area) || (int) $area->supervisor_colaborador_id === (int) $colaborador->id;
+    }
+
+    public function area(): ?TalentoArea
+    {
+        return TalentoArea::activas()->get()
+            ->first(fn (TalentoArea $a) => Str::lower(Str::ascii(trim($a->nombre))) === Str::lower(self::AREA));
+    }
+
+    /**
+     * Red en formato compacto: rutas [id, nombre, color, [[lat,lng]…]], puntos [id, tipo, nombre, lat, lng]
+     * y zonas [id, nombre, [[lat,lng]…]]. La versión cambia cuando cambia la red; la app la guarda y solo
+     * vuelve a bajar todo cuando no coincide. Solo las carpetas de la red vigente (carpetasRed()).
+     *
+     * @return array{version: string, rutas: array, puntos: array, zonas: array}
+     */
+    public function red(): array
+    {
+        $version = $this->versionRed();
+        $carpetas = $this->carpetasRed();
+
+        return Cache::remember('talento.mapa_campo.red.' . md5($version), now()->addHours(12), function () use ($version, $carpetas) {
+            $rutas = $puntos = $zonas = [];
+            DB::table('mapared_layers')
+                ->when($carpetas !== null, fn ($q) => $q->whereIn('project_id', $carpetas))
+                ->whereIn('dialog', ['route', 'region', ...array_keys(self::PUNTOS)])
+                ->select(['id', 'type', 'dialog', 'color', 'coords', 'data', 'lat', 'lng', 'nombre_gen'])
+                ->orderBy('id')
+                ->chunk(1000, function ($filas) use (&$rutas, &$puntos, &$zonas) {
+                    foreach ($filas as $f) {
+                        $nombre = $this->nombre($f);
+                        if ($f->dialog === 'route') {
+                            if ($linea = $this->linea($f->coords)) {
+                                $rutas[] = [$f->id, $nombre, $f->color ?: null, $linea];
+                            }
+                        } elseif ($f->dialog === 'region') {
+                            if ($linea = $this->linea($f->coords)) {
+                                $zonas[] = [$f->id, $nombre, $linea];
+                            }
+                        } elseif ($punto = $this->punto($f)) {
+                            $puntos[] = [$f->id, self::PUNTOS[$f->dialog], $nombre, $punto[0], $punto[1]];
+                        }
+                    }
+                });
+
+            return ['version' => $version, 'rutas' => $rutas, 'puntos' => $puntos, 'zonas' => $zonas];
+        });
+    }
+
+    public function versionRed(): string
+    {
+        $carpetas = $this->carpetasRed();
+        $r = DB::table('mapared_layers')
+            ->when($carpetas !== null, fn ($q) => $q->whereIn('project_id', $carpetas))
+            ->selectRaw('COUNT(*) n, MAX(updated_at) u, MAX(id) m')->first();
+
+        // Con las carpetas en la versión, la app vuelve a bajar la red cuando cambian.
+        return "{$r->n}-{$r->m}-" . ($r->u ? strtotime($r->u) : 0) . ($carpetas !== null ? '-' . substr(md5(implode(',', $carpetas)), 0, 8) : '');
+    }
+
+    /**
+     * 23-nov-2026 (el encargado de planta externa: «el mapa sale con varias líneas duplicadas»): ids de las
+     * carpetas del Mapa de red que la app dibuja, las raíces de config talento.mapa_campo.carpetas_red y
+     * todo lo que cuelga de ellas. Null = ninguna existe y se dibuja todo.
+     *
+     * @return int[]|null
+     */
+    public function carpetasRed(): ?array
+    {
+        $nombres = array_values(array_filter(array_map(fn ($n) => Str::lower(trim((string) $n)), (array) config('talento.mapa_campo.carpetas_red', []))));
+        if (! $nombres) {
+            return null;
+        }
+        $marcas = implode(',', array_fill(0, count($nombres), '?'));
+        $ids = array_map(fn ($f) => (int) $f->id, DB::select(
+            "WITH RECURSIVE t AS (SELECT id FROM mapared_proyects WHERE parent_id IS NULL AND LOWER(TRIM(name)) IN ($marcas)
+             UNION ALL SELECT p.id FROM mapared_proyects p JOIN t ON p.parent_id = t.id) SELECT id FROM t ORDER BY id",
+            $nombres
+        ));
+
+        return $ids ?: null;
+    }
+
+    /**
+     * Órdenes de la persona con su ubicación: abiertas y las terminadas de los últimos días. La ubicación
+     * sale del pin del que nació la orden, luego de las coordenadas de su plantilla, de la caja, del
+     * cliente y al final de la propia orden. Las que no tienen ninguna solo se cuentan.
+     *
+     * @return array{ordenes: array, sin_ubicacion: int}
+     */
+    public function ordenesDe(User $user): array
+    {
+        // Quien revisa las carpetas ve todas las órdenes de planta externa (las suyas y las de su gente).
+        $todas = $user->can(self::PERMISO_REVISAR);
+        $tipos = $todas ? TalentoWorkOrderType::where('area', TalentoWorkOrderType::AREA_PLANTA_EXTERNA)->pluck('id')->all() : [];
+
+        $tareas = Task::query()
+            ->where(fn ($q) => $q->whereHas('users', fn ($u) => $u->where('users.id', $user->id))
+                ->when($tipos, fn ($q) => $q->orWhereIn('talento_type_id', $tipos)))
+            // La que el técnico canceló sale de su mapa mientras el supervisor la atiende; quien revisa sí la ve.
+            ->when(! $todas, fn ($q) => app(IncidenciasOrdenService::class)->scopeSinAbierta($q))
+            ->where(fn ($q) => $q->whereNull('archived')->orWhere('archived', false))
+            // 26-nov-2026 (pedido del jefe de planta externa): la que ya se validó sale del mapa; antes seguía 7 días.
+            ->whereNull('validated_at')
+            ->where(function ($q) {
+                $q->whereIn('status', AgendaOrdenesService::ESTADOS_ABIERTOS)
+                    ->orWhere(fn ($q) => $q->where('status', 'Done')->where('finish_at', '>=', now()->subDays(self::DIAS_TERMINADAS)));
+            })
+            ->with(['users:id,name,father_last_name'])
+            ->get(['id', 'title', 'priority', 'status', 'start_date', 'start_time', 'caja_id', 'client_main_information_id', 'geo_data']);
+
+        $ubicaciones = $this->ubicaciones($tareas);
+        $carpetas = $this->carpetasDe($tareas->pluck('id')->all());
+        $ordenes = [];
+        foreach ($tareas as $t) {
+            if (! isset($ubicaciones[$t->id])) {
+                continue;
+            }
+            [$lat, $lng] = $ubicaciones[$t->id];
+            $ordenes[] = [
+                'id'        => $t->id,
+                'titulo'    => $t->title ?: 'Orden',
+                'prioridad' => $t->priority,
+                'estado'    => $t->status,
+                'dia'       => $t->start_date ? substr((string) $t->start_date, 0, 10) : null,
+                'hora'      => $t->start_time ? substr((string) $t->start_time, 11, 5) : null,
+                'lat'       => $lat,
+                'lng'       => $lng,
+                // La app abre el detalle solo de las suyas; de las demás muestra a quién se asignó.
+                'mia'       => $t->users->contains('id', $user->id),
+                'asignados' => $t->users->map(fn ($u) => trim($u->name . ' ' . $u->father_last_name))->values()->all(),
+                // 26-nov-2026: la carpeta del pin del que salió; la app la esconde con su carpeta.
+                'carpeta_id' => $carpetas[$t->id] ?? null,
+            ];
+        }
+
+        return [
+            'ordenes'       => $ordenes,
+            'sin_ubicacion' => $tareas->count() - count($ordenes),
+            'rutas'         => $this->rutasTrazadas(array_unique(array_filter(array_column($ordenes, 'carpeta_id')))),
+        ];
+    }
+
+    /** @return array<int, int> id de la tarea → carpeta (recorrido) del pin del que salió */
+    private function carpetasDe(array $tareaIds): array
+    {
+        if (! $tareaIds || ! Schema::hasTable('talento_hallazgo_ordenes')) {
+            return [];
+        }
+
+        return DB::table('talento_hallazgo_ordenes as ho')->join('talento_hallazgos as h', 'h.id', '=', 'ho.hallazgo_id')
+            ->whereIn('ho.tarea_id', $tareaIds)->orderByDesc('ho.id')
+            ->pluck('h.recorrido_id', 'ho.tarea_id')->map(fn ($id) => (int) $id)->all();
+    }
+
+    /**
+     * La ruta que el jefe dibujó en la carpeta de esas órdenes (26-nov-2026): quien recibe la orden la ve en su mapa
+     * para seguirla, con lo que mide.
+     */
+    private function rutasTrazadas(array $carpetaIds): array
+    {
+        if (! $carpetaIds || ! Schema::hasColumn('talento_recorridos', 'ruta_trazada')) {
+            return [];
+        }
+
+        return DB::table('talento_recorridos')->whereIn('id', $carpetaIds)->whereNull('deleted_at')->whereNotNull('ruta_trazada')
+            ->orderBy('id')->get(['id', 'titulo', 'ruta_trazada', 'ruta_trazada_m'])
+            ->map(fn ($c) => [
+                'carpeta_id' => (int) $c->id,
+                'titulo'     => $c->titulo,
+                'puntos'     => json_decode((string) $c->ruta_trazada, true) ?: [],
+                'metros'     => (int) $c->ruta_trazada_m,
+            ])->values()->all();
+    }
+
+    /** @return array<int, array{0: float, 1: float}> id de la tarea → [lat, lng] */
+    private function ubicaciones($tareas): array
+    {
+        $ids = $tareas->pluck('id')->all();
+        if (! $ids) {
+            return [];
+        }
+
+        $res = [];
+        $poner = function (int $id, $lat, $lng) use (&$res) {
+            if (! isset($res[$id]) && is_numeric($lat) && is_numeric($lng) && (float) $lat != 0.0) {
+                $res[$id] = [round((float) $lat, 6), round((float) $lng, 6)];
+            }
+        };
+
+        if (Schema::hasTable('talento_hallazgo_ordenes')) {
+            DB::table('talento_hallazgo_ordenes as ho')->join('talento_hallazgos as h', 'h.id', '=', 'ho.hallazgo_id')
+                ->whereIn('ho.tarea_id', $ids)->whereNotNull('h.lat')->orderBy('ho.id')
+                ->get(['ho.tarea_id', 'h.lat', 'h.lng'])
+                ->each(fn ($r) => $poner((int) $r->tarea_id, $r->lat, $r->lng));
+        }
+
+        DB::table('talento_work_order_data')->whereIn('tarea_id', $ids)->get(['tarea_id', 'schema_snapshot', 'values'])
+            ->each(function ($d) use ($poner) {
+                $valores = json_decode((string) $d->values, true) ?: [];
+                foreach (json_decode((string) $d->schema_snapshot, true) ?: [] as $campo) {
+                    if (($campo['type'] ?? null) === 'coordenadas' && ($par = $this->par($valores[$campo['key'] ?? ''] ?? null))) {
+                        $poner((int) $d->tarea_id, $par[0], $par[1]);
+                    }
+                }
+            });
+
+        $cajas = $tareas->whereNotNull('caja_id')->pluck('caja_id', 'id')->all();
+        if ($cajas) {
+            $capas = DB::table('mapared_layers')->whereIn('id', array_unique($cajas))->get(['id', 'lat', 'lng'])->keyBy('id');
+            foreach ($cajas as $tareaId => $cajaId) {
+                if ($c = $capas->get($cajaId)) {
+                    $poner((int) $tareaId, $c->lat, $c->lng);
+                }
+            }
+        }
+
+        $clientes = $tareas->whereNotNull('client_main_information_id')->pluck('client_main_information_id', 'id')->all();
+        if ($clientes) {
+            $geo = DB::table('client_main_information')->whereIn('id', array_unique($clientes))->pluck('geo_data', 'id');
+            foreach ($clientes as $tareaId => $infoId) {
+                if ($par = $this->par($geo->get($infoId))) {
+                    $poner((int) $tareaId, $par[0], $par[1]);
+                }
+            }
+        }
+
+        foreach ($tareas as $t) {
+            if ($par = $this->par($t->geo_data)) {
+                $poner((int) $t->id, $par[0], $par[1]);
+            }
+        }
+
+        return $res;
+    }
+
+    /** «19.43,-99.13» → [19.43, -99.13]; cualquier otro formato, null. */
+    private function par($texto): ?array
+    {
+        if (! is_string($texto) || ! preg_match('/^\s*(-?\d{1,3}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)\s*$/', $texto, $m)) {
+            return null;
+        }
+
+        return abs((float) $m[1]) <= 90 && abs((float) $m[2]) <= 180 ? [(float) $m[1], (float) $m[2]] : null;
+    }
+
+    private function nombre(object $f): ?string
+    {
+        $data = json_decode((string) $f->data, true);
+        $nombre = is_array($data) ? trim((string) ($data['name'] ?? '')) : '';
+
+        return $nombre !== '' ? $nombre : ($f->nombre_gen ?: null);
+    }
+
+    private function punto(object $f): ?array
+    {
+        if (is_numeric($f->lat) && is_numeric($f->lng)) {
+            return [round((float) $f->lat, 6), round((float) $f->lng, 6)];
+        }
+        $c = json_decode((string) $f->coords, true);
+
+        return isset($c['lat'], $c['lng']) ? [round((float) $c['lat'], 6), round((float) $c['lng'], 6)] : null;
+    }
+
+    private function linea(?string $coords): ?array
+    {
+        $puntos = [];
+        foreach (json_decode((string) $coords, true) ?: [] as $p) {
+            if (isset($p['lat'], $p['lng'])) {
+                $puntos[] = [round((float) $p['lat'], 6), round((float) $p['lng'], 6)];
+            }
+        }
+
+        return count($puntos) >= 2 ? $puntos : null;
+    }
+}

@@ -27,6 +27,12 @@ class CatalogoPermisosCircuito
             'recomendacion' => ['super-administrator' => 'conceder', 'DESARROLLADOR' => 'revisar'],
             'porque'        => 'Aprobar es lo que convierte una propuesta en trabajo real. Concédelo solo a quien responda por el resultado.',
         ],
+        'roadmap.visto_bueno' => [
+            'habilita'      => 'Aprobar (dispara el merge) o rechazar el visto bueno visual de un item desde su ficha.',
+            'consecuencia'  => 'Aprobar integra el código del item a main; rechazar lo devuelve a ejecución con tu comentario.',
+            'recomendacion' => ['super-administrator' => 'conceder', 'DESARROLLADOR' => 'conceder'],
+            'porque'        => 'Aprobar integra código; debe estar en manos de quien responde por lo que se ve en pantalla.',
+        ],
         'circuito.disparar' => [
             'habilita'      => 'Adelantar el scheduler y lanzar una vuelta sin esperar al cron.',
             'consecuencia'  => 'Arranca de inmediato un agente con permisos de escritura sobre el repositorio.',

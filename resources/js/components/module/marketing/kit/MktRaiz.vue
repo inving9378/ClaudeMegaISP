@@ -56,7 +56,7 @@ export default {
 <style scoped>
 .mkt-raiz {
     /* Paleta del sistema LM (bootstrap.min.css servido) */
-    --mkt-primario: #5156be;
+    --mkt-primario: var(--mn-principal);
     --mkt-exito: #2ab57d;
     --mkt-info: #4ba6ef;
     --mkt-aviso: #ffbf53;
@@ -76,20 +76,20 @@ export default {
     /* Sombra de q-card de Quasar (la tarjeta del Listado de Clientes) */
     --mkt-sombra: 0 1px 5px rgba(0, 0, 0, 0.2), 0 2px 2px rgba(0, 0, 0, 0.14), 0 3px 1px -2px rgba(0, 0, 0, 0.12);
     /* Pestañas tipo carpeta y bloques de la ficha de Cliente (ClientCrud / InformationClientCrud) */
-    --mkt-carpeta: #4f46e5;
+    --mkt-carpeta: var(--mn-principal);
     --mkt-carpeta-fondo: #f3f4f6;
     --mkt-carpeta-texto: #4b5563;
     --mkt-carpeta-borde: #e5e7eb;
-    --mkt-carpeta-hover: #e0e7ff;
-    --mkt-carpeta-hover-texto: #4338ca;
+    --mkt-carpeta-hover: var(--mn-100);
+    --mkt-carpeta-hover-texto: var(--mn-principal);
     --mkt-bloque-fondo: #ffffff;
     --mkt-bloque-borde: #e5e7eb;
     --mkt-kpi-fondo: #f8fafc;
     --mkt-kpi-borde: #eef0f3;
     --mkt-kpi-valor: #334155;
     /* Avatar de iniciales (`.cic-avatar` de la ficha de Cliente) */
-    --mkt-avatar-fondo: #eef2ff;
-    --mkt-avatar-texto: #4f46e5;
+    --mkt-avatar-fondo: var(--mn-50);
+    --mkt-avatar-texto: var(--mn-principal);
     --mkt-fuente: "IBM Plex Sans", sans-serif;
     /* Rojo y verde de Quasar → los del sistema (Clientes: btn-danger / btn-success), solo dentro de Marketing. */
     --q-negative: #fd625e;
@@ -112,15 +112,15 @@ export default {
     --mkt-carpeta-fondo: #26262c;
     --mkt-carpeta-texto: #9ca3af;
     --mkt-carpeta-borde: #2c2c34;
-    --mkt-carpeta-hover: #312e81;
-    --mkt-carpeta-hover-texto: #c7d2fe;
+    --mkt-carpeta-hover: var(--mn-800);
+    --mkt-carpeta-hover-texto: var(--mn-100);
     --mkt-bloque-fondo: #1d1d21;
     --mkt-bloque-borde: #2c2c34;
     --mkt-kpi-fondo: #26262c;
     --mkt-kpi-borde: #2c2c34;
     --mkt-kpi-valor: #e5e7eb;
-    --mkt-avatar-fondo: #312e81;
-    --mkt-avatar-texto: #c7d2fe;
+    --mkt-avatar-fondo: var(--mn-800);
+    --mkt-avatar-texto: var(--mn-100);
 }
 /* Margen del Listado de Clientes (`div.q-pa-md` alrededor de la tarjeta). */
 .mkt-raiz--pantalla { padding: 0 16px 16px; }

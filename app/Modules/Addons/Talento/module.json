@@ -66,10 +66,23 @@
         { "name": "talento.recorridos.view",      "description": "Ver recorridos de planta externa, sus hallazgos y fotos" },
         { "name": "talento.recorridos.manage",    "description": "Importar recorridos (Geo Tracker), clasificar sus hallazgos, recortar la ruta y enviarlos" },
         { "name": "talento.recorridos.categorias.manage", "description": "Editar el catálogo de categorías de hallazgo de los recorridos" },
-        { "name": "talento.work_order_templates.manage", "description": "Administrar tipos y plantillas de órdenes de planta externa (campos y materiales)" }
+        { "name": "talento.work_order_templates.manage", "description": "Administrar tipos y plantillas de órdenes de planta externa (campos y materiales)" },
+        { "name": "talento.app.ordenes",          "description": "App de campo: trabajar sus órdenes (pestaña Órdenes, órdenes en Hoy, secciones de campo) aunque su puesto no sea técnico" },
+        { "name": "talento.app.mapa",             "description": "App de campo: pestaña Mapa (red, sus órdenes y pines al encargado) aunque no sea de planta externa" },
+        { "name": "talento.app.prospectos",       "description": "App de campo: dar de alta y ver sus prospectos del CRM (además necesita crm_add_crm)" },
+        { "name": "talento.encuestas.manage",     "description": "Encuestas de atención de Mostrador: ver resultados y capturar las que se hacen por llamada" },
+        { "name": "talento.teams.manage",         "description": "Administrar los equipos fijos de un área (planta externa) y su supervisor" },
+        { "name": "talento.work_orders.assign_team", "description": "Asignar una orden de trabajo a un equipo fijo (solo los equipos del área que supervisa)" }
     ],
 
     "menu": [
+        {
+            "label": "Mi espacio",
+            "icon": "user",
+            "permission": "portal.colaborador",
+            "url": "/talento/portal",
+            "config_flag": "unificacion.interruptores.mi_espacio_menu_n21"
+        },
         {
             "label": "Talento",
             "icon": "users",
@@ -84,7 +97,9 @@
                 { "label": "Dispositivos",     "url": "/talento/dispositivos",       "permission": "talento.devices.view" },
                 { "label": "Proyectos",        "url": "/talento/proyectos",          "permission": "talento.projects.view" },
                 { "label": "Calidad de caja",  "url": "/talento/calidad",            "permission": "talento.quality.view" },
+                { "label": "Potencia de cajas", "url": "/talento/cajas",            "permission": "talento.caja.view" },
                 { "label": "Recorridos",       "url": "/talento/recorridos",         "permission": "talento.recorridos.view" },
+                { "label": "Encuestas de atención", "url": "/talento/encuestas",     "permission": "talento.encuestas.manage" },
                 { "label": "Penalizaciones",   "url": "/talento/penalizaciones",     "permission": "talento.penalties.view" },
                 { "label": "Credenciales",     "url": "/talento/credenciales",       "permission": "talento.credentials.view" },
                 { "label": "Paquetes de documentos", "url": "/talento/expediente/paquetes", "permission": "talento.expediente.paquetes.manage" },
@@ -98,9 +113,10 @@
                 { "label": "Artículos de vendedor", "url": "/talento/articulos-vendedor", "permission": "talento.selleritems.view" },
                 { "label": "Caja de vendedor", "url": "/talento/caja-vendedor",    "permission": "talento.caja-vendedor.view" },
                 { "label": "Comisiones",       "url": "/talento/comisiones",       "permission": "talento.comisiones.view" },
-                { "label": "Reglas de desempeño semanal", "url": "/talento/reglas-desempeno", "permission": "talento.reglas_desempeno.view" },
+                { "label": "Reglas de desempeño", "url": "/talento/reglas-desempeno", "permission": "talento.reglas_desempeno.view" },
                 { "label": "Documentos pendientes", "url": "/talento/documentos-pendientes", "permission": "talento.documentos.ver-todos" },
-                { "label": "Plantillas de orden", "url": "/talento/plantillas-orden", "permission": "talento.work_order_templates.manage" }
+                { "label": "Plantillas de orden", "url": "/talento/plantillas-orden", "permission": "talento.work_order_templates.manage" },
+                { "label": "Equipos",          "url": "/talento/equipos",            "permission": "talento.teams.manage" }
             ]
         }
     ],

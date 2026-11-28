@@ -37,40 +37,22 @@ class TalentoFieldFlowController extends Controller
      * real = talento.work_orders.manage o talento.employees.view (mismo
      * criterio que esStaffOrdenes() del hermano).
      */
-    private function esStaffOrdenes(): bool
+    /** #1915: alcance por equipo (AlcanceSupervisionService); null = todas (rol alto). */
+    private function idsColaboradoresVisibles(): ?array
     {
-        return auth()->user()->can('talento.work_orders.manage') || auth()->user()->can('talento.employees.view');
+        return app(\App\Modules\Addons\Talento\Services\AlcanceOrdenesService::class)->colaboradorIdsVisibles(auth()->user());
     }
 
-    /** Ids de talento_colaboradores que el usuario actual puede VER: uno mismo + su equipo directo. */
-    private function idsColaboradoresVisibles(): array
+    /** Lo visible SIN uno mismo (verse a uno mismo no da gestionar); null = todas (rol alto). */
+    private function idsColaboradoresGestionables(): ?array
     {
-        $miPropioColaborador = Actor::for(auth()->user())->talento();
-        if (! $miPropioColaborador) {
-            return [];
+        $ids = $this->idsColaboradoresVisibles();
+        if ($ids === null) {
+            return null;
         }
+        $propio = Actor::for(auth()->user())->talento();
 
-        return $miPropioColaborador->subordinados()->pluck('id')
-            ->push($miPropioColaborador->id)
-            ->unique()->values()->all();
-    }
-
-    /**
-     * Ids de talento_colaboradores que el usuario actual puede GESTIONAR
-     * (firmar/aceptar en su nombre): SU EQUIPO DIRECTO, sin incluirse a sí
-     * mismo — mismo criterio que 'ordenes_manage' en
-     * TalentoColaboradorController::ficha() ("verse a uno mismo no debe dar
-     * de gratis" la capacidad de gestión; el propio técnico firma/completa
-     * su OT desde la app de campo, no desde esta pantalla admin).
-     */
-    private function idsColaboradoresGestionables(): array
-    {
-        $miPropioColaborador = Actor::for(auth()->user())->talento();
-        if (! $miPropioColaborador) {
-            return [];
-        }
-
-        return $miPropioColaborador->subordinados()->pluck('id')->unique()->values()->all();
+        return array_values(array_diff($ids, $propio ? [$propio->id] : []));
     }
 
     private function colaboradorIdDeLaOrden(int $workOrderId): ?int
@@ -81,20 +63,22 @@ class TalentoFieldFlowController extends Controller
 
     private function puedeVerFlujoDe(int $workOrderId): bool
     {
-        if ($this->esStaffOrdenes()) {
+        $ids = $this->idsColaboradoresVisibles();
+        if ($ids === null) {
             return true;
         }
         $colaboradorId = $this->colaboradorIdDeLaOrden($workOrderId);
-        return $colaboradorId !== null && in_array($colaboradorId, $this->idsColaboradoresVisibles(), true);
+        return $colaboradorId !== null && in_array($colaboradorId, $ids, true);
     }
 
     private function puedeGestionarFlujoDe(int $workOrderId): bool
     {
-        if ($this->esStaffOrdenes()) {
+        $ids = $this->idsColaboradoresGestionables();
+        if ($ids === null) {
             return true;
         }
         $colaboradorId = $this->colaboradorIdDeLaOrden($workOrderId);
-        return $colaboradorId !== null && in_array($colaboradorId, $this->idsColaboradoresGestionables(), true);
+        return $colaboradorId !== null && in_array($colaboradorId, $ids, true);
     }
 
     private function b5a(): bool
@@ -153,7 +137,7 @@ class TalentoFieldFlowController extends Controller
             // celulares y cámaras fotográficas actuales" — heic/heif es el
             // formato por defecto de iPhone desde iOS 11, avif lo usan
             // algunos Android/Chrome recientes. Watermarking real (GD) solo
-            // para jpg/jpeg/png/webp — ver FieldMediaService::applyWatermark().
+            // para jpg/jpeg/png/webp — ver FotoComunService::procesar().
             'file'        => 'required|file|mimes:jpg,jpeg,png,webp,heic,heif,avif|max:10240',
             'type'        => 'required|in:presentation,completion,ine_front,ine_back,proof_address,modem_sn,other',
             'captured_lat'=> 'nullable|numeric|between:-90,90',
@@ -459,9 +443,10 @@ class TalentoFieldFlowController extends Controller
         $order = $this->unified->showForAdmin((int) $workOrderId);
         abort_if(! $order, 404, 'Orden de trabajo no encontrada.');
 
-        if (! $this->esStaffOrdenes()) {
+        $idsVisibles = $this->idsColaboradoresVisibles();
+        if ($idsVisibles !== null) {
             $colaboradorId = $order['colaborador_id'] ?? null;
-            if (! ($colaboradorId !== null && in_array((int) $colaboradorId, $this->idsColaboradoresVisibles(), true))) {
+            if (! ($colaboradorId !== null && in_array((int) $colaboradorId, $idsVisibles, true))) {
                 $this->denegar();
             }
         }

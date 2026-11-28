@@ -14,13 +14,19 @@
                         </div>
                     </div>
 
-                    <label class="form-label" for="ro_fecha">Nuevo día</label>
-                    <FechaHoraOrden v-model="nueva" input-id="ro_fecha" :desde="hoy" />
-                    <div class="form-text mb-3">De hoy en adelante. Si no eliges hora se queda la que tenía.</div>
+                    <template v-if="!cancelada">
+                        <label class="form-label" for="ro_fecha">Nuevo día</label>
+                        <FechaHoraOrden v-model="nueva" input-id="ro_fecha" :desde="hoy" :orden-id="orden.id" />
+                        <div class="form-text mb-3">De hoy en adelante. Si no eliges hora se queda la que tenía.</div>
+                    </template>
+                    <div v-else class="alert alert-warning py-2 small">
+                        <i class="fa fa-ban me-1"></i>El cliente canceló: no hace falta nuevo día ni hora.
+                        {{ cancelacion === 'eliminar' ? 'Se eliminará la orden (queda en «Ver eliminadas»).' : 'Se envía al supervisor, que la elimina o la reactiva.' }}
+                    </div>
 
                     <label class="form-label" for="ro_motivo">¿Por qué se mueve?</label>
                     <div class="ro-rapidos">
-                        <button v-for="m in rapidos" :key="m" type="button" class="ro-chip" @click="usarMotivo(m)">{{ m }}</button>
+                        <button v-for="m in rapidos" :key="m" type="button" class="ro-chip" :class="{ 'ro-chip-on': m === 'Me la cancelaron' && cancelada }" @click="usarMotivo(m)">{{ m }}</button>
                     </div>
                     <textarea id="ro_motivo" v-model="motivo" class="form-control" rows="3" maxlength="500"
                               placeholder="Ej. El cliente pidió que se revise hasta el día 15."></textarea>
@@ -33,7 +39,10 @@
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-outline-secondary" :disabled="guardando" @click="cerrar">Cancelar</button>
-                    <button type="button" class="btn btn-primary" :disabled="guardando || !listo" @click="guardar">
+                    <button v-if="cancelada" type="button" class="btn btn-danger" :disabled="guardando" @click="cancelarOrden">
+                        <span v-if="guardando" class="spinner-border spinner-border-sm me-1"></span>{{ cancelacion === 'eliminar' ? 'Eliminar orden' : 'Enviar al supervisor' }}
+                    </button>
+                    <button v-else type="button" class="btn btn-primary" :disabled="guardando || !listo" @click="guardar">
                         <span v-if="guardando" class="spinner-border spinner-border-sm me-1"></span>Mover orden
                     </button>
                 </div>
@@ -64,8 +73,11 @@ export default {
         url: { type: String, required: true },
         // Día ya propuesto (p. ej. al arrastrar la orden en la agenda): "YYYY-MM-DD" o "YYYY-MM-DD HH:mm".
         fechaInicial: { type: String, default: null },
+        // #1860: null = «Me la cancelaron» sigue como motivo normal; 'eliminar' (con permiso) o 'supervisor'.
+        cancelacion: { type: String, default: null },
+        urlCancelada: { type: String, default: "" },
     },
-    emits: ["cerrar", "reprogramada"],
+    emits: ["cerrar", "reprogramada", "cancelada"],
     data() {
         const d = new Date();
         return {
@@ -88,6 +100,10 @@ export default {
         atrasada() {
             return this.orden.atrasada || (this.orden.fecha && this.orden.fecha < this.hoy);
         },
+        // #1860: «Me la cancelaron» solo cambia el flujo donde el padre da `cancelacion` (panel de Órdenes).
+        cancelada() {
+            return !!this.cancelacion && /me la cancelaron/i.test(this.motivo);
+        },
         listo() {
             return this.nueva && this.nueva.slice(0, 10) >= this.hoy && this.motivo.trim().length >= 5;
         },
@@ -98,6 +114,24 @@ export default {
         },
         usarMotivo(m) {
             this.motivo = this.motivo.trim() ? `${this.motivo.trim()}. ${m}` : m;
+        },
+        // El padre abre el modal de eliminar (con permiso) o manda la orden al supervisor (sin él).
+        async cancelarOrden() {
+            if (this.cancelacion === "eliminar") {
+                this.$emit("cancelada", { accion: "eliminar", orden: this.orden });
+                return;
+            }
+            this.guardando = true;
+            this.error = "";
+            try {
+                const { data } = await axios.post(this.urlCancelada, { nota: this.motivo.trim() });
+                this.$emit("reprogramada", data);
+            } catch (e) {
+                const d = e.response?.data;
+                this.error = d?.error || d?.message || "No se pudo enviar la orden al supervisor.";
+            } finally {
+                this.guardando = false;
+            }
         },
         fechaLarga(f) {
             const [y, m, d] = f.split("-").map(Number);
@@ -142,6 +176,10 @@ export default {
     border-radius: 14px;
     padding: 2px 10px;
     font-size: 12px;
+}
+.ro-chip-on {
+    background: rgba(220, 53, 69, 0.12);
+    border-color: #dc3545;
 }
 .ro-chip:hover {
     background: rgba(26, 115, 232, 0.08);

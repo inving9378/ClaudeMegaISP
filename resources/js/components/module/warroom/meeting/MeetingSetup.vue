@@ -62,7 +62,7 @@
                             </div>
                             <div class="wr-setup-toggle-row">
                                 <label class="wr-setup-toggle-label">Sugerencias IA del moderador</label>
-                                <q-toggle v-model="form.settings.ai_suggestions" color="purple" dense />
+                                <q-toggle v-model="form.settings.ai_suggestions" color="primary" dense />
                             </div>
                             <div class="wr-setup-toggle-row">
                                 <label class="wr-setup-toggle-label">Sonidos de alerta</label>
@@ -151,7 +151,7 @@
                                 class="wr-setup-input-sm"
                                 :disabled="!sec.active"
                             />
-                            <q-toggle v-model="sec.active" color="purple" dense />
+                            <q-toggle v-model="sec.active" color="primary" dense />
                         </div>
                     </div>
                 </div>
@@ -379,7 +379,7 @@ async function submit() {
 .wr-setup-section-hint {
     margin-left: auto;
     font-size: 10px;
-    color: #534AB7;
+    color: var(--mn-principal-texto);
     text-transform: none;
     letter-spacing: 0;
 }
@@ -400,7 +400,7 @@ async function submit() {
     outline: none;
 }
 
-.wr-setup-input:focus { border-color: #534AB7; }
+.wr-setup-input:focus { border-color: var(--mn-principal); }
 .wr-setup-input-sm {
     background: rgba(255,255,255,0.06);
     border: 1px solid rgba(255,255,255,0.1);
@@ -427,7 +427,7 @@ async function submit() {
 .wr-setup-duration {
     font-size: 20px;
     font-weight: 600;
-    color: #534AB7;
+    color: var(--mn-principal-texto);
     padding-top: 4px;
 }
 
@@ -456,8 +456,8 @@ async function submit() {
 .wr-attendee-avatar {
     width: 26px; height: 26px;
     border-radius: 50%;
-    background: rgba(83,74,183,0.3);
-    color: #a89ff5;
+    background: rgba(var(--mn-principal-rgb), 0.3);
+    color: var(--mn-300);
     font-size: 12px;
     font-weight: 600;
     display: flex; align-items: center; justify-content: center;
@@ -507,7 +507,7 @@ async function submit() {
     line-height: 1;
     transition: color 0.12s, background 0.12s;
 }
-.wr-agenda-order-btn:hover:not(:disabled) { color: #c5bfff; background: rgba(83,74,183,0.2); }
+.wr-agenda-order-btn:hover:not(:disabled) { color: var(--mn-100); background: rgba(var(--mn-principal-rgb), 0.2); }
 .wr-agenda-order-btn:disabled { opacity: 0.2; cursor: default; }
 
 /* Error */
@@ -531,7 +531,7 @@ async function submit() {
 }
 .wr-setup-btn-cancel { color: #9999b0; }
 .wr-setup-btn-start {
-    background: #534AB7 !important;
+    background: var(--mn-principal) !important;
     color: #fff !important;
     font-weight: 500;
     border-radius: 6px;
@@ -554,8 +554,8 @@ async function submit() {
     display: flex; align-items: center; justify-content: center;
 }
 .wr-setup-type-btn.active {
-    background: rgba(83,74,183,0.25);
-    border-color: #534AB7;
-    color: #c5bfff;
+    background: rgba(var(--mn-principal-rgb), 0.25);
+    border-color: var(--mn-principal);
+    color: var(--mn-100);
 }
 </style>

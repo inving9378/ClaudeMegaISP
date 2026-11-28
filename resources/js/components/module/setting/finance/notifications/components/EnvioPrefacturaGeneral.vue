@@ -69,7 +69,7 @@ const guardar = async () => {
 
 <style scoped>
 .epg-card { background: #fff; border: 1px solid #e5e7eb; border-radius: 12px; margin: 12px 0; }
-.epg-head { padding: 10px 16px; font-weight: 700; font-size: 0.92rem; background: #EEF2FF; color: #3730A3;
+.epg-head { padding: 10px 16px; font-weight: 700; font-size: 0.92rem; background: var(--mn-50); color: var(--mn-700);
     border-bottom: 1px solid #f1f3f5; border-radius: 12px 12px 0 0; }
 .epg-body { padding: 12px 16px; }
 .epg-label { display: block; font-size: 12px; font-weight: 600; color: #475569; margin-bottom: 4px; }

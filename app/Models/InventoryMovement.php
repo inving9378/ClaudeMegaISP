@@ -77,6 +77,11 @@ class InventoryMovement extends BaseModel
 
     public function getHaciaAttribute()
     {
+        // #1202 punto 4: material de la custodia del técnico que se usó en una orden de trabajo. Por el id
+        // y antes de get_class: si la orden se eliminó después, movementableTo llega vacío.
+        if ($this->movementable_to_type == 'App\Models\Task') {
+            return 'Orden #' . $this->movementable_to_id;
+        }
         $movementableToType = get_class($this->movementableTo);
         if ($movementableToType == 'App\Models\Client') {
             return $this->movementableTo->client_main_information->name ?? '';

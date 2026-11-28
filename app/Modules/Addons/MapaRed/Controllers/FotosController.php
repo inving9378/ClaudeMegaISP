@@ -10,6 +10,7 @@ use App\Modules\Addons\MapaRed\Models\MapaRedFoto;
 use App\Modules\Addons\MapaRed\Models\MapaRedLayer;
 use App\Modules\Addons\MapaRed\Models\MapaRedProyect;
 use Illuminate\Http\Request;
+use App\Services\Fotos\FotosPrivadasService;
 use Illuminate\Support\Facades\Storage;
 use Intervention\Image\Facades\Image;
 use Throwable;
@@ -17,7 +18,7 @@ use Throwable;
 /**
  * MR-23 fase 4c (item roadmap #9990455) — fotos adjuntas a nodos/enlaces del Mapa de Red
  * (tabla polimórfica mapared_fotos). Alcance y diseño ya cerrados por Irving (q1-q5 del item):
- * disco 'public', tabla única polimórfica, máx 5MB jpg/png/webp + thumbnail 300px, permisos
+ * disco 'public' (desde #1732: privado `fotos_privadas`), tabla única polimórfica, máx 5MB jpg/png/webp + thumbnail 300px, permisos
  * granulares ver/subir/eliminar, sección en el panel de detalle del elemento.
  *
  * `{tipo}` es una CLAVE corta (no el nombre de clase completo) resuelta contra un allowlist
@@ -60,8 +61,11 @@ class FotosController extends Controller
         ]);
 
         $carpeta = "mapa-red/{$tipo}/{$id}";
-        $path = Storage::disk('public')->putFile($carpeta, $request->file('foto'));
-        $thumbPath = $this->generarThumbnail($path, $carpeta);
+        $disco = FotosPrivadasService::DISCO;
+        $path = Storage::disk($disco)->putFile($carpeta, $request->file('foto'));
+        // #1733: servidor reduce (1600 px / 80) y lee EXIF; fotos nuevas solamente. Sin marca de agua.
+        $info = \App\Services\Fotos\FotoComunService::procesar(Storage::disk($disco)->path($path));
+        $thumbPath = $this->generarThumbnail($disco, $path, $carpeta);
 
         $maxOrden = MapaRedFoto::where('fotoable_type', get_class($modelo))
             ->where('fotoable_id', $modelo->id)
@@ -72,10 +76,11 @@ class FotosController extends Controller
             'fotoable_id' => $modelo->id,
             'path' => $path,
             'thumb_path' => $thumbPath,
+            'disk' => $disco,
             'caption' => $data['caption'] ?? null,
             'orden' => ($maxOrden ?? -1) + 1,
             'uploaded_by' => auth()->id(),
-        ]);
+        ] + \App\Services\Fotos\FotoComunService::columnas('mapared_fotos', $info));
 
         return response()->json($foto, 201);
     }
@@ -86,27 +91,38 @@ class FotosController extends Controller
 
         $foto = MapaRedFoto::findOrFail($id);
 
-        Storage::disk('public')->delete(array_filter([$foto->path, $foto->thumb_path]));
+        Storage::disk($foto->disk ?: 'public')->delete(array_filter([$foto->path, $foto->thumb_path]));
 
         $foto->delete();
 
         return response()->json(['ok' => true]);
     }
 
+    /** GET /mapa-red/api/fotos/{id}/archivo[?thumb=1] — sirve la foto con sesión y permiso, y deja bitácora. */
+    public function archivo(Request $request, FotosPrivadasService $fotos, int $id)
+    {
+        $this->authorize('mapa_red_fotos_ver');
+
+        $foto = MapaRedFoto::findOrFail($id);
+        $path = $request->boolean('thumb') && $foto->thumb_path ? $foto->thumb_path : $foto->path;
+
+        return $fotos->responder('mapa-red', $path, $foto->disk ?: 'public', ['foto_id' => $foto->id]);
+    }
+
     /**
      * Best-effort: si Intervention Image falla (formato raro, memoria), la foto original
      * queda guardada de todas formas — solo se pierde el thumbnail (q3, opción 1).
      */
-    private function generarThumbnail(string $path, string $carpeta): ?string
+    private function generarThumbnail(string $disco, string $path, string $carpeta): ?string
     {
         try {
             $thumbRelative = $carpeta . '/thumb_' . basename($path);
-            Image::make(Storage::disk('public')->path($path))
+            Image::make(Storage::disk($disco)->path($path))
                 ->resize(300, 300, function ($constraint) {
                     $constraint->aspectRatio();
                     $constraint->upsize();
                 })
-                ->save(Storage::disk('public')->path($thumbRelative));
+                ->save(Storage::disk($disco)->path($thumbRelative));
 
             return $thumbRelative;
         } catch (Throwable $e) {

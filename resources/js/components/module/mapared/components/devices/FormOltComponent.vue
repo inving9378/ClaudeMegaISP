@@ -61,6 +61,21 @@
                                 outlined
                                 dense
                             />
+                            <!-- #1615: cómo rotula la OLT su primera tarjeta (para que la tarjeta mostrada coincida con la física). -->
+                            <label for="object-primera-tarjeta">Primer número de tarjeta (rótulo de la OLT)</label>
+                            <q-select
+                                v-model="currentObject.data.primera_tarjeta"
+                                for="object-primera-tarjeta"
+                                :options="[
+                                    { label: '0 (la primera tarjeta es la 0)', value: 0 },
+                                    { label: '1 (la primera tarjeta es la 1)', value: 1 },
+                                ]"
+                                emit-value
+                                map-options
+                                outlined
+                                dense
+                                class="q-mb-md"
+                            />
                             <template v-if="!object">
                                 <label for="object-wan-ports">Puertos wan</label
                                 ><q-input
@@ -143,6 +158,9 @@
                             </template>
                         </div>
                     </div>
+                    <!-- #1674: reconfigurar disposición (solo redibujar) de este equipo, con confirmación -->
+                    <ReconfigurarDisposicion v-if="object && object.id" class="q-mt-md" :equipo-id="object.id" @cambio="refrescarClaves" />
+                    <CampoTipoConector v-model="currentObject.tipo_conector" :equipo="object?.id ? object : null" />
                 </q-form>
             </q-card-section>
 
@@ -177,7 +195,9 @@
 import { ref } from "vue";
 import { errorValidation, message } from "../../../../../helpers/toastMsg";
 import { hideLoading, showLoading } from "../../../../../helpers/loading";
+import CampoTipoConector from "./CampoTipoConector.vue";
 import { saveDevice } from "../../helper/devices-request";
+import ReconfigurarDisposicion from "../ReconfigurarDisposicion.vue";
 
 defineOptions({
     name: "FormOltComponent",
@@ -203,11 +223,22 @@ const emits = defineEmits(["update"]);
 
 const dialog = ref(false);
 const currentObject = ref(null);
+// #1674: tras aplicar/deshacer la reconfiguración, el formulario abierto toma las claves de disposición nuevas para no pisarlas al guardar.
+const CLAVES_DISPOSICION = ["cuadricula", "columns", "rows", "buffer12", "colores_hilo", "fibras_abajo", "disposicion"];
+const refrescarClaves = (claves) => {
+    const nuevas = claves?.[object_id()] || claves?.[String(object_id())];
+    if (!nuevas || !currentObject.value) return;
+    const data = { ...(currentObject.value.data || {}) };
+    CLAVES_DISPOSICION.forEach((k) => (k in nuevas ? (data[k] = nuevas[k]) : delete data[k]));
+    currentObject.value.data = data;
+};
+const object_id = () => props.object?.id;
 const form = ref(null);
 
 const setDefaultData = () => {
+    // El «data» se copia aparte: lo que se cambie aquí solo cuenta al guardar.
     currentObject.value = props.object
-        ? { ...props.object }
+        ? { ...props.object, data: { primera_tarjeta: 1, ...(props.object.data ?? {}) } }
         : {
               name: "Olt",
               layer_id: props.layer_id,
@@ -216,6 +247,7 @@ const setDefaultData = () => {
               position_y: 20,
               type: "olt",
               data: {
+                  primera_tarjeta: 1,
                   wan_ports: null,
                   console_ports: null,
                   service_cards: [
@@ -263,17 +295,15 @@ const storeOrSave = async () => {
 };
 </script>
 
-<style scope>
-.q-field.row,
-.q-field__control.row {
+<style scoped>
+:deep(.q-field.row),
+:deep(.q-field__control.row) {
     margin-left: 0px !important;
     margin-right: 0px !important;
     --bs-gutter-x: 0px !important;
 }
-.q-item__section.column {
+:deep(.q-item__section.column) {
     width: auto !important;
-}
-.q-item__section.column {
     min-width: 10px !important;
 }
 </style>

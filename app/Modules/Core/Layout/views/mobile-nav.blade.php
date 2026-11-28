@@ -85,7 +85,7 @@
     .mnav-item .mnav-ico {
         width: 40px; height: 40px; border-radius: 12px;
         display: flex; align-items: center; justify-content: center;
-        color: #fff; background: var(--mnav-accent, #4f46e5);
+        color: #fff; background: var(--mnav-accent, var(--mn-principal));
     }
     .mnav-item .mnav-ico svg { width: 20px; height: 20px; }
     .mnav-item .mnav-lbl {
@@ -126,13 +126,13 @@
         color: var(--mnav-text, #374151); text-decoration: none; font-size: 14px;
     }
     .mnav-sheet-list a:active { background: var(--mnav-active, rgba(0,0,0,.04)); }
-    .mnav-sheet-list .mnav-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--mnav-accent, #4f46e5); flex: 0 0 auto; }
+    .mnav-sheet-list .mnav-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--mnav-accent, var(--mn-principal)); flex: 0 0 auto; }
 
     /* ---- Buscador ---- */
     .mnav-search-btn {
         position: fixed; right: 12px; bottom: calc(84px + env(safe-area-inset-bottom)); z-index: 1035;
         width: 44px; height: 44px; border-radius: 50%; border: none;
-        background: var(--mnav-accent, #4f46e5); color: #fff;
+        background: var(--mnav-accent, var(--mn-principal)); color: #fff;
         box-shadow: 0 4px 14px rgba(0,0,0,.25); display: flex; align-items: center; justify-content: center;
     }
     .mnav-search { position: fixed; inset: 0; z-index: 1050; background: var(--mnav-bg, #fff); display: flex; flex-direction: column; }

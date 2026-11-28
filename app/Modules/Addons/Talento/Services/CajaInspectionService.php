@@ -29,8 +29,8 @@ class CajaInspectionService
                 return ['flags' => [], 'summary' => 'Archivo de foto no encontrado.'];
             }
 
-            $base64   = base64_encode($contents);
             $mimeType = Storage::disk('local')->mimeType($inspection->photo_path) ?: 'image/jpeg';
+            $imagen   = \App\Services\Fotos\FotoComunService::paraIa($contents, $mimeType);
 
             $prompt = <<<'TXT'
 Eres un inspector técnico de redes de fibra óptica. Analiza esta fotografía de una caja de distribución óptica (ODB/Splitter).
@@ -54,7 +54,7 @@ Aspectos a evaluar:
 Si la imagen no permite evaluar algún aspecto, indícalo como "no_visible" en severity.
 TXT;
 
-            $r = IA::enviar('talento.inspeccion_caja', $prompt, [['mime' => $mimeType, 'data' => $base64]], null, [], [
+            $r = IA::enviar('talento.inspeccion_caja', $prompt, [$imagen], null, [], [
                 'max_tokens' => 512, 'json' => true,
             ]);
 

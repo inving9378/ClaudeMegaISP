@@ -86,12 +86,12 @@
 import { darkMode } from "../../../hook/appConfig.js";
 
 const CATEGORY_META = {
-    'Sistema':            { icon: 'cog',             color: '#556ee6' },
+    'Sistema':            { icon: 'cog',             color: 'var(--mn-principal)' },
     'Usuarios':           { icon: 'users',           color: '#50a5f1' },
     'Finanzas':           { icon: 'dollar-sign',     color: '#f1b44c' },
     'Red':                { icon: 'network-wired',   color: '#e83e8c' },
     'Localización':       { icon: 'map-marker-alt',  color: '#34c38f' },
-    'Operación':          { icon: 'headset',         color: '#6f42c1' },
+    'Operación':          { icon: 'headset',         color: 'var(--mn-800)' },
     'IA y Marketing':     { icon: 'robot',           color: '#fd7e14' },
     'Auditoría y Docs':   { icon: 'clipboard-list',  color: '#74788d' },
     'Otros':              { icon: 'th-large',        color: '#adb5bd' },
@@ -251,20 +251,20 @@ export default {
     line-height: 1.4;
 }
 .cfg-pill:hover {
-    border-color: var(--bs-primary, #556ee6);
-    color: var(--bs-primary, #556ee6);
+    border-color: var(--bs-primary, var(--mn-principal));
+    color: var(--bs-primary, var(--mn-principal-texto));
 }
 .cfg-pill.active {
-    background: var(--bs-primary, #556ee6);
-    border-color: var(--bs-primary, #556ee6);
+    background: var(--bs-primary, var(--mn-principal));
+    border-color: var(--bs-primary, var(--mn-principal));
     color: #fff;
 }
 [data-layout-mode=dark] .cfg-pill {
     border-color: rgba(255,255,255,.18);
 }
 [data-layout-mode=dark] .cfg-pill:hover {
-    border-color: var(--bs-primary, #556ee6);
-    color: var(--bs-primary, #556ee6);
+    border-color: var(--bs-primary, var(--mn-principal));
+    color: var(--bs-primary, var(--mn-principal-texto));
 }
 
 .cfg-pill-count {
@@ -349,7 +349,7 @@ export default {
     position: absolute;
     top: 0; left: 0; right: 0;
     height: 3px;
-    background: var(--accent, #556ee6);
+    background: var(--accent, var(--mn-principal));
     opacity: 0;
     transition: opacity .18s;
     border-radius: 10px 10px 0 0;

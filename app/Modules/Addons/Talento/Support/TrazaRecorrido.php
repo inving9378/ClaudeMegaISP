@@ -272,6 +272,44 @@ final class TrazaRecorrido
         return $total;
     }
 
+    /**
+     * Paradas (23-nov-2026, #1313): tramos en que la persona se quedó a menos de $radioM del punto donde se
+     * detuvo durante al menos $minimoS segundos. Puntos [lat, lng, t] en orden de hora; sin hora no cuentan.
+     * Un hueco largo entre dos puntos en el mismo lugar (la app sin grabar un rato) también es parada.
+     *
+     * @return array<int, array{lat: float, lng: float, desde: int, hasta: int, minutos: int}>
+     */
+    public static function paradas(array $puntos, float $radioM, int $minimoS): array
+    {
+        $puntos = array_values(array_filter($puntos, fn ($p) => ($p[2] ?? null) !== null));
+        $paradas = [];
+        for ($i = 0, $n = count($puntos); $i < $n;) {
+            $ancla = $puntos[$i];
+            [$sumaLat, $sumaLng, $cuantos, $j] = [$ancla[0], $ancla[1], 1, $i];
+            while ($j + 1 < $n && self::haversine($ancla[0], $ancla[1], $puntos[$j + 1][0], $puntos[$j + 1][1]) <= $radioM) {
+                $j++;
+                $sumaLat += $puntos[$j][0];
+                $sumaLng += $puntos[$j][1];
+                $cuantos++;
+            }
+            $duracion = $puntos[$j][2] - $ancla[2];
+            if ($duracion >= $minimoS) {
+                $paradas[] = [
+                    'lat'     => round($sumaLat / $cuantos, 7),
+                    'lng'     => round($sumaLng / $cuantos, 7),
+                    'desde'   => $ancla[2],
+                    'hasta'   => $puntos[$j][2],
+                    'minutos' => (int) round($duracion / 60),
+                ];
+                $i = $j + 1;
+            } else {
+                $i++;
+            }
+        }
+
+        return $paradas;
+    }
+
     /** @return array{0: float, 1: float, 2: float, 3: float}|null [minLat, minLng, maxLat, maxLng] */
     public static function bbox(array $puntos): ?array
     {

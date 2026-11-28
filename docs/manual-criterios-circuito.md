@@ -139,3 +139,24 @@ plan por fases (fases, verificación, commits).
 > externa lo ignora en silencio si viene en el payload — SIEMPRE lo calcula el clasificador
 > server-side (triaje-null) al entrar a `pendiente_revision`. Ajustar el nivel de un item YA
 > creado sigue siendo válido vía `POST /item/{id}/set` (punto 2 del flujo, arriba).
+
+## Reparto estándar de la clasificación con >20 items (#1788 → #1806, doc #1807)
+
+**Regla permanente (Irving, 2026-11-18):** cuando hay **más de 20 items por clasificar** (backlog
+`pendiente_revision`, `nivel_riesgo` nulo o B, tomables por el circuito), la clasificación del
+revisor **se reparte entre las terminales libres**: **un grupo de módulos por terminal, sin
+traslapes** (un módulo completo cae en un solo grupo). Con ≤20 todo sigue igual que antes.
+
+**Qué cambió (código en #1806):**
+- `RepartoClasificacionService` (`app/Modules/Addons/Roadmap/Services/`): función pura y
+  determinista — mismo backlog ⇒ mismo plan, así dos terminales calculan lo mismo sin
+  coordinarse. Umbral `UMBRAL = 20`. Agrupa por `modulo`, ordena los módulos de mayor a menor
+  (desempate por nombre) y cada uno va al grupo más ligero. Máx. grupos = terminales libres.
+- `circuito:revisar-backlog` ganó `--grupo=K` y `--terminales=N` (default 3): con `--grupo` y >20
+  por clasificar solo toma los módulos del grupo K. Sin `--grupo` (o con ≤20) no cambia nada.
+- Ejemplo con 3 terminales libres: `circuito:revisar-backlog --grupo=1 --terminales=3 --apply`,
+  `--grupo=2 …`, `--grupo=3 …`.
+
+**Cómo revertirlo:** es aditivo. Dejar de pasar `--grupo` restaura el comportamiento anterior; para
+quitarlo del todo, revertir el commit de #1806 (borra el servicio y las dos opciones del comando).
+No toca BD, `.env`, dinero, permisos ni producción.

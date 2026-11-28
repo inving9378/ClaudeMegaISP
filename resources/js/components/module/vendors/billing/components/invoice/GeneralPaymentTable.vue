@@ -1,5 +1,7 @@
 <template>
     <q-table
+        class="tabla-listado"
+        @mouseover="tituloSiCorta"
         v-table-resizable
         :columns="columns"
         :rows="rows"
@@ -142,6 +144,7 @@
 </template>
 
 <script setup>
+import { tituloSiCorta } from "../../../../../../helpers/tablaListado.js";
 import { defineComponent, onMounted, ref, watch } from "vue";
 import Modal from "../../../../../../shared/ModalSimple.vue";
 import MenuGeneralInformationTable from "./MenuGeneralInformationTable.vue";

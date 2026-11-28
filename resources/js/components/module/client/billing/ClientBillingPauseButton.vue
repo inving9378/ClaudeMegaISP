@@ -452,7 +452,7 @@ export default {
     border-radius: 8px;
     border: 1px solid #d6d3e0;
     color: #6b6880;
-    background: #f4f3f8;
+    background: var(--mn-50);
     font-weight: 700;
     cursor: not-allowed;
 }
@@ -561,7 +561,7 @@ export default {
     color: #92400e;
 }
 .pausa-mes-btn.disabled {
-    background: #f4f3f8;
+    background: var(--mn-50);
     border: 1px dashed #d6d3e0;
     color: #9a97a8;
     cursor: not-allowed;
@@ -621,7 +621,7 @@ export default {
     font-weight: 700;
 }
 .pausa-color-amber { color: #92400e; }
-.pausa-color-purple { color: #4b36c4; }
+.pausa-color-purple { color: var(--mn-principal-texto); }
 .pausa-color-green { color: #15803d; }
 .pausa-resumen-grid {
     display: grid;

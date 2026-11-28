@@ -68,8 +68,8 @@ export default {
     align-items: center;
     justify-content: center;
     border-radius: 12px;
-    background: #eef2ff;
-    color: #4f46e5;
+    background: var(--mn-50);
+    color: var(--mn-principal-texto);
     font-size: 1.6rem;
 }
 .mkt-ficha__avatar .fa { font-size: 1.3rem; }
@@ -122,7 +122,7 @@ export default {
     color: #16a34a;
     white-space: nowrap;
 }
-.mkt-ficha--oscuro .mkt-ficha__avatar { background: #312e81; color: #c7d2fe; }
+.mkt-ficha--oscuro .mkt-ficha__avatar { background: var(--mn-800); color: var(--mn-100); }
 .mkt-ficha--oscuro .mkt-ficha__titulo { color: #f1f5f9; }
 .mkt-ficha--oscuro .mkt-ficha__linea { color: #9ca3af; }
 @media (max-width: 599px) {

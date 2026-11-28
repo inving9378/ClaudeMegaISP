@@ -1,6 +1,8 @@
 <template>
     <q-table
         v-table-resizable="visibleColumns"
+        class="tabla-listado tabla-listado-sin-fijar"
+        @mouseover="tituloSiCorta"
         wrap-cells
         :rows="rows"
         :columns="visibleColumns"
@@ -167,6 +169,7 @@ import { getSalesBySeller } from "../sales/helper/request";
 import moment from "moment";
 import { debounce, cloneDeep } from "lodash";
 import { requestColumnsDatatableByModule } from "../../../../helpers/Request";
+import { tituloSiCorta } from "../../../../helpers/tablaListado.js";
 
 const props = defineProps({
     user_id: {

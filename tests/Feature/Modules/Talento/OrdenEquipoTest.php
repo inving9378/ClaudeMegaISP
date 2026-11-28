@@ -32,6 +32,13 @@ class OrdenEquipoTest extends TestCase
         parent::setUp();
         $this->withoutMiddleware(\App\Http\Middleware\VerifyCsrfToken::class);
         Notification::fake();
+        // #1389 — cada prueba fija los interruptores que supone en vez de heredar los del .env de
+        // dev (que los tiene encendidos): todo apagado de arranque; encender() prende solo lo suyo.
+        config([
+            'unificacion.interruptores.ordenes_equipo'      => false,
+            'unificacion.interruptores.participantes_d8'    => false,
+            'unificacion.interruptores.porcentajes_rol_d8b' => false,
+        ]);
         foreach (self::PERMISOS as $p) {
             Permission::firstOrCreate(['name' => $p, 'guard_name' => 'web']);
         }

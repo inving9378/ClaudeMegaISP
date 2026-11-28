@@ -62,6 +62,24 @@ return [
                 PDO::MYSQL_ATTR_SSL_CA => env('MYSQL_ATTR_SSL_CA'),
             ]) : [],
         ],
+        // #1998 — base de ENSAYO con datos personales sustituidos. Solo la usa `ensayo:anonimizar`,
+        // que aborta si el nombre no termina en `_ensayo` (App\Services\Ensayo\GuardaBaseEnsayo).
+        // Sin `url`: DATABASE_URL no puede redirigirla.
+        'ensayo' => [
+            'driver' => 'mysql',
+            'host' => env('DB_ENSAYO_HOST', env('DB_HOST', '127.0.0.1')),
+            'port' => env('DB_ENSAYO_PORT', env('DB_PORT', '3306')),
+            'database' => env('DB_ENSAYO_DATABASE', 'megaisp_ensayo'),
+            'username' => env('DB_ENSAYO_USERNAME', env('DB_USERNAME', 'forge')),
+            'password' => env('DB_ENSAYO_PASSWORD', env('DB_PASSWORD', '')),
+            'unix_socket' => env('DB_SOCKET', ''),
+            'charset' => 'utf8mb4',
+            'collation' => 'utf8mb4_unicode_ci',
+            'prefix' => '',
+            'prefix_indexes' => true,
+            'strict' => true,
+            'engine' => null,
+        ],
         'pilot' => [
             'driver' => 'mysql',
             'host' => env('DB_HOST', '127.0.0.1'),

@@ -95,7 +95,39 @@ class RamaItemCommand extends Command
 
         $this->registrar($item, $branchDeseada);
         $this->info("Rama {$branchDeseada} creada desde main y registrada en el item #{$item->id}.");
+        $this->encadenarSobrePrevios($item);
         return self::SUCCESS;
+    }
+
+    /**
+     * #1824 — si un previo (`depende_de`) terminó y su rama espera el merge de Irving, la rama
+     * nueva lo mezcla primero (así el dependiente arranca con el código del previo y nadie se queda
+     * parado). Se anota en el log. Un conflicto se aborta y se avisa: la rama sigue desde main.
+     */
+    private function encadenarSobrePrevios(RoadmapItem $item): void
+    {
+        $previos = app(\App\Modules\Addons\Roadmap\Services\RoadmapCircuitoService::class)
+            ->previosPendientesDeMerge((int) $item->id);
+        foreach ($previos as $id => $rama) {
+            if (! $this->git(['rev-parse', '--verify', $rama])->isSuccessful()) {
+                continue;
+            }
+            $m = $this->git(['merge', '--no-edit', '-m', "Encadena #{$id} (espera merge) bajo #{$item->id}", $rama]);
+            $ok = $m->isSuccessful();
+            if (! $ok) {
+                $this->git(['merge', '--abort']);
+                $this->warn("No se pudo encadenar {$rama} (conflicto); la rama sigue desde main.");
+            } else {
+                $this->info("Rama encadenada sobre la del previo #{$id} ({$rama}).");
+            }
+            $item->refresh();
+            $item->log = array_merge($item->log ?: [], [[
+                'ts' => now()->toIso8601String(), 'por' => 'circuito:rama',
+                'evento' => $ok ? 'rama_encadenada_sobre_previo' : 'encadenado_fallido',
+                'previo' => $id, 'rama_previo' => $rama,
+            ]]);
+            $item->save();
+        }
     }
 
     /**

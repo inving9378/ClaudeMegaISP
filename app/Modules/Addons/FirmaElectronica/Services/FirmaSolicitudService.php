@@ -123,6 +123,7 @@ class FirmaSolicitudService
         $firmados = $s->participantes()->where('estado', 'firmado')->count();
         if ($total > 0 && $firmados === $total) {
             $s->update(['estado' => FirmaSolicitud::FIRMADA]);
+            event(new \App\Modules\Addons\FirmaElectronica\Events\FirmaSolicitudCompletada($s->id));
         } elseif ($firmados > 0) {
             $this->avanzar($s, FirmaSolicitud::PARCIAL);
         }

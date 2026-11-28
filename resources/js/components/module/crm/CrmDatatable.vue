@@ -56,7 +56,8 @@
                 :rows-per-page-options="rowPerPageOptions"
                 :loading="loading"
                 :selection="selectedTableMultiple ? 'multiple' : 'single'"
-                class="q-pa-sm"
+                class="q-pa-sm tabla-listado"
+                @mouseover="tituloSiCorta"
             >
                 <template v-slot:top="props">
                     <div class="d-flex flex-wrap gap-2 mb-2">
@@ -164,7 +165,7 @@
                                         <q-separator />
                                         <q-item clickable v-close-popup @click="props.toggleFullscreen">
                                             <q-item-section avatar>
-                                                <q-icon name="mdi-fullscreen" style="color: #9B7EDE" />
+                                                <q-icon name="mdi-fullscreen" style="color: var(--mn-principal-texto)" />
                                             </q-item-section>
                                             <q-item-section>
                                                 {{ props.inFullscreen ? 'Salir de pantalla completa' : 'Expandir pantalla' }}
@@ -397,6 +398,7 @@ import {
 } from "../../../helpers/ExportTablaExcel";
 import { showLoading, hideLoading } from "../../../helpers/loading";
 import SelectFilter from "../../base/shared/SelectFilter.vue";
+import { tituloSiCorta } from "../../../helpers/tablaListado.js";
 import FilterDataTable from "../../base/shared/FilterDataTable.vue";
 import Swal from "sweetalert2";
 import { darkMode, rowStatusStyle, setRowStatusStyle } from "../../../hook/appConfig";

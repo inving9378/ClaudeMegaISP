@@ -121,6 +121,8 @@ class HuaweiDriver implements OltDriverInterface, SupportsOltTopology, SupportsA
 
         return $this->withSession(function () {
             try {
+                // autofind solo existe en la vista config (#1605)
+                $this->transport->enterConfigView();
                 $output   = $this->transport->exec('display ont autofind all');
                 $found    = AutofindParser::parse($output, $this->logger);
                 $response = array_map(fn($e) => [

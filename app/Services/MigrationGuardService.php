@@ -229,7 +229,7 @@ class MigrationGuardService
             return false;
         }
 
-        $release = Release::where('version', $m[1])->first();
+        $release = $this->buscarRelease($m[1]);
         if (! $release || ! $release->aplicada_en_prod_at) {
             return false;
         }
@@ -237,6 +237,20 @@ class MigrationGuardService
         $minDias = (int) config('migration_guard.min_dias_antes_de_contraccion', 14);
 
         return $release->aplicada_en_prod_at->lte(now()->subDays($minDias));
+    }
+
+    /**
+     * Las versiones se guardan como `V1.74-05.11.2026`; el item suele declarar `V1.74` o `1.74`.
+     * Se acepta con o sin V y con o sin el sufijo de fecha (item #1436).
+     */
+    protected function buscarRelease(string $declarada): ?Release
+    {
+        $base = 'V'.ltrim($declarada, 'Vv');
+
+        return Release::where('version', $base)
+            ->orWhere('version', 'like', $base.'-%')
+            ->orderByDesc('id')
+            ->first();
     }
 
     public function logOverride(array $violations): void

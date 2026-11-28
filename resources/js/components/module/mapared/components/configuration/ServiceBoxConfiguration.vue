@@ -10,7 +10,7 @@
         <q-layout
             view="hHh LpR lFr"
             container
-            class="bg-white"
+            class="bg-white mr-caja-layout"
             style="height: 500px"
         >
             <q-header>
@@ -37,7 +37,7 @@
                     />
                 </q-toolbar>
 
-                <q-toolbar class="text-primary bg-grey-3 q-gutter-xs">
+                <q-toolbar class="text-primary bg-grey-3 q-gutter-xs mr-caja-barra">
                     <q-btn
                         round
                         dense
@@ -65,7 +65,7 @@
                         :box="object"
                         :parent_id="currentCharole?.id ?? null"
                         :btn="true"
-                        @created="(d) => devices.push(d)"
+                        @created="alCrearSplitter"
                         v-if="hasEdit && tabCharoles !== 'marker-information'"
                     />
 
@@ -109,6 +109,12 @@
                             no-caps
                             name="marker-information"
                             label="Información"
+                            style="width: auto"
+                        />
+                        <q-tab
+                            no-caps
+                            name="derivacion"
+                            label="Derivación"
                             style="width: auto"
                         />
                         <q-tab
@@ -201,9 +207,17 @@
                         </div>
                     </div>
                     <div
+                        v-if="tabCharoles === 'derivacion' && vacia"
+                        class="q-pa-lg text-grey-7 mr-caja-vacia"
+                    >
+                        Esta caja está vacía: no tiene troncales, splitters, clientes ni drops.
+                    </div>
+                    <div
                         class="map-workspace-container"
                         ref="workspace"
-                        v-show="tabCharoles !== 'marker-information'"
+                        :class="{ 'mr-moviendo': !!arrastrando }"
+                        :style="altoLienzo ? { height: `${altoLienzo}px` } : null"
+                        v-show="tabCharoles !== 'marker-information' && !(tabCharoles === 'derivacion' && vacia)"
                     >
                         <div
                             class="potencia-caja-badge"
@@ -297,7 +311,13 @@
                             v-for="device in routes"
                             :key="`route-${device.id}`"
                         >
-                            <div @mousedown="startDrag($event, device)">
+                            <div
+                                :class="{
+                                    'mr-movible': hasEdit,
+                                    'mr-rechazado': rechazada === `entrada-${device.route_id}`,
+                                }"
+                                @pointerdown="(e) => moverDesde(e, 'entrada', device)"
+                            >
                                 <route-component
                                     :route="device"
                                     :layer="object"
@@ -315,15 +335,24 @@
                                     @redraw="onChangeStateMenu"
                                     @fusion-all="fusionAll(device)"
                                 />
+                                <hilos-entrada
+                                    v-if="tabCharoles === 'derivacion'"
+                                    :route="device"
+                                    @abrir="onRedraw"
+                                />
                             </div>
                         </template>
                         <template
-                            v-for="device in devices.filter(
-                                (d) => d.parent_id === currentCharole.id
-                            )"
+                            v-for="device in equiposVisibles"
                             :key="'device-' + device.id"
                         >
-                            <div @mousedown="startDrag($event, device)">
+                            <div
+                                :class="{
+                                    'mr-movible': hasEdit,
+                                    'mr-rechazado': rechazada === `dispositivo-${device.id}`,
+                                }"
+                                @pointerdown="(e) => moverDesde(e, 'dispositivo', device)"
+                            >
                                 <splitter-component
                                     :device="device"
                                     :has-edit="hasEdit"
@@ -349,6 +378,12 @@
                             @removed="update"
                         />
                     </div>
+                    <!-- #2058 — lo de las tablas nuevas (empalmes con pérdida, cortes con distancia) se SUMA debajo. -->
+                    <caja-derivacion
+                        v-if="tabCharoles === 'derivacion' && hayDatosNuevos(completa)"
+                        :datos="completa"
+                        @recargar="cargarCompleta"
+                    />
                 </q-page>
 
                 <q-page-scroller position="bottom" class="text-center">
@@ -360,6 +395,17 @@
                     />
                 </q-page-scroller>
             </q-page-container>
+            <!-- #1334 — aviso propio del lienzo (mismo estilo que el del site): los de SweetAlert
+                 quedan debajo del diálogo. -->
+            <div
+                v-if="aviso"
+                class="mr-aviso"
+                :class="`mr-aviso--${aviso.tipo}`"
+                role="status"
+                aria-live="polite"
+            >
+                <span>{{ aviso.texto }}</span>
+            </div>
 
             <q-footer
                 elevated
@@ -367,13 +413,15 @@
                 v-if="
                     dropOut &&
                     tabCharoles !== 'marker-information' &&
-                    showFooter
+                    showFooter &&
+                    dropsOcupados(dropOut).length
                 "
             >
                 <drop-out
                     :device="dropOut"
                     :has-edit="hasEdit"
                     @update="update"
+                    @toggle="togglePort"
                 />
             </q-footer>
         </q-layout>
@@ -394,7 +442,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import FormSplitterComponent from "../devices/FormSplitterComponent.vue";
 import SplitterComponent from "../devices/SplitterComponent.vue";
 import ClientComponent from "../devices/ClientComponent.vue";
@@ -406,17 +454,26 @@ import BoxServiceComponent from "../BoxServiceComponent.vue";
 import TroncalInput from "../others/TroncalInput.vue";
 import DropOut from "../devices/DropOut.vue";
 import EmpalmeConfigDialog from "./EmpalmeConfigDialog.vue";
-import { dom } from "../../../../../../../public/plugins/quasar/js/quasar.umd.prod";
+import CajaDerivacion from "./CajaDerivacion.vue";
+import HilosEntrada from "../devices/HilosEntrada.vue";
+import {
+    ANCHO_CON_COLUMNAS,
+    altoDelLienzo,
+    cajaVacia,
+    dropsOcupados,
+    equiposDelLienzo,
+    hayDatosNuevos,
+    sinAcomodar,
+} from "../../helper/derivacionCaja";
 import { message } from "../../../../../helpers/toastMsg";
 import { hideLoading, showLoading } from "../../../../../helpers/loading";
 import {
     saveConnection,
     saveConnectionMultiple,
 } from "../../helper/connections-request";
-import {
-    changeRoutePosition,
-    getLayerConfig,
-} from "../../helper/layers-request";
+import { getLayerConfig, saveDisposicion } from "../../helper/layers-request";
+import { contenedorConScroll, useArrastre } from "../../helper/useArrastre";
+import { ajustar, primerHueco, resolverPosicion } from "../../helper/lienzoSite";
 import { saveDevice } from "../../helper/devices-request";
 import {
     getAttributesConnection,
@@ -467,10 +524,6 @@ const showFooter = ref(true);
 
 const dialog = ref(false);
 const workspace = ref(null);
-let dragging = null;
-
-const minX = 20;
-const minY = 20;
 const showJunction = ref(false);
 const tabCharoles = ref("marker-information");
 const currentCharole = ref(null);
@@ -479,19 +532,6 @@ const drawerLeft = ref(true);
 const drawerRight = ref(true);
 const showEmpalmes = ref(false);
 
-const { ready } = dom;
-
-ready(function () {
-    document.addEventListener("mousemove", handleMouseMove);
-    document.addEventListener("mouseup", handleMouseUp);
-});
-
-onUnmounted(() => {
-    if (props.hasEdit) {
-        document.removeEventListener("mousemove", handleMouseMove);
-        document.removeEventListener("mouseup", handleMouseUp);
-    }
-});
 
 watch(
     () => props.show,
@@ -520,6 +560,27 @@ const charoles = computed(() => {
     return list;
 });
 
+// #2058 — la Derivación pinta el modelo existente (todos los splitters y clientes de la caja) y suma lo nuevo.
+const completa = ref(null);
+const configCargada = ref(false);
+const cargarCompleta = async () => {
+    try {
+        completa.value = (await axios.get(`/mapa-red/api/cajas/${props.object.id}/completa`)).data;
+    } catch (e) {
+        completa.value = null; // sin permiso o sin datos: queda lo del modelo existente
+    }
+};
+const equiposVisibles = computed(() =>
+    equiposDelLienzo(devices.value, {
+        derivacion: tabCharoles.value === "derivacion",
+        charolaId: currentCharole.value?.id ?? null,
+        completa: completa.value,
+    })
+);
+const vacia = computed(
+    () => configCargada.value && cajaVacia({ routes: routes.value, devices: devices.value, completa: completa.value })
+);
+
 const onShowDialog = async () => {
     let tab = JSON.parse(getFromLocalStorage("tab-config")) ?? null;
     const hasStoredTab =
@@ -529,16 +590,25 @@ const onShowDialog = async () => {
     setToLocalStorage("dialog-config", "service_box_config");
     setToLocalStorage("layer-config", JSON.stringify(props.object));
     currentNode.value = props.object;
+    completa.value = null;
+    configCargada.value = false;
+    const lectura = cargarCompleta();
     await loadConfig();
     cargarPotencia(true);
     if (!hasStoredTab && charoles.value.length > 0) {
         tabCharoles.value = `charole-${charoles.value[0].id}`;
     }
+    await lectura;
+    await acomodarDerivacion();
 };
 
-const onChangeClients = (change) => {
+const onChangeClients = async (change) => {
     if (change) {
-        loadConfig();
+        // #1334 — los clientes recién agregados nacen en el primer hueco libre de su charola.
+        const antes = new Set(devicesDeCharola().map((d) => d.id));
+        await loadConfig();
+        await nextTick();
+        await ubicarNuevos(devicesDeCharola().filter((d) => !antes.has(d.id)));
     }
 };
 
@@ -550,17 +620,60 @@ const onHide = () => {
     currentNode.value = null;
 };
 
+// #2064 — en pantallas angostas la Derivación recoge las columnas para que las tarjetas quepan; al salir regresan.
+let columnasRecogidas = false;
 watch(tabCharoles, async (n) => {
     if (n) {
         if (n === "marker-information") {
             drawerLeft.value = false;
             drawerRight.value = false;
+            columnasRecogidas = false;
+        } else if (n === "derivacion" && window.innerWidth < ANCHO_CON_COLUMNAS) {
+            drawerLeft.value = false;
+            drawerRight.value = false;
+            columnasRecogidas = true;
+        } else if (columnasRecogidas) {
+            drawerLeft.value = true;
+            drawerRight.value = true;
+            columnasRecogidas = false;
         }
         await nextTick(() => {
             redrawConnections(workspace);
         });
+        await acomodarDerivacion();
     }
 });
+
+// #2064 — solo en pantalla (no guarda): lo que sigue en la esquina encima de otra caja se muestra en un hueco libre.
+// El alto del lienzo se ajusta al dibujo únicamente cuando hay bloque de tablas nuevas debajo.
+const altoLienzo = ref(null);
+const ajustarAlto = () => {
+    altoLienzo.value =
+        tabCharoles.value === "derivacion" && hayDatosNuevos(completa.value) ? altoDelLienzo(cajasDelLienzo()) : null;
+};
+const acomodarDerivacion = async () => {
+    if (tabCharoles.value !== "derivacion" || !configCargada.value) return ajustarAlto();
+    await nextTick();
+    const pendientes = sinAcomodar(cajasDelLienzo());
+    for (const [i, clave] of pendientes.entries()) {
+        const d = devicesDeCharola().find((x) => claveDe("dispositivo", x) === clave);
+        const faltan = new Set(pendientes.slice(i));
+        const yo = d && cajaDe("dispositivo", d);
+        if (!yo) continue;
+        const otras = cajasDelLienzo().filter((c) => !faltan.has(c.clave));
+        const lugar = primerHueco(otras, yo.ancho, yo.alto, {
+            ...LIENZO,
+            pasillo: LIENZO.margen,
+            anchoMax: workspace.value?.clientWidth || Infinity,
+        });
+        d.position_x = lugar.x;
+        d.position_y = lugar.y;
+        await nextTick();
+    }
+    ajustarAlto();
+    await nextTick();
+    redrawConnections(workspace);
+};
 
 const createCharole = async () => {
     showLoading();
@@ -657,7 +770,9 @@ const loadConfig = async () => {
     const result = await getLayerConfig(props.object.id);
     hideLoading();
     if (result) {
-        update(result);
+        await update(result);
+        configCargada.value = true;
+        await acomodarDerivacion();
     } else {
         message(
             "Error al tratar de obtener la configuración. Consulte al administrador",
@@ -672,6 +787,7 @@ const update = async (data) => {
         redrawConnections(workspace);
     });
     setNullablePorts();
+    await acomodarDerivacion();
 };
 
 const fusionAll = async (fiber) => {
@@ -903,50 +1019,6 @@ const createConnection = async (data = null) => {
     }
 };
 
-const startDrag = (e, device) => {
-    if (!e.target.classList.contains("draggable")) return;
-    e.preventDefault();
-    dragging = {
-        device,
-        startX: e.clientX,
-        startY: e.clientY,
-        originalX: device.position_x,
-        originalY: device.position_y,
-    };
-};
-
-const handleMouseMove = (e) => {
-    if (dragging && props.hasEdit) {
-        const dx = e.clientX - dragging.startX;
-        const dy = e.clientY - dragging.startY;
-        const object = dragging.device;
-        object.position_x = Math.max(minX, dragging.originalX + dx);
-        object.position_y = Math.max(minY, dragging.originalY + dy);
-        redrawConnections(workspace);
-    }
-};
-
-const handleMouseUp = () => {
-    if (props.hasEdit) {
-        const device = dragging?.device ?? null;
-        if (
-            device &&
-            (device.position_x !== dragging.originalX ||
-                device.position_y !== dragging.originalY)
-        ) {
-            if (device.type === "polyline") {
-                changeRoutePosition(device.route_id, {
-                    position_x: device.position_x,
-                    position_y: device.position_y,
-                });
-            } else {
-                saveDevice(device);
-            }
-        }
-        dragging = null;
-    }
-};
-
 const onChangeDirectionRoute = async (route, direction) => {
     route.direction = direction;
     await nextTick(() => {
@@ -956,6 +1028,7 @@ const onChangeDirectionRoute = async (route, direction) => {
 
 const onRedraw = async () => {
     await nextTick(() => {
+        ajustarAlto();
         redrawConnections(workspace);
     });
 };
@@ -983,9 +1056,200 @@ const setConfigToStorage = () => {
         })
     );
 };
+
+// ---------------------------------------------------------------------------------------------
+// #1334 (Fase D de #1330) — arrastre directo en la caja de servicio, igual que el site (B) y el rack
+// (A): helper/useArrastre.js (un solo mecanismo) + helper/lienzoSite.js (mismas reglas). Con permiso
+// se agarra del encabezado (cursor de 4 flechas), empieza tras unos píxeles, se guarda al soltar con
+// el endpoint validado de disposición y, si choca, se acomoda en el lugar libre más cercano (10 px
+// entre splitters, clientes y entradas). Sin aviso de «Deshacer» (ajuste de Irving del 12-nov).
+// ---------------------------------------------------------------------------------------------
+const LIENZO = { margen: 10, min: 20, paso: 10 };
+const rechazada = ref(null);
+const aviso = ref(null);
+let avisoTimer = null;
+const avisoLienzo = (texto, tipo = "info", ms = 5000) => {
+    clearTimeout(avisoTimer);
+    aviso.value = { texto, tipo };
+    avisoTimer = setTimeout(() => (aviso.value = null), ms);
+};
+
+/** Splitters y clientes que están en pantalla (los de la charola, o todos en Derivación). */
+const devicesDeCharola = () => equiposVisibles.value;
+
+const claveDe = (tipo, item) => (tipo === "entrada" ? `entrada-${item.route_id}` : `dispositivo-${item.id}`);
+const elementoDe = (tipo, item) =>
+    document.getElementById(tipo === "entrada" ? `polyline-${item.route_id}` : `${item.type}-${item.id}`);
+
+const cajaDe = (tipo, item) => {
+    const el = elementoDe(tipo, item);
+    if (!el || !el.offsetWidth) return null;
+    return {
+        clave: claveDe(tipo, item),
+        tipo,
+        nombre: tipo === "entrada" ? `Entrada ${item.current_input ?? ""}`.trim() : item.type === "client" ? "un cliente" : item.name,
+        x: Number(item.position_x) || 0,
+        y: Number(item.position_y) || 0,
+        ancho: el.offsetWidth,
+        alto: el.offsetHeight,
+    };
+};
+
+const cajasDelLienzo = () =>
+    [
+        ...routes.value.map((e) => cajaDe("entrada", e)),
+        ...devicesDeCharola().map((d) => cajaDe("dispositivo", d)),
+    ].filter(Boolean);
+
+const guardarLienzo = (movidas) => {
+    const cajas = cajasDelLienzo();
+    const lado = (c) => ({ position_x: c.x, position_y: c.y, ancho_px: c.ancho, alto_px: c.alto });
+    return saveDisposicion(props.object.id, {
+        entradas: cajas.filter((c) => c.tipo === "entrada").map((c) => ({ id: Number(c.clave.slice(8)), ...lado(c) })),
+        dispositivos: cajas.filter((c) => c.tipo === "dispositivo").map((c) => ({ id: Number(c.clave.slice(12)), ...lado(c) })),
+        movidas,
+    });
+};
+
+const regresar = ({ item, x0, y0 }) => {
+    item.position_x = x0;
+    item.position_y = y0;
+    nextTick(() => redrawConnections(workspace));
+};
+
+const marcarRechazo = (clave) => {
+    rechazada.value = clave;
+    setTimeout(() => {
+        if (rechazada.value === clave) rechazada.value = null;
+    }, 2500);
+};
+
+const soltar = async (ctx) => {
+    const { tipo, item, x0, y0 } = ctx;
+    item.position_x = ajustar(item.position_x, LIENZO.paso, LIENZO.min);
+    item.position_y = ajustar(item.position_y, LIENZO.paso, LIENZO.min);
+    await nextTick();
+    if (item.position_x === x0 && item.position_y === y0) {
+        redrawConnections(workspace);
+        return;
+    }
+    const clave = claveDe(tipo, item);
+    const lugar = resolverPosicion(cajasDelLienzo(), clave, { ...LIENZO, pasillo: LIENZO.margen });
+    if (!lugar) {
+        regresar(ctx);
+        marcarRechazo(clave);
+        avisoLienzo("Ahí no cabe y no hay un lugar libre cerca: acércalo a un espacio vacío.", "error");
+        return;
+    }
+    item.position_x = lugar.x;
+    item.position_y = lugar.y;
+    await nextTick();
+    const r = await guardarLienzo([clave]);
+    if (!r.ok) {
+        regresar(ctx);
+        marcarRechazo(clave);
+        avisoLienzo(r.message, "error");
+        return;
+    }
+    ajustarAlto();
+    redrawConnections(workspace);
+};
+
+// Mientras se arrastra, las líneas se ocultan (.mr-moviendo) y se redibujan una vez al soltar.
+const { iniciar: iniciarArrastre, arrastrando } = useArrastre({
+    umbral: 5,
+    scrollDe: () => contenedorConScroll(workspace.value),
+    alMover: ({ dx, dy, contexto }) => {
+        contexto.item.position_x = Math.max(LIENZO.min, contexto.x0 + dx);
+        contexto.item.position_y = Math.max(LIENZO.min, contexto.y0 + dy);
+    },
+    alSoltar: ({ contexto }) => soltar(contexto),
+    alCancelar: ({ contexto }) => regresar(contexto),
+});
+
+/** Solo con permiso y solo desde el encabezado (el nombre, en el cliente); nunca desde sus botones. */
+const moverDesde = (e, tipo, item) => {
+    if (!props.hasEdit) return;
+    const zona = tipo === "dispositivo" && item.type === "client" ? ".draggable" : ".map-device-header";
+    if (!e.target?.closest?.(zona)) return;
+    iniciarArrastre(e, {
+        tipo,
+        item,
+        x0: Number(item.position_x) || 0,
+        y0: Number(item.position_y) || 0,
+    });
+};
+
+/**
+ * Un splitter o cliente nuevo nace en el primer hueco libre de su charola, no encima de otro en la
+ * esquina (decisión de Irving sobre #1373). Se acomodan uno por uno y se guardan en un solo envío.
+ */
+const ubicarNuevos = async (nuevos) => {
+    if (!props.hasEdit || !nuevos.length) return;
+    const ancho = workspace.value?.clientWidth || Infinity;
+    const claves = [];
+    // Los nuevos que aún no se acomodan (todos en la esquina) no estorban a los demás.
+    const sinUbicar = new Set(nuevos.map((d) => claveDe("dispositivo", d)));
+    for (const d of nuevos) {
+        const yo = cajaDe("dispositivo", d);
+        sinUbicar.delete(claveDe("dispositivo", d));
+        if (!yo) continue;
+        const otras = cajasDelLienzo().filter((c) => c.clave !== yo.clave && !sinUbicar.has(c.clave));
+        const lugar = primerHueco(otras, yo.ancho, yo.alto, { ...LIENZO, pasillo: LIENZO.margen, anchoMax: ancho });
+        d.position_x = lugar.x;
+        d.position_y = lugar.y;
+        claves.push(yo.clave);
+        await nextTick();
+    }
+    if (!claves.length) return;
+    const r = await guardarLienzo(claves);
+    if (!r.ok) avisoLienzo(r.message, "error");
+    redrawConnections(workspace);
+};
+
+const alCrearSplitter = async (d) => {
+    devices.value.push(d);
+    await nextTick();
+    await ubicarNuevos([d]);
+};
 </script>
 
-<style scope>
+<style>
+/* #2064 — potencia legible sobre el color de estado de la tarjeta (claro y oscuro). */
+.mr-caja-layout .potencia-cliente {
+    background: #fff;
+    color: #1f1f1f;
+    border-radius: 4px;
+    padding: 1px 4px;
+    font-weight: 600;
+}
+.mr-caja-layout .potencia-cliente .text-warning { color: #8a5300 !important; }
+.mr-caja-layout .potencia-cliente .text-negative { color: #a3000f !important; }
+.mr-caja-layout .potencia-cliente .text-positive { color: #1b6b22 !important; }
+.mr-caja-layout .potencia-cliente .text-grey-7 { color: #4a4a4a !important; font-weight: 400; }
+[data-layout-mode="dark"] .mr-caja-layout .potencia-caja-badge {
+    background: var(--bg-surface) !important;
+    color: var(--text-primary) !important;
+}
+[data-layout-mode="dark"] .mr-caja-barra { background: var(--bg-surface) !important; }
+/* #2031 — marco del diálogo en oscuro: columnas laterales, franja inferior, fondo y pestañas (mismos tokens que #2030). */
+[data-layout-mode="dark"] .mr-caja-layout,
+[data-layout-mode="dark"] .mr-caja-layout .q-page-container,
+[data-layout-mode="dark"] .mr-caja-layout .q-page,
+[data-layout-mode="dark"] .mr-caja-layout .q-drawer,
+[data-layout-mode="dark"] .mr-caja-layout .q-drawer__content,
+[data-layout-mode="dark"] .mr-caja-layout .bg-grey-1,
+[data-layout-mode="dark"] .mr-caja-layout .bg-grey-2,
+[data-layout-mode="dark"] .mr-caja-layout .bg-grey-3,
+[data-layout-mode="dark"] .mr-caja-layout .bg-grey-4,
+[data-layout-mode="dark"] .mr-caja-layout .bg-white,
+[data-layout-mode="dark"] .mr-caja-layout .q-footer {
+    background: var(--bg-surface) !important;
+    color: var(--text-primary) !important;
+}
+[data-layout-mode="dark"] .mr-caja-layout .q-tab { color: var(--text-secondary); }
+[data-layout-mode="dark"] .mr-caja-layout .q-tab--active { color: var(--text-primary); background: var(--bg-hover); }
+[data-layout-mode="dark"] .mr-caja-layout .q-tab__indicator { color: var(--text-primary); height: 3px; }
 .q-field.row,
 .q-field__control.row {
     margin-left: 0px !important;
@@ -997,5 +1261,14 @@ const setConfigToStorage = () => {
 }
 .q-item__section.column {
     min-width: 10px !important;
+}
+/* #1334 — el cliente se agarra de su nombre (no tiene encabezado); el splitter y la entrada, de su
+   encabezado (regla común en SiteConfiguration.vue). */
+.mr-movible .map-client .draggable {
+    cursor: move;
+}
+.mr-rechazado > .map-client {
+    outline: 3px solid #c10015 !important;
+    outline-offset: 2px;
 }
 </style>

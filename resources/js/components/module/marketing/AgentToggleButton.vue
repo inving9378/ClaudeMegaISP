@@ -53,7 +53,7 @@ export default {
   font-weight: 500;
   color: var(--mkt-texto-suave, #74788d);
 }
-.mkt-bot--activo { color: var(--mkt-primario, #5156be); border-color: color-mix(in srgb, var(--mkt-primario, #5156be) 35%, transparent); }
+.mkt-bot--activo { color: var(--mkt-primario, var(--mn-principal-texto)); border-color: color-mix(in srgb, var(--mkt-primario, var(--mn-principal)) 35%, transparent); }
 .mkt-bot__texto { white-space: nowrap; }
 .mkt-bot__aviso { margin: 0; font-size: 14px; line-height: 1.5; color: var(--mkt-texto, #343a40); }
 @media (max-width: 599px) {

@@ -539,7 +539,7 @@ export default {
 .ig-segbtn{font-size:12px;font-weight:600;padding:6px 11px;border:none;background:#fff;color:var(--ig-muted);cursor:pointer;}
 .ig-segbtn-on{background:var(--ig-accent);color:#fff;}
 .ig-segcount{display:inline-block;min-width:16px;text-align:center;background:rgba(0,0,0,.14);border-radius:999px;padding:0 5px;font-size:10.5px;margin-left:4px;}
-.ig-arch-mass{border-color:#c7d2fe;color:#4338ca;}
+.ig-arch-mass{border-color:var(--mn-100);color:var(--mn-principal-texto);}
 .ig-hint-radar{font-size:11.5px;color:var(--ig-muted);margin:-4px 0 12px;line-height:1.4;}
 
 /* Badge de clasificación + nota de revisión visual */
@@ -552,7 +552,7 @@ export default {
 .ig-clz-avisar{background:#fffbeb;color:#b45309;}
 .ig-clz-huerfano{background:#f1f5f9;color:#475569;}
 .ig-uihint{margin:8px 0 0 32px;padding:8px 11px;border:1px solid #bfdbfe;background:#eff6ff;border-radius:8px;font-size:12px;color:#1e40af;line-height:1.45;}
-.ig-btn-arch{background:#eef2ff;color:#4338ca;border-color:#c7d2fe;}
+.ig-btn-arch{background:var(--mn-50);color:var(--mn-principal-texto);border-color:var(--mn-100);}
 .ig-worker{margin-left:6px;font-size:10.5px;font-weight:700;padding:1px 6px;border-radius:6px;background:rgba(13,148,136,.12);color:var(--ig-accent);}
 
 /* ── Modo oscuro (mismo toggle del proyecto) ── */
@@ -586,7 +586,7 @@ export default {
 .ig-dark .ig-mergeok{color:#4ade80;}
 .ig-dark .ig-segbtn{background:#0f172a;color:#8b97ab;}
 .ig-dark .ig-segbtn-on{background:var(--ig-accent);color:#04211d;}
-.ig-dark .ig-arch-mass{background:#0f172a;color:#a5b4fc;border-color:#3b3f6b;}
+.ig-dark .ig-arch-mass{background:#0f172a;color:var(--mn-200);border-color:#3b3f6b;}
 .ig-dark .ig-clz-ui{background:rgba(96,165,250,.14);color:#60a5fa;}
 .ig-dark .ig-clz-bk{background:rgba(148,163,184,.14);color:#94a3b8;}
 .ig-dark .ig-clz-mencion{background:rgba(74,222,128,.15);color:#4ade80;}
@@ -594,5 +594,5 @@ export default {
 .ig-dark .ig-clz-avisar{background:rgba(251,191,36,.15);color:#fbbf24;}
 .ig-dark .ig-clz-huerfano{background:rgba(148,163,184,.14);color:#94a3b8;}
 .ig-dark .ig-uihint{background:rgba(96,165,250,.10);border-color:#2b3f5b;color:#93c5fd;}
-.ig-dark .ig-btn-arch{background:rgba(129,140,248,.14);color:#a5b4fc;border-color:#3b3f6b;}
+.ig-dark .ig-btn-arch{background:rgba(var(--mn-principal-rgb), .14);color:var(--mn-200);border-color:#3b3f6b;}
 </style>

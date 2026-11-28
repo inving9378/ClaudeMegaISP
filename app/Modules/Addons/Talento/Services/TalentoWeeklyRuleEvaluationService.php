@@ -434,6 +434,27 @@ class TalentoWeeklyRuleEvaluationService
      */
     private function resolveRule(array $roleNames, string $metricType, ?string $loginUser = null, ?bool $aislar = null): ?TalentoWeeklyRule
     {
+        return $this->masEspecifica(TalentoWeeklyRule::active()->where('metric_type', $metricType)->get(), $roleNames, $loginUser, $aislar);
+    }
+
+    /**
+     * Regla que pone el sueldo de quien tiene estos roles (17-nov-2026, regla de pago por puesto): entre las
+     * activas con sueldo base, menos las de calidad de señal, la que mejor coincide con sus roles, con el
+     * mismo criterio que resolveRule(). Ver ReglaDePagoService.
+     */
+    public function reglaDePagoPara(array $roleNames, ?string $loginUser = null): ?TalentoWeeklyRule
+    {
+        $reglas = TalentoWeeklyRule::active()
+            ->where('metric_type', '!=', 'calidad_senal')
+            ->whereNotNull('base_salary')
+            ->get();
+
+        return $this->masEspecifica($reglas, $roleNames, $loginUser);
+    }
+
+    /** Exacta gana; si no, la de más roles entre las que son subconjunto de los suyos; empate, la más reciente. */
+    private function masEspecifica(Collection $reglas, array $roleNames, ?string $loginUser = null, ?bool $aislar = null): ?TalentoWeeklyRule
+    {
         $userRoles = TalentoWeeklyRule::normalizeRoles($roleNames);
 
         $candidate = null;
@@ -442,7 +463,7 @@ class TalentoWeeklyRuleEvaluationService
         $aislarDemo = ($aislar ?? config('unificacion.interruptores.reglas_demo_aisladas', false))
             && !self::esCuentaDemo($loginUser);
 
-        foreach (TalentoWeeklyRule::active()->where('metric_type', $metricType)->get() as $rule) {
+        foreach ($reglas as $rule) {
             if ($aislarDemo && self::esReglaDemo($rule)) {
                 continue; // regla DEMO: no aplica a cuentas operativas
             }

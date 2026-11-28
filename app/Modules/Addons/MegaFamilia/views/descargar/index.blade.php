@@ -2,6 +2,7 @@
 <html lang="es">
 <head>
     <meta charset="UTF-8">
+    <link rel="stylesheet" href="{{ asset('assets/css/tema-color.css') }}?v={{ filemtime(public_path('assets/css/tema-color.css')) }}">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>MegaFamilia — Descargar app</title>
     <link rel="icon" type="image/png" href="{{ asset('favicon.png') }}">
@@ -11,7 +12,7 @@
         body {
             margin: 0; min-height: 100vh;
             font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            background: linear-gradient(135deg, var(--mn-principal) 0%, var(--mn-principal-activo) 100%);
             color: #1f2937;
         }
         .wrap { max-width: 720px; margin: 0 auto; padding: 32px 20px; }
@@ -22,7 +23,7 @@
         }
         header .brand {
             width: 44px; height: 44px; border-radius: 10px;
-            background: linear-gradient(135deg, #0d6efd, #6610f2);
+            background: linear-gradient(135deg, #0d6efd, var(--mn-principal));
             display: flex; align-items: center; justify-content: center;
             color: #fff; font-weight: 700; font-size: 20px;
         }

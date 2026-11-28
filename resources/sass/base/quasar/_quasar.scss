@@ -112,42 +112,51 @@
     stroke-dasharray: 15, 5;
 }
 
+/* #1613: estas dos animaciones se usaban sin estar definidas (desde el primer commit): la clase no hacía nada. */
+@keyframes dash-move-right {
+    from { stroke-dashoffset: 20; }
+    to { stroke-dashoffset: 0; }
+}
+
+@keyframes dash-move-left {
+    from { stroke-dashoffset: 0; }
+    to { stroke-dashoffset: 20; }
+}
+
+/* #1596 — puerto origen de una conexión: parpadea EN SU LUGAR. Antes la animación escalaba el
+   elemento (scale 1.1–1.15); en un <rect> de SVG eso escala desde la esquina del dibujo y el puerto
+   «saltaba» decenas de px. Ahora solo opacidad y halo, sin transformar. */
 .map-port-active {
-    animation: blink-and-pulse 1s infinite;
+    animation: parpadeo-origen 1s ease-in-out infinite;
+    transform: none !important;
+    transform-box: fill-box;
+    transform-origin: center;
     z-index: 10;
 }
 
 .map-port-active::after {
     content: "";
     position: absolute;
-    top: -10px;
-    left: -10px;
-    right: -10px;
-    bottom: -10px;
-    border-radius: 50%;
-    background: rgba(74, 112, 139, 0.2);
+    top: -6px;
+    left: -6px;
+    right: -6px;
+    bottom: -6px;
+    border-radius: 6px;
+    background: rgba(var(--mn-principal-rgb), 0.18);
     animation: aura-pulse 2s infinite;
+    pointer-events: none;
     z-index: -1;
 }
 
-@keyframes blink-and-pulse {
-    0% {
-        opacity: 1;
-        transform: scale(1.1);
-        box-shadow: 0 0 0 0 rgba(74, 112, 139, 0.7),
-            0 0 10px 5px rgba(74, 112, 139, 0.5);
-    }
-    50% {
-        opacity: 0.5;
-        transform: scale(1.15);
-        box-shadow: 0 0 0 10px rgba(74, 112, 139, 0),
-            0 0 20px 10px rgba(74, 112, 139, 0.3);
-    }
+@keyframes parpadeo-origen {
+    0%,
     100% {
         opacity: 1;
-        transform: scale(1.1);
-        box-shadow: 0 0 0 0 rgba(74, 112, 139, 0.7),
-            0 0 10px 5px rgba(74, 112, 139, 0.5);
+        box-shadow: 0 0 0 0 rgba(var(--mn-principal-rgb), 0.7), 0 0 8px 3px rgba(var(--mn-principal-rgb), 0.5);
+    }
+    50% {
+        opacity: 0.45;
+        box-shadow: 0 0 0 4px rgba(var(--mn-principal-rgb), 0), 0 0 14px 6px rgba(var(--mn-principal-rgb), 0.25);
     }
 }
 

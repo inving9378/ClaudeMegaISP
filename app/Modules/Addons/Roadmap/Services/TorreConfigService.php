@@ -25,6 +25,12 @@ class TorreConfigService
     /** La fila única, cacheada. Si la tabla está vacía (base recién migrada), la crea con defaults. */
     public function get(): TorreConfig
     {
+        // #1489 — /api/roadmap/torre la pedía ~85 veces por request (una por consulta de política).
+        // Memo de 1 s por proceso: sirve a la ráfaga de un request y no envejece en workers largos.
+        if (self::$memo && microtime(true) - self::$memoAt < 1.0) {
+            return self::$memo;
+        }
+
         $id = Cache::rememberForever(self::CACHE_KEY, function () {
             $fila = TorreConfig::query()->orderBy('id')->first();
 
@@ -32,8 +38,13 @@ class TorreConfigService
         });
 
         // Se cachea el ID, no el modelo: un modelo serializado en caché envejece con el esquema.
-        return TorreConfig::findOr($id, fn () => TorreConfig::query()->orderBy('id')->firstOrFail());
+        self::$memoAt = microtime(true);
+
+        return self::$memo = TorreConfig::findOr($id, fn () => TorreConfig::query()->orderBy('id')->firstOrFail());
     }
+
+    private static ?TorreConfig $memo = null;
+    private static float $memoAt = 0.0;
 
     /**
      * Guarda cambios validados, los audita y limpia la caché. Devuelve el diff aplicado.
@@ -76,6 +87,7 @@ class TorreConfigService
     public function olvidar(): void
     {
         Cache::forget(self::CACHE_KEY);
+        self::$memo = null;
     }
 
     /**

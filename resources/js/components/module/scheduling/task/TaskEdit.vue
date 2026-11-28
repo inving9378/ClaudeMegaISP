@@ -607,6 +607,7 @@
                 </form>
             </div>
 
+            <TaskPasarARedPrincipal v-if="id" :orden-id="id" />
             <TaskRecentActivity :data="logs"> </TaskRecentActivity>
         </div>
     </div>
@@ -678,6 +679,7 @@ import Permission from "../../../../helpers/Permission";
 import { allViewHasPermission } from "../../../../helpers/Request";
 import axios from "axios";
 import TaskRecentActivity from "./components/TaskRecentActivity.vue";
+import TaskPasarARedPrincipal from "./components/TaskPasarARedPrincipal.vue";
 import Swal from "sweetalert2";
 import InputEditorOld from "../../../../shared/InputEditorOld.vue";
 import { remove } from "lodash";
@@ -699,6 +701,7 @@ export default {
         InputEditorOld,
         InputGroupNumberTime,
         TaskRecentActivity,
+        TaskPasarARedPrincipal,
     },
     setup(props) {
         let submitButtonAction = props.id ? "Salvar" : "Crear Tarea";

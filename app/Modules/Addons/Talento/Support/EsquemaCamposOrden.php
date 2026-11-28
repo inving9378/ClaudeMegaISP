@@ -2,6 +2,7 @@
 
 namespace App\Modules\Addons\Talento\Support;
 
+use Illuminate\Support\Facades\DB;
 /**
  * Esquema de campos de las plantillas de orden de Talento (item #1200).
  *
@@ -226,10 +227,17 @@ final class EsquemaCamposOrden
      *
      * @return array{items: array<int, array{label: string, cantidad: ?float, unidad: ?string}>, errors: array<string,string>}
      */
-    public static function normalizarChecklist(?array $checklist): array
+    public static function normalizarChecklist(?array $checklist, bool $verificarInventario = false): array
     {
         $items = [];
         $errors = [];
+        // #1202 punto 4: el artículo del inventario que se descuenta de la custodia (por pieza). Que exista
+        // solo se revisa al guardar la plantilla; al crear la orden basta el formato (si el artículo se
+        // borró después, el descuento lo marca como faltante en vez de impedir crear la orden).
+        $ids = array_filter(array_map(fn ($c) => is_array($c) ? ($c['inventory_item_id'] ?? null) : null, $checklist ?? []), 'is_numeric');
+        $existentes = $verificarInventario && $ids
+            ? DB::table('inventory_items')->whereIn('id', array_map('intval', $ids))->whereNull('deleted_at')->pluck('id')->map(fn ($id) => (int) $id)->all()
+            : [];
         foreach (array_values($checklist ?? []) as $i => $c) {
             $raw = is_array($c) ? $c : ['label' => $c];
             $label = is_scalar($raw['label'] ?? null) ? trim((string) $raw['label']) : '';
@@ -252,7 +260,19 @@ final class EsquemaCamposOrden
             if ($unidad !== null && mb_strlen($unidad) > 30) {
                 $errors["checklist.$i.unidad"] = 'La unidad admite máximo 30 caracteres.';
             }
-            $items[] = ['label' => $label, 'cantidad' => $cantidad, 'unidad' => $unidad];
+            $articulo = $raw['inventory_item_id'] ?? null;
+            if ($articulo === '' || $articulo === null) {
+                $articulo = null;
+            } elseif (! is_numeric($articulo) || (int) $articulo <= 0 || (float) $articulo != (int) $articulo) {
+                $errors["checklist.$i.inventory_item_id"] = 'Ese artículo no es válido.';
+                $articulo = null;
+            } else {
+                $articulo = (int) $articulo;
+                if ($verificarInventario && ! in_array($articulo, $existentes, true)) {
+                    $errors["checklist.$i.inventory_item_id"] = 'Ese artículo ya no existe en el inventario.';
+                }
+            }
+            $items[] = ['label' => $label, 'cantidad' => $cantidad, 'unidad' => $unidad, 'inventory_item_id' => $articulo];
         }
 
         return ['items' => $items, 'errors' => $errors];
@@ -485,12 +505,17 @@ final class EsquemaCamposOrden
     /**
      * Título de la orden: "[Tipo] " + título de la plantilla (si no repite el tipo) + los
      * campos identificadores capturados ("Zona 3 · Caja 12").
+     * 26-nov-2026: la orden que sale de un pin lleva primero su actividad («Corte de FO»); antes decía «Nueva orden».
      */
-    public static function titulo(string $tipo, ?string $tituloPlantilla, array $fields, array $values): string
+    public static function titulo(string $tipo, ?string $tituloPlantilla, array $fields, array $values, ?string $actividad = null): string
     {
         $partes = [];
+        $actividad = trim((string) $actividad);
+        if ($actividad !== '') {
+            $partes[] = $actividad;
+        }
         $tp = trim((string) $tituloPlantilla);
-        if ($tp !== '' && self::comparable($tp) !== self::comparable($tipo)) {
+        if ($tp !== '' && self::comparable($tp) !== self::comparable($tipo) && self::comparable($tp) !== self::comparable($actividad)) {
             $partes[] = $tp;
         }
         foreach ($fields as $f) {

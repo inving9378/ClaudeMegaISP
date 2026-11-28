@@ -8,6 +8,7 @@ use App\Modules\Addons\Flotas\Models\FleetMaintenance;
 use App\Modules\Addons\Flotas\Models\FleetVehicle;
 use App\Modules\Addons\Flotas\Support\FleetVehicleRules;
 use App\Models\User;
+use Illuminate\Support\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -52,11 +53,35 @@ class FleetVehicleController extends FleetBaseController
             $q->where('status', $request->status);
         }
 
-        $vehicles = $q->get()->map(fn($v) => array_merge($v->toArray(), [
+        $lista = $q->get();
+        $ids   = $lista->pluck('id');
+
+        // Antes: 3 consultas por vehículo (próximo servicio y vencimientos de documentos).
+        // Ahora: 2 consultas agrupadas para toda la lista. Mismo cálculo que los accesores del modelo.
+        // Igual que el accesor: el mantenimiento con el servicio más reciente
+        // (ORDER BY service_date DESC, next_service_date ASC), no la fecha más antigua del historial.
+        $inner = FleetMaintenance::query()
+            ->whereIn('vehicle_id', $ids)
+            ->whereNotNull('next_service_date')
+            ->selectRaw('vehicle_id, next_service_date,
+                ROW_NUMBER() OVER (PARTITION BY vehicle_id ORDER BY service_date DESC, next_service_date ASC) as rn');
+        $proximo = \DB::query()->fromSub($inner, 'm')->where('rn', 1)
+            ->pluck('next_service_date', 'vehicle_id');
+
+        $ahora = now();
+        $docs  = FleetDocument::whereIn('vehicle_id', $ids)
+            ->whereNotNull('expiration_date')
+            ->selectRaw('vehicle_id,
+                SUM(expiration_date >= ? AND expiration_date <= ?) as por_vencer,
+                SUM(expiration_date < ?) as vencidos', [$ahora, $ahora->copy()->addDays(30), $ahora])
+            ->groupBy('vehicle_id')->get()->keyBy('vehicle_id');
+
+        $vehicles = $lista->map(fn($v) => array_merge($v->toArray(), [
             'display_name'             => $v->display_name,
-            'next_service_days'        => $v->next_service_days,
-            'expiring_documents_count' => $v->expiring_documents_count,
-            'expired_documents_count'  => $v->expired_documents_count,
+            'next_service_days'        => isset($proximo[$v->id])
+                ? Carbon::parse($proximo[$v->id])->diffInDays($ahora, false) * -1 : null,
+            'expiring_documents_count' => (int) ($docs[$v->id]->por_vencer ?? 0),
+            'expired_documents_count'  => (int) ($docs[$v->id]->vencidos ?? 0),
         ]));
 
         return response()->json(['vehicles' => $vehicles]);

@@ -150,8 +150,8 @@
         }
     }
     .tc-btn-primary {
-        background: #4f46e5;
-        border-color: #4f46e5;
+        background: var(--mn-principal);
+        border-color: var(--mn-principal);
         color: #fff;
         &:hover {
             filter: brightness(1.1);
@@ -159,8 +159,8 @@
         }
     }
     &.tc-dark .tc-btn-primary {
-        background: #6366f1;
-        border-color: #6366f1;
+        background: var(--mn-principal);
+        border-color: var(--mn-principal);
     }
     // Relleno de tc-btn-warn (que es outline) — para una acción de peso que
     // sigue siendo semánticamente "atención/irreversible" (ej. "Cerrar

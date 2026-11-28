@@ -50,6 +50,9 @@ class TalentoColaboradorController extends Controller
             }
             // Sin ficha propia no hay tablero que mostrar, y la lista de colaboradores no es suya
             // (2026-10-23: un Mostrador sin ficha caía en el listado completo).
+            if (! $miPropioColaborador && config('unificacion.interruptores.ficha_propia_sin_ficha_n22')) {
+                return response()->view('addon-talento::talento.sin-ficha');
+            }
             abort_unless($miPropioColaborador, 403, 'Todavía no tienes ficha de colaborador en Talento; pídela a un administrador.');
             // Si es supervisor, cae al listado, pero apuntado a /mi-equipo.
             $soloMiEquipo = $esSupervisor;

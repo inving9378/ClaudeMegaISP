@@ -34,11 +34,8 @@ use RuntimeException;
 class HuaweiTransport
 {
     // VRP prompt surfaces after login and after each command
-    private const PROMPT_USER    = 'MA5800-X7>';
-    private const PROMPT_ENABLE  = 'MA5800-X7#';
-    private const PROMPT_CONFIG  = 'MA5800-X7(config)#';
-    // Interface prompt varies by slot/port, matched as a substring
-    private const PROMPT_IF_PREFIX = 'MA5800-X7(config-if-gpon-';
+    // El nombre del equipo (sysname) sale de config['prompt_name'] (#1605); por defecto el de la MA5800-X7.
+    private const DEFAULT_PROMPT_NAME = 'MA5800-X7';
 
     // Both More forms seen in the wild on MA5800 VRP V100R018.
     // We match on the common prefix so a single check covers both.
@@ -275,7 +272,7 @@ class HuaweiTransport
     {
         // The session implementation (SSH/Telnet) handles TCP + auth.
         // After auth, VRP shows the user-view prompt.
-        $this->session->readUntil(self::PROMPT_USER, timeout: $this->config['connect_timeout'] ?? 30);
+        $this->session->readUntil($this->promptName().'>', timeout: $this->config['connect_timeout'] ?? 30);
 
         $this->opened = true;
         $this->view   = 'user';
@@ -283,7 +280,7 @@ class HuaweiTransport
         // Disable pager — guard is bypassed here because this is an internal
         // housekeeping step, not a caller-supplied command.
         $this->session->write("screen-length 0 temporary\r\n");
-        $this->session->readUntil(self::PROMPT_USER, timeout: 10);
+        $this->session->readUntil($this->promptName().'>', timeout: 10);
 
         $this->logger->info('[olt-huawei] transport:opened', [
             'host' => $this->config['host'] ?? '?',
@@ -374,6 +371,12 @@ class HuaweiTransport
         ]);
     }
 
+    private function promptName(): string
+    {
+        $n = trim((string) ($this->config['prompt_name'] ?? ''));
+        return $n !== '' ? $n : self::DEFAULT_PROMPT_NAME;
+    }
+
     private function currentPrompt(): string
     {
         return $this->promptForView($this->view);
@@ -382,10 +385,10 @@ class HuaweiTransport
     private function promptForView(string $view): string
     {
         return match ($view) {
-            'enable'    => self::PROMPT_ENABLE,
-            'config'    => self::PROMPT_CONFIG,
-            'interface' => self::PROMPT_IF_PREFIX,  // partial match is fine for readUntil
-            default     => self::PROMPT_USER,
+            'enable'    => $this->promptName() . '#',
+            'config'    => $this->promptName() . '(config)#',
+            'interface' => $this->promptName() . '(config-if-gpon-',  // partial match is fine for readUntil
+            default     => $this->promptName() . '>',
         };
     }
 

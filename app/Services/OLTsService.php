@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\GeneralNotification;
 use App\Models\Olt;
 use App\Models\OltBilling;
 use App\Models\OltOdb;
@@ -10,6 +11,8 @@ use App\Models\OltSpeedProfile;
 use App\Models\OltTypeONU;
 use App\Models\OltUnconfiguredOnu;
 use App\Models\OltZone;
+use App\Models\User;
+use App\Notifications\StandardNotification;
 use App\Traits\CleanSignals;
 use GuzzleHttp\Exception\ClientException;
 use GuzzleHttp\Exception\RequestException;
@@ -17,6 +20,7 @@ use GuzzleHttp\Promise\Utils;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
 
 class OLTsService
@@ -240,9 +244,10 @@ class OLTsService
                 ];
             } else {
                 $reason = $result['reason'];
-                $response = $reason->getResponse();
-                $body = json_decode($response->getBody()->getContents(), true);
-                $data[$key]['response'] = $body['error'];
+                // Un timeout o una conexión caída (ConnectException) no trae respuesta HTTP.
+                $response = $reason instanceof RequestException ? $reason->getResponse() : null;
+                $body = $response ? json_decode($response->getBody()->getContents(), true) : null;
+                $data[$key]['response'] = $body['error'] ?? $reason->getMessage();
                 $data[$key]['success'] = false;
                 $data['success'] = false;
             }
@@ -300,7 +305,7 @@ class OLTsService
                         'data' => $body
                     ];
                 } else {
-                    $data[$key]['error'] = $result['message']->getMessage();
+                    $data[$key]['error'] = $result['reason']->getMessage();
                     $data[$key]['success'] = false;
                     $data['success'] = false;
                 }
@@ -331,7 +336,7 @@ class OLTsService
                     'rows' => $key === 'onus' ? $body['onus'] : $body['response']
                 ];
             } else {
-                $data[$key]['error'] = $result['message']->getMessage();
+                $data[$key]['error'] = $result['reason']->getMessage();
                 $data[$key]['success'] = false;
                 $data['success'] = false;
             }
@@ -374,14 +379,53 @@ class OLTsService
                     'updated_at',
                     'last_synced_at'
                 ]);
-                Olt::whereNotIn('id', $objects->pluck('id'))
-                    ->delete();
                 return [
                     'success' => true
                 ];
             });
+            $this->avisarOltsAusentes($objects->pluck('id')->all());
         }
         return $response;
+    }
+
+    /**
+     * #2116: el sync nunca da de baja OLTs, porque la llave foránea borra en cascada sus ONUs, tarjetas
+     * y puertos, y una respuesta parcial de SmartOLT no prueba que el equipo ya no exista. Las ausentes
+     * solo se registran y se avisan (un aviso igual por día).
+     */
+    private function avisarOltsAusentes(array $idsRecibidos): void
+    {
+        // toBase: solo id y nombre, sin los atributos añadidos del modelo.
+        $ausentes = Olt::whereNotIn('id', $idsRecibidos)->orderBy('id')->toBase()->get(['id', 'name']);
+        if ($ausentes->isEmpty()) {
+            return;
+        }
+        $lista = $ausentes->map(fn ($olt) => "{$olt->id} {$olt->name}")->implode(', ');
+        Log::warning('[smartolt:sync-inventory] OLTs ausentes en la respuesta de SmartOLT; no se borran', [
+            'ausentes'  => $ausentes->map(fn ($olt) => (array) $olt)->all(),
+            'recibidas' => count($idsRecibidos),
+        ]);
+        try {
+            $descripcion = "SmartOLT no devolvió estas OLTs: {$lista}. No se borró nada; la baja es manual.";
+            $yaAvisado = GeneralNotification::where('code', 'olt-ausente-smartolt')
+                ->where('description', $descripcion)
+                ->whereDate('created_at', today())
+                ->exists();
+            if ($yaAvisado) {
+                return;
+            }
+            $aviso = new GeneralNotification();
+            $aviso->priority    = 'Alta';
+            $aviso->title       = "OLTs ausentes en SmartOLT: {$ausentes->count()}";
+            $aviso->description = $descripcion;
+            $aviso->code        = 'olt-ausente-smartolt';
+            $aviso->base_url    = '/olts';
+            $aviso->save();
+            Notification::send(User::admin()->get(), new StandardNotification($aviso));
+        } catch (\Throwable $e) {
+            // El aviso no debe tumbar la sincronización
+            Log::error('[smartolt:sync-inventory] no se pudo avisar de OLTs ausentes: ' . $e->getMessage());
+        }
     }
 
     public function syncBillings()
@@ -461,12 +505,29 @@ class OLTsService
                         'last_synced_at'
                     ]);
                 }
-
-                Olt::whereNotIn('id', $ids)->delete();
             });
             return ['success' => true];
         } catch (\Throwable $th) {
             return ['success' => false, 'message' => $th->getMessage()];
+        }
+    }
+
+    /**
+     * Borra las ONUs locales que SmartOLT ya no reporta, con freno (#1682, #2112): una respuesta
+     * parcial no debe borrar ONUs. Si la baja supera el umbral frente al conteo local, se omite
+     * el borrado (las altas/actualizaciones ya se aplicaron) y se registra.
+     */
+    private function borrarOnusAusentes(string $origen, array $oltIds, \Illuminate\Support\Collection $snsRecibidos): void
+    {
+        $locales = OltOnu::whereIn('olt_id', $oltIds)->count();
+        $aBorrar = OltOnu::whereIn('olt_id', $oltIds)->whereNotIn('sn', $snsRecibidos)->count();
+        $umbral = (float) config('services.smartolt.sync_max_baja_pct', 30);
+        if ($aBorrar > 0 && $locales >= 10 && ($aBorrar / $locales * 100) > $umbral) {
+            \Log::warning($origen . ': borrado omitido por respuesta sospechosa de SmartOLT', [
+                'locales' => $locales, 'a_borrar' => $aBorrar, 'umbral_pct' => $umbral,
+            ]);
+        } elseif ($aBorrar > 0) {
+            OltOnu::whereIn('olt_id', $oltIds)->whereNotIn('sn', $snsRecibidos)->delete();
         }
     }
 
@@ -526,9 +587,7 @@ class OLTsService
                     ]);
                 }
 
-                OltOnu::whereIn('olt_id', $oltIds)
-                    ->whereNotIn('sn', $objects->pluck('sn'))
-                    ->delete();
+                $this->borrarOnusAusentes('syncOnusStatus', $oltIds, $objects->pluck('sn'));
             });
             return ['success' => true];
         } catch (\Throwable $th) {
@@ -547,7 +606,7 @@ class OLTsService
         if ($objects->isEmpty()) {
             return [
                 'success' => false,
-                'messag' => 'No existen datos para sincronizar'
+                'message' => 'No existen datos para sincronizar'
             ];
         }
         try {
@@ -595,9 +654,7 @@ class OLTsService
                     ]);
                 }
 
-                OltOnu::whereIn('olt_id', $oltIds)
-                    ->whereNotIn('sn', $objects->pluck('sn'))
-                    ->delete();
+                $this->borrarOnusAusentes('syncOnusSignals', $oltIds, $objects->pluck('sn'));
             });
             return ['success' => true];
         } catch (\Throwable $th) {
@@ -925,7 +982,7 @@ class OLTsService
             'dns1' => $obj['dns1'],
             'dns2' => $obj['dns2'],
             'username' => $obj['username'],
-            'password' => $obj['password'],
+            'password' => \App\Casts\SecretoCifrado::cifrar($obj['password']),
             'wan_mode' => $obj['wan_mode'],
             'vlan' => $obj['vlan'] ?? null,
             'odb_name' => $obj['odb_name'],

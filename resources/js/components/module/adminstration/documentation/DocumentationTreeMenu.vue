@@ -189,23 +189,23 @@ export default {
 
 
 #side-menu-docs > li > a:hover {
-    color: #556ee6;
+    color: var(--mn-principal-texto);
     background-color: transparent;
     text-decoration: none;
 }
 
 #side-menu-docs > li > a:hover .icon-nav {
-    color: #556ee6;
+    color: var(--mn-principal-texto);
 }
 
 
 #side-menu-docs > li.mm-active > a {
-    color: #556ee6;
+    color: var(--mn-principal-texto);
     background-color: #f5f6f8;
 }
 
 #side-menu-docs > li.mm-active > a .icon-nav {
-    color: #556ee6;
+    color: var(--mn-principal-texto);
 }
 
 
@@ -224,7 +224,7 @@ export default {
 
 #side-menu-docs > li.mm-active > a.has-arrow::after {
     transform: rotate(90deg);
-    color: #556ee6;
+    color: var(--mn-principal-texto);
 }
 
 
@@ -251,12 +251,12 @@ export default {
 }
 
 #side-menu-docs ul.sub-menu li a:hover {
-    color: #556ee6;
+    color: var(--mn-principal-texto);
     background-color: transparent;
 }
 
 #side-menu-docs ul.sub-menu li a:hover small i {
-    color: #556ee6;
+    color: var(--mn-principal-texto);
 }
 
 #side-menu-docs ul.sub-menu li a small {

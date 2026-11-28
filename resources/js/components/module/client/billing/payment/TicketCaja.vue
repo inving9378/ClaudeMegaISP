@@ -95,7 +95,7 @@ const enviar = async () => {
 <style scoped>
 .tk-wrap { max-width: 760px; }
 .tk-card { background: #fff; border: 1px solid #e5e7eb; border-radius: 12px; margin: 12px 0; }
-.tk-head { padding: 10px 16px; font-weight: 700; font-size: 0.92rem; background: #EEF2FF; color: #3730A3;
+.tk-head { padding: 10px 16px; font-weight: 700; font-size: 0.92rem; background: var(--mn-50); color: var(--mn-700);
     border-bottom: 1px solid #f1f3f5; border-radius: 12px 12px 0 0; }
 .tk-body { padding: 12px 16px; }
 .tk-fila { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }

@@ -122,6 +122,7 @@ class JarvisVigilarCommand extends Command
         $estado['jobs_varados'] = $this->medirJobsVarados();
         $estado['cola_falso_verde'] = $this->medirColaFalsoVerde($anterior);
         $estado['auto_increment_roadmap'] = $this->medirAutoIncrementRoadmapItems();
+        $estado['frenados_paraguas'] = $this->medirFrenadosPorParaguas($anterior);
         $estado['modo'] = $estado['base']['responde'] ? 'completo' : 'minimo';
         $estado['alertas'] = $this->alertas($estado);
 
@@ -940,7 +941,10 @@ class JarvisVigilarCommand extends Command
         $umbralSeg = max(60, (int) config('circuito.jarvis.vigilia.falso_verde_umbral_seg', 300));
 
         try {
-            $despachables = RoadmapItem::query()->despachable()->count();
+            // Solo los que no esperan a otro item (MR-36): esos salen solos cuando su dependencia cierre.
+            $despachables = app(RoadmapCircuitoService::class)->filtrarConDependenciasCerradas(
+                RoadmapItem::query()->despachable()->get(['id', 'depende_de'])
+            )->count();
             $ejecutables  = count(app(RoadmapCircuitoService::class)->ejecutablesParalelo([], 200));
         } catch (\Throwable $e) {
             return [
@@ -980,6 +984,32 @@ class JarvisVigilarCommand extends Command
             'umbral_seg'           => $umbralSeg,
             'escalon'              => ($discrepante && $duracionSeg >= $umbralSeg) ? 'critico' : 'ok',
         ];
+    }
+
+    /**
+     * #2247 — items que llevan demasiado frenados por un paraguas ya mezclado. El «desde cuándo» sale
+     * de la vuelta anterior (`estado.json`), como `medirColaFalsoVerde()`.
+     */
+    private function medirFrenadosPorParaguas(?array $anterior): array
+    {
+        $avisoMin = max(1, (int) config('circuito.dependencia_paraguas_mezclado.aviso_min', 120));
+
+        try {
+            $frenados = app(RoadmapCircuitoService::class)->frenadosPorParaguasMezclado();
+        } catch (\Throwable $e) {
+            // Se conservan los «desde»: un fallo puntual no reinicia el reloj.
+            return ['medido' => false, 'error' => substr($e->getMessage(), 0, 200),
+                'items' => (array) ($anterior['frenados_paraguas']['items'] ?? [])];
+        }
+
+        $items = [];
+        foreach ($frenados as $id => $previos) {
+            $desde = $anterior['frenados_paraguas']['items'][$id]['desde'] ?? date('c');
+            $items[$id] = ['por' => $previos, 'desde' => $desde,
+                'pasado' => time() - strtotime($desde) >= $avisoMin * 60];
+        }
+
+        return ['medido' => true, 'error' => null, 'aviso_min' => $avisoMin, 'items' => $items];
     }
 
     /**
@@ -1181,6 +1211,17 @@ class JarvisVigilarCommand extends Command
                     . "(umbral {$ai['umbral']}): auto_increment={$ai['auto_increment']}, max_id={$ai['max_id']}. "
                     . 'Algo insertó con id explícito por fuera del guard del modelo (#9990206) — el daño ya '
                     . 'es permanente (MySQL no baja el contador), esto es solo para enterarse a tiempo.', ];
+        }
+
+        $frenados = array_filter($e['frenados_paraguas']['items'] ?? [], fn ($f) => ! empty($f['pasado']));
+        if ($frenados !== []) {
+            $lista = [];
+            foreach (array_slice($frenados, 0, 8, true) as $id => $f) {
+                $lista[] = "#{$id} (por #" . implode(', #', $f['por']) . ')';
+            }
+            $a[] = ['clave' => 'frenados_paraguas', 'nivel' => 'me_pregunta',
+                'texto' => count($frenados) . ' item(s) llevan más de ' . $e['frenados_paraguas']['aviso_min']
+                    . ' min esperando a un paraguas que ya está mezclado y aprobado: ' . implode(', ', $lista) . '.', ];
         }
 
         // #1073 — IA ciega: el supervisor escala todo y parece prudente; esto lo vuelve una alarma.

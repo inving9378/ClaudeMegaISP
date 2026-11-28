@@ -19,6 +19,34 @@
         {
             "name": "roadmap_manage",
             "description": "Crear, editar y mover items de la hoja de ruta"
+        },
+        {
+            "name": "roadmap.control.view",
+            "description": "Control de desarrollo: ver el inventario y su avance"
+        },
+        {
+            "name": "roadmap.control.tecnico",
+            "description": "Control de desarrollo: ver el detalle técnico de los componentes"
+        },
+        {
+            "name": "roadmap.control.inventario",
+            "description": "Control de desarrollo: revisar y clasificar el inventario"
+        },
+        {
+            "name": "roadmap.control.evaluar",
+            "description": "Control de desarrollo: evaluar criterios de madurez"
+        },
+        {
+            "name": "roadmap.control.configurar",
+            "description": "Control de desarrollo: configurar la metodología"
+        },
+        {
+            "name": "roadmap.control.exportar",
+            "description": "Control de desarrollo: exportar la matriz a Excel o CSV"
+        },
+        {
+            "name": "roadmap.control.priorizar",
+            "description": "Control de desarrollo: calificar prioridades, ordenar el plan y aprobar tareas propuestas, límites y congelamientos"
         }
     ],
     "menu": [],

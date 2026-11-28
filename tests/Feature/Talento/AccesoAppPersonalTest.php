@@ -62,6 +62,15 @@ class AccesoAppPersonalTest extends TestCase
         $this->assertFalse($u->fresh()->hasDirectPermission('portal.colaborador'));
     }
 
+    public function test_tecnico_sin_ficha_toma_el_departamento_de_su_puesto(): void
+    {
+        $u = $this->usuario(['TECNICO_INSTALADOR']);
+
+        $this->login($u)->assertOk();
+
+        $this->assertSame('Planta interna', TalentoColaborador::where('user_id', $u->id)->value('department'));
+    }
+
     public function test_rol_de_sistema_sin_ficha_entra(): void
     {
         $u = $this->usuario(['DESARROLLADOR']);
@@ -95,5 +104,13 @@ class AccesoAppPersonalTest extends TestCase
 
         $this->assertSame('active', TalentoColaborador::where('user_id', $vendedor->id)->value('status'));
         $this->assertSame('inactive', TalentoColaborador::where('user_id', $cliente->id)->value('status'));
+    }
+
+    public function test_roles_de_tecnico_ligados_al_departamento_correcto(): void
+    {
+        $mapa = DB::table('talento_role_departments')->pluck('department', 'role_name');
+
+        $this->assertSame('Planta interna', $mapa['TECNICO_INSTALADOR']);
+        $this->assertSame('Planta externa', $mapa['TECNICO_PLANTA']);
     }
 }

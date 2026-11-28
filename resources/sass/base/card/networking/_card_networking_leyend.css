@@ -57,7 +57,7 @@
 }
 
 .alert-gray {
-    color: #563d7c;
+    color: var(--mn-700);
     background-color: #f9f9f9;
     border-color: #fff;
 }

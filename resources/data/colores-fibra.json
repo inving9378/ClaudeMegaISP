@@ -1,0 +1,17 @@
+{
+  "descripcion": "Código de 12 colores (EIA/TIA-598) con repetición. Fibra = ((n-1) mod 12)+1; tubo = techo(n/12) con la misma secuencia. Única fuente para servidor (FiberColorScheme) y pantalla (helpers/coloresFibra.js).",
+  "colores": [
+    {"numero": 1,  "nombre": "Azul",     "token": "blue-7",   "hex": "#1e88e5", "texto": "white", "alias": []},
+    {"numero": 2,  "nombre": "Naranja",  "token": "orange-7", "hex": "#fb8c00", "texto": "white", "alias": []},
+    {"numero": 3,  "nombre": "Verde",    "token": "green-7",  "hex": "#43a047", "texto": "white", "alias": []},
+    {"numero": 4,  "nombre": "Café",     "token": "brown-7",  "hex": "#6d4c41", "texto": "white", "alias": ["Cafe", "Marrón"]},
+    {"numero": 5,  "nombre": "Gris",     "token": "grey-5",   "hex": "#bdbdbd", "texto": "black", "alias": []},
+    {"numero": 6,  "nombre": "Blanco",   "token": "white",    "hex": "#ffffff", "texto": "black", "alias": []},
+    {"numero": 7,  "nombre": "Rojo",     "token": "red-7",    "hex": "#e53935", "texto": "white", "alias": []},
+    {"numero": 8,  "nombre": "Negro",    "token": "black",    "hex": "#000000", "texto": "white", "alias": []},
+    {"numero": 9,  "nombre": "Amarillo", "token": "yellow-7", "hex": "#fdd835", "texto": "black", "alias": []},
+    {"numero": 10, "nombre": "Violeta",  "token": "purple-7", "hex": "#8e24aa", "texto": "white", "alias": []},
+    {"numero": 11, "nombre": "Rosa",     "token": "pink-4",   "hex": "#f06292", "texto": "white", "alias": []},
+    {"numero": 12, "nombre": "Aqua",     "token": "cyan-11",  "hex": "#00b8d9", "texto": "black", "alias": ["indigo-11"]}
+  ]
+}

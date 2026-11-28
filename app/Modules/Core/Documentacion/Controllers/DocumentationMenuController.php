@@ -67,7 +67,10 @@ class DocumentationMenuController extends CrudModalController
             $menus = \App\Models\DocumentationMenu::with(['submenus' => function($query) {
                     $query->select('id', 'documentation_menu_id', 'title', 'description')
                             ->orderBy('title');
-                }])
+                },
+                // El accessor documentation_menu_title lee el menú de cada submenú: sin esto es
+                // una consulta por submenú (#2069). La respuesta no cambia.
+                'submenus.menu'])
                 ->select('id', 'title')
                 ->orderBy('title')
                 ->get();

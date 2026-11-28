@@ -1,0 +1,160 @@
+<template>
+    <div class="arbol-grupos" :class="dark ? 'arbol-grupos--oscuro' : null">
+        <q-btn
+            class="arbol-grupos__abrir"
+            round
+            dense
+            color="primary"
+            icon="account_tree"
+            aria-label="Encender por grupos"
+            title="Encender por grupos (zona, colonia, segmento)"
+            @click="abierto = !abierto"
+        />
+        <div v-if="abierto" class="arbol-grupos__panel">
+            <q-btn-toggle
+                v-model="agrupar"
+                dense
+                no-caps
+                spread
+                toggle-color="primary"
+                :options="[
+                    { label: 'Zona', value: 'zona' },
+                    { label: 'Colonia', value: 'colonia' },
+                    { label: 'Segmento', value: 'segmento' },
+                ]"
+            />
+            <q-input v-model="busqueda" dense outlined clearable placeholder="Buscar grupo…" class="q-mt-sm" />
+            <div class="text-caption q-my-xs">
+                {{ resumen }}
+                <q-btn v-if="encendidosCount" flat dense no-caps size="sm" label="Apagar todo" @click="apagarTodo" />
+            </div>
+            <q-banner v-if="aviso" dense class="bg-orange-2 text-black q-mb-xs">{{ aviso }}</q-banner>
+            <q-virtual-scroll class="arbol-grupos__lista" :items="grupos" :virtual-scroll-item-size="34" @virtual-scroll="alScroll">
+                <template v-slot="{ item }">
+                    <q-item :key="item.key" dense class="arbol-grupos__fila">
+                        <q-item-section side>
+                            <q-checkbox
+                                dense
+                                :model-value="!!encendidos[item.key]"
+                                :disable="!item.total"
+                                @update:model-value="(v) => alternar(item, v)"
+                            />
+                        </q-item-section>
+                        <q-item-section>
+                            <q-item-label lines="1">{{ item.name }}</q-item-label>
+                        </q-item-section>
+                        <q-item-section side>{{ item.total }}</q-item-section>
+                    </q-item>
+                </template>
+            </q-virtual-scroll>
+            <div v-if="cargando" class="text-caption text-center">Cargando…</div>
+        </div>
+    </div>
+</template>
+
+<script>
+// #1948 — Encendido por grupos del árbol lateral. No dibuja: emite encender/apagar y el pintor
+// (helper/arbolPintado.js, montado en LeafletMapRed) lo hace por lotes.
+import { getArbolGrupos } from "../helper/arbol-request";
+
+const POR_PAGINA = 50;
+
+export default {
+    name: "ArbolGruposPanel",
+    props: { dark: { type: Boolean, default: false }, estado: { type: Object, default: () => ({ total: 0, grupos: 0 }) }, aviso: { type: String, default: "" } },
+    emits: ["encender", "apagar"],
+    data() {
+        return { abierto: false, agrupar: "zona", busqueda: "", grupos: [], page: 1, total: 0, cargando: false, encendidos: {}, timer: null, abort: null };
+    },
+    computed: {
+        encendidosCount() {
+            return Object.keys(this.encendidos).length;
+        },
+        resumen() {
+            return `${this.estado.total} elementos encendidos en ${this.estado.grupos} grupos`;
+        },
+    },
+    watch: {
+        abierto(v) {
+            if (v && !this.grupos.length) this.cargar(true);
+        },
+        agrupar() {
+            this.cargar(true);
+        },
+        busqueda() {
+            clearTimeout(this.timer); // debounce: una sola petición al dejar de escribir
+            this.timer = setTimeout(() => this.cargar(true), 300);
+        },
+    },
+    beforeUnmount() {
+        clearTimeout(this.timer);
+        this.abort?.abort();
+    },
+    methods: {
+        async cargar(reiniciar) {
+            if (reiniciar) {
+                this.page = 1;
+                this.grupos = [];
+            }
+            this.abort?.abort();
+            this.abort = new AbortController();
+            this.cargando = true;
+            const r = await getArbolGrupos(this.agrupar, this.busqueda || "", this.page, POR_PAGINA, this.abort.signal);
+            this.cargando = false;
+            if (!r) return;
+            this.total = r.meta.total;
+            this.grupos = reiniciar ? r.data : [...this.grupos, ...r.data];
+        },
+        alScroll({ index }) {
+            if (!this.cargando && this.grupos.length < this.total && index >= this.grupos.length - 8) {
+                this.page++;
+                this.cargar(false);
+            }
+        },
+        alternar(item, on) {
+            if (on) {
+                this.encendidos = { ...this.encendidos, [item.key]: true };
+                this.$emit("encender", { clave: item.key, agrupar: this.agrupar, id: item.id });
+            } else {
+                const { [item.key]: _, ...resto } = this.encendidos;
+                this.encendidos = resto;
+                this.$emit("apagar", { clave: item.key });
+            }
+        },
+        apagarTodo() {
+            Object.keys(this.encendidos).forEach((clave) => this.$emit("apagar", { clave }));
+            this.encendidos = {};
+        },
+    },
+};
+</script>
+
+<style scoped>
+/* #2090: segunda fila, a la derecha de la columna de controles (antes tapaba el zoom) y bajo la barra de dibujo. */
+.arbol-grupos {
+    position: absolute;
+    top: 58px;
+    left: 56px;
+    z-index: 1000;
+}
+.arbol-grupos__panel {
+    width: 280px;
+    max-height: 60vh;
+    margin-top: 6px;
+    padding: 8px;
+    background: #fff;
+    color: #222;
+    border-radius: 6px;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
+}
+.arbol-grupos--oscuro .arbol-grupos__panel {
+    background: #1d1d1d;
+    color: #eee;
+}
+.arbol-grupos__lista {
+    height: 280px;
+}
+.arbol-grupos__fila {
+    min-height: 34px;
+}
+</style>

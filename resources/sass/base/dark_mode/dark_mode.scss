@@ -42,11 +42,11 @@ body[data-layout-mode=dark] .progress-bar-striped {
 }
 
 [data-layout-mode="dark"] .fc .fc-daygrid-day-number {
-    color: #5156be !important;
+    color: var(--mn-principal-texto) !important;
 }
 
 .fc-h-event .fc-event-main {
-    color: #5156be !important;
+    color: var(--mn-principal-texto) !important;
 }
 
 body[data-layout-mode="dark"] {
@@ -216,7 +216,7 @@ table.dataTable.table-striped>tbody>tr.even>* {
 [data-layout-mode="dark"] .badge-invoice-Cancelada {
     background-color: rgba(148, 163, 184, .18) !important; color: #CBD5E1 !important; border-color: rgba(148, 163, 184, .40) !important;
 }
-[data-layout-mode="dark"] .badge.bg-primary         { border-bottom-color: #6c84f7 !important; }
+[data-layout-mode="dark"] .badge.bg-primary         { border-bottom-color: var(--mn-400) !important; }
 [data-layout-mode="dark"] .badge.bg-info            { border-bottom-color: #60a5fa !important; }
 [data-layout-mode="dark"] .badge.bg-secondary       { border-bottom-color: #9aa7b5 !important; }
 
@@ -316,8 +316,11 @@ table.dataTable.table-striped>tbody>tr.even>* {
  * línea inferior del color). Cierra el hueco: el Ajuste 2 solo cubría .badge de
  * Bootstrap. Solo afecta los que llevan un bg-* de color (los neutros no se
  * tocan). NO toca .q-btn (botones) — conservan su color de acción.
+ * Los contadores flotantes de la barra del site (.mr-contador) quedan fuera:
+ * conservan su pastilla. El :where() no suma especificidad: sin él, esta regla
+ * taparía las líneas por color de abajo en los demás badges.
  * ========================================================================== */
-[data-layout-mode="dark"] .q-badge[class*="bg-"],
+[data-layout-mode="dark"] .q-badge[class*="bg-"]:where(:not(.mr-contador)),
 [data-layout-mode="dark"] .q-chip[class*="bg-"] {
     background: transparent !important;
     color: #FFFFFF !important;

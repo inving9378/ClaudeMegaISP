@@ -17,12 +17,17 @@
 
     <!-- ── TAB REGLAS ── -->
     <div v-if="tab === 'rules'">
-      <div class="d-flex justify-content-between align-items-center mb-3">
-        <h6 class="mb-0">Reglas por combinación de roles</h6>
+      <div class="d-flex justify-content-between align-items-center mb-1">
+        <h6 class="mb-0">Reglas por puesto</h6>
         <button class="tc-btn tc-btn-primary" @click="openNewRule">
           <i class="fa fa-plus me-1"></i>Nueva regla
         </button>
       </div>
+      <p class="small text-muted mb-3">
+        Cada regla se crea una vez para un puesto (su rol en Administración) y la reciben todos los de ese
+        puesto: sueldo de la semana, cuota, bono y penalización. Si alguien necesita otra cosa, se le pone
+        una regla propia en su ficha → Compensación.
+      </p>
 
       <div v-if="loadingRules" class="text-center py-4"><i class="fa fa-spinner fa-spin"></i></div>
       <div v-else-if="rules.length === 0" class="text-center text-muted py-4">Sin reglas definidas todavía.</div>
@@ -31,8 +36,9 @@
           <thead>
             <tr>
               <th>Nombre</th>
-              <th>Combinación de roles</th>
-              <th>Piso semanal</th>
+              <th>Puesto</th>
+              <th>Sueldo semanal</th>
+              <th>Cuota / piso</th>
               <th>Techo (bono)</th>
               <th>Penalización</th>
               <th>Activa</th>
@@ -44,7 +50,11 @@
               <td>{{ r.name }}</td>
               <td>
                 <span class="badge tc-badge-metric me-1">{{ metricLabel(r.metric_type) }}</span>
-                <span v-for="role in r.roles" :key="role" class="badge tc-badge me-1">{{ role }}</span>
+                <span v-for="role in r.roles" :key="role" class="badge tc-badge me-1">{{ puestoLabel(role) }}</span>
+              </td>
+              <td>
+                <span v-if="r.base_salary !== null && r.base_salary !== undefined">${{ Number(r.base_salary).toFixed(2) }}</span>
+                <span v-else class="text-muted">—</span>
               </td>
               <td>
                 <span v-if="r.metric_type === 'ventas'">
@@ -86,6 +96,32 @@
 
     <!-- ── TAB PENDIENTES ── -->
     <div v-if="tab === 'pending'">
+      <!-- 18-nov-2026: descuentos por retardos de la semana; como toda penalización, no se aplican solos. -->
+      <div v-if="asistenciaPendientes.length" class="mb-4">
+        <h6 class="mb-2">Descuentos por retardos</h6>
+        <div class="table-responsive">
+          <table class="table tc-table align-middle">
+            <thead>
+              <tr><th>Colaborador</th><th>Semana</th><th>Retardos</th><th>Descuento</th><th></th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="s in asistenciaPendientes" :key="s.id">
+                <td>{{ s.colaborador?.user?.name ?? '—' }}</td>
+                <td>{{ formatDate(s.week_start) }} – {{ formatDate(s.week_end) }}</td>
+                <td>{{ s.retardos }}</td>
+                <td>${{ Number(s.descuento_retardos).toFixed(2) }}</td>
+                <td class="text-end text-nowrap">
+                  <button class="tc-btn tc-btn-bad me-1" :disabled="confirmingId === 'a' + s.id" @click="resolverDescuento(s, 'confirmar')">
+                    <i class="fa fa-check me-1"></i>Confirmar
+                  </button>
+                  <button class="tc-btn tc-btn-seg" :disabled="confirmingId === 'a' + s.id" @click="resolverDescuento(s, 'descartar')">Descartar</button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <h6 class="mb-2 mt-3">Penalizaciones por regla</h6>
+      </div>
       <div v-if="loadingPending" class="text-center py-4"><i class="fa fa-spinner fa-spin"></i></div>
       <div v-else-if="pendingEvaluations.length === 0" class="text-center text-muted py-4">
         Sin penalizaciones pendientes de confirmar.
@@ -145,27 +181,28 @@
               </div>
 
               <div class="col-md-6">
-                <label class="form-label">Rol base <span class="text-danger">*</span></label>
+                <label class="form-label">Puesto <span class="text-danger">*</span></label>
                 <select v-model="ruleModal.baseRole" class="form-select tc-select">
-                  <option value="" disabled>Elige un rol</option>
-                  <option v-for="r in availableRoles" :key="r" :value="r">{{ r }}</option>
+                  <option value="" disabled>Elige un puesto</option>
+                  <option v-for="p in puestos" :key="p.value" :value="p.value">{{ p.label }}</option>
                 </select>
+                <div class="form-text">Es el rol de la persona en Administración → Usuarios.</div>
               </div>
               <div class="col-md-6 d-flex align-items-end">
                 <div class="form-check">
                   <input v-model="ruleModal.tieneMasRoles" type="checkbox" class="form-check-input" id="rd-mas-roles">
-                  <label for="rd-mas-roles" class="form-check-label">Tiene más roles</label>
+                  <label for="rd-mas-roles" class="form-check-label">Solo para quien además tiene otro puesto</label>
                 </div>
               </div>
 
               <div v-if="ruleModal.tieneMasRoles" class="col-12">
-                <label class="form-label">Otros roles de la combinación</label>
+                <label class="form-label">Otros puestos de la combinación</label>
                 <q-select
                   v-model="ruleModal.otrosRoles"
                   dense options-dense outlined
                   :options="otrosRolesDisponibles"
                   multiple use-chips emit-value map-options clearable
-                  hint="La regla aplicará solo a quien tenga EXACTAMENTE el rol base + estos"
+                  hint="Le gana a la regla del puesto solo a quien tenga también estos puestos"
                   @clear="ruleModal.otrosRoles = []"
                 >
                   <template v-slot:option="scope">
@@ -214,18 +251,164 @@
 
               <div class="col-12"><hr></div>
 
+              <!-- 17-nov-2026: el sueldo de la semana del puesto. Lo cobran todos los de este puesto que no
+                   tengan una regla propia en su ficha (ReglaDePagoService). -->
+              <div v-if="ruleModal.metric_type !== 'calidad_senal'" class="col-md-6">
+                <label class="form-label">Sueldo base de la semana</label>
+                <div class="input-group">
+                  <span class="input-group-text">$</span>
+                  <input v-model.number="ruleModal.base_salary" type="number" min="0" step="0.01" class="form-control" placeholder="Vacío = esta regla no paga sueldo">
+                </div>
+                <div class="form-text">Déjalo vacío si esta regla solo da bono o penalización.</div>
+              </div>
+
               <div v-if="ruleModal.metric_type === 'ventas'" class="col-md-6">
                 <label class="form-label">Mínimo de prospectos / semana</label>
                 <input v-model.number="ruleModal.min_prospects" type="number" min="0" class="form-control">
               </div>
-              <div v-if="ruleModal.metric_type !== 'calidad_senal'" :class="ruleModal.metric_type === 'ventas' ? 'col-md-6' : 'col-md-12'">
-                <label class="form-label">Mínimo de {{ unitLabel(ruleModal.metric_type) }} / semana</label>
+              <div v-if="ruleModal.metric_type !== 'calidad_senal'" class="col-md-6">
+                <label class="form-label">{{ ruleModal.metric_type === 'tecnico' ? 'Cuota de puntos por semana' : `Mínimo de ${unitLabel(ruleModal.metric_type)} / semana` }}</label>
                 <input v-model.number="ruleModal.min_sales" type="number" min="0" class="form-control">
+                <div v-if="ruleModal.metric_type === 'tecnico'" class="form-text">
+                  Es el mínimo de la semana y la cuota del pago.
+                  <template v-if="equivalencia(ruleModal.min_sales)">{{ ruleModal.min_sales }} puntos = {{ equivalencia(ruleModal.min_sales) }}.</template>
+                  <template v-if="ruleModal.base_salary && ruleModal.min_sales"> Cada punto arriba de la cuota se paga a ${{ (ruleModal.base_salary / ruleModal.min_sales).toFixed(2) }}.</template>
+                </div>
               </div>
               <div v-if="ruleModal.metric_type === 'calidad_senal'" class="col-md-12">
                 <label class="form-label">Violaciones mínimas en la semana que YA penalizan</label>
                 <input v-model.number="ruleModal.min_sales" type="number" min="0" class="form-control" placeholder="Ej. 1 (cualquier instalación fuera de rango penaliza)">
               </div>
+              <!-- 18-nov-2026: asistencia y puntualidad, junto con el sueldo (AsistenciaSemanaService). -->
+              <template v-if="ruleModal.metric_type !== 'calidad_senal'">
+                <div class="col-12"><hr class="my-1"><div class="fw-semibold small">Asistencia y puntualidad</div>
+                  <div class="form-text mt-0">
+                    Cuentan los días laborales de la ficha (o de lunes a sábado). Un día de vacaciones, permiso o
+                    incapacidad registrado no quita bonos; uno sin marcar y sin justificar, sí (pero no descuenta sueldo).
+                    Requiere el sueldo de arriba.
+                  </div>
+                </div>
+                <div class="col-md-3">
+                  <label class="form-label">Hora de entrada</label>
+                  <input v-model="ruleModal.hora_entrada" type="time" class="form-control">
+                  <div class="form-text">La de la ficha de la persona, si tiene, manda.</div>
+                </div>
+                <div class="col-md-3">
+                  <label class="form-label">Tolerancia (min)</label>
+                  <input v-model.number="ruleModal.tolerancia_min" type="number" min="0" max="180" class="form-control" placeholder="10">
+                </div>
+                <div class="col-md-6"></div>
+                <div class="col-md-4">
+                  <label class="form-label">Bono de asistencia</label>
+                  <div class="input-group"><span class="input-group-text">$</span>
+                    <input v-model.number="ruleModal.bono_asistencia" type="number" min="0" step="10" class="form-control">
+                  </div>
+                  <div class="form-text">Si en la semana no faltó.</div>
+                </div>
+                <div class="col-md-4">
+                  <label class="form-label">Bono de puntualidad</label>
+                  <div class="input-group"><span class="input-group-text">$</span>
+                    <input v-model.number="ruleModal.bono_puntualidad" type="number" min="0" step="10" class="form-control">
+                  </div>
+                  <div class="form-text">Si además no llegó tarde.</div>
+                </div>
+                <div class="col-md-4">
+                  <label class="form-label">Descuento por retardo</label>
+                  <div class="input-group"><span class="input-group-text">$</span>
+                    <input v-model.number="ruleModal.descuento_retardo" type="number" min="0" step="10" class="form-control">
+                  </div>
+                  <div class="form-text">Por cada uno; se confirma en «Pendientes».</div>
+                </div>
+
+                <!-- 18-nov-2026 (F2b): bono por instalación con buena potencia, propio del puesto. -->
+                <template v-if="ruleModal.metric_type === 'tecnico'">
+                  <div class="col-12"><hr class="my-1"><div class="fw-semibold small">Calidad de la instalación (potencia)</div>
+                    <div class="form-text mt-0">
+                      Al validar cada orden se compara la potencia del cliente con la referencia de su caja, que se
+                      registra en <a href="/talento/cajas">Potencia de cajas</a> (cuando Mapas Beta la tenga, se llenará
+                      sola). Vacío = el bono general; 0 = este puesto no lo cobra.
+                    </div>
+                  </div>
+                  <div class="col-md-4">
+                    <label class="form-label">Bono por instalación</label>
+                    <div class="input-group"><span class="input-group-text">$</span>
+                      <input v-model.number="ruleModal.bono_calidad" type="number" min="0" step="5" class="form-control">
+                    </div>
+                  </div>
+                  <div class="col-md-4">
+                    <label class="form-label">Pérdida máxima (dB)</label>
+                    <input v-model.number="ruleModal.calidad_max_db" type="number" min="0" max="50" step="0.1" class="form-control" placeholder="1.0">
+                    <div class="form-text">Contra la referencia de la caja.</div>
+                  </div>
+                  <!-- 18-nov-2026: castigo si el cliente queda con potencia baja (en vez del bono). -->
+                  <div class="col-12">
+                    <div class="form-text mt-0">
+                      Castigo: si el cliente queda con la potencia en el rango bajo o fuera de rango, en vez del bono se
+                      le descuenta (como penalización, que se puede apelar). Vacío = sin castigo.
+                    </div>
+                  </div>
+                  <div class="col-md-3">
+                    <label class="form-label">Rango bajo (dBm)</label>
+                    <input v-model.number="ruleModal.calidad_dbm_bajo" type="number" min="-40" max="-10" step="0.5" class="form-control" placeholder="-26">
+                    <div class="form-text">Ese valor o menos.</div>
+                  </div>
+                  <div class="col-md-3">
+                    <label class="form-label">Descuento</label>
+                    <div class="input-group"><span class="input-group-text">$</span>
+                      <input v-model.number="ruleModal.descuento_calidad_bajo" type="number" min="0" step="5" class="form-control" placeholder="20">
+                    </div>
+                  </div>
+                  <div class="col-md-3">
+                    <label class="form-label">Fuera de rango (dBm)</label>
+                    <input v-model.number="ruleModal.calidad_dbm_fuera" type="number" min="-40" max="-10" step="0.5" class="form-control" placeholder="-27">
+                    <div class="form-text">Peor que este valor.</div>
+                  </div>
+                  <div class="col-md-3">
+                    <label class="form-label">Descuento</label>
+                    <div class="input-group"><span class="input-group-text">$</span>
+                      <input v-model.number="ruleModal.descuento_calidad_fuera" type="number" min="0" step="10" class="form-control" placeholder="200">
+                    </div>
+                  </div>
+
+                  <!-- 18-nov-2026 (F2c): calidad del trabajo que califica el supervisor al validar. -->
+                  <div class="col-12"><hr class="my-1"><div class="fw-semibold small">Calidad del trabajo (la califica el supervisor)</div>
+                    <div class="form-text mt-0">
+                      Al validar cada orden el supervisor le pone de 1 a 5. Si el promedio de la semana llega al mínimo,
+                      cobra el bono. Pensado para planta externa.
+                    </div>
+                  </div>
+                  <div class="col-md-4">
+                    <label class="form-label">Bono de la semana</label>
+                    <div class="input-group"><span class="input-group-text">$</span>
+                      <input v-model.number="ruleModal.bono_calificacion" type="number" min="0" step="10" class="form-control">
+                    </div>
+                  </div>
+                  <div class="col-md-4">
+                    <label class="form-label">Promedio mínimo (1 a 5)</label>
+                    <input v-model.number="ruleModal.calificacion_minima" type="number" min="1" max="5" step="0.1" class="form-control" placeholder="4">
+                  </div>
+                </template>
+
+                <!-- 23-nov-2026: atención al cliente que miden las encuestas de Mostrador. -->
+                <div class="col-12"><hr class="my-1"><div class="fw-semibold small">Atención al cliente (encuesta)</div>
+                  <div class="form-text mt-0">
+                    Al día siguiente de cada ticket que levanta, el cliente califica de 1 a 5 cómo lo atendieron
+                    (por correo o por llamada). Si el promedio de la semana llega al mínimo, cobra el bono. Pensado para Mostrador.
+                  </div>
+                </div>
+                <div class="col-md-4">
+                  <label class="form-label">Bono de la semana</label>
+                  <div class="input-group"><span class="input-group-text">$</span>
+                    <input v-model.number="ruleModal.bono_atencion" type="number" min="0" step="10" class="form-control">
+                  </div>
+                </div>
+                <div class="col-md-4">
+                  <label class="form-label">Promedio mínimo (1 a 5)</label>
+                  <input v-model.number="ruleModal.atencion_minima" type="number" min="1" max="5" step="0.1" class="form-control" placeholder="4">
+                </div>
+                <div class="col-12"><hr class="my-1"></div>
+              </template>
+
               <div class="col-12">
                 <label class="form-label">Penalización si se incumple</label>
                 <select v-model="ruleModal.penalty_type_id" class="form-select tc-select">
@@ -280,13 +463,6 @@
 import axios from 'axios';
 import { darkMode } from '../../../hook/appConfig.js';
 
-// Mismo criterio de "rol de sistema" que ya usa el backend
-// (TalentoWeeklyRuleEvaluationService) — se excluyen del selector porque
-// nunca aplica una regla de desempeño de campo a ellos. Incluye el
-// duplicado ES 'Super Administrador' del mismo rol 'super-administrator'
-// (ver CLAUDE.md — pendiente de consolidar en Fase 4).
-const SYSTEM_ROLES = ['super-administrator', 'Super Administrador', 'ADMINISTRADOR_COMPLETO', 'DESARROLLADOR'];
-
 export default {
   name: 'TalentoReglasDesempeno',
   setup() {
@@ -297,30 +473,25 @@ export default {
       tab: 'rules',
 
       rules: [], loadingRules: true,
-      allRoles: [], penaltyTypes: [],
+      puestos: [], penaltyTypes: [], tiposOrden: [],
 
-      pendingEvaluations: [], loadingPending: true, confirmingId: null,
+      pendingEvaluations: [], loadingPending: true, confirmingId: null, asistenciaPendientes: [],
 
       ruleModal: this.emptyRuleModal(),
     };
   },
   computed: {
-    availableRoles() {
-      return this.allRoles.filter(r => !SYSTEM_ROLES.includes(r));
-    },
-    // Exactamente lo pedido: el multiselect de "otros roles" nunca muestra
-    // el rol base ya elegido arriba.
+    // Exactamente lo pedido: el multiselect de "otros puestos" nunca muestra
+    // el puesto ya elegido arriba.
     otrosRolesDisponibles() {
-      return this.availableRoles
-        .filter(r => r !== this.ruleModal.baseRole)
-        .map(r => ({ label: r, value: r }));
+      return this.puestos.filter(p => p.value !== this.ruleModal.baseRole);
     },
     pendingCount() {
-      return this.pendingEvaluations.length;
+      return this.pendingEvaluations.length + this.asistenciaPendientes.length;
     },
   },
   async mounted() {
-    await Promise.all([this.loadRoles(), this.loadPenaltyTypes()]);
+    await Promise.all([this.loadPuestos(), this.loadPenaltyTypes(), this.loadTiposOrden()]);
     this.loadRules();
     this.loadPending();
   },
@@ -329,7 +500,10 @@ export default {
       return {
         show: false, id: null, name: '',
         baseRole: '', tieneMasRoles: false, otrosRoles: [],
-        metric_type: 'ventas', max_loss_db: null,
+        metric_type: 'tecnico', base_salary: null, max_loss_db: null,
+        hora_entrada: '', tolerancia_min: null, bono_asistencia: null, bono_puntualidad: null, descuento_retardo: null,
+        bono_calidad: null, calidad_max_db: null, bono_calificacion: null, calificacion_minima: null, bono_atencion: null, atencion_minima: null,
+        calidad_dbm_bajo: null, descuento_calidad_bajo: null, calidad_dbm_fuera: null, descuento_calidad_fuera: null,
         min_prospects: null, min_sales: null, penalty_type_id: null,
         bonus_prospects_threshold: null, bonus_sales_threshold: null, bonus_amount: null,
         active: true, saving: false, error: '',
@@ -345,12 +519,32 @@ export default {
     unitLabel(metricType) {
       return { tecnico: 'puntos', mostrador: 'pagos capturados', ventas: 'ventas', calidad_senal: 'instalaciones fuera de rango' }[metricType] ?? 'unidades';
     },
+    vacioANull(v) { return v === '' || v === undefined ? null : v; },
+    // Nombre del puesto como en la ficha (un rol que ya no es puesto se muestra tal cual).
+    puestoLabel(rol) {
+      return this.puestos.find(p => p.value === rol)?.label ?? rol;
+    },
+    // A cuántas órdenes de cada tipo con puntos equivale la cuota: "8 Instalación nueva o 24 Soporte…".
+    equivalencia(puntos) {
+      if (!puntos) return '';
+      return this.tiposOrden
+        .filter(t => t.active && t.is_billable && Number(t.points) > 0)
+        .sort((a, b) => Number(b.points) - Number(a.points))
+        .map(t => `${+(puntos / Number(t.points)).toFixed(1)} de «${t.name}» (${Number(t.points)} pts)`)
+        .join(' o ');
+    },
 
-    async loadRoles() {
+    async loadPuestos() {
       try {
-        const { data } = await axios.get('/administracion/user/getRoles');
-        this.allRoles = (data || []).map(r => r.name);
-      } catch { this.allRoles = []; }
+        const { data } = await axios.get('/talento/api/reglas-desempeno/puestos');
+        this.puestos = data || [];
+      } catch { this.puestos = []; }
+    },
+    async loadTiposOrden() {
+      try {
+        const { data } = await axios.get('/talento/api/order-types');
+        this.tiposOrden = data || [];
+      } catch { this.tiposOrden = []; }
     },
     async loadPenaltyTypes() {
       try {
@@ -369,6 +563,9 @@ export default {
     },
     async loadPending() {
       this.loadingPending = true;
+      axios.get('/talento/api/reglas-desempeno/asistencia-pendientes')
+        .then(({ data }) => { this.asistenciaPendientes = data || []; })
+        .catch(() => { this.asistenciaPendientes = []; });
       try {
         const { data } = await axios.get('/talento/api/reglas-desempeno/evaluaciones', { params: { outcome: 'penalty_pending' } });
         this.pendingEvaluations = data?.data || [];
@@ -388,6 +585,22 @@ export default {
         show: true, id: r.id, name: r.name,
         baseRole, tieneMasRoles: otros.length > 0, otrosRoles: otros,
         metric_type: r.metric_type ?? 'ventas', max_loss_db: r.max_loss_db,
+        base_salary: r.base_salary !== null && r.base_salary !== undefined ? Number(r.base_salary) : null,
+        hora_entrada: r.hora_entrada ? String(r.hora_entrada).substring(0, 5) : '',
+        tolerancia_min: r.tolerancia_min ?? null,
+        bono_asistencia: r.bono_asistencia !== null && r.bono_asistencia !== undefined ? Number(r.bono_asistencia) : null,
+        bono_puntualidad: r.bono_puntualidad !== null && r.bono_puntualidad !== undefined ? Number(r.bono_puntualidad) : null,
+        descuento_retardo: r.descuento_retardo !== null && r.descuento_retardo !== undefined ? Number(r.descuento_retardo) : null,
+        bono_calidad: r.bono_calidad !== null && r.bono_calidad !== undefined ? Number(r.bono_calidad) : null,
+        calidad_max_db: r.calidad_max_db !== null && r.calidad_max_db !== undefined ? Number(r.calidad_max_db) : null,
+        calidad_dbm_bajo: r.calidad_dbm_bajo !== null && r.calidad_dbm_bajo !== undefined ? Number(r.calidad_dbm_bajo) : null,
+        descuento_calidad_bajo: r.descuento_calidad_bajo !== null && r.descuento_calidad_bajo !== undefined ? Number(r.descuento_calidad_bajo) : null,
+        calidad_dbm_fuera: r.calidad_dbm_fuera !== null && r.calidad_dbm_fuera !== undefined ? Number(r.calidad_dbm_fuera) : null,
+        descuento_calidad_fuera: r.descuento_calidad_fuera !== null && r.descuento_calidad_fuera !== undefined ? Number(r.descuento_calidad_fuera) : null,
+        bono_calificacion: r.bono_calificacion !== null && r.bono_calificacion !== undefined ? Number(r.bono_calificacion) : null,
+        calificacion_minima: r.calificacion_minima !== null && r.calificacion_minima !== undefined ? Number(r.calificacion_minima) : null,
+        bono_atencion: r.bono_atencion !== null && r.bono_atencion !== undefined ? Number(r.bono_atencion) : null,
+        atencion_minima: r.atencion_minima !== null && r.atencion_minima !== undefined ? Number(r.atencion_minima) : null,
         min_prospects: r.min_prospects, min_sales: r.min_sales,
         penalty_type_id: r.penalty_type_id,
         bonus_prospects_threshold: r.bonus_prospects_threshold,
@@ -399,7 +612,7 @@ export default {
     async saveRule() {
       this.ruleModal.error = '';
       if (!this.ruleModal.name) { this.ruleModal.error = 'El nombre es requerido.'; return; }
-      if (!this.ruleModal.baseRole) { this.ruleModal.error = 'Elige el rol base.'; return; }
+      if (!this.ruleModal.baseRole) { this.ruleModal.error = 'Elige el puesto.'; return; }
 
       const roles = this.ruleModal.tieneMasRoles
         ? [this.ruleModal.baseRole, ...this.ruleModal.otrosRoles]
@@ -411,6 +624,22 @@ export default {
           name: this.ruleModal.name,
           roles,
           metric_type: this.ruleModal.metric_type,
+          base_salary: this.ruleModal.metric_type !== 'calidad_senal' && this.ruleModal.base_salary !== '' ? this.ruleModal.base_salary : null,
+          hora_entrada: this.ruleModal.hora_entrada || null,
+          tolerancia_min: this.vacioANull(this.ruleModal.tolerancia_min),
+          bono_asistencia: this.vacioANull(this.ruleModal.bono_asistencia),
+          bono_puntualidad: this.vacioANull(this.ruleModal.bono_puntualidad),
+          descuento_retardo: this.vacioANull(this.ruleModal.descuento_retardo),
+          bono_calidad: this.ruleModal.metric_type === 'tecnico' ? this.vacioANull(this.ruleModal.bono_calidad) : null,
+          calidad_max_db: this.ruleModal.metric_type === 'tecnico' ? this.vacioANull(this.ruleModal.calidad_max_db) : null,
+          calidad_dbm_bajo: this.ruleModal.metric_type === 'tecnico' ? this.vacioANull(this.ruleModal.calidad_dbm_bajo) : null,
+          descuento_calidad_bajo: this.ruleModal.metric_type === 'tecnico' ? this.vacioANull(this.ruleModal.descuento_calidad_bajo) : null,
+          calidad_dbm_fuera: this.ruleModal.metric_type === 'tecnico' ? this.vacioANull(this.ruleModal.calidad_dbm_fuera) : null,
+          descuento_calidad_fuera: this.ruleModal.metric_type === 'tecnico' ? this.vacioANull(this.ruleModal.descuento_calidad_fuera) : null,
+          bono_calificacion: this.ruleModal.metric_type === 'tecnico' ? this.vacioANull(this.ruleModal.bono_calificacion) : null,
+          calificacion_minima: this.ruleModal.metric_type === 'tecnico' ? this.vacioANull(this.ruleModal.calificacion_minima) : null,
+          bono_atencion: this.vacioANull(this.ruleModal.bono_atencion),
+          atencion_minima: this.vacioANull(this.ruleModal.atencion_minima),
           max_loss_db: this.ruleModal.metric_type === 'calidad_senal' ? this.ruleModal.max_loss_db : null,
           min_prospects: this.ruleModal.metric_type === 'ventas' ? this.ruleModal.min_prospects : null,
           min_sales: this.ruleModal.min_sales,
@@ -430,6 +659,21 @@ export default {
       } catch (e) {
         this.ruleModal.error = e.response?.data?.message ?? 'Error al guardar.';
       } finally { this.ruleModal.saving = false; }
+    },
+
+    async resolverDescuento(s, accion) {
+      const nombre = s.colaborador?.user?.name ?? 'este colaborador';
+      const pregunta = accion === 'confirmar'
+        ? `¿Descontar $${Number(s.descuento_retardos).toFixed(2)} a ${nombre} por ${s.retardos} retardo(s)? Se descuenta en esa semana.`
+        : `¿Descartar el descuento por retardos de ${nombre}? Ya no se le cobrará.`;
+      if (!confirm(pregunta)) return;
+      this.confirmingId = 'a' + s.id;
+      try {
+        await axios.post(`/talento/api/reglas-desempeno/asistencia/${s.id}/${accion}`);
+        this.loadPending();
+      } catch (e) {
+        alert(e.response?.data?.message ?? 'No se pudo guardar.');
+      } finally { this.confirmingId = null; }
     },
 
     async confirmPenalty(ev) {

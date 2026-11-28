@@ -25,7 +25,8 @@
               numberOfRows > 1 ? 'elementos seleccionados' : 'elemento seleccionado'
             }`
         "
-        class="q-pa-sm"
+        class="q-pa-sm tabla-listado"
+        @mouseover="tituloSiCorta"
       >
         <template v-slot:top="props">
           <div class="d-flex flex-wrap gap-2 mb-2">
@@ -125,7 +126,7 @@
                     </q-item>
                     <q-separator />
                     <q-item clickable v-close-popup @click="props.toggleFullscreen">
-                      <q-item-section avatar><q-icon name="mdi-fullscreen" style="color: #9B7EDE" /></q-item-section>
+                      <q-item-section avatar><q-icon name="mdi-fullscreen" style="color: var(--mn-principal-texto)" /></q-item-section>
                       <q-item-section>{{ props.inFullscreen ? 'Salir de pantalla completa' : 'Expandir pantalla' }}</q-item-section>
                     </q-item>
                     <q-item clickable v-close-popup @click="exportTable(columns, rows, list, visibleColumns)">
@@ -366,6 +367,7 @@ import {
 } from "../../../helpers/Request";
 import ComponentFormDefault from "../../../components/ComponentFormDefault";
 import Form from "../../../helpers/Form";
+import { tituloSiCorta } from "../../../helpers/tablaListado.js";
 import { clientStatusMeta } from "../../../helpers/clientStatus";
 
 import ModalCentrado from "../../../shared/ModalCentrado.vue";
@@ -1125,6 +1127,7 @@ export default {
     };
 
     return {
+      tituloSiCorta,
       headers,
       allHeaders,
       lengthButtons,

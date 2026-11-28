@@ -42,6 +42,13 @@ return [
         'hourly_budget' => env('SMARTOLT_HOURLY_BUDGET', 1000),
         'verify_ssl'    => env('VERIFY_SSL', true),
         'proxy'         => env('PROXY'),
+        // #2104: sin estos topes Guzzle espera para siempre a un SmartOLT que no contesta (segundos).
+        'connect_timeout' => env('SMARTOLT_CONNECT_TIMEOUT', 10),
+        'timeout'         => env('SMARTOLT_TIMEOUT', 120),
+        // #2104: tope total de smartolt:sync-critical y vida de su candado en el programador. El candado
+        // debe durar más que el tope más un timeout, para no encimar dos corridas.
+        'sync_max_seconds'  => env('SMARTOLT_SYNC_MAX_SECONDS', 540),
+        'sync_lock_minutes' => env('SMARTOLT_SYNC_LOCK_MINUTES', 15),
     ],
 
     'anthropic' => [

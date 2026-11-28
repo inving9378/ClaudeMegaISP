@@ -21,6 +21,8 @@ class MapaRedLayerRoute extends Model
         'position_y',
         'direction',
         'input',
+        'lado',
+        'orden',
         'calculate_distance',
         'real_distance',
     ];

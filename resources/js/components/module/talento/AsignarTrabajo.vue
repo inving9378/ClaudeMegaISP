@@ -33,6 +33,10 @@
                     endpoint="/talento/api/ordenes/asignables"
                     v-model="form.colaborador_id"
                 />
+                <!-- 18-nov-2026: garantía del trabajo de alguien en los últimos 6 meses: le toca a esa persona. -->
+                <div v-if="garantia" class="alert py-2 small" :class="garantiaDeOtro ? 'alert-danger' : 'alert-warning'">
+                    <i class="fa fa-shield-alt me-1"></i>{{ garantia.mensaje }}
+                </div>
 
                 <!-- Carga de trabajo (item #1158): cuántas órdenes hay cada día y de quién, por color de
                      tipo, para decidir si cabe una más ese día o va al siguiente. Tocar un día lo elige. -->
@@ -45,7 +49,7 @@
                      la hora sigue siendo opcional. -->
                 <div class="mb-2">
                     <label class="form-label" for="at_fecha">Fecha y hora</label>
-                    <FechaHoraOrden v-model="form.programada" input-id="at_fecha" />
+                    <FechaHoraOrden v-model="form.programada" input-id="at_fecha" :colaborador-id="form.colaborador_id" />
                     <div class="form-text">El día es obligatorio: ese día le aparece en «Mi día». La hora es opcional.</div>
                 </div>
                 <div class="mb-3">
@@ -96,6 +100,7 @@ export default {
             guardando: false,
             error: "",
             creada: null,
+            garantia: null, // { mensaje, responsable: { colaborador_id, nombre, … } }
             campoAsignar: {
                 field: "colaborador_id",
                 label: "Asignar a",
@@ -117,8 +122,28 @@ export default {
                 this.form.programada = dia ? dia + hora : null;
             },
         },
+        garantiaDeOtro() {
+            return this.garantia && Number(this.form.colaborador_id) !== Number(this.garantia.responsable.colaborador_id);
+        },
         listo() {
             return this.form.type_id && this.form.colaborador_id && this.form.programada && (this.clientId || this.crmLeadId || this.ticketId);
+        },
+    },
+    watch: {
+        // Al elegir el tipo: si es la garantía del trabajo de alguien, se deja elegida esa persona.
+        "form.type_id"(tipo) {
+            this.garantia = null;
+            if (!tipo || (!this.clientId && !this.ticketId)) return;
+            axios
+                .get("/talento/api/ordenes/garantia", {
+                    params: { type_id: tipo, client_id: this.clientId || undefined, ticket_id: this.ticketId || undefined },
+                })
+                .then(({ data }) => {
+                    if (this.form.type_id !== tipo || !data?.aplica || !data.responsable?.activo) return;
+                    this.garantia = data;
+                    this.form.colaborador_id = data.responsable.colaborador_id;
+                })
+                .catch(() => {}); // sin el aviso: el servidor lo revisa al guardar
         },
     },
     methods: {
@@ -130,6 +155,7 @@ export default {
             this.form = this.formVacio();
             this.error = "";
             this.creada = null;
+            this.garantia = null;
             this.abierto = true;
             try {
                 const { data } = await axios.get("/talento/api/order-types");

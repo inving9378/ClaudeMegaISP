@@ -23,11 +23,14 @@ use App\Modules\Addons\Talento\Support\PayWeek;
 use App\Modules\Addons\Talento\Support\SignatureImageInput;
 use App\Modules\Addons\Talento\Support\SignatureMetadata;
 use App\Modules\Addons\Talento\Support\SignatureSlotStatus;
+use App\Modules\Addons\Tickets\Services\MisTicketsService;
+use App\Modules\Core\ModuleManager\Services\ModuleManagerService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Response;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
 
 /**
  * Portal de Colaborador — endpoints self-scoped del módulo Talento.
@@ -214,6 +217,103 @@ JS;
         $ots = app(OrdenTrabajoUnifiedService::class)->summaryForHoy($colaborador->id);
 
         return response()->json(['data' => $ots]);
+    }
+
+    /**
+     * GET /talento/portal/mis-tareas?estado=&desde=&hasta=&page= — UNI-T N3.1 (#2190). Siempre las del
+     * usuario de la sesión: cualquier user_id/colaborador_id del request se ignora.
+     */
+    public function misTareas(Request $request)
+    {
+        abort_unless(config('unificacion.interruptores.mi_espacio_listas_n3'), 404);
+
+        if (! $this->resolveColaborador($request)) {
+            return response()->json(['message' => 'Sin perfil de colaborador activo.'], 403);
+        }
+
+        $filtros = $request->validate([
+            'estado'   => 'nullable|in:pending,in_progress,completed,validated',
+            'desde'    => 'nullable|date_format:Y-m-d',
+            'hasta'    => 'nullable|date_format:Y-m-d' . ($request->filled('desde') ? '|after_or_equal:desde' : ''),
+            'page'     => 'nullable|integer|min:1',
+            'per_page' => 'nullable|integer|min:1|max:100',
+        ], [
+            'estado.in'            => 'Estado no válido.',
+            'desde.date_format'    => 'La fecha inicial no es válida.',
+            'hasta.date_format'    => 'La fecha final no es válida.',
+            'hasta.after_or_equal' => 'La fecha final no puede ser anterior a la inicial.',
+        ]);
+
+        $lista = app(OrdenTrabajoUnifiedService::class)->misTareas(
+            $request->user()->id, $filtros, (int) ($filtros['per_page'] ?? 20), (int) ($filtros['page'] ?? 1)
+        );
+
+        $abre = $this->puedeAbrirRuta($request->user(), '/scheduling/task/editar/{id}');
+        $lista['data'] = $lista['data']->map(
+            fn (array $t) => $t + ['url' => $abre ? "/scheduling/task/editar/{$t['id']}" : null]
+        );
+
+        return response()->json($lista);
+    }
+
+    /**
+     * GET /talento/portal/mis-tickets?estado=&desde=&hasta=&page= — UNI-T N3.2 (#2191). Los asignados
+     * al usuario de la sesión o creados por él; cualquier user_id/colaborador_id del request se ignora.
+     * Sin fechas en la petición, devuelve los creados en los últimos 30 días.
+     */
+    public function misTickets(Request $request)
+    {
+        abort_unless(config('unificacion.interruptores.mi_espacio_listas_n3'), 404);
+        abort_unless(app(ModuleManagerService::class)->isActive('addon-tickets'), 404);
+
+        if (! $this->resolveColaborador($request)) {
+            return response()->json(['message' => 'Sin perfil de colaborador activo.'], 403);
+        }
+
+        $filtros = $request->validate([
+            'estado'   => ['nullable', Rule::in(MisTicketsService::ESTADOS)],
+            'desde'    => 'nullable|date_format:Y-m-d',
+            'hasta'    => 'nullable|date_format:Y-m-d' . ($request->filled('desde') ? '|after_or_equal:desde' : ''),
+            'page'     => 'nullable|integer|min:1',
+            'per_page' => 'nullable|integer|min:1|max:100',
+        ], [
+            'estado.in'            => 'Estado no válido.',
+            'desde.date_format'    => 'La fecha inicial no es válida.',
+            'hasta.date_format'    => 'La fecha final no es válida.',
+            'hasta.after_or_equal' => 'La fecha final no puede ser anterior a la inicial.',
+        ]);
+
+        if (empty($filtros['desde']) && empty($filtros['hasta'])) {
+            $filtros['desde'] = now()->subDays(30)->toDateString();
+        }
+
+        $lista = app(MisTicketsService::class)->listar(
+            $request->user()->id, $filtros, (int) ($filtros['per_page'] ?? 20), (int) ($filtros['page'] ?? 1)
+        );
+
+        $abre = $this->puedeAbrirRuta($request->user(), '/tickets/ver/{id}');
+        $lista['data'] = $lista['data']->map(
+            fn (array $t) => $t + ['url' => $abre ? "/tickets/ver/{$t['id']}" : null]
+        );
+
+        return response()->json($lista + [
+            'desde' => $filtros['desde'] ?? null,
+            'hasta' => $filtros['hasta'] ?? null,
+        ]);
+    }
+
+    /** Mismo criterio que CheckRoutePermission para la pantalla del registro (el propio ya pasa su control por registro). */
+    private function puedeAbrirRuta(\App\Models\User $user, string $ruta): bool
+    {
+        if ($user->isAdmin() || $user->isDevelopment() || $user->isSuperAdmin()) {
+            return true;
+        }
+
+        $queAbren = collect(config('route_permission'))
+            ->filter(fn ($rutas) => in_array($ruta, $rutas, true))
+            ->keys();
+
+        return $user->getAllPermissions()->pluck('name')->intersect($queAbren)->isNotEmpty();
     }
 
     // ── Acuses reabiertos pendientes de re-firma (notificación in-app, item #9990818) ──────────
@@ -468,6 +568,8 @@ JS;
             'justificacion'    => 'nullable|string|max:1000',
             'client_uuid'      => 'nullable|string|max:36',
             'is_mock_location' => 'nullable|boolean',
+            'origen_captura'   => 'nullable|in:camara,galeria',
+            'longitud_onda_nm' => 'nullable|in:1490,1310',
         ]);
 
         $colaborador = $this->resolveColaborador($request);
@@ -498,6 +600,8 @@ JS;
             'justificacion'    => $data['justificacion'] ?? null,
             'client_uuid'      => $data['client_uuid'] ?? null,
             'is_mock_location' => (bool) ($data['is_mock_location'] ?? false),
+            'origen_captura'   => $data['origen_captura'] ?? null,
+            'longitud_onda_nm' => $data['longitud_onda_nm'] ?? null,
             'source'           => 'portal_web',
         ];
 

@@ -6,7 +6,6 @@ use App\Modules\Addons\Talento\Models\TalentoCompensationRule;
 use App\Modules\Addons\Talento\Models\TalentoAttendance;
 use App\Modules\Addons\Talento\Models\TalentoCajaInspection;
 use App\Modules\Addons\Talento\Models\TalentoColaborador;
-use App\Modules\Addons\Talento\Models\TalentoCompensationRuleHistory;
 use App\Modules\Addons\Talento\Models\TalentoHealthBonusLog;
 use App\Modules\Addons\Talento\Models\TalentoPenalty;
 use App\Modules\Addons\Talento\Models\TalentoWorkOrder;
@@ -85,8 +84,7 @@ class CompositeScoreService
 
     private function quotaScore(int $colId, int $weeksBack): float
     {
-        $ruleSnapshot = TalentoCompensationRuleHistory::where('colaborador_id', $colId)
-            ->orderByDesc('assigned_at')->value('data');
+        $ruleSnapshot = app(ReglaDePagoService::class)->datos($colId);
         $weeklyQuota = $ruleSnapshot ? TalentoCompensationRule::cuotaSemanal($ruleSnapshot) : 0;
 
         if ($weeklyQuota === 0) return 0.0;

@@ -123,7 +123,7 @@
 import { darkMode } from "../../../hook/appConfig.js";
 
 const TYPE_META = {
-    general:        { label: 'General',        icon: 'cog',          color: '#556ee6', bg: 'rgba(85,110,230,.13)' },
+    general:        { label: 'General',        icon: 'cog',          color: 'var(--mn-principal)', bg: 'rgba(var(--mn-principal-rgb), .13)' },
     pagos:          { label: 'Pagos',           icon: 'credit-card',  color: '#f1b44c', bg: 'rgba(241,180,76,.13)' },
     notificaciones: { label: 'Notificaciones',  icon: 'bell',         color: '#34c38f', bg: 'rgba(52,195,143,.13)' },
     scheduling:     { label: 'Programación',    icon: 'clock',        color: '#ffa726', bg: 'rgba(255,167,38,.13)' },
@@ -250,20 +250,20 @@ export default {
     line-height: 1.4;
 }
 .cfg-pill:hover {
-    border-color: var(--bs-primary, #556ee6);
-    color: var(--bs-primary, #556ee6);
+    border-color: var(--bs-primary, var(--mn-principal));
+    color: var(--bs-primary, var(--mn-principal-texto));
 }
 .cfg-pill.active {
-    background: var(--bs-primary, #556ee6);
-    border-color: var(--bs-primary, #556ee6);
+    background: var(--bs-primary, var(--mn-principal));
+    border-color: var(--bs-primary, var(--mn-principal));
     color: #fff;
 }
 [data-layout-mode=dark] .cfg-pill {
     border-color: rgba(255,255,255,.18);
 }
 [data-layout-mode=dark] .cfg-pill:hover {
-    border-color: var(--bs-primary, #556ee6);
-    color: var(--bs-primary, #556ee6);
+    border-color: var(--bs-primary, var(--mn-principal));
+    color: var(--bs-primary, var(--mn-principal-texto));
 }
 
 /* ── Encabezado del grupo ───────────────────────────────────────────────── */

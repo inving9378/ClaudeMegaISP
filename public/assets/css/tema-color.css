@@ -1,0 +1,19 @@
+/* Color principal del sistema (#2066): FUENTE ÚNICA.
+ * Para regresar al morado se cambia SOLO la línea de abajo por paleta-morado.css. */
+@import url("paleta-azul.css");
+
+/* Alias de los temas (Bootstrap, Quasar y tokens propios) hacia la paleta. Van también en body
+ * porque el modo oscuro se marca ahí y las variables derivadas se resuelven donde se declaran. */
+:root,
+body {
+    --bs-primary:     var(--mn-principal);
+    --bs-primary-rgb: var(--mn-principal-rgb);
+    --q-primary:      var(--mn-principal);
+    --accent:         var(--mn-principal);
+}
+
+/* Texto e íconos «primary»: tono con contraste suficiente sobre el fondo de cada modo */
+body .text-primary { color: var(--mn-principal-texto) !important; }
+
+.bg-mn-suave    { background: var(--mn-principal-suave) !important; }
+.text-mn-suave  { color: var(--mn-sobre-suave) !important; }

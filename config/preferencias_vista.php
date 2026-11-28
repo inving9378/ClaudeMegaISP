@@ -27,6 +27,12 @@ return [
             'colores_estado' => ['required', 'boolean'],
         ],
 
+        // Mapa de red › ficha lateral del elemento (#1995): ancho en px y colapsada.
+        'mapared_ficha' => [
+            'ancho' => ['required', 'integer', 'between:280,640'],
+            'colapsado' => ['required', 'boolean'],
+        ],
+
         // Vendedores › Listado de vendedores.
         'vendedores' => [
             'estado' => ['required', 'string', 'in:todos,activo,inactivo,bloqueado'],

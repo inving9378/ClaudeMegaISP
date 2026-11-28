@@ -48,6 +48,7 @@ return [
     'facturacion.correo_recibos' => ['nombre' => 'Prefacturas, recibos y avisos de facturación', 'grupo' => 'Facturación', 'servicio' => 'correo', 'defecto' => 'env', 'listo' => true],
     'facturacion.correos_sistema' => ['nombre' => 'Proformas, pagos y recordatorios enviados desde Mensajes', 'grupo' => 'Facturación', 'servicio' => 'correo', 'defecto' => 'email_settings', 'listo' => true],
     'crm.correo' => ['nombre' => 'Notificaciones del CRM por correo', 'grupo' => 'CRM', 'servicio' => 'correo', 'defecto' => 'env', 'listo' => true],
+    'crm.avisos_correo' => ['nombre' => 'Avisos comerciales del CRM al cliente por correo (apagado por defecto)', 'grupo' => 'CRM', 'servicio' => 'correo', 'defecto' => 'env', 'listo' => true],
     'tickets.correo' => ['nombre' => 'Avisos de tickets por correo', 'grupo' => 'Tickets', 'servicio' => 'correo', 'defecto' => 'env', 'listo' => true],
     'domiciliacion.correo' => ['nombre' => 'Correos de domiciliación (liga y avisos de cobro)', 'grupo' => 'Domiciliación', 'servicio' => 'correo', 'defecto' => 'env', 'listo' => true],
     'portal.correo_recibo' => ['nombre' => 'Recibo de pago del portal de clientes', 'grupo' => 'Pagos', 'servicio' => 'correo', 'defecto' => 'env', 'listo' => true],

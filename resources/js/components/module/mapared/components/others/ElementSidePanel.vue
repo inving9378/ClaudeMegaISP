@@ -1,111 +1,183 @@
 <template>
     <transition name="element-side-panel-fade">
+        <button
+            v-if="sidePanelOpen && sidePanelNode && sidePanelColapsado"
+            type="button"
+            class="element-side-panel__pestana"
+            :class="{ 'element-side-panel--dark': darkMode }"
+            title="Mostrar la ficha del elemento"
+            aria-label="Mostrar la ficha del elemento"
+            @click="fijarColapsadoFicha(false)"
+        >
+            <q-icon name="chevron_left" size="20px" />
+        </button>
         <div
-            v-if="sidePanelOpen && sidePanelNode"
+            v-else-if="sidePanelOpen && sidePanelNode"
             class="element-side-panel"
             :class="{ 'element-side-panel--dark': darkMode }"
+            :style="{ width: sidePanelAncho + 'px' }"
         >
+            <div
+                class="element-side-panel__resize"
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Arrastrar para cambiar el ancho de la ficha"
+                title="Arrastra para cambiar el ancho"
+                @pointerdown.prevent="iniciarArrastre"
+            ></div>
             <div class="element-side-panel__header">
+                <q-btn
+                    v-if="sidePanelHistorial.length"
+                    icon="arrow_back"
+                    flat
+                    round
+                    dense
+                    size="sm"
+                    aria-label="Volver al elemento anterior"
+                    title="Volver al elemento anterior"
+                    @click="volverElementSidePanel"
+                />
                 <q-icon
                     :name="sidePanelNode.icon || 'mdi-help-circle-outline'"
                     :style="{ color: sidePanelNode.color }"
                     size="22px"
                 />
-                <div class="element-side-panel__title">
-                    {{ sidePanelNode.text_node }}
+                <div class="element-side-panel__titulos">
+                    <div class="element-side-panel__title" :title="sidePanelNode.text_node">
+                        {{ sidePanelNode.text_node }}
+                    </div>
+                    <div class="element-side-panel__sub">
+                        <span class="element-side-panel__etiqueta">{{ classificationLabel }}</span>
+                        {{ typeLabel }}<span v-if="sidePanelNode.id != null"> · #{{ sidePanelNode.id }}</span>
+                    </div>
                 </div>
-                <q-btn icon="close" flat round dense @click="close" />
+                <q-btn
+                    v-if="hayEnlace"
+                    flat
+                    round
+                    dense
+                    size="sm"
+                    class="mr-fn-enlace"
+                    icon="link"
+                    title="Copiar enlace a este elemento del mapa"
+                    aria-label="Copiar enlace a este elemento del mapa"
+                    @click="copiarEnlace"
+                />
+                <q-btn
+                    icon="chevron_right"
+                    flat
+                    round
+                    dense
+                    size="sm"
+                    title="Colapsar a una pestaña"
+                    aria-label="Colapsar la ficha"
+                    @click="fijarColapsadoFicha(true)"
+                />
+                <q-btn
+                    icon="close"
+                    flat
+                    round
+                    dense
+                    size="sm"
+                    title="Cerrar la ficha"
+                    aria-label="Cerrar la ficha"
+                    @click="close"
+                />
             </div>
 
-            <q-separator />
-
             <div class="element-side-panel__body">
-                <div class="element-side-panel__section">
-                    <div class="element-side-panel__label">
-                        Identificación
-                    </div>
-                    <div>{{ sidePanelNode.text_node }}</div>
-                    <div class="text-caption text-grey">
-                        {{ typeLabel
-                        }}<span v-if="sidePanelNode.id != null">
-                            · ID {{ sidePanelNode.id }}</span
-                        >
-                    </div>
-                </div>
-
-                <div class="element-side-panel__section">
-                    <div class="element-side-panel__label">Ubicación</div>
-                    <div v-if="sidePanelNode.coords">
-                        {{ sidePanelNode.coords.lat }},
-                        {{ sidePanelNode.coords.lng }}
-                    </div>
-                    <div v-else class="text-grey">
-                        Sin coordenadas asignadas
-                    </div>
-                </div>
-
-                <div class="element-side-panel__section">
-                    <div class="element-side-panel__label">Tipo</div>
-                    <div>{{ classificationLabel }}</div>
+                <div class="element-side-panel__coords">
+                    <q-icon name="place" size="14px" />
+                    <template v-if="sidePanelNode.coords">
+                        <span>{{ sidePanelNode.coords.lat }}, {{ sidePanelNode.coords.lng }}</span>
+                        <q-btn
+                            flat
+                            round
+                            dense
+                            size="xs"
+                            icon="content_copy"
+                            title="Copiar coordenadas"
+                            aria-label="Copiar coordenadas"
+                            @click="copiarCoordenadas"
+                        />
+                    </template>
+                    <span v-else class="text-grey">Sin coordenadas asignadas</span>
                 </div>
 
                 <template v-if="sidePanelNode.coords">
-                    <div class="element-side-panel__section">
+                    <div class="element-side-panel__tarjetas">
+                        <div class="element-side-panel__tarjeta mr-fn-puertos" title="Puertos ocupados / total">
+                            <q-icon name="settings_input_hdmi" size="16px" />
+                            <template v-if="loadingResumen"><span class="text-grey">…</span></template>
+                            <template v-else-if="resumen">
+                                <b>{{ resumen.puertos.ocupados }}/{{ resumen.puertos.total }}</b>
+                                <span class="element-side-panel__barra"
+                                    ><span :style="{ width: porcentajeOcupacion + '%' }"></span
+                                ></span>
+                                <small>{{ resumen.puertos.libres }} libres</small>
+                            </template>
+                            <span v-else class="text-grey">—</span>
+                            <small class="element-side-panel__tarjeta-nombre">Puertos</small>
+                        </div>
+                        <div class="element-side-panel__tarjeta mr-fn-empalmes" title="Empalmes">
+                            <q-icon name="call_merge" size="16px" />
+                            <template v-if="loadingResumen"><span class="text-grey">…</span></template>
+                            <b v-else-if="resumen">{{ resumen.empalmes.total }}</b>
+                            <span v-else class="text-grey">—</span>
+                            <small class="element-side-panel__tarjeta-nombre">Empalmes</small>
+                        </div>
+                        <div class="element-side-panel__tarjeta mr-fn-clientes" title="Clientes colgados activos / total">
+                            <q-icon name="people" size="16px" />
+                            <template v-if="loadingResumen"><span class="text-grey">…</span></template>
+                            <b v-else-if="resumen">{{ resumen.clientes.activos }}/{{ resumen.clientes.total }}</b>
+                            <span v-else class="text-grey">—</span>
+                            <small class="element-side-panel__tarjeta-nombre">Clientes</small>
+                        </div>
+                    </div>
+
+                    <div class="element-side-panel__fila-botones">
                         <q-btn
+                            dense
                             no-caps
                             outline
-                            color="primary"
+                            size="sm"
+                            class="mr-fn-impacto"
                             icon="account_tree"
                             label="¿Quién depende de esto?"
                             title="¿Quién depende de esto?"
                             @click="abrirImpacto"
                         />
+                        <a
+                            v-if="sidePanelNode.dialog === 'site' && sidePanelNode.id != null"
+                            :href="`/mapa-red/cajas/etiquetas?site=${sidePanelNode.id}`"
+                            target="_blank"
+                            rel="noopener"
+                            data-spa-skip
+                            class="q-btn q-btn-item non-selectable no-outline q-btn--outline q-btn--rectangle q-btn--actionable q-focusable q-hoverable q-btn--dense mr-fn-qr"
+                            title="Etiquetas QR de las cajas"
+                            style="padding: 2px 8px; text-decoration: none; font-size: 12px"
+                        >
+                            <span class="q-btn__content"
+                                ><q-icon name="qr_code_2" size="16px" class="q-mr-xs" />Etiquetas QR de las cajas</span
+                            >
+                        </a>
+                        <q-btn
+                            v-if="clienteIdRuta != null"
+                            dense
+                            no-caps
+                            size="sm"
+                            color="primary"
+                            icon="mdi-lightbulb-on-outline"
+                            label="Ver ruta de luz"
+                            @click="verRutaLuzCliente"
+                        />
                     </div>
 
-                    <div class="element-side-panel__section">
-                        <div class="element-side-panel__label">Puertos</div>
-                        <div v-if="loadingResumen" class="text-caption text-grey">
-                            Cargando…
-                        </div>
-                        <div v-else-if="resumen">
-                            {{ resumen.puertos.ocupados }} ocupados /
-                            {{ resumen.puertos.total }} total
-                            <div class="text-caption text-grey">
-                                {{ resumen.puertos.libres }} libres
-                            </div>
-                        </div>
-                        <div v-else class="text-caption text-grey">
-                            Sin datos disponibles
-                        </div>
-                    </div>
-
-                    <div class="element-side-panel__section">
-                        <div class="element-side-panel__label">Empalmes</div>
-                        <div v-if="loadingResumen" class="text-caption text-grey">
-                            Cargando…
-                        </div>
-                        <div v-else-if="resumen">
-                            {{ resumen.empalmes.total }}
-                        </div>
-                        <div v-else class="text-caption text-grey">
-                            Sin datos disponibles
-                        </div>
-                    </div>
-
-                    <div class="element-side-panel__section">
-                        <div class="element-side-panel__label">
-                            Clientes colgados
-                        </div>
-                        <div v-if="loadingResumen" class="text-caption text-grey">
-                            Cargando…
-                        </div>
-                        <div v-else-if="resumen">
-                            {{ resumen.clientes.activos }} activos /
-                            {{ resumen.clientes.total }} total
-                        </div>
-                        <div v-else class="text-caption text-grey">
-                            Sin datos disponibles
-                        </div>
+                    <div
+                        v-if="['service_box', 'junction_box'].includes(sidePanelNode.dialog) && sidePanelNode.id != null"
+                        class="element-side-panel__section"
+                    >
+                        <FichaCajaPanel :key="sidePanelNode.id" :caja-id="Number(sidePanelNode.id)" />
                     </div>
 
                     <div
@@ -151,13 +223,26 @@
                                     <span>{{ enlace.cliente_nombre }}</span>
                                     <div class="element-side-panel__enlace-actions">
                                         <q-btn
+                                            v-if="enlace.puerto_nap_id"
+                                            flat
+                                            dense
+                                            round
+                                            size="sm"
+                                            icon="settings_input_antenna"
+                                            color="primary"
+                                            title="Ir a su OLT / puerto PON"
+                                            aria-label="Ir a su OLT / puerto PON"
+                                            @click.stop="irAPuertoPon(enlace.id)"
+                                        />
+                                        <q-btn
                                             flat
                                             dense
                                             round
                                             size="sm"
                                             icon="route"
                                             color="primary"
-                                            title="Trazar ruta a OLT"
+                                            title="Ver su recorrido (trazar ruta a OLT)"
+                                            aria-label="Ver su recorrido"
                                             @click.stop="
                                                 $emit('trazar-ruta', enlace.id)
                                             "
@@ -327,16 +412,23 @@
                         </div>
                     </div>
 
-                    <div class="element-side-panel__section">
-                        <div class="element-side-panel__label">Fotos</div>
+                    <q-expansion-item
+                        dense
+                        class="element-side-panel__fotos mr-fn-fotos"
+                        icon="photo_camera"
+                        :label="`Fotos${conteoFotos != null ? ' (' + conteoFotos + ')' : ''}`"
+                        default-opened
+                    >
                         <FotosPanel
+                            v-if="!fichaTapada"
                             :key="sidePanelNode.id"
                             tipo="layer"
                             :id="sidePanelNode.id"
                             :can-subir="canSubirFotos"
                             :can-eliminar="canEliminarFotos"
+                            @contar="(n) => (conteoFotos = n)"
                         />
-                    </div>
+                    </q-expansion-item>
                 </template>
 
                 <div
@@ -344,7 +436,7 @@
                     class="element-side-panel__section"
                 >
                     <div class="element-side-panel__label">Historial de cambios</div>
-                    <HistorialPanel :key="sidePanelNode.id" :id="sidePanelNode.id" />
+                    <HistorialPanel v-if="!fichaTapada" :key="sidePanelNode.id" :id="sidePanelNode.id" />
                 </div>
                 <div
                     v-else-if="!sidePanelNode.coords"
@@ -356,34 +448,38 @@
                 </div>
             </div>
 
-            <q-separator />
-
             <div class="element-side-panel__actions">
                 <q-btn
                     v-if="canEdit"
-                    no-caps
-                    color="primary"
-                    icon="edit"
-                    label="Editar"
                     flat
+                    round
+                    dense
+                    class="mr-fn-editar"
+                    icon="edit"
+                    title="Editar"
+                    aria-label="Editar"
                     @click="$emit('edit', sidePanelNode)"
                 />
                 <q-btn
                     v-if="sidePanelNode.coords"
-                    no-caps
-                    color="info"
-                    icon="map"
-                    label="Mostrar en el mapa"
                     flat
+                    round
+                    dense
+                    class="mr-fn-mostrar"
+                    icon="map"
+                    title="Mostrar en el mapa"
+                    aria-label="Mostrar en el mapa"
                     @click="$emit('show-on-map', sidePanelNode)"
                 />
                 <q-btn
                     v-if="canDelete"
-                    no-caps
-                    color="negative"
-                    icon="delete"
-                    label="Eliminar"
                     flat
+                    round
+                    dense
+                    class="mr-fn-eliminar"
+                    icon="delete"
+                    title="Eliminar"
+                    aria-label="Eliminar"
                     @click="$emit('delete', sidePanelNode)"
                 />
             </div>
@@ -400,22 +496,33 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from "vue";
-import {
+import { computed, ref, watch, onMounted, onBeforeUnmount } from "vue";
+import { anchoPorArrastre } from "../../../../../composables/fichaPanelEstado";
+import { fichaTapada,
     sidePanelNode,
     sidePanelOpen,
+    sidePanelHistorial,
+    volverElementSidePanel,
     closeElementSidePanel,
+    sidePanelAncho,
+    sidePanelColapsado,
+    fijarAnchoFicha,
+    fijarColapsadoFicha,
+    cargarPreferenciasFicha,
 } from "../../../../../composables/useElementSidePanel";
 import { darkMode } from "../../../../../hook/appConfig";
 import { getLayerResumen } from "../../helper/layers-request";
-import { getEnlacesPorNap } from "../../helper/enlaces-request";
+import { getEnlacesPorNap, getTrazoEnlace } from "../../helper/enlaces-request";
 import { getSalud, actualizarPotenciaInstalacion } from "../../helper/naps-request";
 import { message } from "../../../../../helpers/toastMsg";
+import { enlaceNodo } from "../../helper/enlaceNodo";
+import { copiarEnlaceNodo } from "../../helper/copiarEnlaceNodo";
 import OpticalBudgetPanel from "./OpticalBudgetPanel.vue";
 import EmpalmesPanel from "./EmpalmesPanel.vue";
 import ImpactoPanel from "./ImpactoPanel.vue";
 import FotosPanel from "./FotosPanel.vue";
 import HistorialPanel from "./HistorialPanel.vue";
+import FichaCajaPanel from "./FichaCajaPanel.vue";
 
 defineOptions({
     name: "ElementSidePanel",
@@ -516,7 +623,7 @@ const guardarPotenciaInstalacion = async () => {
 };
 
 watch(
-    () => (sidePanelOpen.value ? sidePanelNode.value?.id : null),
+    () => (sidePanelOpen.value && !fichaTapada.value ? sidePanelNode.value?.id : null),
     async (id) => {
         resumen.value = null;
         enlacesServicio.value = null;
@@ -591,9 +698,67 @@ const classificationLabel = computed(() => {
     return classification ?? "Sin clasificar";
 });
 
+// #1653: ruta de luz del cliente (el mapa pinta la rama y avisa el motivo si no tiene liga).
+const clienteIdRuta = computed(() => {
+    const n = sidePanelNode.value;
+    if (!n || n.classification !== "client") return null;
+    // Solo el client_id real: el id del nodo es de otra tabla y pintaría la ruta de otro cliente.
+    return n.client_id ?? n.properties?.client_id ?? null;
+});
+const verRutaLuzCliente = () =>
+    window.dispatchEvent(new CustomEvent("mapared:ruta-luz", { detail: { tipo: "cliente", id: clienteIdRuta.value } }));
+
+// M5 Fase 1b (#1558) · #2147: mismo enlace y copia que el menú de clic derecho.
+const hayEnlace = computed(() => !!enlaceNodo(location.origin, sidePanelNode.value));
+
+// M5 Fase 3a (#1576): salto de un clic al puerto PON (y su OLT) del enlace, con el trazo ya existente
+// y el evento que abre la ficha del puerto PON en el mapa (#1551). Sin dato: aviso, sin cambios.
+const irAPuertoPon = async (enlaceId) => {
+    const trazo = await getTrazoEnlace(enlaceId);
+    const pon = (trazo?.elementos ?? []).find((el) => el.tipo === "puerto_pon" && el.id);
+    if (!pon) {
+        message("Este enlace no tiene puerto PON identificado.", "warning");
+        return;
+    }
+    window.dispatchEvent(
+        new CustomEvent("mapared:ficha-puerto-pon", { detail: { puertoId: pon.id } })
+    );
+};
+
+const copiarEnlace = () => copiarEnlaceNodo(sidePanelNode.value);
+const copiarCoordenadas = () => {
+    const c = sidePanelNode.value?.coords;
+    if (c) copiarTexto(`${c.lat}, ${c.lng}`, "Coordenadas copiadas.", "No se pudieron copiar las coordenadas.");
+};
+
+const copiarTexto = async (url, ok_msg, error_msg) => {
+    if (!url) return;
+    try {
+        await navigator.clipboard.writeText(url);
+    } catch (e) {
+        try {
+            const ta = document.createElement("textarea");
+            ta.value = url;
+            ta.style.position = "fixed";
+            ta.style.opacity = "0";
+            document.body.appendChild(ta);
+            ta.select();
+            const ok = document.execCommand("copy");
+            document.body.removeChild(ta);
+            if (!ok) throw new Error("copy");
+        } catch (e2) {
+            message(error_msg, "error");
+            return;
+        }
+    }
+    message(ok_msg);
+};
+
 const canEdit = computed(() => {
     if (!sidePanelNode.value) return false;
-    const check = props.permissons?.data?.canView;
+    // Se llama sobre su objeto: desprendido, Permission.canView pierde `this` y el panel se cae al pintarse.
+    const perms = props.permissons?.data;
+    const check = typeof perms?.canView === "function" ? (permiso) => perms.canView(permiso) : null;
     return typeof check === "function"
         ? check(`maps_${sidePanelNode.value.dialog}_edit`)
         : true;
@@ -601,7 +766,9 @@ const canEdit = computed(() => {
 
 const canDelete = computed(() => {
     if (!sidePanelNode.value) return false;
-    const check = props.permissons?.data?.canView;
+    // Se llama sobre su objeto: desprendido, Permission.canView pierde `this` y el panel se cae al pintarse.
+    const perms = props.permissons?.data;
+    const check = typeof perms?.canView === "function" ? (permiso) => perms.canView(permiso) : null;
     return typeof check === "function"
         ? check(`maps_${sidePanelNode.value.dialog}_remove`)
         : true;
@@ -611,38 +778,80 @@ const canDelete = computed(() => {
 // dialog), fotos usa 3 permisos fijos del módulo (mapa_red_fotos_ver/subir/eliminar,
 // item #9990455) — mismos para cualquier nodo.
 const canSubirFotos = computed(() => {
-    const check = props.permissons?.data?.canView;
+    // Se llama sobre su objeto: desprendido, Permission.canView pierde `this` y el panel se cae al pintarse.
+    const perms = props.permissons?.data;
+    const check = typeof perms?.canView === "function" ? (permiso) => perms.canView(permiso) : null;
     return typeof check === "function" ? check("mapa_red_fotos_subir") : true;
 });
 
 const canEliminarFotos = computed(() => {
-    const check = props.permissons?.data?.canView;
+    // Se llama sobre su objeto: desprendido, Permission.canView pierde `this` y el panel se cae al pintarse.
+    const perms = props.permissons?.data;
+    const check = typeof perms?.canView === "function" ? (permiso) => perms.canView(permiso) : null;
     return typeof check === "function" ? check("mapa_red_fotos_eliminar") : true;
 });
 
 // MR-23 fase 4d-C (item #9990561) — igual patrón que fotos: permiso fijo del módulo,
 // mismo para cualquier nodo.
 const canVerHistorial = computed(() => {
-    const check = props.permissons?.data?.canView;
+    // Se llama sobre su objeto: desprendido, Permission.canView pierde `this` y el panel se cae al pintarse.
+    const perms = props.permissons?.data;
+    const check = typeof perms?.canView === "function" ? (permiso) => perms.canView(permiso) : null;
     return typeof check === "function" ? check("mapa_red_historial_ver") : true;
 });
 
 const close = () => closeElementSidePanel();
+
+// Fotos (#1995): contador en la sección plegable; lo informa FotosPanel.
+const conteoFotos = ref(null);
+watch(() => sidePanelNode.value?.id, () => (conteoFotos.value = null));
+
+const porcentajeOcupacion = computed(() => {
+    const p = resumen.value?.puertos;
+    return p && p.total > 0 ? Math.min(100, Math.round((p.ocupados / p.total) * 100)) : 0;
+});
+
+// Arrastre del borde izquierdo (#1995): cambia el ancho y, al soltar, lo guarda por usuario.
+let arrastre = null;
+const alMover = (e) => {
+    if (!arrastre) return;
+    fijarAnchoFicha(anchoPorArrastre(arrastre.ancho, arrastre.x, e.clientX, window.innerWidth));
+};
+const alSoltar = () => {
+    if (!arrastre) return;
+    arrastre = null;
+    document.body.style.userSelect = "";
+    window.removeEventListener("pointermove", alMover);
+    window.removeEventListener("pointerup", alSoltar);
+    fijarAnchoFicha(sidePanelAncho.value, true);
+};
+const iniciarArrastre = (e) => {
+    arrastre = { x: e.clientX, ancho: sidePanelAncho.value };
+    document.body.style.userSelect = "none";
+    window.addEventListener("pointermove", alMover);
+    window.addEventListener("pointerup", alSoltar);
+};
+onMounted(cargarPreferenciasFicha);
+onBeforeUnmount(alSoltar);
 </script>
 
 <style scoped>
 .element-side-panel {
     position: fixed;
-    top: 0;
+    top: 70px;
     right: 0;
-    height: 100vh;
-    width: 320px;
+    height: calc(100vh - 70px);
+    width: 340px;
     max-width: 90vw;
     background: #fff;
     box-shadow: -2px 0 10px rgba(0, 0, 0, 0.2);
     z-index: 2000;
     display: flex;
     flex-direction: column;
+    /* #2026: la esquina inferior derecha es de los botones flotantes (JARVIS 56 px a 24 px
+       del borde + teléfono y ayuda); sin este relleno tapaban la fila de acciones. */
+    box-sizing: border-box;
+    padding-bottom: 92px;
 }
 
 .element-side-panel--dark {
@@ -650,12 +859,152 @@ const close = () => closeElementSidePanel();
     color: #fff;
 }
 
+/* #1811: en modo oscuro el panel arrancaba en top:0 y la esquina del usuario de la
+   barra superior (70px) se encimaba con su encabezado/«Identificación». Se baja bajo
+   la barra; el modo claro no cambia. */
+
 .element-side-panel__header {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 12px 8px 12px 16px;
+    gap: 6px;
+    padding: 6px 6px 6px 12px;
+    border-bottom: 1px solid rgba(128, 128, 128, 0.25);
 }
+.element-side-panel__titulos {
+    flex: 1;
+    min-width: 0;
+    line-height: 1.2;
+}
+.element-side-panel__sub {
+    font-size: 11px;
+    color: #757575;
+}
+.element-side-panel__etiqueta {
+    display: inline-block;
+    padding: 0 6px;
+    margin-right: 4px;
+    border-radius: 8px;
+    background: rgba(128, 128, 128, 0.2);
+    font-weight: 600;
+}
+.element-side-panel--dark .element-side-panel__sub {
+    color: #bdbdbd;
+}
+.element-side-panel__resize {
+    position: absolute;
+    left: -3px;
+    top: 0;
+    bottom: 0;
+    width: 7px;
+    cursor: col-resize;
+    z-index: 1;
+    touch-action: none;
+}
+.element-side-panel__resize:hover {
+    background: rgba(25, 118, 210, 0.35);
+}
+.element-side-panel__pestana {
+    position: fixed;
+    top: 50%;
+    right: 0;
+    width: 28px;
+    height: 72px;
+    margin-top: -36px;
+    border: 0;
+    border-radius: 8px 0 0 8px;
+    background: #fff;
+    color: #1976d2;
+    box-shadow: -2px 0 8px rgba(0, 0, 0, 0.25);
+    z-index: 2000;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.element-side-panel__pestana.element-side-panel--dark {
+    background: #1d1d1d;
+    color: #64b5f6;
+}
+.element-side-panel__coords {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12px;
+    margin-bottom: 8px;
+}
+.element-side-panel__tarjetas {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    margin-bottom: 8px;
+}
+.element-side-panel__tarjeta {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    border: 1px solid rgba(128, 128, 128, 0.3);
+    border-left: 3px solid var(--mr-fn-color);
+    font-size: 13px;
+    min-width: 0;
+}
+.element-side-panel__tarjeta .q-icon {
+    color: var(--mr-fn-color);
+}
+.element-side-panel__tarjeta small {
+    font-size: 10px;
+    color: #757575;
+}
+.element-side-panel--dark .element-side-panel__tarjeta small {
+    color: #bdbdbd;
+}
+.element-side-panel__tarjeta-nombre {
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+.element-side-panel__barra {
+    display: block;
+    width: 100%;
+    height: 4px;
+    border-radius: 2px;
+    background: rgba(128, 128, 128, 0.25);
+}
+.element-side-panel__barra > span {
+    display: block;
+    height: 100%;
+    border-radius: 2px;
+    background: var(--mr-fn-color);
+}
+.element-side-panel__fila-botones {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 8px;
+}
+.element-side-panel__fotos {
+    border: 1px solid rgba(128, 128, 128, 0.25);
+    border-radius: 6px;
+    margin-bottom: 8px;
+}
+.element-side-panel__fotos :deep(.q-item__section--avatar .q-icon) {
+    color: var(--mr-fn-fotos);
+}
+.mr-fn-puertos { --mr-fn-color: var(--mr-fn-puertos); }
+.mr-fn-empalmes { --mr-fn-color: var(--mr-fn-empalmes); }
+.mr-fn-clientes { --mr-fn-color: var(--mr-fn-clientes); }
+.mr-fn-impacto { color: var(--mr-fn-impacto); }
+.mr-fn-qr { color: var(--mr-fn-qr); }
+.mr-fn-enlace { color: var(--mr-fn-enlace); }
+.mr-fn-editar { color: var(--mr-fn-editar); }
+.mr-fn-mostrar { color: var(--mr-fn-mostrar); }
+.mr-fn-eliminar { color: var(--mr-fn-eliminar); }
+/* #2147/#2160: en oscuro una regla global pinta de blanco el contenido del botón; el ícono conserva su color. */
+.mr-fn-enlace :deep(.q-icon) { color: var(--mr-fn-enlace) !important; }
+.mr-fn-editar :deep(.q-icon) { color: var(--mr-fn-editar) !important; }
+.mr-fn-mostrar :deep(.q-icon) { color: var(--mr-fn-mostrar) !important; }
+.mr-fn-eliminar :deep(.q-icon) { color: var(--mr-fn-eliminar) !important; }
 
 .element-side-panel__title {
     flex: 1;
@@ -668,11 +1017,11 @@ const close = () => closeElementSidePanel();
 .element-side-panel__body {
     flex: 1;
     overflow-y: auto;
-    padding: 16px;
+    padding: 8px 12px;
 }
 
 .element-side-panel__section {
-    margin-bottom: 20px;
+    margin-bottom: 10px;
 }
 
 .element-side-panel__label {
@@ -736,9 +1085,11 @@ const close = () => closeElementSidePanel();
 
 .element-side-panel__actions {
     display: flex;
-    flex-wrap: wrap;
+    justify-content: space-around;
     gap: 4px;
-    padding: 8px;
+    padding: 6px 8px;
+    flex: none;
+    border-top: 1px solid rgba(128, 128, 128, 0.25);
 }
 
 .element-side-panel-fade-enter-active,

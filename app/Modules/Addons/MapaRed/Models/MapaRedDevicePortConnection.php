@@ -17,7 +17,8 @@ class MapaRedDevicePortConnection extends Model
 
     protected $table = 'mapared_devices_ports_connections';
 
-    protected $with = ['from', 'to'];
+    // Sin $with (M-S9 F1b, #1462): los extremos se cargan por lote donde se necesitan
+    // (LayerConfig::loadMorph, with()/load() explícitos), no en cada consulta.
 
     protected $fillable = [
         'from_id',
@@ -37,9 +38,25 @@ class MapaRedDevicePortConnection extends Model
         'to_route_id',
         'from_input',
         'to_input',
+        'largo_calculado_m',
+        'holgura_m',
+        'largo_manual_m',
+        'conector_a',
+        'conector_b',
+        'etiqueta',
+        'nota',
+        'estado',
+        'instalado_por',
+        'instalado_at',
     ];
 
-    protected $casts = ['data' => 'json'];
+    protected $casts = [
+        'data' => 'json',
+        'largo_calculado_m' => 'float',
+        'holgura_m' => 'float',
+        'largo_manual_m' => 'float',
+        'instalado_at' => 'datetime',
+    ];
 
     protected static function boot()
     {

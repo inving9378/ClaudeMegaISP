@@ -1,0 +1,34 @@
+/* Paleta AZUL CIELO del color principal (#2066). Los contrastes medidos están en
+ * docs/bitacora/2026-11-25-item-2066.md. La elige tema-color.css. */
+:root {
+    --mn-principal:        #1E88E5;
+    --mn-principal-rgb:    30, 136, 229;
+    --mn-principal-texto:  #1565C0;   /* enlaces, íconos y texto de color */
+    --mn-principal-hover:  #1976D2;
+    --mn-principal-activo: #1565C0;
+    --mn-principal-claro:  #64B5F6;
+    --mn-principal-suave:  #DCEEFC;
+    --mn-sobre-suave:      #0C447C;
+
+    /* Escala fija (no cambia con el modo) para matices escritos antes a mano */
+    --mn-50:  #EEF7FE;
+    --mn-100: #DCEEFC;
+    --mn-200: #BBDEFB;
+    --mn-300: #90CAF9;
+    --mn-400: #64B5F6;
+    --mn-500: #1E88E5;
+    --mn-700: #1565C0;
+    --mn-800: #0C447C;
+    --mn-900: #0A2F57;
+}
+
+[data-layout-mode="dark"] {
+    --mn-principal:        #1976D2;
+    --mn-principal-rgb:    25, 118, 210;
+    --mn-principal-texto:  #64B5F6;
+    --mn-principal-hover:  #1565C0;
+    --mn-principal-activo: #0F58A8;
+    --mn-principal-claro:  #90CAF9;
+    --mn-principal-suave:  #12304D;
+    --mn-sobre-suave:      #BBDEFB;
+}

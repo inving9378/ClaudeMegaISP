@@ -8,6 +8,7 @@ use App\Modules\Addons\Talento\Models\TalentoHallazgo;
 use App\Modules\Addons\Talento\Models\TalentoHallazgoCategoria;
 use App\Modules\Addons\Talento\Models\TalentoHallazgoFoto;
 use App\Modules\Addons\Talento\Models\TalentoRecorrido;
+use App\Modules\Addons\Talento\Services\EvaluacionHallazgosService;
 use App\Modules\Addons\Talento\Services\RecorridoImportService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -27,7 +28,7 @@ class TalentoRecorridoController extends Controller
 {
     private const MSG_ENVIADO = 'El recorrido ya se envió; ya no se puede cambiar.';
 
-    public function __construct(private RecorridoImportService $import) {}
+    public function __construct(private RecorridoImportService $import, private EvaluacionHallazgosService $evaluacion) {}
 
     private function puedeVer(): void
     {
@@ -128,7 +129,7 @@ class TalentoRecorridoController extends Controller
 
     private function detalle(TalentoRecorrido $recorrido): array
     {
-        $recorrido->load(['colaborador.user:id,name,father_last_name', 'hallazgos.fotos', 'hallazgos.categoria:id,nombre']);
+        $recorrido->load(['colaborador.user:id,name,father_last_name', 'hallazgos.fotos', 'hallazgos.categoria:id,nombre', 'hallazgos.ordenes']);
         $hallazgos = $recorrido->hallazgos->sortBy(fn ($h) => [$h->capturado_at === null ? 1 : 0, $h->capturado_at?->getTimestamp() ?? 0, $h->id])->values();
 
         return [
@@ -142,10 +143,56 @@ class TalentoRecorridoController extends Controller
                     'id' => $f->id, 'nombre' => $f->nombre_original, 'ancho' => $f->ancho, 'alto' => $f->alto,
                     'url' => "/talento/api/recorridos/{$recorrido->id}/fotos/{$f->id}",
                 ])->values(),
+                'ordenes'      => $h->ordenes->pluck('tarea_id')->values(),
             ]),
-            'categorias' => TalentoHallazgoCategoria::orderBy('orden')->orderBy('nombre')->get(['id', 'nombre', 'severidad_sugerida', 'activo']),
+            'categorias' => TalentoHallazgoCategoria::orderBy('orden')->orderBy('nombre')->get(['id', 'nombre', 'grupo', 'severidad_sugerida', 'activo']),
             'puede_editar' => $recorrido->esBorrador() && auth()->user()->can('talento.recorridos.manage'),
+            // 19-nov-2026: de cada pin de una carpeta enviada sale una orden o se descarta.
+            'puede_evaluar' => ! $recorrido->esBorrador() && auth()->user()->can('talento.recorridos.manage'),
         ];
+    }
+
+    /** POST /talento/api/recorridos/{id}/hallazgos/{hid}/descartar {motivo} */
+    public function descartarHallazgo(Request $request, int $id, int $hid)
+    {
+        $this->authorize('talento.recorridos.manage');
+        $recorrido = TalentoRecorrido::findOrFail($id);
+        $hallazgo = $this->hallazgoDe($recorrido, $hid);
+        $datos = $request->validate(['motivo' => 'required|string|min:3|max:255'], [
+            'motivo.required' => 'Escribe por qué se descarta.',
+            'motivo.min'      => 'Escribe por qué se descarta (al menos 3 letras).',
+        ]);
+        $pendiente = $this->evaluacion->porRevisar([$hallazgo->id]);
+        if (is_string($pendiente)) {
+            return response()->json(['error' => $pendiente], 422);
+        }
+        $this->evaluacion->descartar($hallazgo, trim($datos['motivo']), auth()->user());
+
+        return response()->json($this->detalle($recorrido->fresh()));
+    }
+
+    /** POST /talento/api/recorridos/{id}/hallazgos/{hid}/hecho {nota?} — 26-nov-2026: ya se hizo, se cierra sin orden. */
+    public function hechoHallazgo(Request $request, int $id, int $hid)
+    {
+        $this->authorize('talento.recorridos.manage');
+        $recorrido = TalentoRecorrido::findOrFail($id);
+        $hallazgo = $this->hallazgoDe($recorrido, $hid);
+        $datos = $request->validate(['nota' => 'nullable|string|max:255']);
+        $pendiente = $this->evaluacion->porRevisar([$hallazgo->id]);
+        if (is_string($pendiente)) {
+            return response()->json(['error' => $pendiente], 422);
+        }
+        $this->evaluacion->marcarHecho($hallazgo, trim((string) ($datos['nota'] ?? '')) ?: null, auth()->user());
+
+        return response()->json($this->detalle($recorrido->fresh()));
+    }
+
+    /** GET /talento/api/recorridos/pin/{hid}/para-orden — lo que «Nueva orden» pone de entrada. */
+    public function paraOrden(int $hid)
+    {
+        $this->authorize('talento.recorridos.manage');
+
+        return response()->json($this->evaluacion->paraOrden(TalentoHallazgo::findOrFail($hid)));
     }
 
     public function update(Request $request, int $id)
@@ -311,6 +358,7 @@ class TalentoRecorridoController extends Controller
         $categoria = $id ? TalentoHallazgoCategoria::findOrFail($id) : new TalentoHallazgoCategoria(['created_by' => auth()->id()]);
         $datos = $request->validate([
             'nombre'             => ['required', 'string', 'max:120', Rule::unique('talento_hallazgo_categorias', 'nombre')->ignore($id)],
+            'grupo'              => 'sometimes|nullable|string|max:120',
             'descripcion'        => 'nullable|string|max:255',
             'severidad_sugerida' => ['nullable', Rule::in(array_keys(TalentoHallazgo::SEVERIDADES))],
             'activo'             => 'sometimes|boolean',

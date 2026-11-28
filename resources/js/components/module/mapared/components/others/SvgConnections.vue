@@ -1,6 +1,42 @@
 <template>
     <svg class="map-connections-overlay" width="100%" height="100%">
+        <!-- #1526 (de #1520) — cables del diseño en pocos <path>: un contorno para todos y un trazo + puntos por color.
+             El hit-test solo identifica el cable; la selección es la de M-S9 (seleccionar → barra Editar/Eliminar). -->
+        <g
+            v-if="props.pasillos"
+            class="mr-cable"
+            :class="{ 'map-connection-dim': activo }"
+            @mousemove="moverSobreCables"
+            @mouseleave="resaltar(null)"
+            @click.stop="clicCable"
+            @contextmenu.prevent="menuCable"
+        >
+            <path :d="grupos.contorno" class="mr-cable__contorno" />
+            <path v-for="g in grupos.porColor" :key="'t-' + g.color" :d="g.d" class="mr-cable__trazo" :stroke="g.color" />
+            <!-- #2054: pestaña bajo el borde del puerto, con el color del cable -->
+            <path v-for="g in grupos.porColor" :key="'e-' + g.color" :d="g.pestanas" class="mr-cable__pestana" :fill="g.color" />
+            <path :d="grupos.puntos" class="mr-cable__puntos-borde" />
+            <path v-for="g in grupos.porColor" :key="'p-' + g.color" :d="g.puntos" class="mr-cable__puntos" :stroke="g.color" />
+        </g>
+        <!-- #1898: rutas fijas (puertos encendidos). Un solo path animado por CSS; se recalcula solo al encender/apagar. -->
+        <!-- #2218: un trazo por color de conector (verde APC, azul UPC, neutro) con su texto -->
+        <g v-for="f in (props.pasillos ? fijas : [])" :key="'fija-' + f.conector" class="mr-cable mr-cable--fija" :data-conector="f.conector" pointer-events="none">
+            <path :d="f.d" class="mr-cable__contorno" />
+            <path :d="f.d" class="mr-cable__trazo" :style="{ stroke: f.tono }" />
+            <path :d="f.d" class="mr-cable__hormigas" />
+        </g>
+        <g v-if="props.pasillos && capaSel?.pathPasillo" class="mr-cable mr-cable--sel" pointer-events="none">
+            <path :d="capaSel.pathPasillo" class="mr-cable__contorno" />
+            <path :d="capaSel.pathPasillo" class="mr-cable__trazo" stroke="#ffb300" />
+            <!-- #1613: «camino de hormigas» sobre la conexión que se está viendo (recién creada, seleccionada o
+                 bajo el cursor), del origen al destino. Un solo path: no carga el lienzo. -->
+            <path :d="capaSel.pathPasillo" class="mr-cable__hormigas" />
+            <path :d="capaSel.pestanasPasillo" class="mr-cable__pestana" :fill="capaSel.colorTubo" />
+            <path :d="puntosDe(capaSel)" class="mr-cable__puntos-borde" />
+            <path :d="puntosDe(capaSel)" class="mr-cable__puntos" :stroke="capaSel.colorTubo" />
+        </g>
         <path
+            v-if="!props.pasillos"
             v-for="conn in connections"
             :key="'connection-' + conn.id"
             :d="(props.rejilla && conn.pathGrid) || conn.path"
@@ -10,18 +46,14 @@
                 'map-connection-hl': activo === conn,
                 'map-connection-dim': activo && activo !== conn,
                 'map-connection-destroy': hasEdit && conn.id !== null,
+                'map-connection-sel': seleccionada === conn,
                 green: conn.id === null,
             }"
             @mouseenter="resaltar(conn)"
             @mouseleave="resaltar(null)"
             @focus="resaltar(conn)"
             @blur="resaltar(null)"
-            @click="
-                {
-                    currentConnection = conn;
-                    showConfirm = conn.id !== null;
-                }
-            "
+            @click.stop="seleccionar(conn, $event)"
             @contextmenu.prevent="openForm(conn)"
             v-show="conn.visible"
         />
@@ -40,12 +72,28 @@
         @hide="showZone = false"
         @save="onSave"
     />
-    <dialog-confirm
-        :show="showConfirm"
-        message="Seguro que deseas eliminar esta conexión"
-        @yes="destroy"
-        @no="showConfirm = false"
-    />
+    <Teleport to="body">
+        <div v-if="avisoRutasFijas" class="mr-ruta-aviso" @click="avisoRutasFijas = null">{{ avisoRutasFijas }}</div>
+        <div
+            v-if="barra"
+            class="conn-barra"
+            :style="{ left: barra.x + 'px', top: barra.y + 'px' }"
+            @click.stop
+            @contextmenu.prevent.stop
+        >
+            <template v-if="barra.tipo === 'linea'">
+                <button type="button" @click="editarSeleccionada">
+                    <i class="fa fa-pen"></i> Editar
+                </button>
+                <button type="button" class="peligro" @click="eliminarSeleccionada">
+                    <i class="fa fa-trash"></i> Eliminar
+                </button>
+            </template>
+            <button v-else type="button" class="peligro" @click="quitarDePuerto">
+                <i class="fa fa-unlink"></i> Quitar conexión
+            </button>
+        </div>
+    </Teleport>
 </template>
 
 <script setup>
@@ -57,10 +105,17 @@ import { message } from "../../../../../helpers/toastMsg";
 import { hideLoading, showLoading } from "../../../../../helpers/loading";
 import FormJunction from "../devices/FormJunction.vue";
 import FormZone from "../devices/FormZone.vue";
-import { ref } from "vue";
+import { computed, ref, onMounted, onBeforeUnmount } from "vue";
+import { conexionesFijas } from "../../helper/rutasFijas";
+import { rutasFijas, avisoRutasFijas, puertoEncendido, conectorDePuerto } from "../../../../../composables/useRutasFijas";
+import { colorRuta, puertoDeElemento } from "../../helper/trazoSite";
 import { savePortDevice } from "../../helper/devices-request";
-import DialogConfirm from "./DialogConfirm.vue";
-import { connections } from "../../../../../composables/useMapConnections";
+import {
+    connections,
+    conexionNueva,
+    quitarConexionOptimista,
+    restaurarConexion,
+} from "../../../../../composables/useMapConnections";
 
 defineOptions({
     name: "AvaiablesRoutesComponent",
@@ -70,6 +125,8 @@ const props = defineProps({
     hasEdit: Boolean,
     // Dibujo ortogonal por canaletas + resaltado (Site y Rack)
     rejilla: Boolean,
+    // #1432: trazo del diseño (por debajo del puerto, pasillos entre racks) — solo el lienzo del Site
+    pasillos: Boolean,
 });
 
 const activo = ref(null);
@@ -86,10 +143,224 @@ const resaltar = (conn) => {
 
 const emits = defineEmits(["removed"]);
 
+
 const showJunction = ref(false);
 const showZone = ref(false);
 const currentConnection = ref(null);
-const showConfirm = ref(false);
+
+// Selección de línea (F3a de #1455): clic selecciona y muestra la barra flotante
+// Editar/Eliminar; Supr elimina la seleccionada; clic derecho en un puerto
+// con conexión ofrece «Quitar conexión». Eliminar va sin confirmación (el
+// Deshacer llega en F3b). Misma regla de edición que ya usa el mapa (hasEdit).
+const seleccionada = ref(null);
+const barra = ref(null); // {tipo:'linea'|'puerto', x, y, conn}
+
+const cerrarBarra = () => {
+    barra.value = null;
+    seleccionada.value = null;
+};
+
+const seleccionar = (conn, ev) => {
+    currentConnection.value = conn;
+    if (!props.hasEdit || conn.id === null) {
+        cerrarBarra();
+        return;
+    }
+    seleccionada.value = conn;
+    barra.value = { tipo: "linea", x: ev.clientX + 8, y: ev.clientY + 8, conn };
+};
+
+const editarSeleccionada = () => {
+    const conn = barra.value?.conn;
+    barra.value = null;
+    if (conn) openForm(conn);
+};
+
+const eliminarSeleccionada = async () => {
+    const conn = barra.value?.conn ?? seleccionada.value;
+    cerrarBarra();
+    if (conn) await destroy(conn);
+};
+
+const quitarDePuerto = async () => {
+    const conn = barra.value?.conn;
+    cerrarBarra();
+    if (conn) await destroy(conn);
+};
+
+const enCampoDeTexto = (el) =>
+    el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable);
+
+const onKeydown = (ev) => {
+    if (ev.key === "Escape") return cerrarBarra();
+    if (ev.key !== "Delete" || !props.hasEdit || !seleccionada.value) return;
+    if (enCampoDeTexto(ev.target)) return;
+    ev.preventDefault();
+    eliminarSeleccionada();
+};
+
+const onContextPuerto = (ev) => {
+    if (!props.hasEdit) return;
+    for (let el = ev.target; el && el !== document.body; el = el.parentElement) {
+        if (!el.id) continue;
+        const conn = connections.value?.find(
+            (c) => c.id !== null && (c.from_element === el.id || c.to_element === el.id)
+        );
+        if (conn) {
+            ev.preventDefault();
+            seleccionada.value = null;
+            barra.value = { tipo: "puerto", x: ev.clientX + 4, y: ev.clientY + 4, conn };
+        }
+        return;
+    }
+};
+
+// #1526 — agrupación de cables por color y hit-test (de #1520).
+const puntosDe = (c) =>
+    c.iniPasillo && c.finPasillo
+        ? `M${c.iniPasillo.x} ${c.iniPasillo.y}h0M${c.finPasillo.x} ${c.finPasillo.y}h0`
+        : "";
+const grupos = computed(() => {
+    const porColor = new Map();
+    let contorno = "";
+    let puntos = "";
+    for (const c of connections.value) {
+        if (!c.visible || !c.pathPasillo) continue;
+        const color = c.colorTubo ?? "#888";
+        let g = porColor.get(color);
+        if (!g) porColor.set(color, (g = { color, d: "", puntos: "", pestanas: "" }));
+        g.d += c.pathPasillo;
+        g.pestanas += c.pestanasPasillo ?? "";
+        const pt = puntosDe(c);
+        g.puntos += pt;
+        puntos += pt;
+        contorno += c.pathPasillo;
+    }
+    return { contorno, puntos, porColor: [...porColor.values()] };
+});
+
+const segsCache = new Map();
+const puntosDePath = (d) => {
+    let pts = segsCache.get(d);
+    if (!pts) {
+        pts = [];
+        const re = /([MLmlHhVv])\s*(-?[\d.]+)(?:[ ,]+(-?[\d.]+))?/g;
+        let m, x = 0, y = 0;
+        while ((m = re.exec(d))) {
+            const k = m[1], a = parseFloat(m[2]), b = parseFloat(m[3]);
+            if (k === "M" || k === "L") { x = a; y = b; }
+            else if (k === "m" || k === "l") { x += a; y += b; }
+            else if (k === "H") x = a; else if (k === "h") x += a;
+            else if (k === "V") y = a; else if (k === "v") y += a;
+            pts.push([x, y, k === "M" || k === "m"]);
+        }
+        if (segsCache.size > 1000) segsCache.clear();
+        segsCache.set(d, pts);
+    }
+    return pts;
+};
+const distSeg = (px, py, ax, ay, bx, by) => {
+    const dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy;
+    const t = l ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l)) : 0;
+    return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+};
+const TOLERANCIA = 6;
+const cableBajo = (ev) => {
+    const svg = ev.currentTarget.ownerSVGElement;
+    const ctm = svg?.getScreenCTM();
+    if (!ctm) return null;
+    const pt = svg.createSVGPoint();
+    pt.x = ev.clientX; pt.y = ev.clientY;
+    const { x, y } = pt.matrixTransform(ctm.inverse());
+    let mejor = null, md = TOLERANCIA;
+    for (const c of connections.value) {
+        if (!c.visible || !c.pathPasillo) continue;
+        const pts = puntosDePath(c.pathPasillo);
+        for (let i = 1; i < pts.length; i++) {
+            if (pts[i][2]) continue;
+            const d = distSeg(x, y, pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]);
+            if (d <= md) { md = d; mejor = c; }
+        }
+    }
+    return mejor;
+};
+let rafMov = 0;
+const moverSobreCables = (ev) => {
+    if (rafMov) return;
+    const g = ev.currentTarget;
+    const evento = { currentTarget: g, clientX: ev.clientX, clientY: ev.clientY };
+    rafMov = requestAnimationFrame(() => {
+        rafMov = 0;
+        const c = cableBajo(evento);
+        if (c !== activo.value) resaltar(c);
+        g.style.cursor = c ? "pointer" : "";
+    });
+};
+// Una sola capa de selección: el hit-test solo dice qué cable; seleccionar() (M-S9) hace el resto.
+const clicCable = (ev) => {
+    const c = cableBajo(ev);
+    if (c) seleccionar(c, ev);
+    else cerrarBarra();
+};
+const menuCable = (ev) => {
+    const c = cableBajo(ev);
+    if (c) openForm(c);
+};
+
+// Cable dibujado encima: el resaltado por hover, el seleccionado o (#1607) el recién creado.
+const capaSel = computed(
+    () => activo.value ?? seleccionada.value ?? (conexionNueva.value ? connections.value.find((c) => c.id === conexionNueva.value) ?? null : null)
+);
+
+// #1596 — y viceversa: pasar el cursor sobre un puerto conectado resalta su línea (y sus dos puertos).
+const conexionPorElemento = computed(() => {
+    const m = new Map();
+    for (const c of connections.value) {
+        if (!c.visible) continue;
+        if (c.from_element) m.set(c.from_element, c);
+        if (c.to_element) m.set(c.to_element, c);
+    }
+    return m;
+});
+// #1898 — rutas fijas: el hover (arriba) sigue siendo vista previa temporal; esto es independiente de él.
+const fijas = computed(() => {
+    const directas = new Set(conexionesFijas(connections.value, rutasFijas.value));
+    const grupos = new Map();
+    for (const c of connections.value) {
+        if (!c?.visible || !c.pathPasillo) continue;
+        const ids = [puertoDeElemento(c.from_element), puertoDeElemento(c.to_element)];
+        if (!directas.has(c) && !ids.every((id) => id && puertoEncendido(id))) continue;
+        const conector = ids.map(conectorDePuerto).find(Boolean) ?? "neutro";
+        grupos.set(conector, (grupos.get(conector) ?? "") + c.pathPasillo);
+    }
+    return [...grupos].map(([conector, d]) => ({ conector, d, tono: colorRuta(conector) }));
+});
+let activoPorPuerto = false;
+const alPasarPuerto = (ev) => {
+    if (!props.rejilla) return;
+    const el = ev.target?.closest?.("[id]");
+    const c = el ? conexionPorElemento.value.get(el.id) : null;
+    if (c) {
+        activoPorPuerto = true;
+        if (c !== activo.value) resaltar(c);
+    } else if (activoPorPuerto) {
+        activoPorPuerto = false;
+        resaltar(null);
+    }
+};
+
+onMounted(() => {
+    document.addEventListener("keydown", onKeydown);
+    document.addEventListener("contextmenu", onContextPuerto);
+    document.addEventListener("click", cerrarBarra);
+    document.addEventListener("mouseover", alPasarPuerto);
+});
+onBeforeUnmount(() => {
+    document.removeEventListener("keydown", onKeydown);
+    document.removeEventListener("contextmenu", onContextPuerto);
+    document.removeEventListener("click", cerrarBarra);
+    document.removeEventListener("mouseover", alPasarPuerto);
+});
 
 const openForm = (con) => {
     if (props.hasEdit) {
@@ -129,23 +400,35 @@ const onSave = async (data) => {
     }
 };
 
-const destroy = async () => {
-    if (props.hasEdit) {
-        showLoading();
-        let result = await destroyConnection(currentConnection.value.id);
-        hideLoading();
+const destroy = async (conn = currentConnection.value) => {
+    if (props.hasEdit && conn?.id != null) {
+        // #1469 — la línea se quita al instante; si el servidor la rechaza, vuelve con aviso.
+        const quitada = quitarConexionOptimista(conn.id);
+        const result = await destroyConnection(conn.id);
         if (result) {
             emits("removed", result);
             message("Conexión eliminada correctamente", "success");
         } else {
-            message("No se ha podido eliminar esta conexión", "error");
+            restaurarConexion(quitada);
+            message("No se ha podido eliminar esta conexión; la línea volvió", "error");
         }
-        showConfirm.value = false;
     }
 };
 </script>
 
 <style>
+.mr-cable { cursor: default; }
+.mr-cable--sel { cursor: pointer; }
+.mr-cable__contorno { pointer-events: visibleStroke; fill: none; stroke: #fff; stroke-width: 4.5px; stroke-linejoin: round; }
+.mr-cable--sel .mr-cable__contorno { pointer-events: none; }
+.mr-cable__trazo { fill: none; stroke-width: 2.5px; stroke-linejoin: round; }
+.mr-cable__pestana { stroke: #fff; stroke-width: 1px; stroke-linejoin: round; pointer-events: none; }
+.mr-cable__puntos-borde { fill: none; stroke: #fff; stroke-width: 9px; stroke-linecap: round; }
+.mr-cable__puntos { fill: none; stroke-width: 7px; stroke-linecap: round; }
+/* #1613: camino de hormigas (stroke-dasharray + stroke-dashoffset). Cada tramo del path va del origen al destino. */
+.mr-cable__hormigas { fill: none; stroke: #3e2a00; stroke-width: 2.5px; stroke-linecap: butt; stroke-dasharray: 6 10; animation: mr-hormigas 0.8s linear infinite; pointer-events: none; }
+@keyframes mr-hormigas { from { stroke-dashoffset: 16; } to { stroke-dashoffset: 0; } }
+@media (prefers-reduced-motion: reduce) { .mr-cable__hormigas { animation: none; } }
 .map-connection-hl {
     stroke: #ffb300 !important;
     stroke-width: 5px !important;
@@ -154,6 +437,36 @@ const destroy = async () => {
 .map-connection-dim {
     opacity: 0.2;
 }
+.map-connection-sel {
+    stroke: #ff6d00 !important;
+    stroke-width: 5px !important;
+}
+.conn-barra {
+    position: fixed;
+    z-index: 10050;
+    display: flex;
+    gap: 4px;
+    padding: 4px;
+    background: #fff;
+    border-radius: 6px;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
+}
+.conn-barra button {
+    border: 0;
+    background: #f1f3f5;
+    border-radius: 4px;
+    padding: 4px 10px;
+    cursor: pointer;
+    font-size: 13px;
+}
+.conn-barra button.peligro {
+    color: #c62828;
+}
+/* #1898/#2053: el ámbar de la ruta encendida, uno solo para su trazo y para el puntito del puerto. */
+:root { --mr-ruta-ambar: #ffb300; }
+.mr-cable--fija .mr-cable__hormigas { stroke: #3e2a00; }
+[data-layout-mode="dark"] .mr-cable--fija .mr-cable__hormigas { stroke: #fff; }
+.mr-ruta-aviso { position: fixed; z-index: 10060; left: 50%; bottom: 24px; transform: translateX(-50%); background: #263238; color: #fff; padding: 8px 14px; border-radius: 6px; font-size: 13px; cursor: pointer; }
 .puerto-hl {
     box-shadow: 0 0 0 3px #ffb300, 0 0 8px #ffb300 !important;
 }

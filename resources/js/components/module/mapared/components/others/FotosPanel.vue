@@ -63,7 +63,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from "vue";
+import { ref, onMounted, watch } from "vue";
 import Swal from "sweetalert2";
 import { message } from "../../../../../helpers/toastMsg";
 import { getFotos, subirFoto, eliminarFoto } from "../../helper/fotos-request";
@@ -95,6 +95,7 @@ const props = defineProps({
 // rechaza antes de enviar para no gastar el viaje de red en algo que va a fallar igual.
 const MAX_SIZE = 5 * 1024 * 1024;
 
+const emit = defineEmits(["contar"]);
 const fotos = ref(null);
 const loading = ref(false);
 const subiendo = ref(false);
@@ -109,6 +110,7 @@ const cargar = async () => {
 };
 
 onMounted(cargar);
+watch(fotos, (v) => emit("contar", Array.isArray(v) ? v.length : null));
 
 const verFoto = (foto) => {
     fotoSeleccionada.value = foto;

@@ -983,10 +983,10 @@ export default {
 .cd-numero { font-variant-numeric: tabular-nums; font-weight: 500; }
 .cd-dir { width: 28px; height: 28px; border-radius: 50%; flex: none; font-size: 11px; display: inline-flex; align-items: center; justify-content: center; }
 .cd-dir--entrante { background: var(--cd-acento-suave); color: var(--cd-acento); }
-.cd-dir--saliente { background: rgba(98,80,214,.12); color: #5b48c9; }
+.cd-dir--saliente { background: rgba(var(--mn-principal-rgb), .12); color: var(--mn-principal-texto); }
 .cd-dir--interna  { background: rgba(107,114,128,.12); color: var(--cd-tenue); }
 .cd-dir--campana  { background: rgba(217,119,6,.13); color: #b45309; }
-.cd-dark .cd-dir--saliente { color: #b4a9f7; }
+.cd-dark .cd-dir--saliente { color: var(--mn-200); }
 .cd-dark .cd-dir--campana  { color: #f6b05a; }
 
 .cd-cliente { min-width: 160px; }

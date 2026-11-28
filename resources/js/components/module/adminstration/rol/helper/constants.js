@@ -2455,6 +2455,15 @@ export const fieldsJson = {
         { field: "roadmap_view", label: "Ver roadmap", value: false },
         { field: "roadmap_manage", label: "Gestionar roadmap", value: false, depend: "roadmap_view" },
     ],
+    // 21-nov-2026 (pedido de Irving): qué hace cada rol en la app de campo. Los tres primeros suman a lo que da
+    // el puesto (el técnico ya trabaja sus órdenes, el vendedor ya prospecta); no le quitan nada a nadie.
+    app: [
+        { field: "talento.app.ordenes", label: "Trabajar sus órdenes en la app: pestaña Órdenes, iniciar, evidencias y cerrar (los técnicos ya lo tienen)", value: false },
+        { field: "talento.app.mapa", label: "Pestaña Mapa: la red, sus órdenes y mandar pines al encargado (planta externa ya lo tiene)", value: false },
+        { field: "talento.app.prospectos", label: "Dar de alta y ver sus prospectos desde la app (también necesita «Crear prospecto» del CRM)", value: false },
+        { field: "talento.work_orders.validate", label: "Revisar las órdenes terminadas de su equipo (app y web)", value: false },
+        { field: "talento.recorridos.manage", label: "Revisar los pines de planta externa y sacar su orden (app y web, Recorridos)", value: false },
+    ],
 };
 
 export const accordions = ref({
@@ -2803,6 +2812,13 @@ export const accordions = ref({
     partners: [{ title: "Socios", filter: "partners_view_partners" }],
     megafamilia: [{ title: "MegaFamilia", filter: "megafamilia_view" }],
     roadmap: [{ title: "Roadmap", filter: "roadmap_view" }],
+    app: [
+        { title: "Órdenes", filter: "talento.app.ordenes" },
+        { title: "Mapa", filter: "talento.app.mapa" },
+        { title: "Prospectos", filter: "talento.app.prospectos" },
+        { title: "Revisar órdenes del equipo", filter: "talento.work_orders.validate" },
+        { title: "Pines de planta externa", filter: "talento.recorridos.manage" },
+    ],
 });
 
 // ===================================================================
@@ -2825,6 +2841,7 @@ export const extraModuleTabs = [
     { ref: "partners", title: "Socios" },
     { ref: "megafamilia", title: "MegaFamilia" },
     { ref: "roadmap", title: "Roadmap" },
+    { ref: "app", title: "App de campo" },
 ];
 
 // Convierte un nombre de permiso técnico (fleet.gps.view / whatsapp_send_messages)

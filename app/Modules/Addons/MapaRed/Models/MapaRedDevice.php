@@ -24,9 +24,27 @@ class MapaRedDevice extends Model
         'layer_id',
         'parent_id',
         'data',
+        // #2231 — splitter «blanco» o «pintado».
+        'color_splitter',
+        // #1331 — disposición en el rack. Solo las escribe DisposicionController (y el alta,
+        // que ubica el equipo nuevo en la primera U libre); DevicesController::update las excluye.
+        'rack_u',
+        'alto_u',
+        'capacidad_u',
+        // #1609 — liga del equipo tipo olt con la tabla olts (módulo OLTs); nullable.
+        'olt_id',
     ];
 
-    protected $casts = ['data' => 'json'];
+    protected $casts = [
+        'data' => 'json',
+        'rack_u' => 'integer',
+        'alto_u' => 'integer',
+        'capacidad_u' => 'integer',
+        'olt_id' => 'integer',
+        // #2231 — solo las escribe DisposicionController.
+        'banderas_dx' => 'integer',
+        'banderas_dy' => 'integer',
+    ];
 
     /**
      * Igual que App\Models\MapDevice: el organizador muestra los puertos de la vista activa
@@ -37,6 +55,12 @@ class MapaRedDevice extends Model
     public function layer()
     {
         return $this->belongsTo(MapaRedLayer::class, 'layer_id');
+    }
+
+    /** #1609 — OLT del módulo OLTs a la que está ligado este equipo (solo tipo olt). */
+    public function olt()
+    {
+        return $this->belongsTo(\App\Modules\Addons\GestionRed\Models\Olt::class, 'olt_id');
     }
 
     public function ports()

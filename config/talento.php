@@ -99,6 +99,29 @@ return [
     'ordenes_atrasadas_en_mi_dia' => env('TALENTO_ORDENES_ATRASADAS_EN_MI_DIA', true),
 
     /*
+    | Órdenes «por pagar» de la app (1.35, 18-nov-2026): lo terminado sale de «Órdenes» cuando su semana
+    | queda pagada. Se mira hasta este número de semanas atrás, para que quien no tiene liquidación en el
+    | sistema no arrastre órdenes para siempre; lo más viejo sigue en el historial.
+    */
+    'ordenes_por_pagar_semanas' => (int) env('TALENTO_ORDENES_POR_PAGAR_SEMANAS', 8),
+
+    /*
+    | Garantía del trabajo del técnico (18-nov-2026): una garantía de un cliente al que un técnico le hizo
+    | la instalación o una garantía en estos meses se le asigna a él, sin puntos ni bono de potencia.
+    */
+    'garantia_tecnico_meses' => (int) env('TALENTO_GARANTIA_TECNICO_MESES', 6),
+
+    /*
+    | Encuesta de atención de Mostrador (23-nov-2026). `correo` manda la liga al cliente que tiene correo; apagado
+    | (por omisión) todas van a «Por llamar». Es un envío a clientes reales: en producción lo prende Irving.
+    */
+    'encuesta_atencion' => [
+        'correo'           => (bool) env('TALENTO_ENCUESTA_CORREO', false),
+        'dias_para_llamar' => 2,
+        'dias_vigencia'    => 7,
+    ],
+
+    /*
     | MR-34 regla 2 (item #1296): bono a la cuadrilla de planta por caja de segundo nivel con señal
     | mejor que el umbral. Fase 1-2: SOLO simulación en `talento_caja_nivel2_simulaciones` (nunca
     | escribe en el ledger). Apagada por default. Borde pendiente de Irving: 'estricto' = señal > umbral,
@@ -121,6 +144,32 @@ return [
         'tolerancia_hora_s' => 300,
         'foto_lado_max'     => 1600,
         'foto_calidad'      => 80,
+        // 23-nov-2026 (#1313): ruta grabada en la app. Parada = más de 4 min a menos de 30 m; los puntos con
+        // precisión peor que 50 m no se guardan. aviso_version sube cuando cambia el aviso de ubicación (#1314).
+        'parada_min_s'      => 240,
+        'parada_radio_m'    => 30,
+        'precision_max_m'   => 50,
+        'aviso_version'     => 1,
+    ],
+
+    /*
+    | Mapa de la app (pestaña «Mapa»). 23-nov-2026: carpetas raíz del Mapa de red que se dibujan como la
+    | red, por nombre y separadas por coma. Las demás raíces (la copia vieja «Transformacion» y el «Mapeo
+    | de Vendedores») se enciman sobre las mismas calles. Si ninguna existe se dibuja todo, como antes.
+    */
+    'mapa_campo' => [
+        'carpetas_red' => array_values(array_filter(array_map('trim', explode(',', (string) env('TALENTO_MAPA_CARPETAS_RED', 'ODN MEGA ISP'))))),
+    ],
+
+    /*
+    | Revisión de evidencia con IA de visión (item #1712, R3/F2). SOLO ALERTA. Apagada por default.
+    | La IA se asigna en Integraciones → Módulos IA (clave `talento.evidencia_ia`); aquí no hay llaves.
+    | El tope mensual (USD) detiene las llamadas a la IA; las reglas exactas de R1 siguen corriendo.
+    */
+    'evidencia_ia' => [
+        'enabled'          => (bool) env('TALENTO_EVIDENCIA_IA_ENABLED', false),
+        'tope_mensual_usd' => (float) env('TALENTO_EVIDENCIA_IA_TOPE_USD', 10),
+        'max_fotos_por_revision' => 8,
     ],
 
 ];

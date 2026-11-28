@@ -425,7 +425,7 @@ export default {
 .mvc-preview-title { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: #6c757d; margin-bottom: 6px; }
 .mvc-preview--sidebar { background: #f1f3f5; }
 .mvc-preview--admin   { background: #e7f1ff; }
-.mvc-preview--config  { background: #f3e8ff; }
+.mvc-preview--config  { background: var(--mn-50); }
 
 .mvc-side { list-style: none; margin: 0; padding: 0; font-size: 13px; }
 .mvc-side li { padding: 4px 8px; border-radius: 6px; color: #495057; }
@@ -437,7 +437,7 @@ export default {
 .mvc-tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
 .mvc-tile { background: #fff; border: 1px solid #dee2e6; border-radius: 8px; padding: 14px 6px; text-align: center; font-size: 12px; color: #495057; }
 .mvc-tile--op  { background: #1971c2; border-color: #1971c2; color: #fff; font-weight: 600; }
-.mvc-tile--cfg { background: #7048e8; border-color: #7048e8; color: #fff; font-weight: 600; }
+.mvc-tile--cfg { background: var(--mn-principal); border-color: var(--mn-principal); color: #fff; font-weight: 600; }
 
 /* mockup v4 tokens */
 .form-field {

@@ -181,13 +181,28 @@
                   <button class="tc-btn tc-btn-ok" @click="materiales.push(materialVacio())"><i class="fa fa-plus me-1"></i> Agregar material</button>
                 </div>
                 <div v-if="err('checklist')" class="alert alert-danger py-1">{{ err('checklist') }}</div>
+                <!-- #1202 punto 4: el artículo del inventario que sale de la custodia del técnico al validar. -->
+                <div v-if="materiales.length" class="small text-muted mb-2">
+                  «Descontar de la custodia»: liga solo lo que se cuenta por pieza (cinchos, conectores, grapas…); el técnico anota piezas
+                  enteras y al validar la orden salen de su material. Lo que viene en paquete (carrete, caja, botella) déjalo sin ligar: se anota y no se descuenta.
+                </div>
+                <datalist id="poe-inventario">
+                  <option v-for="a in catalogos.inventario || []" :key="a.id" :value="textoArticulo(a)"></option>
+                </datalist>
                 <table v-if="materiales.length" class="table table-sm align-middle">
-                  <thead><tr><th>Material</th><th style="width:7rem">Cantidad</th><th style="width:7rem">Unidad</th><th style="width:3rem"></th></tr></thead>
+                  <thead><tr><th>Material</th><th style="width:7rem">Cantidad</th><th style="width:7rem">Unidad</th><th style="width:16rem">Descontar de la custodia</th><th style="width:3rem"></th></tr></thead>
                   <tbody>
                     <tr v-for="(m, k) in materiales" :key="m._uid">
                       <td><input v-model="m.label" class="form-control form-control-sm" maxlength="255" :aria-label="'Material ' + (k + 1)" :class="{ 'is-invalid': err('checklist.' + k + '.label') }"></td>
                       <td><input v-model="m.cantidad" type="number" min="0" step="any" class="form-control form-control-sm" :aria-label="'Cantidad del material ' + (k + 1)" :class="{ 'is-invalid': err('checklist.' + k + '.cantidad') }"></td>
                       <td><input v-model="m.unidad" class="form-control form-control-sm" maxlength="30" :aria-label="'Unidad del material ' + (k + 1)"></td>
+                      <td>
+                        <input v-model="m.articulo" list="poe-inventario" class="form-control form-control-sm" placeholder="No se descuenta"
+                               :aria-label="'Artículo del inventario del material ' + (k + 1)" @change="ligarArticulo(m)"
+                               :class="{ 'is-invalid': m.articuloInvalido || err('checklist.' + k + '.inventory_item_id') }">
+                        <div v-if="m.articuloInvalido" class="invalid-feedback">Elige un artículo de la lista.</div>
+                        <div v-else-if="err('checklist.' + k + '.inventory_item_id')" class="invalid-feedback">{{ err('checklist.' + k + '.inventory_item_id') }}</div>
+                      </td>
                       <td><button class="tc-btn tc-btn-bad" :aria-label="'Quitar material ' + (k + 1)" @click="materiales.splice(k, 1)"><i class="fa fa-times"></i></button></td>
                     </tr>
                   </tbody>
@@ -307,7 +322,19 @@ export default {
         identificador: false, opcionesTexto: '', dynamic: false, rows_count: 4, row_label_prefix: '', max_rows: 20, columns: [this.columnaVacia()] };
     },
     columnaVacia() { return { _uid: nuevoUid(), key: null, label: '', type: 'texto', unit: '', opcionesTexto: '' }; },
-    materialVacio() { return { _uid: nuevoUid(), label: '', cantidad: '', unidad: '' }; },
+    materialVacio() { return { _uid: nuevoUid(), label: '', cantidad: '', unidad: '', inventory_item_id: null, articulo: '', articuloInvalido: false }; },
+    // #1202 punto 4: «Nombre · Tipo (#id)» en la lista; el id se toma del final del texto elegido.
+    textoArticulo(a) { return `${a.name} · ${a.tipo} (#${a.id})`; },
+    textoArticuloId(id) {
+      const a = (this.catalogos.inventario || []).find(x => x.id === id);
+      return a ? this.textoArticulo(a) : `Artículo (#${id})`;
+    },
+    ligarArticulo(m) {
+      const texto = (m.articulo || '').trim();
+      const id = (texto.match(/\(#(\d+)\)\s*$/) || [])[1];
+      m.inventory_item_id = id ? Number(id) : null;
+      m.articuloInvalido = texto !== '' && !id;
+    },
     desdeServidor(f) {
       return Object.assign(this.campoVacio(), {
         key: f.key, label: f.label, type: f.type, required: !!f.required, when: f.when || MOMENTO_CREACION,
@@ -323,7 +350,8 @@ export default {
         this.form = { name: data.name, title: data.title === data.name ? '' : data.title, priority: data.priority || 'Media',
           estimated_minutes: data.estimated_minutes, description: data.description || '', active: !!data.active };
         this.campos = (data.fields || []).map(f => this.desdeServidor(f));
-        this.materiales = (data.checklist || []).map(m => ({ _uid: nuevoUid(), label: m.label, cantidad: m.cantidad ?? '', unidad: m.unidad || '' }));
+        this.materiales = (data.checklist || []).map(m => ({ _uid: nuevoUid(), label: m.label, cantidad: m.cantidad ?? '', unidad: m.unidad || '',
+          inventory_item_id: m.inventory_item_id || null, articulo: m.inventory_item_id ? this.textoArticuloId(m.inventory_item_id) : '', articuloInvalido: false }));
         this.ordenes = data.ordenes || 0;
       } catch (e) {
         this.error = e?.response?.data?.message || 'No se pudo cargar la plantilla.';
@@ -373,7 +401,7 @@ export default {
       });
     },
     payloadMateriales() {
-      return this.materiales.map(m => ({ label: m.label, cantidad: m.cantidad === '' ? null : m.cantidad, unidad: m.unidad || null }));
+      return this.materiales.map(m => ({ label: m.label, cantidad: m.cantidad === '' ? null : m.cantidad, unidad: m.unidad || null, inventory_item_id: m.inventory_item_id || null }));
     },
 
     pedirPrevia(espera = 400) {

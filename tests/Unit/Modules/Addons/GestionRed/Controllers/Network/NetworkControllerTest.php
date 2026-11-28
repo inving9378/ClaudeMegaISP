@@ -7,7 +7,6 @@ use App\Http\Requests\module\client\ClientCreateRequest;
 use App\Models\Client;
 use App\Models\ClientMainInformation;
 use App\Models\User;
-use App\Services\UserAuthenticator;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 use App\Http\HelpersModule\module\client\ClientDatatableHelper;
@@ -46,7 +45,6 @@ class NetworkControllerTest extends TestCase
 
     private function simulateUserAutenticaded()
     {
-        $userAuthenticator = new UserAuthenticator();
-        $userAuthenticator->simulate();
+        auth()->login(\App\Models\User::factory()->create());
     }
 }

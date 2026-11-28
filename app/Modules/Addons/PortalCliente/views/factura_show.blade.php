@@ -19,12 +19,7 @@
         </div>
         <div>
             <div style="font-size:.75rem; color:var(--text-muted); text-transform:uppercase; font-weight:600">Estado</div>
-            @php
-                $e = strtolower($factura->estado ?? '');
-                if (str_contains($e,'pagado')) { $bc='badge-success'; $bl='Pagada'; }
-                elseif (str_contains($e,'atrasado')) { $bc='badge-danger'; $bl='Atrasada'; }
-                else { $bc='badge-warning'; $bl=$factura->estado; }
-            @endphp
+            @php [$bc, $bl] = \App\Modules\Addons\PortalCliente\Support\EstadoFactura::insignia($factura->estado); @endphp
             <div style="margin-top:.5rem"><span class="badge {{ $bc }}">{{ $bl }}</span></div>
         </div>
         @if($factura->payment_date)
@@ -59,7 +54,7 @@
 
     {{-- Botón de pago: visible solo para facturas pendientes/atrasadas y con OpenPay habilitado --}}
     @php
-        $esPendiente = ! str_contains(strtolower($factura->estado ?? ''), 'pagado');
+        $esPendiente = \App\Modules\Addons\PortalCliente\Support\EstadoFactura::pagable($factura->estado);
         $openpayHabilitado = config('openpay.sandbox') === true;
     @endphp
     @if($esPendiente && $openpayHabilitado)
@@ -70,6 +65,10 @@
         <div style="font-size:.75rem; color:var(--text-muted); margin-top:.5rem">
             Pago seguro procesado por OpenPay. Tu número de tarjeta no es almacenado por nosotros.
         </div>
+    </div>
+    @elseif($openpayHabilitado && \App\Modules\Addons\PortalCliente\Support\EstadoFactura::parcial($factura->estado))
+    <div style="margin-top:1.5rem; padding-top:1.5rem; border-top:1px solid var(--border); font-size:.85rem; color:var(--text-muted)">
+        Esta factura ya tiene un abono. Para pagar el resto, contacta a soporte.
     </div>
     @endif
 </div>

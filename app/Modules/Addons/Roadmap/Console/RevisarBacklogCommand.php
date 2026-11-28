@@ -3,6 +3,7 @@
 namespace App\Modules\Addons\Roadmap\Console;
 
 use App\Modules\Addons\Roadmap\Models\RoadmapItem;
+use App\Modules\Addons\Roadmap\Services\RepartoClasificacionService;
 use App\Modules\Addons\Roadmap\Services\RevisorService;
 use App\Modules\Addons\Roadmap\Services\RoadmapCircuitoService;
 use App\Modules\Addons\Roadmap\Services\SupervisorService;
@@ -22,7 +23,9 @@ class RevisarBacklogCommand extends Command
     protected $signature = 'circuito:revisar-backlog
         {--limit=12 : Máximo de items B a revisar en esta pasada}
         {--apply : Fija el estado (aprobado_revisor|requiere_irving). Sin esto = dry-run}
-        {--modulo= : Acota a un módulo (like)}';
+        {--modulo= : Acota a un módulo (like)}
+        {--grupo= : Reparto estándar #1806: K de --terminales (ej. 2). Solo toma los módulos de ese grupo}
+        {--terminales=3 : Terminales libres entre las que se reparte cuando hay >20 por clasificar}';
 
     protected $description = 'Corre el revisor adversarial (#338) sobre el backlog de B atascados y reporta/aplica.';
 
@@ -44,6 +47,7 @@ class RevisarBacklogCommand extends Command
         if ($this->option('modulo')) {
             $q->where('modulo', 'like', '%' . $this->option('modulo') . '%');
         }
+        $this->acotarAlGrupo($q);
         $items = $q->ordered()->limit($limit)->get();
 
         if ($items->isEmpty()) {
@@ -94,6 +98,30 @@ class RevisarBacklogCommand extends Command
         return self::SUCCESS;
     }
 
+    /**
+     * #1806 — Reparto estándar: con --grupo=K y >20 items por clasificar, acota la consulta a los
+     * módulos del grupo K (plan determinista de RepartoClasificacionService). Sin --grupo, o con
+     * ≤20, no cambia nada (comportamiento anterior).
+     */
+    private function acotarAlGrupo($q): void
+    {
+        $k = (int) $this->option('grupo');
+        if ($k < 1) {
+            return;
+        }
+        $filas = RoadmapItem::where('estado_aprobacion', 'pendiente_revision')
+            ->where('status', 'pending')
+            ->where(fn ($w) => $w->whereNull('nivel_riesgo')->orWhere('nivel_riesgo', 'B'))
+            ->tomablePorCircuito()
+            ->get(['id', 'modulo'])->map(fn ($i) => ['id' => $i->id, 'modulo' => $i->modulo]);
+        $plan = app(RepartoClasificacionService::class)->plan($filas, (int) $this->option('terminales'));
+        if (! $plan['repartir']) {
+            return;
+        }
+        $this->line("Reparto estándar (#1806): {$plan['total']} por clasificar → grupo {$k}/" . count($plan['grupos']));
+        $q->whereIn('id', $plan['grupos'][$k]['items'] ?? [0]);
+    }
+
     /** #854 — deja constancia (cache, TTL corto) de qué item está analizando el revisor AHORA. */
     private function marcarEnCurso(RoadmapItem $item): void
     {
@@ -119,6 +147,7 @@ class RevisarBacklogCommand extends Command
         if ($this->option('modulo')) {
             $q->where('modulo', 'like', '%' . $this->option('modulo') . '%');
         }
+        $this->acotarAlGrupo($q);
         $items = $q->ordered()->limit($limit)->get();
 
         if ($items->isEmpty()) {

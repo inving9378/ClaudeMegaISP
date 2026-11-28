@@ -96,13 +96,13 @@ watch(() => props.clientId, cargar, { immediate: true });
 .hcc-nowrap { white-space: nowrap; }
 .hcc-motivo { font-size: 11.5px; color: #6b7280; }
 .hcc-origen { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 10px; background: #F1F5F9; color: #475569; }
-.hcc-origen--usuario { background: #EEF2FF; color: #3730A3; }
+.hcc-origen--usuario { background: var(--mn-50); color: var(--mn-700); }
 .hcc-origen--pago { background: #E9F5EF; color: #14724A; }
 .hcc-dark.hcc-card { background: #1d1d21; border-color: #2c2c34; }
 .hcc-dark .hcc-head { background: #26262c; color: #e5e7eb; border-color: #2c2c34; }
 .hcc-dark .hcc-tabla th, .hcc-dark .hcc-vacio, .hcc-dark .hcc-motivo { color: #9ca3af; }
 .hcc-dark .hcc-tabla td { border-color: #2c2c34; color: #e5e7eb; }
 .hcc-dark .hcc-origen { background: #2c2c34; color: #cbd5e1; }
-.hcc-dark .hcc-origen--usuario { background: #2a2f55; color: #c7d2fe; }
+.hcc-dark .hcc-origen--usuario { background: #2a2f55; color: var(--mn-100); }
 .hcc-dark .hcc-origen--pago { background: #14321f; color: #86efac; }
 </style>

@@ -62,7 +62,7 @@ class NotificationController extends Controller
     {
         $notifications = $this->userNotification();
         return response()->json([
-            'count' => count($notifications),
+            'count' => $this->notificationsTotal,
             'notifications' => array_values($notifications),
         ]);
     }

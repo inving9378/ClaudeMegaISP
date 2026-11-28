@@ -18,7 +18,7 @@ class ClientPingController extends Controller
     {
         $client = Client::with('client_additional_information')->findOrFail($id);
 
-        if (!$client->client_additional_information?->is_dedicated) {
+        if (!\App\Services\Clientes\TipoCliente::esDedicado($client->client_additional_information?->tipo_cliente)) {
             return response()->json(['is_dedicated' => false]);
         }
 
@@ -62,7 +62,7 @@ class ClientPingController extends Controller
     {
         $client = Client::with('client_additional_information')->findOrFail($id);
 
-        if (!$client->client_additional_information?->is_dedicated) {
+        if (!\App\Services\Clientes\TipoCliente::esDedicado($client->client_additional_information?->tipo_cliente)) {
             return response()->json(['is_dedicated' => false]);
         }
 
@@ -100,7 +100,7 @@ class ClientPingController extends Controller
     {
         $client = Client::with('client_additional_information')->findOrFail($id);
 
-        if (!$client->client_additional_information?->is_dedicated) {
+        if (!\App\Services\Clientes\TipoCliente::esDedicado($client->client_additional_information?->tipo_cliente)) {
             return response()->json(['is_dedicated' => false]);
         }
 
@@ -151,7 +151,7 @@ class ClientPingController extends Controller
     {
         $client = Client::with('client_additional_information')->findOrFail($id);
 
-        if (!$client->client_additional_information?->is_dedicated) {
+        if (!\App\Services\Clientes\TipoCliente::esDedicado($client->client_additional_information?->tipo_cliente)) {
             return response()->json(['is_dedicated' => false]);
         }
 

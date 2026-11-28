@@ -97,6 +97,7 @@ class GeneralAccountingOperationController extends Controller
                 'message' => 'No se encontro el registro solicitado',
             ], 404);
         }
+        $this->exigirPermisoDeEdicionDelTipo($model);
         try {
             DB::beginTransaction();
             $data = [
@@ -140,6 +141,20 @@ class GeneralAccountingOperationController extends Controller
                 'message' => 'Ocurrio un error al procesar la solicitud',
             ], 500);
         }
+    }
+
+    /**
+     * La ruta es común a ingresos y gastos, así que el middleware deja pasar con cualquiera de los
+     * dos permisos (#2007). Aquí se exige el del tipo de la operación; los roles exentos pasan.
+     */
+    private function exigirPermisoDeEdicionDelTipo($model): void
+    {
+        $user = auth()->user();
+        if ($user->isAdmin() || $user->isDevelopment() || $user->isSuperAdmin()) {
+            return;
+        }
+        $tipo = $model->general_accounting_category->general_accounting_type->type;
+        abort_unless($user->can("finance_edit_general_accounting_{$tipo}"), 403);
     }
 
     public function destroy($id){

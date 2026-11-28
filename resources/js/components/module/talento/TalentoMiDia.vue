@@ -109,10 +109,12 @@
                   <input :id="'mat_' + m.id" v-model="m.checked" type="checkbox" class="form-check-input mt-0">
                   <label :for="'mat_' + m.id" class="small mb-0 flex-grow-1">
                     {{ m.label }}<span v-if="m.cantidad" class="tc-muted-txt"> (plantilla: {{ m.cantidad }}{{ m.unidad ? " " + m.unidad : "" }})</span>
+                    <!-- #1202 punto 4: se cuenta por pieza y sale de tu custodia cuando validan la orden. -->
+                    <span v-if="m.por_pieza" class="d-block tc-muted-txt">Por pieza · se descuenta de tu material</span>
                   </label>
-                  <input v-model="m.cantidad_usada" type="number" min="0" step="any" class="form-control form-control-sm mi-cantidad"
+                  <input v-model="m.cantidad_usada" type="number" min="0" :step="m.por_pieza ? 1 : 'any'" class="form-control form-control-sm mi-cantidad"
                          :aria-label="'Cantidad usada de ' + m.label" placeholder="Cantidad">
-                  <span class="small tc-muted-txt mi-unidad">{{ m.unidad || "" }}</span>
+                  <span class="small tc-muted-txt mi-unidad">{{ m.por_pieza ? "pzas" : (m.unidad || "") }}</span>
                 </div>
               </div>
               <div v-if="errorCierre" class="text-danger small mt-2">{{ errorCierre }}</div>
@@ -126,6 +128,7 @@
               <ul v-if="materiales.length" class="small mt-3 mb-0 ps-3">
                 <li v-for="m in materiales" :key="m.id">
                   {{ m.label }}<span v-if="m.cantidad_usada !== ''"> · usó {{ m.cantidad_usada }}{{ m.unidad ? " " + m.unidad : "" }}</span>
+                  <span v-if="m.custodia" class="tc-muted-txt"> · salió de tu material: {{ m.custodia.descontada }}<template v-if="m.custodia.faltante"> (faltaron {{ m.custodia.faltante }})</template></span>
                 </li>
               </ul>
             </template>
@@ -226,6 +229,7 @@
                 <template v-if="ot.dias_atraso"> · {{ ot.dias_atraso === 1 ? "1 día" : `${ot.dias_atraso} días` }}</template>
               </span>
               <strong>#{{ ot.folio }} · {{ ot.tipo }}</strong>
+              <span v-if="ot.titulo" class="d-block">{{ ot.titulo }}</span>
               <span v-if="ot.cliente" class="d-block text-muted">{{ ot.cliente }}<span v-if="ot.es_prospecto"> · prospecto</span></span>
               <span v-if="ot.direccion" class="d-block tc-muted-txt"><i class="fa fa-map-marker-alt me-1"></i>{{ ot.direccion }}</span>
             </span>
@@ -599,7 +603,7 @@ export default {
         return;
       }
       try {
-        this.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
+        this.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1920 }, height: { ideal: 1440 } }, audio: false });
         this.captura.streamActivo = true;
         await this.$nextTick();
         const v = this.$refs.video;
@@ -618,8 +622,12 @@ export default {
       const v = this.$refs.video;
       const c = this.$refs.canvas;
       if (!v || !c) return;
-      c.width = v.videoWidth || 720;
-      c.height = v.videoHeight || 960;
+      // Escala a 1600 px de lado largo (mismo criterio que recorridos).
+      const vw = v.videoWidth || 720;
+      const vh = v.videoHeight || 960;
+      const k = Math.min(1, 1600 / Math.max(vw, vh));
+      c.width = Math.round(vw * k);
+      c.height = Math.round(vh * k);
       const ctx = c.getContext("2d");
       ctx.drawImage(v, 0, 0, c.width, c.height);
       // Marca de vista previa; la marca real la sella el servidor.
@@ -659,7 +667,7 @@ export default {
         this.captura.error = "Necesitamos tu ubicación para subir la evidencia.";
         return;
       }
-      const blob = await new Promise((r) => this.$refs.canvas.toBlob(r, "image/jpeg", 0.9));
+      const blob = await new Promise((r) => this.$refs.canvas.toBlob(r, "image/jpeg", 0.8));
       const fd = new FormData();
       fd.append("foto", blob, "evidencia.jpg");
       fd.append("evidence_type_id", String(t.evidence_type_id));

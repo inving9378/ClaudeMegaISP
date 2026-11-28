@@ -53,9 +53,11 @@ class TalentoColaborador extends BaseModel
     // talento:sync-colaboradores), así que solo es el puesto de quien no tiene otro rol.
     private const ORDEN_PUESTO = \App\Modules\Addons\Talento\Support\Actor::ROLES_POR_PRIORIDAD;
 
+    // 17-nov-2026: con los nombres que usa Irving. Planta interna = instala y atiende garantías con el
+    // cliente; planta externa = la red (cajas, fibra, obra civil).
     private const NOMBRE_PUESTO = [
-        'TECNICO_PLANTA'       => 'Técnico de planta',
-        'TECNICO_INSTALADOR'   => 'Técnico instalador',
+        'TECNICO_PLANTA'       => 'Técnico de planta externa',
+        'TECNICO_INSTALADOR'   => 'Técnico de planta interna',
         'TECNICO'              => 'Técnico',
         'SUPERVISOR_MOSTRADOR' => 'Supervisor de mostrador',
         'Almacen'              => 'Almacén',
@@ -92,6 +94,12 @@ class TalentoColaborador extends BaseModel
     public function subordinados()
     {
         return $this->hasMany(TalentoColaborador::class, 'supervisor_id');
+    }
+
+    /** Área asignada (item #1200, Fase E1). Sin asignar, la deduce Support\AreaColaborador. */
+    public function talentoArea()
+    {
+        return $this->belongsTo(TalentoArea::class, 'talento_area_id');
     }
 
     /**

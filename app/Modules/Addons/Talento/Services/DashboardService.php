@@ -5,7 +5,6 @@ namespace App\Modules\Addons\Talento\Services;
 use App\Modules\Addons\Talento\Models\TalentoCompensationRule;
 use App\Modules\Addons\Talento\Models\TalentoAttendance;
 use App\Modules\Addons\Talento\Models\TalentoColaborador;
-use App\Modules\Addons\Talento\Models\TalentoCompensationRuleHistory;
 use App\Modules\Addons\Talento\Models\TalentoCredential;
 use App\Modules\Addons\Talento\Models\TalentoLedgerEntry;
 use App\Modules\Addons\Talento\Models\TalentoRouteDeviation;
@@ -490,10 +489,7 @@ class DashboardService
         $filterStart = $w['start_instant'];
         $filterEnd   = $w['end_instant'];
 
-        $ruleSnapshot = TalentoCompensationRuleHistory::where('colaborador_id', $colaboradorId)
-            ->where('assigned_at', '<=', $end)
-            ->orderByDesc('assigned_at')
-            ->value('data');
+        $ruleSnapshot = app(ReglaDePagoService::class)->datos($colaboradorId, $end);
 
         $baseSalary  = $ruleSnapshot ? (float)($ruleSnapshot['base_salary']        ?? 0) : 0.0;
         $weeklyQuota = $ruleSnapshot ? TalentoCompensationRule::cuotaSemanal($ruleSnapshot) : 0;
@@ -594,9 +590,7 @@ class DashboardService
      */
     public function simulatePay(int $colaboradorId, int $hypotheticalUnits): array
     {
-        $ruleSnapshot = TalentoCompensationRuleHistory::where('colaborador_id', $colaboradorId)
-            ->orderByDesc('assigned_at')
-            ->value('data');
+        $ruleSnapshot = app(ReglaDePagoService::class)->datos($colaboradorId);
 
         $baseSalary  = $ruleSnapshot ? (float)($ruleSnapshot['base_salary']        ?? 0) : 0.0;
         $weeklyQuota = $ruleSnapshot ? TalentoCompensationRule::cuotaSemanal($ruleSnapshot) : 0;
@@ -648,10 +642,7 @@ class DashboardService
 
         $members = $equipo->map(function ($member) use ($start, $end, $filterStart, $filterEnd, $w) {
             // Lightweight: only units + pay, no full desglose
-            $ruleSnapshot = TalentoCompensationRuleHistory::where('colaborador_id', $member->id)
-                ->where('assigned_at', '<=', $end)
-                ->orderByDesc('assigned_at')
-                ->value('data');
+            $ruleSnapshot = app(ReglaDePagoService::class)->datos($member->id, $end);
 
             $baseSalary  = $ruleSnapshot ? (float)($ruleSnapshot['base_salary']        ?? 0) : 0.0;
             $weeklyQuota = $ruleSnapshot ? TalentoCompensationRule::cuotaSemanal($ruleSnapshot) : 0;

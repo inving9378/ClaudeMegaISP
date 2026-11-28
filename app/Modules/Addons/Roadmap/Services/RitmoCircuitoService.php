@@ -3,6 +3,7 @@
 namespace App\Modules\Addons\Roadmap\Services;
 
 use App\Modules\Addons\Roadmap\Models\RoadmapItem;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Throwable;
 
@@ -20,6 +21,7 @@ class RitmoCircuitoService
     public const TOPE_TERMINALES = 6;
     public const UMBRAL_SEMANA  = 80;
     public const SIN_MEDICION   = 4;
+    public const HORAS_MEDICION_USABLE = 24;
     public const SETTING        = 'circuito_ritmo';
     public const AVISO_TITULO   = 'Aviso del circuito · cuota semanal del plan';
 
@@ -35,7 +37,11 @@ class RitmoCircuitoService
         $sem  = $c['semana'] ?? null;
         $pct  = $sem ? ($sem['reiniciada'] ? 0 : $sem['pct']) : null;   // ventana ya reiniciada = arranca de cero
 
-        if ($c === null || $c['vieja'] || $pct === null) {
+        // Medición «vieja» (>60 min) pero de las últimas 24 h: se usa su porcentaje (conservador) antes de caer a SIN_MEDICION.
+        $recienteUsable = $c !== null && $c['vieja'] && $pct !== null
+            && Carbon::parse($c['medido_at'])->diffInHours(now()) < self::HORAS_MEDICION_USABLE;
+
+        if ($c === null || ($c['vieja'] && ! $recienteUsable) || $pct === null) {
             return ['max' => min($tope, self::SIN_MEDICION), 'motivo' => 'sin_medicion', 'semana' => null,
                 'texto' => 'No hay medición reciente de la cuota del plan: el circuito trabaja con '
                     . min($tope, self::SIN_MEDICION) . ' terminales hasta que la próxima vuelta la mida.'];

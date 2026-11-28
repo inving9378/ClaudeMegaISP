@@ -3,7 +3,9 @@
 namespace App\Modules\Addons\Talento\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Modules\Addons\Talento\Models\TalentoAsistenciaSemana;
 use App\Modules\Addons\Talento\Models\TalentoAttendance;
+use App\Modules\Addons\Talento\Models\TalentoAusencia;
 use App\Modules\Addons\Talento\Models\TalentoColaborador;
 use App\Modules\Addons\Talento\Models\TalentoShiftExtension;
 use App\Modules\Addons\Talento\Services\AttendanceService;
@@ -292,5 +294,75 @@ class TalentoAttendanceController extends Controller
         });
 
         return response()->json($result);
+    }
+
+    // ── Ausencias justificadas y resumen semanal (18-nov-2026, F2 de la regla por puesto) ────────────
+
+    /**
+     * Ausencias de una persona (colaborador_id) o los días no laborables de la empresa (empresa=1).
+     * Mismo alcance que la lista de asistencia: el personal ve todo; los demás, lo suyo y lo de su equipo.
+     * Los días de la empresa los ve cualquiera que llegue aquí.
+     */
+    public function ausencias(Request $request)
+    {
+        $q = TalentoAusencia::query()->orderByDesc('desde');
+        if ($request->boolean('empresa')) {
+            $q->whereNull('colaborador_id');
+        } else {
+            $colaboradorId = (int) $request->input('colaborador_id');
+            abort_unless($colaboradorId, 422, 'Falta la persona.');
+            $visibles = $this->colaboradoresVisibles();
+            abort_if($visibles && ! $visibles->contains($colaboradorId), 403);
+            $q->where('colaborador_id', $colaboradorId);
+        }
+
+        return response()->json($q->limit(100)->get());
+    }
+
+    public function guardarAusencia(Request $request)
+    {
+        $this->authorize('talento.attendance.manage');
+
+        $data = $request->validate([
+            'tipo'           => 'required|in:' . implode(',', array_keys(TalentoAusencia::TIPOS)),
+            'colaborador_id' => 'nullable|required_unless:tipo,no_laborable|exists:talento_colaboradores,id',
+            'desde'          => 'required|date',
+            'hasta'          => 'required|date|after_or_equal:desde',
+            'con_goce'       => 'boolean',
+            'notas'          => 'nullable|string|max:500',
+        ], [
+            'colaborador_id.required_unless' => 'Elige a la persona.',
+            'hasta.after_or_equal'           => 'La fecha final no puede ser antes de la inicial.',
+        ]);
+        abort_if(\Carbon\Carbon::parse($data['desde'])->diffInDays($data['hasta']) > 366, 422, 'Registra como máximo un año a la vez.');
+
+        // El día no laborable es de la empresa: para todos y con sueldo.
+        if ($data['tipo'] === 'no_laborable') {
+            $data['colaborador_id'] = null;
+            $data['con_goce'] = true;
+        }
+
+        return response()->json(TalentoAusencia::create($data + ['con_goce' => true]), 201);
+    }
+
+    public function borrarAusencia($id)
+    {
+        $this->authorize('talento.attendance.manage');
+        TalentoAusencia::findOrFail($id)->delete();
+
+        return response()->json(['ok' => true]);
+    }
+
+    /** Asistencia y puntualidad de las últimas semanas de pago ya calculadas de una persona. */
+    public function semanas(Request $request)
+    {
+        $colaboradorId = (int) $request->input('colaborador_id');
+        abort_unless($colaboradorId, 422, 'Falta la persona.');
+        $visibles = $this->colaboradoresVisibles();
+        abort_if($visibles && ! $visibles->contains($colaboradorId), 403);
+
+        return response()->json(
+            TalentoAsistenciaSemana::where('colaborador_id', $colaboradorId)->orderByDesc('week_start')->limit(8)->get()
+        );
     }
 }

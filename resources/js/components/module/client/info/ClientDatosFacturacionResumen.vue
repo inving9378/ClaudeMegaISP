@@ -87,7 +87,7 @@ watch(() => [props.clientId, props.puedeVer], cargar, { immediate: true });
 <style scoped>
 .dfr-card { background: #fff; border: 1px solid #e5e7eb; border-radius: 12px; margin: 0 0 14px; }
 .dfr-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 10px 16px;
-    border-bottom: 1px solid #f1f3f5; font-weight: 700; font-size: 0.92rem; background: #EEF2FF; color: #3730A3;
+    border-bottom: 1px solid #f1f3f5; font-weight: 700; font-size: 0.92rem; background: var(--mn-50); color: var(--mn-700);
     border-radius: 12px 12px 0 0; }
 .dfr-head-acciones { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .dfr-badge { font-size: 11px; font-weight: 600; padding: 2px 10px; border-radius: 10px; }

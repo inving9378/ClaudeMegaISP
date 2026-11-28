@@ -3,6 +3,7 @@
 namespace App\Modules\Addons\MapaRed\Services;
 
 use App\Modules\Addons\MapaRed\Models\MapaRedLayer;
+use App\Modules\Addons\MapaRed\Support\FormaCoordenadas;
 use Illuminate\Support\Str;
 
 /**
@@ -14,8 +15,8 @@ use Illuminate\Support\Str;
  * 1) `previsualizar()` — parsea el archivo y devuelve los elementos con el tipo detectado y
  *    los posibles duplicados, SIN escribir nada en BD.
  * 2) `confirmar()` — recibe la MISMA lista de items (el cliente pudo corregir el `tipo` de
- *    alguno o marcar `omitir`) y recién ahí escribe. Reusa el patrón de bulk-insert de
- *    `KMZController::saveLayersFromNode` (raw insert, sin disparar los eventos `boot()` de
+ *    alguno o marcar `omitir`) y recién ahí escribe. Reusa el patrón de insert directo de
+ *    `KMZController` (raw insert, sin disparar los eventos `boot()` de
  *    `MapaRedLayer` como `createCharolas()`/`createFibers()` — igual que hace hoy el import
  *    genérico existente; cablear charolas/hilos automáticos desde el importador queda fuera
  *    de alcance de #961, es trabajo de MR-08+ sobre el catálogo de materiales).
@@ -173,7 +174,9 @@ class ImportadorRedService
 
         foreach ($items as $item) {
             if (!($item['soportado'] ?? false)) {
-                $omitidos[] = ['nombre' => $item['nombre'] ?? '(sin nombre)', 'motivo' => 'geometria_no_soportada'];
+                $omitidos[] = isset($item['motivo'])
+                    ? $this->omitidoPorForma($item, $item['motivo'])
+                    : ['nombre' => $item['nombre'] ?? '(sin nombre)', 'motivo' => 'geometria_no_soportada'];
                 continue;
             }
 
@@ -201,6 +204,13 @@ class ImportadorRedService
             if (!$this->tipoValido($dialog)) {
                 $tipo = $this->tipoGenericoParaGeometria($geometria['type'] ?? null);
                 $dialog = $tipo['dialog'];
+            }
+
+            // #2240: los items vienen del cliente y el insert no dispara eventos del modelo.
+            $error = FormaCoordenadas::error($geometria['type'] ?? 'marker', $dialog, $geometria['coords'] ?? null);
+            if ($error !== null) {
+                $omitidos[] = $this->omitidoPorForma($item, $error);
+                continue;
             }
 
             $rows[] = [
@@ -241,6 +251,11 @@ class ImportadorRedService
         ];
     }
 
+    private function omitidoPorForma(array $item, string $detalle): array
+    {
+        return ['nombre' => $item['nombre'] ?? '(sin nombre)', 'motivo' => 'forma_invalida', 'detalle' => $detalle];
+    }
+
     private function clasificarPlacemark(array $placemark): array
     {
         $nombre = $placemark['name'] ?? '';
@@ -257,6 +272,9 @@ class ImportadorRedService
             default => ['dialog' => null, 'text' => null, 'icon' => null, 'route' => null, 'confianza' => null],
         };
 
+        $motivo = $soportado ? FormaCoordenadas::error($geometryType, $tipo['dialog'], $coords) : null;
+        $soportado = $soportado && $motivo === null;
+
         $duplicado = ($geometryType === 'marker' && $soportado)
             ? $this->buscarDuplicado((float) ($coords['lat'] ?? 0), (float) ($coords['lng'] ?? 0), $nombre)
             : null;
@@ -270,6 +288,7 @@ class ImportadorRedService
             'tipo' => $tipo,
             'duplicado' => $duplicado,
             'soportado' => $soportado,
+            'motivo' => $motivo,
             'omitir' => $duplicado['exacto'] ?? false,
         ];
     }

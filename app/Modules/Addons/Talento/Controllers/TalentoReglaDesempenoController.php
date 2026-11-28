@@ -3,11 +3,16 @@
 namespace App\Modules\Addons\Talento\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Http\Middleware\SoloLectura;
+use App\Modules\Addons\Talento\Models\TalentoAsistenciaSemana;
+use App\Modules\Addons\Talento\Models\TalentoColaborador;
 use App\Modules\Addons\Talento\Models\TalentoWeeklyRule;
 use App\Modules\Addons\Talento\Models\TalentoWeeklyRuleEvaluation;
+use App\Modules\Addons\Talento\Services\AsistenciaSemanaService;
 use App\Modules\Addons\Talento\Services\PenaltyService;
 use App\Modules\Addons\Talento\Support\Actor;
 use Illuminate\Http\Request;
+use Spatie\Permission\Models\Role;
 
 /**
  * Reglas de desempeño semanal por combinación de roles (piso/techo de
@@ -37,6 +42,24 @@ class TalentoReglaDesempenoController extends Controller
         );
     }
 
+    /**
+     * Puestos que se pueden elegir en una regla (17-nov-2026): los roles de Administración que son puesto
+     * (#923), con el nombre que se muestra en la ficha.
+     */
+    public function puestos()
+    {
+        $this->authorize('talento.reglas_desempeno.view');
+
+        $fuera = [...TalentoColaborador::ROLES_QUE_NO_SON_PUESTO, SoloLectura::ROL];
+
+        return response()->json(
+            Role::where('guard_name', 'web')->whereNotIn('name', $fuera)->orderBy('name')->pluck('name')
+                ->map(fn ($rol) => ['value' => $rol, 'label' => TalentoColaborador::nombrePuesto($rol)])
+                ->sortBy('label', SORT_NATURAL | SORT_FLAG_CASE)
+                ->values()
+        );
+    }
+
     public function storeRule(Request $request)
     {
         $this->authorize('talento.reglas_desempeno.manage');
@@ -61,6 +84,28 @@ class TalentoReglaDesempenoController extends Controller
             'roles'                     => 'required|array|min:1',
             'roles.*'                   => 'string',
             'metric_type'               => 'required|in:ventas,tecnico,mostrador,calidad_senal',
+            // 17-nov-2026: la regla también pone el sueldo de la semana de su puesto (ver ReglaDePagoService).
+            'base_salary'               => 'nullable|numeric|min:0',
+            // 18-nov-2026: asistencia y puntualidad (ver AsistenciaSemanaService).
+            'hora_entrada'              => 'nullable|date_format:H:i',
+            'tolerancia_min'            => 'nullable|integer|min:0|max:180',
+            'bono_asistencia'           => 'nullable|numeric|min:0',
+            'bono_puntualidad'          => 'nullable|numeric|min:0',
+            'descuento_retardo'         => 'nullable|numeric|min:0',
+            // 18-nov-2026 (F2b): bono por instalación con buena potencia, propio del puesto.
+            'bono_calidad'              => 'nullable|numeric|min:0',
+            'calidad_max_db'            => 'nullable|numeric|min:0|max:50',
+            // 18-nov-2026: castigo por potencia baja del cliente (rango bajo y fuera de rango), en dBm.
+            'calidad_dbm_bajo'          => 'nullable|numeric|min:-40|max:-10',
+            'descuento_calidad_bajo'    => 'nullable|required_with:calidad_dbm_bajo|numeric|min:0',
+            'calidad_dbm_fuera'         => 'nullable|numeric|min:-40|max:-10',
+            'descuento_calidad_fuera'   => 'nullable|required_with:calidad_dbm_fuera|numeric|min:0',
+            // 18-nov-2026 (F2c): bono por la calidad del trabajo que califica el supervisor (1 a 5).
+            'bono_calificacion'         => 'nullable|numeric|min:0',
+            'calificacion_minima'       => 'nullable|required_with:bono_calificacion|numeric|min:1|max:5',
+            // 23-nov-2026: bono por la atención al cliente (promedio de las encuestas de Mostrador, 1 a 5).
+            'bono_atencion'             => 'nullable|numeric|min:0',
+            'atencion_minima'           => 'nullable|required_with:bono_atencion|numeric|min:1|max:5',
             'max_loss_db'               => 'nullable|numeric|min:0|max:50',
             'min_prospects'             => 'nullable|integer|min:0',
             'min_sales'                 => 'nullable|integer|min:0',
@@ -93,7 +138,85 @@ class TalentoReglaDesempenoController extends Controller
             abort(422, 'Ya existe una regla activa de "' . $data['metric_type'] . '" para esa combinación exacta de roles: "' . $dup->name . '".');
         }
 
+        // Calidad de señal no paga sueldo. Y un puesto tiene un solo sueldo: si dos reglas activas de la
+        // misma combinación lo pusieran (una de técnico y otra de mostrador), no se sabría cuál paga.
+        $asistencia = ['hora_entrada', 'tolerancia_min', 'bono_asistencia', 'bono_puntualidad', 'descuento_retardo', 'bono_calidad', 'calidad_max_db',
+            'calidad_dbm_bajo', 'descuento_calidad_bajo', 'calidad_dbm_fuera', 'descuento_calidad_fuera', 'bono_calificacion', 'calificacion_minima', 'bono_atencion', 'atencion_minima'];
+        if ($data['metric_type'] === 'calidad_senal') {
+            $data['base_salary'] = null;
+            foreach ($asistencia as $campo) {
+                $data[$campo] = null;
+            }
+        }
+        // Los bonos y descuentos del puesto son parte de la regla que paga su semana.
+        $traeBonos = collect(['bono_asistencia', 'bono_puntualidad', 'descuento_retardo', 'bono_calidad', 'bono_calificacion', 'bono_atencion', 'descuento_calidad_bajo', 'descuento_calidad_fuera'])->contains(fn ($c) => ($data[$c] ?? null) !== null);
+        if ($traeBonos && ($data['base_salary'] ?? null) === null) {
+            abort(422, 'Los bonos y descuentos del puesto van en la regla que pone su sueldo: captura también el sueldo.');
+        }
+        if (($data['calidad_dbm_bajo'] ?? null) !== null && ($data['calidad_dbm_fuera'] ?? null) !== null
+            && (float) $data['calidad_dbm_fuera'] >= (float) $data['calidad_dbm_bajo']) {
+            abort(422, 'El límite de «fuera de rango» va más abajo que el del rango bajo (por ejemplo -27 y -26).');
+        }
+        if ((($data['bono_puntualidad'] ?? null) !== null || ($data['descuento_retardo'] ?? null) !== null) && empty($data['hora_entrada'])) {
+            abort(422, 'Para medir la puntualidad pon la hora de entrada.');
+        }
+        if (($data['base_salary'] ?? null) !== null && ($data['active'] ?? true)) {
+            $otroSueldo = TalentoWeeklyRule::active()
+                ->whereNotNull('base_salary')
+                ->when($ignoreId, fn ($q) => $q->where('id', '!=', $ignoreId))
+                ->get()
+                ->first(fn ($r) => TalentoWeeklyRule::normalizeRoles($r->roles ?? []) === $data['roles']);
+            if ($otroSueldo) {
+                abort(422, 'Ese puesto ya tiene sueldo en la regla "' . $otroSueldo->name . '". Pon el sueldo en una sola regla.');
+            }
+        }
+
         return $data;
+    }
+
+    // ── Descuentos por retardos (18-nov-2026) ────────────────────────────
+
+    /** Descuentos por retardos pendientes de confirmar: el personal ve todos; un supervisor, los de su equipo. */
+    public function asistenciaPendientes()
+    {
+        $q = TalentoAsistenciaSemana::with(['colaborador.user', 'rule'])
+            ->where('descuento_estado', 'pendiente')
+            ->orderByDesc('week_start');
+        if (! auth()->user()->can('talento.reglas_desempeno.view') && ! auth()->user()->can('talento.penalties.manage')) {
+            $propio = Actor::for(auth()->user())->talento();
+            abort_if(! $propio, 403);
+            $q->whereIn('colaborador_id', $propio->subordinados()->pluck('id'));
+        }
+
+        return response()->json($q->limit(100)->get());
+    }
+
+    public function confirmarDescuentoAsistencia(int $id)
+    {
+        [$fila, $quien] = $this->descuentoAsistencia($id);
+
+        return response()->json(app(AsistenciaSemanaService::class)->confirmarDescuento($fila, $quien));
+    }
+
+    public function descartarDescuentoAsistencia(int $id)
+    {
+        [$fila, $quien] = $this->descuentoAsistencia($id);
+
+        return response()->json(app(AsistenciaSemanaService::class)->descartarDescuento($fila, $quien));
+    }
+
+    /** Mismo control que confirmarPenalizacion(): permiso de penalizaciones o supervisor directo. */
+    private function descuentoAsistencia(int $id): array
+    {
+        $fila = TalentoAsistenciaSemana::findOrFail($id);
+        if (! auth()->user()->can('talento.penalties.manage')) {
+            $esSuSupervisor = Actor::for(auth()->user())->talento()?->subordinados()->where('id', $fila->colaborador_id)->exists();
+            abort_unless($esSuSupervisor, 403, 'No tienes permiso para confirmar este descuento.');
+        }
+        $quien = $this->penaltyService->firmanteDe(auth()->user());
+        abort_unless($quien, 422, 'No tienes perfil de colaborador.');
+
+        return [$fila, $quien];
     }
 
     // ── Evaluaciones ─────────────────────────────────────────────────────

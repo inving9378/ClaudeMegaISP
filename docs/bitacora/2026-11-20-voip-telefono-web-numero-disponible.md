@@ -53,3 +53,9 @@ Con la versión: «Instalar dependencias» de VoIP (paso «Sincronizar», que re
 queden o mueve los números parecidos que dejó la V1.96, y cada quien recarga la página (F5) para tomar su número.
 El número web de cada persona se ve en VoIP → Extensiones (insignia «Teléfono web») y en el encabezado del teléfono
 del navegador.
+
+## Versión
+V1.97-20.11.2026 publicada a pedido de Irving («si» tras preguntarle si compilar y publicar): commit 3c209912f sobre
+V1.96 (9 archivos, idénticos a main b9e78ac75), fila `releases` #174, `deployment_logs` #122, `-s ours` a main.
+Compilación completa de la copia limpia: «Compiled successfully in 23.68m». Scripts y notas en el scratchpad de
+f643e010 `v197/`.

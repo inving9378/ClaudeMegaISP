@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Modules\Addons\MapaRed\Repositories\MapaRedLayerRepository;
 use App\Modules\Addons\MapaRed\Repositories\MapaRedProyectRepository;
 use App\Modules\Addons\MapaRed\Services\KmlParserService;
+use App\Modules\Addons\MapaRed\Support\FormaCoordenadas;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -18,6 +19,9 @@ class KMZController extends Controller
 {
     protected $projectRepository;
     protected $layerRpository;
+
+    /** #2240 — elementos del archivo que no se importaron: [{nombre, motivo}]. */
+    private array $omitidos = [];
 
     public function __construct()
     {
@@ -63,6 +67,7 @@ class KMZController extends Controller
     public function saveKMZ($id, $kmz)
     {
         set_time_limit(300);
+        $this->omitidos = [];
         try {
             $nodes = DB::transaction(
                 function () use ($kmz, $id) {
@@ -80,7 +85,8 @@ class KMZController extends Controller
             return response()->json([
                 'success' => true,
                 'tickeds' => $nodes,
-                'nodes' => $this->projectRepository->getNodes()
+                'nodes' => $this->projectRepository->getNodes(),
+                'omitidos' => $this->omitidos
             ]);
         } catch (\Throwable $th) {
             DB::rollBack();
@@ -93,13 +99,7 @@ class KMZController extends Controller
 
     public function saveNode($id, $node)
     {
-        $nodes = collect($node['children']);
-        $nodes->where('is_layer', true)
-            ->map(fn($l) => $this->normalizeLayer($id, $l))
-            ->whenNotEmpty(
-                fn($collection) =>
-                $this->layerRpository->getModel()->insert($collection->all())
-            );
+        $this->insertarCapas($id, $node['children']);
         foreach ($node['children'] as &$n) {
             if (!$n['is_layer']) {
                 $n['classification'] = 'project';
@@ -110,16 +110,37 @@ class KMZController extends Controller
         }
     }
 
-    public function saveLayersFromNode($id, $node)
+    /**
+     * #2240 — `insert()` masivo no dispara eventos del modelo: la forma se revisa aquí.
+     * Lo que no cumple se omite y se anota con su motivo; el resto se importa.
+     */
+    private function insertarCapas($id, array $children): void
     {
-        collect($node['children'])
-            ->where('is_layer', true)
-            ->map(fn($l) => $this->normalizeLayer($id, $l))
-            ->whenNotEmpty(
-                fn($collection) =>
-                $this->layerRpository->getModel()->insert($collection->all())
-            );
-        return true;
+        $filas = [];
+        foreach ($children as $layer) {
+            if (!$layer['is_layer']) {
+                continue;
+            }
+            $motivo = $this->motivoDeOmision($layer);
+            if ($motivo !== null) {
+                $this->omitidos[] = ['nombre' => $layer['name'], 'motivo' => $motivo];
+                continue;
+            }
+            $filas[] = $this->normalizeLayer($id, $layer);
+        }
+        if ($filas !== []) {
+            $this->layerRpository->getModel()->insert($filas);
+        }
+    }
+
+    private function motivoDeOmision(array $layer): ?string
+    {
+        $type = $layer['type'] ?? '';
+        if (!in_array($type, ['marker', 'polyline', 'polygon'], true)) {
+            return 'El tipo de geometría no está soportado.';
+        }
+
+        return FormaCoordenadas::error($type, $this->getTypeConfig($type)['dialog'], $layer['coords'] ?? null);
     }
 
     public function normalizeNode($id, $n)

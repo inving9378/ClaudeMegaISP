@@ -68,10 +68,10 @@ export default {
   box-shadow: inset 3px 0 0 transparent;
 }
 .mkt-conv:hover { background: var(--mkt-fondo-suave, #f8f8fb); }
-.mkt-conv:focus-visible { outline: 2px solid var(--mkt-primario, #5156be); outline-offset: -2px; }
+.mkt-conv:focus-visible { outline: 2px solid var(--mkt-primario, var(--mn-principal)); outline-offset: -2px; }
 .mkt-conv--activa {
-  background: color-mix(in srgb, var(--mkt-primario, #5156be) 8%, transparent);
-  box-shadow: inset 3px 0 0 var(--mkt-carpeta, #4f46e5);
+  background: color-mix(in srgb, var(--mkt-primario, var(--mn-principal)) 8%, transparent);
+  box-shadow: inset 3px 0 0 var(--mkt-carpeta, var(--mn-principal));
 }
 .mkt-conv__avatar {
   --tono: var(--mkt-neutro, #74788d);
@@ -89,14 +89,14 @@ export default {
 .mkt-conv__avatar--exito { --tono: var(--mkt-exito, #2ab57d); }
 .mkt-conv__avatar--info { --tono: var(--mkt-info, #4ba6ef); }
 .mkt-conv__avatar--aviso { --tono: var(--mkt-aviso, #ffbf53); }
-.mkt-conv__avatar--primario { --tono: var(--mkt-primario, #5156be); }
+.mkt-conv__avatar--primario { --tono: var(--mkt-primario, var(--mn-principal)); }
 .mkt-conv__avatar--peligro { --tono: var(--mkt-peligro, #fd625e); }
 .mkt-conv__cuerpo { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
 .mkt-conv__fila { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
 .mkt-conv__nombre { font-weight: 600; font-size: 14px; color: var(--mkt-texto, #343a40); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mkt-conv__hora { flex: 0 0 auto; font-size: 12px; color: var(--mkt-texto-suave, #74788d); }
 .mkt-conv__vista { display: flex; align-items: center; gap: 4px; min-width: 0; font-size: 13px; color: var(--mkt-texto-suave, #74788d); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mkt-conv__bot { color: var(--mkt-primario, #5156be); }
+.mkt-conv__bot { color: var(--mkt-primario, var(--mn-principal-texto)); }
 .mkt-conv__sin-leer {
   flex: 0 0 auto;
   min-width: 20px;
@@ -107,6 +107,6 @@ export default {
   line-height: 20px;
   text-align: center;
   color: #fff;
-  background: var(--mkt-primario, #5156be);
+  background: var(--mkt-primario, var(--mn-principal));
 }
 </style>

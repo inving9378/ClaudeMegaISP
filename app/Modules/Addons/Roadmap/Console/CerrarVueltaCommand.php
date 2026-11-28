@@ -3,6 +3,8 @@
 namespace App\Modules\Addons\Roadmap\Console;
 
 use App\Modules\Addons\Roadmap\Models\RoadmapItem;
+use App\Modules\Addons\Roadmap\Services\FronteraDuraClassifier;
+use App\Modules\Addons\Roadmap\Services\RoadmapCircuitoService;
 use Illuminate\Console\Command;
 use Symfony\Component\Process\Process;
 
@@ -95,6 +97,28 @@ class CerrarVueltaCommand extends Command
             ];
             $item->estado_aprobacion = $destino;
             $this->info("#{$id}: avanzó ({$commits} commits); vuelve a la cola como {$destino}.");
+        } elseif ($this->pausadaPorColisionEnEstaVuelta($item, $inicio)) {
+            // #1658: la pausa por colisión (candado #438) cortó la vuelta a propósito; no es una vuelta
+            // vacía ni merece la espera de 1 h. Vuelve a la cola sin contar; `colision_pausada_por` sigue
+            // marcado y lo libera `reanudarColisionesResueltas()` cuando el ganador termine.
+            $destino = in_array($item->estado_previo_claim, ['aprobado_irving', 'aprobado_revisor', 'aprobado_claude'], true)
+                ? $item->estado_previo_claim
+                : 'aprobado_revisor';
+            $log[] = [
+                'ts' => now()->toIso8601String(), 'por' => 'cerrar-vuelta', 'evento' => 'vuelta_pausada_por_colision',
+                'sid' => $sid, 'estado' => $destino, 'colision_con' => $item->colision_pausada_por,
+                'motivo' => "La vuelta de {$sid} se cortó por colisión de archivos: no cuenta como vuelta vacía; vuelve a la cola como {$destino} sin espera.",
+            ];
+            $item->estado_aprobacion = $destino;
+            $this->info("#{$id}: pausado por colisión; vuelve a la cola sin contar vuelta vacía.");
+        } elseif ($this->aplicarOpcionRecomendada($item, $sid, $log)) {
+            // #1822: vuelta vacía con preguntas, dev-only y sin frontera dura → se tomó la opción
+            // recomendada (ya registrada en $log) y el item vuelve a la cola sin contar vuelta vacía.
+            $destino = in_array($item->estado_previo_claim, ['aprobado_irving', 'aprobado_revisor', 'aprobado_claude'], true)
+                ? $item->estado_previo_claim
+                : 'aprobado_revisor';
+            $item->estado_aprobacion = $destino;
+            $this->info("#{$id}: se tomó la opción recomendada (dev-only); vuelve a la cola como {$destino}.");
         } else {
             $item->registrarVueltaVacia();
             $explicacion = $this->explicacionDeLaTerminal((string) $this->option('log'));
@@ -137,6 +161,86 @@ class CerrarVueltaCommand extends Command
         $item->save();
 
         return self::SUCCESS;
+    }
+
+    /**
+     * #1822 (fase de #1796) — regla «opción recomendada, dev-only». Solo si el interruptor está ON, el item
+     * tiene preguntas sin resolver con opción recomendada, no cae en frontera dura (FronteraDuraClassifier
+     * sobre título + texto de las preguntas) y no se aplicó ya antes. Interruptor OFF = comportamiento anterior.
+     * Deja cada elección en el log (actor `cerrar-vuelta:opcion-recomendada`) y devuelve true si decidió.
+     */
+    private function aplicarOpcionRecomendada(RoadmapItem $item, string $sid, array &$log): bool
+    {
+        if (! app(RoadmapCircuitoService::class)->opcionRecomendadaDev()) {
+            return false;
+        }
+        foreach ($log as $e) {
+            if (($e['evento'] ?? '') === 'opcion_recomendada_dev') {
+                return false;   // ya se intentó una vez y la vuelta volvió a quedar vacía: que decida Irving
+            }
+        }
+        $preguntas = is_array($item->preguntas) ? $item->preguntas : [];
+        $pend = [];
+        foreach ($preguntas as $i => $q) {
+            if (! empty($q['opcion_elegida'])) {
+                continue;
+            }
+            $rec = null;
+            foreach ((array) ($q['opciones'] ?? []) as $o) {
+                if (! empty($o['recomendada']) && ! empty($o['texto'])) {
+                    $rec = (string) $o['texto'];
+                    break;
+                }
+            }
+            if ($rec === null) {
+                return false;   // una pregunta sin recomendada: no se decide a medias
+            }
+            $pend[$i] = $rec;
+        }
+        if ($pend === []) {
+            return false;
+        }
+
+        $texto = $item->title . "\n" . implode("\n", array_map(fn ($q) => (string) ($q['pregunta'] ?? ''), $preguntas));
+        $cl = (new FronteraDuraClassifier())->clasificar([], $texto);
+        if ($cl['frontera']) {
+            $log[] = [
+                'ts' => now()->toIso8601String(), 'por' => 'cerrar-vuelta:opcion-recomendada', 'evento' => 'opcion_recomendada_frontera_dura',
+                'sid' => $sid, 'motivos' => $cl['motivos'],
+                'motivo' => 'Frontera dura: no se toma la opción recomendada; sigue con Irving.',
+            ];
+
+            return false;
+        }
+
+        foreach ($pend as $i => $rec) {
+            $preguntas[$i]['opcion_elegida'] = mb_substr($rec, 0, 500);
+            $preguntas[$i]['requiere_irving'] = false;
+        }
+        $item->preguntas = $preguntas;
+        $log[] = [
+            'ts' => now()->toIso8601String(), 'por' => 'cerrar-vuelta:opcion-recomendada', 'evento' => 'opcion_recomendada_dev',
+            'sid' => $sid, 'preguntas' => array_keys($pend),
+            'motivo' => 'Regla permanente (solo dev, sin frontera dura): se tomó la opción recomendada de ' . count($pend)
+                . ' pregunta(s) en vez de escalar. Revisable después en el log del item.',
+        ];
+
+        return true;
+    }
+
+    /** ¿La pausa por colisión (marca viva o evento `colision_pausada` ya reanudado) ocurrió en ESTA vuelta? */
+    private function pausadaPorColisionEnEstaVuelta(RoadmapItem $item, int $inicio): bool
+    {
+        if ($item->colision_pausada_por) {
+            return true;
+        }
+        foreach (array_reverse($item->log ?: []) as $e) {
+            if (($e['evento'] ?? '') === 'colision_pausada') {
+                return $inicio <= 0 || strtotime((string) ($e['ts'] ?? '')) >= $inicio;
+            }
+        }
+
+        return false;
     }
 
     /**

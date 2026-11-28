@@ -7,7 +7,7 @@
                         v-model="currentTab"
                         no-caps
                         dense
-                        active-color="indigo-6"
+                        active-color="primary"
                         @update:model-value="onChangeTab"
                     >
                         <q-tab

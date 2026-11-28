@@ -25,7 +25,7 @@
                  no le salía al técnico en «Mi día». La hora es opcional. -->
             <div class="col-12">
               <label class="form-label" for="fc_fecha">Agendada <span class="text-danger">*</span></label>
-              <FechaHoraOrden v-model="form.scheduled_at" input-id="fc_fecha" />
+              <FechaHoraOrden v-model="form.scheduled_at" input-id="fc_fecha" :colaborador-id="colaboradorId" />
               <div class="form-text">La hora es opcional.</div>
             </div>
             <div class="col-12">

@@ -1,5 +1,6 @@
 <template>
     <q-table
+        @mouseover="tituloSiCorta"
         v-table-resizable="visibleColumns"
         :columns="visibleColumns"
         :rows="rows"
@@ -15,7 +16,7 @@
         no-results-label="No se encontraron coincidencias"
         :pagination="{ rowsPerPage: 0 }"
         hide-pagination
-        class="q-mb-xl no-padding"
+        class="tabla-listado q-mb-xl no-padding"
     >
         <template v-slot:top>
             <div class="row no-padding">
@@ -132,6 +133,7 @@
     </div>
 
     <q-table
+        @mouseover="tituloSiCorta"
         v-table-resizable="columnsSaved"
         :columns="columnsSaved"
         :rows="rowsSaved"
@@ -148,7 +150,7 @@
         no-results-label="No se encontraron coincidencias"
         :pagination="{ rowsPerPage: 0 }"
         hide-pagination
-        class="q-mt-xl no-padding"
+        class="tabla-listado q-mt-xl no-padding"
         v-if="rowsSaved.length > 0"
     >
         <template v-slot:body-cell-actions="props">
@@ -225,6 +227,7 @@
 </template>
 
 <script setup>
+import { tituloSiCorta } from "../../../../helpers/tablaListado.js";
 import { ref, computed, onMounted, onUnmounted, watch } from "vue";
 import { darkMode } from "../../../../hook/appConfig";
 import { useDataTable } from "../../../../composables/useDataTable";

@@ -184,6 +184,11 @@ class TorreAutomationPolicy
      */
     public function estadoInicial(RoadmapItem $item, string $actor, ?string $subTechoSimulado = null): string
     {
+        // (0) #2155 — retenido por una persona: ningún actor automático lo aprueba.
+        if ($item->retenidoPorPersona() !== null) {
+            return 'requiere_irving';
+        }
+
         // (1-4) FRONTERA DURA. Gana siempre, por delante de todo. No se levanta desde ninguna
         // configuración: ni con `autonomo`, ni con `override = auto`.
         $detFrontera = $this->jarvis->fronteraDuraDeItemDetalle($item);

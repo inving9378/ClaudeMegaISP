@@ -25,6 +25,8 @@ hacen las cosas; pero para **qué datos pide** una pantalla usa siempre la guía
 - `modulos/inventario` — **Inventario**: Módulo para el control y seguimiento del inventario de equipos y materiales del ISP.
 - `modulos/localizacion` — **Localización**: Es el catálogo de estados, municipios y colonias de México, así como de sucursales y ubicaciones de la empresa.
 - `modulos/manual` — **Manual de Usuario**: Es la documentación que explica el funcionamiento del sistema MegaISP.
+- `modulos/mapa-de-red-caja-servicio` — **Caja de servicio (Mapa de red)**: La ventana de una caja de servicio o de empalme en el mapa de red, donde se ve su diagrama, sus clientes, sus charolas, sus hilos y sus splitters.
+- `modulos/mapa-de-red-disposicion` — **Mapa de red: cómo se dibujan los equipos del rack**: Aquí eliges cómo se dibujan los puertos de cada equipo del rack (ODF, router, switch y OLT) sin cambiar el número de ningún puerto.
 - `modulos/mapas` — **Mapas**: Módulo para visualizar y gestionar la infraestructura de red del ISP en un mapa.
 - `modulos/marketing` — **Marketing**: Módulo automatizado para la gestión de campañas de marketing.
 - `modulos/megafamilia` — **MegaFamilia**: Control parental para gestionar el uso de internet de los hijos.

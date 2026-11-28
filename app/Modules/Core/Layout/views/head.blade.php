@@ -22,6 +22,8 @@
     }
 @endphp
 <link rel="stylesheet" href="{{ $appCssUrl }}" type="text/css" />
+{{-- #2066: color principal del sistema; después de las hojas del tema para que sus variables ganen --}}
+<link rel="stylesheet" href="{{ asset('assets/css/tema-color.css') }}?v={{ filemtime(public_path('assets/css/tema-color.css')) }}">
 
 <!-- Favicon -->
 <link rel="icon" type="image/x-icon" href="{{ asset('favicon.ico') }}">
@@ -50,6 +52,7 @@
 
 <!-- CSRF Token -->
 <meta name="csrf-token" content="{{ csrf_token() }}">
+@auth<meta name="user-id" content="{{ auth()->id() }}">@endauth
 
 <!-- Script para manejar el preload -->
 <script>

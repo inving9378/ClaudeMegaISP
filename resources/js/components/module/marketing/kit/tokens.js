@@ -2,6 +2,7 @@
  * Marketing IA — tokens de color de la guía visual (docs/marketing/guia-visual.md).
  *
  * Origen de cada valor (verificado con grep en el CSS SERVIDO, 2026-11-12):
+ *   - Color principal: tema-color.css (--mn-principal), leído con colorTema() (#2066).
  *   - Sistema LM: public/assets/css/bootstrap.min.css (--bs-primary, --bs-success, …).
  *   - Modo oscuro: public/assets/css/app.min.css (body[data-layout-mode=dark]) y
  *     bootstrap.min.css (body[data-layout-mode=dark] .card → fondo #313533, borde #3b403d).
@@ -11,8 +12,10 @@
  * Se exportan aquí para lo que no puede leer variables CSS (ApexCharts, Chart.js).
  */
 
+import { colorTema } from "../../../../helpers/colorTema";
+
 export const COLORES = Object.freeze({
-    primario: "#5156be",
+    primario: colorTema(),
     exito: "#2ab57d",
     info: "#4ba6ef",
     aviso: "#ffbf53",

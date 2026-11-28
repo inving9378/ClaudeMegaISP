@@ -53,6 +53,51 @@ final class GuardBaseDePruebas
     public const BASE_QUE_SE_RECREA = 'megaisp_fresh_test';
 
     /**
+     * Bases de pruebas POR TERMINAL (20-nov, script `deploy/circuito/bases-prueba-por-terminal.sh` que
+     * corrió Irving como root). Antes las seis terminales compartían `megaisp_test` y un solo candado:
+     * las pruebas corrían de una en una y las vueltas se cortaban por tiempo esperando turno.
+     *
+     * Dentro de un slot del circuito (`/home/meganet/circuito/wt-N`) la suite usa SOLO
+     * `megaisp_wtN_test` (o `megaisp_wtN_fresh_test` para las que recrean la base) y rechaza
+     * cualquier otra, incluida la compartida. Fuera de los slots nada cambia.
+     * `MEGAISP_TERMINAL=wt-N` sirve para verificar una base desde fuera de su slot; dentro de un slot,
+     * si no coincide con la carpeta, se bloquea.
+     */
+    public const PATRON_SLOT = '#/circuito/wt-([1-6])(?:/|$)#';
+
+    /** Número de terminal (1–6) del árbol que corre la suite, o null si no es un slot del circuito. */
+    public static function terminalActual(string $raizDelArbol): ?int
+    {
+        $raiz = realpath($raizDelArbol) ?: $raizDelArbol;
+        $porCarpeta = preg_match(self::PATRON_SLOT, $raiz, $m) ? (int) $m[1] : null;
+        $porEntorno = preg_match('/^wt-([1-6])$/', (string) getenv('MEGAISP_TERMINAL'), $e) ? (int) $e[1] : null;
+
+        if ($porCarpeta !== null && $porEntorno !== null && $porCarpeta !== $porEntorno) {
+            throw new RuntimeException("SUITE DETENIDA: el árbol es del slot wt-{$porCarpeta} pero MEGAISP_TERMINAL dice wt-{$porEntorno}.");
+        }
+
+        return $porCarpeta ?? $porEntorno;
+    }
+
+    /** La única base que puede usar la terminal N. */
+    public static function baseDeTerminal(int $terminal, bool $recreaLaBase): string
+    {
+        return $recreaLaBase ? "megaisp_wt{$terminal}_fresh_test" : "megaisp_wt{$terminal}_test";
+    }
+
+    /** Dentro de un slot, la base tiene que ser EXACTAMENTE la suya; nunca la compartida ni la de otra terminal. */
+    public static function verificarTerminal(?int $terminal, ?string $nombre, bool $recreaLaBase): void
+    {
+        if ($terminal === null) {
+            return;
+        }
+        $esperada = self::baseDeTerminal($terminal, $recreaLaBase);
+        if (trim((string) $nombre) !== $esperada) {
+            throw new RuntimeException("SUITE DETENIDA: la terminal wt-{$terminal} solo puede usar {$esperada}; la configurada es " . (trim((string) $nombre) ?: '(no se pudo determinar)') . '.');
+        }
+    }
+
+    /**
      * ¿Este nombre de base es seguro para una suite que corre `migrate:fresh`?
      *
      * `null`/vacío devuelve false a propósito (fail-closed): la ausencia de dato NO es permiso.
@@ -91,12 +136,14 @@ final class GuardBaseDePruebas
      * ya está resuelto. Preguntarle al entorno daría una respuesta distinta a la que usará el
      * migrador, y una comprobación que mira otra cosa que el peligro no es una comprobación.
      */
-    public static function verificarApp(Application $app): void
+    public static function verificarApp(Application $app, ?int $terminal = null, bool $recreaLaBase = false): void
     {
         $config = $app->make('config');
         $conexion = (string) $config->get('database.default');
+        $nombre = $config->get("database.connections.{$conexion}.database");
 
-        self::verificar($config->get("database.connections.{$conexion}.database"));
+        self::verificar($nombre);
+        self::verificarTerminal($terminal, $nombre, $recreaLaBase);
     }
 
     private static function mensaje(?string $nombre): string

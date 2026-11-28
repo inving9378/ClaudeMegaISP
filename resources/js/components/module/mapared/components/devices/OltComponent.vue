@@ -25,49 +25,15 @@
                         {{ device.name }}
                     </q-item-label>
                 </q-item-section>
-                <q-item-section
-                    avatar
-                    @click.stop="(ev) => ev.preventDefault()"
-                    v-if="hasEdit"
-                >
-                    <q-btn
-                        icon="add"
-                        color="primary"
-                        round
-                        size="sm"
-                        @click="dialog = true"
-                    >
-                        <q-tooltip>Agregar puertos</q-tooltip>
-                    </q-btn>
-                </q-item-section>
-                <q-item-section
-                    avatar
-                    @click.stop="(ev) => ev.preventDefault()"
-                    v-if="hasEdit"
-                >
-                    <form-olt-component
-                        :object="device"
-                        @update="(data) => emits('update', data)"
+                <q-item-section avatar @click.stop="(ev) => ev.preventDefault()">
+                    <!-- #1676: cabecera única de acciones (helper/cabeceraEquipo.js): ver, editar, resto, eliminar al final -->
+                    <cabecera-equipo
+                        variante="lista"
+                        :device="device"
+                        :has-edit="hasEdit"
+                        @update="(data) => emits('update', data)" @agregar-puertos="dialog = true"
+                        @eliminar="showConfirm = true"
                     />
-                </q-item-section>
-                <q-item-section avatar>
-                    <change-connections-state :ports="device.ports"
-                /></q-item-section>
-                <q-item-section
-                    avatar
-                    @click.stop="(ev) => ev.preventDefault()"
-                    v-if="hasEdit"
-                >
-                    <q-btn
-                        round
-                        size="sm"
-                        color="danger"
-                        icon="delete"
-                        @click.stop="showConfirm = true"
-                        ><q-tooltip class="bg-danger"
-                            >Eliminar</q-tooltip
-                        ></q-btn
-                    >
                 </q-item-section>
             </template>
             <q-card v-if="expanded">
@@ -92,7 +58,7 @@
                                 />
                             </q-item-section>
                         </q-item>
-                        <q-item>
+                        <q-item class="mr-fila-puertos">
                             <q-item-section>
                                 <q-item-label
                                     :style="{
@@ -130,7 +96,7 @@
                             </q-item-section>
                         </q-item>
 
-                        <q-item>
+                        <q-item class="mr-fila-puertos">
                             <q-item-section>
                                 <q-item-label
                                     :style="{
@@ -188,6 +154,17 @@
                                 </q-item-section>
                                 <q-item-section avatar>
                                     <q-btn
+                                        color="amber-8"
+                                        icon="map"
+                                        size="xs"
+                                        padding="5px"
+                                        @click="verEnMapa"
+                                    >
+                                        <q-tooltip>Ver en el mapa</q-tooltip>
+                                    </q-btn>
+                                </q-item-section>
+                                <q-item-section avatar>
+                                    <q-btn
                                         color="primary"
                                         icon="compare_arrows"
                                         size="xs"
@@ -209,7 +186,7 @@
                                     </q-btn>
                                 </q-item-section>
                             </q-item>
-                            <q-item
+                            <q-item class="mr-fila-puertos"
                                 v-for="(row, indexRow) in group.ports"
                                 :key="`olt-${device.id}-card-${group}-row-${indexRow}`"
                             >
@@ -237,6 +214,39 @@
                                         "
                                         @click.stop="emits('toggle', port)"
                                     />
+                                    <q-btn
+                                        v-if="port.type === 'out'"
+                                        flat
+                                        dense
+                                        round
+                                        size="xs"
+                                        icon="account_tree"
+                                        @click.stop="verFichaPuerto(port)"
+                                    >
+                                        <q-tooltip>Ver ficha del puerto PON</q-tooltip>
+                                    </q-btn>
+                                    <q-btn
+                                        v-if="port.type === 'out'"
+                                        flat
+                                        dense
+                                        round
+                                        size="xs"
+                                        icon="lightbulb"
+                                        :style="{
+                                            color:
+                                                lamparasPuerto[port.id] ||
+                                                '#9e9e9e',
+                                        }"
+                                        @click.stop="encenderLamparaPuerto(port)"
+                                    >
+                                        <q-tooltip>
+                                            {{
+                                                lamparasPuerto[port.id]
+                                                    ? "Apagar lámpara del puerto"
+                                                    : "Iluminar clientes de este puerto"
+                                            }}
+                                        </q-tooltip>
+                                    </q-btn>
                                 </q-item-section>
                             </q-item>
                         </template>
@@ -445,13 +455,14 @@
 
 <script setup>
 import { hideLoading, showLoading } from "../../../../../helpers/loading";
-import { message } from "../../../../../helpers/toastMsg";
+import { errorValidation, message } from "../../../../../helpers/toastMsg";
 import {
     addPorts,
     changeCardOLTDirection,
     destroyDevice,
 } from "../../helper/devices-request";
 import FormOltComponent from "./FormOltComponent.vue";
+import CabeceraEquipo from "../others/CabeceraEquipo.vue";
 import ChangeConnectionsState from "../others/ChangeConnectionsState.vue";
 import { computed, onMounted, ref, watch } from "vue";
 import DialogConfirm from "../others/DialogConfirm.vue";
@@ -460,6 +471,7 @@ import {
     avaiablesSizes,
     getConnectionByPort,
 } from "../../../../../composables/useMapConnections";
+import { lamparasPuerto } from "../../helper/lamparasEstado";
 
 defineOptions({
     name: "OltComponent",
@@ -471,6 +483,18 @@ const props = defineProps({
 });
 
 const emits = defineEmits(["removed", "toggle", "update", "redraw"]);
+
+// #1368: lámpara por puerto PON; "ver en el mapa" minimiza el diálogo.
+const encenderLamparaPuerto = (port) => {
+    window.dispatchEvent(
+        new CustomEvent("mapared:lampara-puerto", {
+            detail: { puertoId: port.id, cerrar: false },
+        })
+    );
+};
+const verFichaPuerto = (port) =>
+    window.dispatchEvent(new CustomEvent("mapared:ficha-puerto-pon", { detail: { puertoId: port.id } }));
+const verEnMapa = () => window.dispatchEvent(new CustomEvent("mapared:ver-en-mapa"));
 const showConfirm = ref(false);
 
 const dialog = ref(false);

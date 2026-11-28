@@ -76,7 +76,9 @@ class Kernel extends ConsoleKernel
         //Comandos OLT
         $schedule->command('smartolt:sync-inventory')->dailyAt('05:00')->withoutOverlapping();
         $schedule->command('smartolt:sync-clients-with-ont')->dailyAt('05:30')->withoutOverlapping();
-        $schedule->command('smartolt:sync-critical')->everyTenMinutes()->withoutOverlapping();
+        // #2104: el candado vence solo (sin argumento duraba 24 h y una corrida muerta frenaba a las demás).
+        $schedule->command('smartolt:sync-critical')->everyTenMinutes()
+            ->withoutOverlapping((int) config('services.smartolt.sync_lock_minutes', 15));
         // Huawei Telnet scan — una sesión por corrida, TTL lock 900s (scan ≈7-10 min).
         // Si duration_s > 8 min en los logs, subir el intervalo a 15 min y ajustar withoutOverlapping.
         $schedule->command('gestionred:sync-huawei')->everyTenMinutes()->withoutOverlapping(15);
@@ -136,6 +138,9 @@ class Kernel extends ConsoleKernel
         // 15 min (cadencia q3 ya decidida por Irving). Solo categoriza en el log de cada item, no
         // toca git ni la BD fuera de eso.
         $schedule->command('circuito:auditar-huerfanos')->everyFifteenMinutes()->withoutOverlapping()->onOneServer();
+
+        // #1887 — renueva la medición de cuota del plan sin depender de una vuelta (solo lee archivos locales).
+        $schedule->command('circuito:cuota-renovar')->everyFiveMinutes()->withoutOverlapping()->onOneServer();
 
         // #1073 — latido de la IA: detecta llave rechazada o cuenta sin saldo aunque no haya trabajo.
         // En DEV no hay schedule:run: ahí corre por la línea equivalente del crontab del circuito.
@@ -198,6 +203,9 @@ class Kernel extends ConsoleKernel
         // DEJA las penalizaciones pendientes de confirmar por un supervisor —
         // nunca aplica un descuento real por sí solo (ver PenaltyService::apply()).
         $schedule->command('talento:evaluar-reglas-semanales')->weekly()->sundays()->at('04:00')->withoutOverlapping()->onOneServer();
+        // Talento — liquidación de la semana como borrador para todos (17-nov-2026). Después de evaluar las
+        // reglas, para que su bono ya cuente. No cierra ni paga: eso lo hace una persona en Liquidaciones.
+        $schedule->command('talento:liquidar-semana')->weekly()->sundays()->at('05:00')->withoutOverlapping()->onOneServer();
 
         // Portal de Pago — recurrencia asistida (genera ligas del mes, NO auto-débito).
         // Gateado por config('pagos.recurrentes_cron_enabled') (env PAGOS_RECURRENTES_CRON_ENABLED,
@@ -241,6 +249,12 @@ class Kernel extends ConsoleKernel
             ->withoutOverlapping()
             ->onOneServer();
 
+        // CRM Empresarial #567 — avisos comerciales internos (el comando sale solo si el interruptor está en true)
+        $schedule->command('crm-empresarial:avisos')
+            ->dailyAt('08:30')
+            ->withoutOverlapping()
+            ->onOneServer();
+
         // Flotas portal — reglas del cliente que se evalúan por barrido (sin conexión, documento, mantenimiento)
         $schedule->command('flotas:check-client-rules')
             ->everyFifteenMinutes()
@@ -259,6 +273,13 @@ class Kernel extends ConsoleKernel
         // desde junio existía pero nadie lo corría.
         $schedule->command('talento:cerrar-encuestas')
             ->dailyAt('06:30')
+            ->withoutOverlapping()
+            ->onOneServer();
+
+        // Talento — encuesta de atención de Mostrador (23-nov-2026): la de los tickets de ayer sale a media
+        // mañana (correo si está encendido, si no a «Por llamar») y se cierran las vencidas.
+        $schedule->command('talento:encuestas-atencion')
+            ->dailyAt('10:00')
             ->withoutOverlapping()
             ->onOneServer();
 

@@ -352,7 +352,7 @@ const fechaHora = (iso) =>
 <style scoped>
 .ec-wrap { max-width: 1200px; }
 .ec-card { background: #fff; border: 1px solid #e5e7eb; border-radius: 12px; margin: 12px 0; }
-.ec-head { padding: 10px 16px; font-weight: 700; font-size: 0.92rem; background: #EEF2FF; color: #3730A3;
+.ec-head { padding: 10px 16px; font-weight: 700; font-size: 0.92rem; background: var(--mn-50); color: var(--mn-700);
     border-bottom: 1px solid #f1f3f5; border-radius: 12px 12px 0 0; }
 .ec-body { padding: 12px 16px; }
 .ec-fila { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
@@ -374,7 +374,7 @@ const fechaHora = (iso) =>
 .ec-fuera td { opacity: 0.45; }
 .ec-paginas { display: flex; gap: 10px; align-items: center; justify-content: center; margin: 8px 0; }
 .ec-chip { font-size: 11.5px; font-weight: 600; padding: 2px 9px; border-radius: 999px; white-space: nowrap; background: #F1F5F9; color: #475569; }
-.ec-canal-correo { background: #E0E7FF; color: #3730A3; }
+.ec-canal-correo { background: var(--mn-100); color: var(--mn-700); }
 .ec-canal-whatsapp { background: #DCFCE7; color: #166534; }
 .ec-canal-caja { background: #F1F5F9; color: #475569; }
 .ec-canal-ninguno { background: #FEE2E2; color: #991B1B; }
@@ -398,7 +398,7 @@ const fechaHora = (iso) =>
 .ec-dark .ec-pie { border-color: #2c2c34; }
 /* El tema oscuro global pinta de blanco el texto de los span: los distintivos fijan el suyo. */
 .ec-dark .ec-chip { background: #334155; color: #E2E8F0 !important; }
-.ec-dark .ec-canal-correo { background: #312E81; color: #E0E7FF !important; }
+.ec-dark .ec-canal-correo { background: var(--mn-800); color: var(--mn-100) !important; }
 .ec-dark .ec-canal-whatsapp { background: #14532D; color: #BBF7D0 !important; }
 .ec-dark .ec-canal-ninguno { background: #7F1D1D; color: #FECACA !important; }
 .ec-dark .ec-est-en_espera { background: #78350F; color: #FDE68A !important; }

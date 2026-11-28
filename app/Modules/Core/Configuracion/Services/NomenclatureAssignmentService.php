@@ -21,6 +21,15 @@ class NomenclatureAssignmentService
             ];
         }
 
+        if ($nomenclature->estaReservada()) {
+            return [
+                'success' => false,
+                'errors' => [
+                    'nomenclature_id' => ["Esta Nomenclatura pertenece a una caja que aún está en Proyectos"]
+                ]
+            ];
+        }
+
         $logService = new LogService();
         $client = Client::find($clientId);
         $oldNomenclature = Nomenclature::where('client_id', $clientId)->first();

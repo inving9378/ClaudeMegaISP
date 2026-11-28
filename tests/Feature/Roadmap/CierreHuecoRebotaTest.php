@@ -48,8 +48,10 @@ class CierreHuecoRebotaTest extends TestCase
         $this->assertNull($fresco->worker_sid, 'Debe liberar el reclamo al parquear (#898).');
         $this->assertNull($fresco->claimed_at);
 
-        $ultimoEvento = collect($fresco->log)->last();
-        $this->assertSame('cierre_incompleto', $ultimoEvento['evento']);
+        // Otros hooks pueden anotar el log después (el parqueo a aprobado_irving), así que se busca
+        // el evento del gate en vez de asumir que es el último.
+        $ultimoEvento = collect($fresco->log)->last(fn ($e) => ($e['evento'] ?? null) === 'cierre_incompleto');
+        $this->assertNotNull($ultimoEvento, 'El gate debe dejar el evento cierre_incompleto en el log.');
         $this->assertTrue($ultimoEvento['bloqueado']);
         $this->assertNotEmpty($ultimoEvento['bloqueantes'], 'El faltante de rama debe viajar como bloqueante, no como faltante blando.');
     }
@@ -72,11 +74,27 @@ class CierreHuecoRebotaTest extends TestCase
         $this->assertFalse((bool) $fresco->excluir_pool_automatico);
     }
 
+    public function test_item_con_rama_sin_merge_commit_y_sin_justificacion_se_rebota(): void
+    {
+        // #9990738 (q2): rama sin merge_commit y sin `sin_merge_esperado` = código que nadie mergeó.
+        $item = RoadmapItem::create([
+            'title'             => 'Item con rama, sin merge ni justificación '.uniqid(),
+            'estado_aprobacion' => 'aprobado_irving',
+            'status'            => 'pending',
+            'reporte_coloquial' => 'cambio real hecho en su rama',
+            'enlace_revision'   => '/releases',
+            'branch'            => 'circuito/item-999-prueba',
+        ]);
+
+        $item->update(['estado_aprobacion' => 'completado']);
+
+        $this->assertSame('aprobado_irving', $item->fresh()->estado_aprobacion);
+    }
+
     public function test_item_con_rama_y_sin_merge_commit_todavia_cierra_normal(): void
     {
-        // Caso real de un cierre en curso: `circuito:rama` ya corrió (branch presente) pero
-        // `merge_commit` aún no aterriza (o el item se completa justo cuando MergeRunner lo setea en
-        // la misma operación). El gate de #9990403 solo bloquea cuando AMBOS faltan.
+        // Rama presente, merge_commit aún no, pero con `sin_merge_esperado` (el merge lo hace un
+        // humano aparte, o el item no requiere merge): el gate de #9990738 lo deja cerrar.
         $item = RoadmapItem::create([
             'title'             => 'Item con rama, sin merge_commit '.uniqid(),
             'estado_aprobacion' => 'aprobado_irving',
@@ -84,6 +102,8 @@ class CierreHuecoRebotaTest extends TestCase
             'reporte_coloquial' => 'cambio real hecho en su rama',
             'enlace_revision'   => '/releases',
             'branch'            => 'circuito/item-999-prueba',
+            'sin_merge_esperado' => true,
+            'sin_merge_esperado_motivo' => 'el merge lo hace un humano aparte',
         ]);
 
         $item->update(['estado_aprobacion' => 'completado']);

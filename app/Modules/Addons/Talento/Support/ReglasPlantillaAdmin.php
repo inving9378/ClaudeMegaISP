@@ -258,7 +258,7 @@ class ReglasPlantillaAdmin
         $errores += self::topes($campos, $materiales);
 
         $esquema = EsquemaCamposOrden::normalizarEsquema($campos);
-        $lista = EsquemaCamposOrden::normalizarChecklist($materiales);
+        $lista = EsquemaCamposOrden::normalizarChecklist($materiales, true);
 
         // Los topes del editor tienen prioridad en el mensaje cuando los dos marcan el mismo campo.
         $errores = $errores + $esquema['errors'] + $lista['errors'];

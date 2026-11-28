@@ -5,7 +5,22 @@ namespace App\Modules\Addons\MapaRed;
 use App\Modules\Addons\MapaRed\Console\BackfillCommand;
 use App\Modules\Addons\MapaRed\Console\CapturarPotenciaCommand;
 use App\Modules\Addons\MapaRed\Console\ClientesFicticiosCommand;
+use App\Modules\Addons\MapaRed\Console\CajaPruebaCadenaCommand;
 use App\Modules\Addons\MapaRed\Console\ImportarLegacyCommand;
+use App\Modules\Addons\MapaRed\Console\CajasAuditarCommand;
+use App\Modules\Addons\MapaRed\Console\ConciliarNomenclaturaCommand;
+use App\Modules\Addons\MapaRed\Console\CadenaLuzAuditarCommand;
+use App\Modules\Addons\MapaRed\Console\CajasQrCommand;
+use App\Modules\Addons\MapaRed\Console\DisposicionReconfigurarCommand;
+use App\Modules\Addons\MapaRed\Console\DisposicionInventarioCommand;
+use App\Modules\Addons\MapaRed\Console\DiagnosticoRacksCommand;
+use App\Modules\Addons\MapaRed\Console\EntradasCablesBackfillCommand;
+use App\Modules\Addons\MapaRed\Console\EntradasUnirCommand;
+use App\Modules\Addons\MapaRed\Console\LigarNomenclaturaCajasCommand;
+use App\Modules\Addons\MapaRed\Console\ReclasificarProyectosARedCommand;
+use App\Modules\Addons\MapaRed\Console\SoloProyectosARedPlanCommand;
+use App\Modules\Addons\MapaRed\Console\NomenclaturaAuditarCommand;
+use App\Modules\Addons\MapaRed\Console\LuzEsperadaVsRealCommand;
 use App\Modules\Addons\MapaRed\Console\ValidarPresupuestoOpticoCommand;
 use App\Modules\Addons\MapaRed\Models\MapaRedEmpalme;
 use App\Modules\Addons\MapaRed\Models\MapaRedHistorial;
@@ -19,9 +34,23 @@ class ModuleServiceProvider extends BaseModuleServiceProvider
     protected string $moduleType = 'addon';
     protected ?string $viewNamespace = 'addon-mapa-red';
 
+    public function register(): void
+    {
+        parent::register();
+        // #1608 — capa intermedia de datos de OLT: el mapa depende del contrato, no de SmartOLT.
+        $this->app->bind(\App\Modules\Addons\MapaRed\Contracts\FuenteDatosOlt::class, function () {
+            $fuentes = ['smartolt' => \App\Modules\Addons\MapaRed\Support\FuenteDatosOltSmartOlt::class];
+
+            return $this->app->make($fuentes[config('mapared.fuente_olt', 'smartolt')] ?? $fuentes['smartolt']);
+        });
+    }
+
     public function boot(): void
     {
         parent::boot();
+
+        // Item #1336 — las rutas que escriben piden permiso de edición, no solo mapa_red_view.
+        $this->app['router']->aliasMiddleware('mapa_red.escribe', \App\Modules\Addons\MapaRed\Middleware\ExigePermisoEscritura::class);
 
         // MR-16 Fase 1 (#9990468) — invalidación EXPLÍCITA del caché de RedGraphService al
         // editar un empalme (crear/actualizar/borrar/restaurar). No hay hoy ningún controller
@@ -64,8 +93,23 @@ class ModuleServiceProvider extends BaseModuleServiceProvider
                 BackfillCommand::class,
                 CapturarPotenciaCommand::class,
                 ClientesFicticiosCommand::class,
+                CajaPruebaCadenaCommand::class,
                 ImportarLegacyCommand::class,
+                NomenclaturaAuditarCommand::class,
+                CajasAuditarCommand::class,
+                ConciliarNomenclaturaCommand::class, // #1932
+                CajasQrCommand::class,
+                ReclasificarProyectosARedCommand::class,
+                SoloProyectosARedPlanCommand::class, // #1972
+                LigarNomenclaturaCajasCommand::class, // #2072
+                DisposicionReconfigurarCommand::class,
+                DisposicionInventarioCommand::class, // #1667
+                DiagnosticoRacksCommand::class, // #1714
+                EntradasCablesBackfillCommand::class, // #1976
+                EntradasUnirCommand::class, // #1991
                 ValidarPresupuestoOpticoCommand::class,
+                LuzEsperadaVsRealCommand::class,
+                CadenaLuzAuditarCommand::class,
             ]);
         }
     }

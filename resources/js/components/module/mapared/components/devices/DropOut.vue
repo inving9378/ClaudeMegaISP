@@ -7,7 +7,7 @@
     >
         <q-item style="width: auto; padding: 0">
             <q-item-section
-                v-for="port in device.ports"
+                v-for="port in ocupados"
                 :key="`row-${port.id}`"
                 style="max-width: 30px"
             >
@@ -16,9 +16,22 @@
                     :class="getBackground(port?.client)"
                     style="min-width: 146px; margin-left: -58px"
                 >
+                    <q-icon name="mdi-ethernet-cable" size="14px" />
                     <div class="col text-center">
                         {{ port.client.client_id }}
+                        <q-tooltip>Dirección drop: {{ direccionDe(port) }}</q-tooltip>
                     </div>
+                    <q-btn
+                        v-if="hasEdit"
+                        round
+                        size="8px"
+                        :color="fusion(port).texto ? 'primary' : 'grey-8'"
+                        icon="mdi-transit-connection-variant"
+                        class="q-mr-xs"
+                        :disable="!fusion(port).port"
+                        @click="alFusionar(port)"
+                        ><q-tooltip>{{ fusion(port).texto ?? (fusion(port).port ? "Sin fusión: elegir para conectar" : "Cliente sin tarjeta en la caja") }}</q-tooltip></q-btn
+                    >
                     <q-btn
                         round
                         size="8px"
@@ -33,10 +46,7 @@
                                         Dirección drop
                                     </q-item-label>
                                     <q-item-label caption>{{
-                                        port.data?.reason ===
-                                        "Cambio de domicilio"
-                                            ? port.data.old_address
-                                            : port?.client.address
+                                        direccionDe(port)
                                     }}</q-item-label>
                                 </q-item-section>
                             </q-item>
@@ -51,6 +61,7 @@
                         </q-menu>
                     </q-btn>
                     <q-btn
+                        v-if="hasEdit"
                         round
                         size="8px"
                         color="danger"
@@ -83,18 +94,19 @@
     </q-btn>
     <dialog-confirm
         :show="showConfirm"
-        message="Seguro que deseas eliminar este cliente de la salida drop"
+        :message="MENSAJE_QUITAR_DROP"
         @yes="destroy"
         @no="showConfirm = false"
     />
 </template>
 
 <script setup>
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import DialogConfirm from "../others/DialogConfirm.vue";
 import { hideLoading, showLoading } from "../../../../../helpers/loading";
 import { removeClientFromDrop } from "../../helper/connections-request";
-import { devices } from "../../../../../composables/useMapConnections";
+import { connections, devices } from "../../../../../composables/useMapConnections";
+import { MENSAJE_QUITAR_DROP, dropsOcupados, fusionDeCliente } from "../../helper/derivacionCaja";
 
 defineOptions({
     name: "DropOut",
@@ -105,7 +117,18 @@ const props = defineProps({
     hasEdit: Boolean,
 });
 
-const emits = defineEmits(["update"]);
+const emits = defineEmits(["update", "toggle"]);
+
+// #2058 — la tira lleva solo los drops ocupados; el botón de fusión usa el mismo puerto del cliente que su tarjeta.
+const ocupados = computed(() => dropsOcupados(props.device));
+const fusion = (port) =>
+    fusionDeCliente(port.client_id, { connections: connections.value, devices: devices.value });
+const alFusionar = (port) => {
+    const f = fusion(port);
+    if (f.port && !f.texto) emits("toggle", f.port);
+};
+const direccionDe = (port) =>
+    (port.data?.reason === "Cambio de domicilio" ? port.data.old_address : port.client?.address) || "sin dato";
 
 const expanded = ref(true);
 const showConfirm = ref(false);
@@ -131,7 +154,7 @@ const getBackground = (client) => {
         const clients = devices.value.filter((d) => d.type === "client");
         for (let i = 0; i < clients.length; i++) {
             for (let j = 0; j < clients[i].ports.length; j++) {
-                if (client.client_id === clients[i].ports[j].client.client_id) {
+                if (client.client_id === clients[i].ports[j].client?.client_id) {
                     return client.css_state;
                 }
             }

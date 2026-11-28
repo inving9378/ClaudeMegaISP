@@ -5,7 +5,7 @@
                 <q-item-label class="text-bold">Notificaciones</q-item-label>
             </q-item-section>
             <q-item-section avatar>
-                Pendiente ({{ Object.keys(data).length }})
+                Pendiente ({{ resumen }})
             </q-item-section>
         </q-item>
         <q-separator />
@@ -74,9 +74,16 @@ defineOptions({
 
 const props = defineProps({
     notifications: String,
+    total: { type: Number, default: 0 },
 });
 
 const data = ref([]);
+
+// "50 de 685" cuando la lista viene recortada; si caben todos, solo el número.
+const resumen = computed(() => {
+    const visibles = Object.keys(data.value).length;
+    return props.total > visibles ? `${visibles} de ${props.total}` : `${visibles}`;
+});
 
 const parseNotifications = (raw) => {
     try {

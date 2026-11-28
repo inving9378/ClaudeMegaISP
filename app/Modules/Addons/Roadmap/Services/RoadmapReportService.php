@@ -67,6 +67,37 @@ class RoadmapReportService
     }
 
     /**
+     * #2099 — deja en el historial una escritura DIRECTA de `comentarios_claude` (API externa / MCP),
+     * que reemplaza la columna. No refleja nada en ella: el llamador la sobrescribe con el texto
+     * nuevo. Si lo que está por pisarse no figura entero en ninguna fila (sellos internos, texto
+     * anterior a este historial), se guarda antes para que no se pierda.
+     */
+    public function registrarComentario(RoadmapItem $item, string $autor, string $texto): void
+    {
+        $anterior = trim((string) $item->comentarios_claude);
+        if ($anterior !== '' && ! RoadmapItemReport::where('roadmap_item_id', $item->id)
+            ->where('cuerpo', $anterior)->exists()) {
+            $this->filaComentario($item, (string) ($item->aprobado_por ?: 'desconocido'), $anterior, 'anterior');
+        }
+
+        if (trim($texto) !== '') {
+            $this->filaComentario($item, $autor, trim($texto), 'escritura');
+        }
+    }
+
+    private function filaComentario(RoadmapItem $item, string $autor, string $texto, string $origen): void
+    {
+        RoadmapItemReport::create([
+            'roadmap_item_id' => $item->id,
+            'autor'           => mb_substr($autor, 0, 64),
+            'tipo'            => 'nota',
+            'resumen'         => mb_substr($texto, 0, 500),
+            'cuerpo'          => $texto,
+            'meta'            => ['campo' => 'comentarios_claude', 'origen' => $origen],
+        ]);
+    }
+
+    /**
      * Mantiene `comentarios_claude` como espejo LEGIBLE del historial (la UI actual y el prompt del
      * revisor la siguen leyendo). Nunca pisa lo anterior: agrega al final y, si el texto se pasa
      * del tope, recorta por el PRINCIPIO conservando la cola reciente y avisando del recorte.
@@ -94,6 +125,18 @@ class RoadmapReportService
         return RoadmapItemReport::where('roadmap_item_id', $itemId)
             ->recientes()
             ->limit(max(1, min($limite, 200)))
+            ->get()
+            ->map(fn (RoadmapItemReport $r) => $r->toApi())
+            ->values()
+            ->all();
+    }
+
+    /** Una página del historial, del más nuevo al más viejo. */
+    public function pagina(int $itemId, int $pagina, int $porPagina): array
+    {
+        return RoadmapItemReport::where('roadmap_item_id', $itemId)
+            ->recientes()
+            ->forPage($pagina, $porPagina)
             ->get()
             ->map(fn (RoadmapItemReport $r) => $r->toApi())
             ->values()

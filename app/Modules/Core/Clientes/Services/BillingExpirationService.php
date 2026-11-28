@@ -113,9 +113,35 @@ class BillingExpirationService
     private function getFechaCorteForBillingPrepaidCustom(mixed $typeOfBilling, $fechaCorteAnterior, $cantidadDeDiasOmesesAMultiplicarLaFechaSegunEltipoDeBilling)
     {
         if ($typeOfBilling == TypeBilling::TYPE_OF_BILLING_PREPAID_CUSTOM) {
-            return Carbon::parse($fechaCorteAnterior)->addMonthsWithoutOverflow($cantidadDeDiasOmesesAMultiplicarLaFechaSegunEltipoDeBilling)->endOfDay()->toDateTimeString();
+            // #1348/#1359: base = max(corte anterior, ahora). Pago adelantado (corte aún no llega)
+            // → corte + N meses; corte ya vencido o null (bloqueado) → fecha del pago + N meses.
+            $ahora = Carbon::now();
+            $base = $fechaCorteAnterior ? Carbon::parse($fechaCorteAnterior) : $ahora;
+            if ($base->lessThan($ahora)) {
+                $base = $ahora;
+            }
+            $destino = $base->copy()->addMonthsWithoutOverflow($cantidadDeDiasOmesesAMultiplicarLaFechaSegunEltipoDeBilling);
+            // #1424 (F1 de #1060): con el interruptor encendido el corte se ancla al día original
+            // (min(día original, días del mes destino)); en meses cortos cae al último día y al mes
+            // siguiente regresa al original. Apagado = comportamiento de siempre.
+            if (config('billing.prepago_personalizado_ancla_dia_original')) {
+                $dia = $this->diaOriginalCortePersonalizado($base);
+                $destino = $destino->copy()->startOfMonth();
+                $destino->day(min($dia, $destino->daysInMonth));
+            }
+            return $destino->endOfDay()->toDateTimeString();
         }
         return null;
+    }
+
+    /**
+     * Día original del corte: billing_configurations.billing_date si el cliente lo trae (>0);
+     * si no, el día de la base de cálculo (corte anterior o fecha de pago).
+     */
+    private function diaOriginalCortePersonalizado(Carbon $base): int
+    {
+        $dia = (int) optional($this->client->billing_configuration)->billing_date;
+        return ($dia >= 1 && $dia <= 31) ? $dia : $base->day;
     }
 
     private function getFechaCorteForBillingDaily(mixed $typeOfBilling, $fechaCorteAnterior, $cantidadDeDiasOmesesAMultiplicarLaFechaSegunEltipoDeBilling)

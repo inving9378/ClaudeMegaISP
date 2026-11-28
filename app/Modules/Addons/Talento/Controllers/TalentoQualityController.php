@@ -165,12 +165,15 @@ class TalentoQualityController extends Controller
 
         // Photo upload (optional; antifraud: store in local disk, no public URL)
         $photoPath = null;
+        $fotoInfo = null;
         if ($request->hasFile('photo')) {
-            $request->validate(['photo' => 'image|max:8192']);
+            $request->validate(['photo' => 'image|max:20480']); // #1736: no rechazar cámaras grandes; FotoComunService reduce a 1600 px
             $photoPath = $request->file('photo')->store(
                 'talento/inspections/' . now()->format('Y/m'),
                 'local'
             );
+            // #1733: servicio común de fotos (sin marca: la inspección guarda su GPS aparte).
+            $fotoInfo = \App\Services\Fotos\FotoComunService::procesar(Storage::disk('local')->path($photoPath));
         }
 
         $fusionLoss     = isset($data['fusion_loss_measured']) ? (float) $data['fusion_loss_measured'] : null;
@@ -193,7 +196,7 @@ class TalentoQualityController extends Controller
             'notes'                => $data['notes'] ?? null,
             'created_by'           => auth()->id(),
             'created_at'           => now(),
-        ]);
+        ] + \App\Services\Fotos\FotoComunService::columnas('talento_caja_inspections', $fotoInfo));
 
         // Sub-paso 3: register/update baseline if power was measured
         if ($power !== null) {

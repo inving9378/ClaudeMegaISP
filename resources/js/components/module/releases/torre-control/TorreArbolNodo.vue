@@ -460,7 +460,7 @@ export default {
 }
 .pa-badge-verde{ background:#dcfce7; color:#166534; }
 .pa-badge-ambar{ background:#fef3c7; color:#92400e; }
-.pa-badge-violeta{ background:#ede9fe; color:#5b21b6; }
+.pa-badge-violeta{ background:var(--mn-50); color:var(--mn-700); }
 .pa-badge-rojo{ background:#fee2e2; color:#991b1b; }
 .pa-badge-azul{ background:#dbeafe; color:#1e40af; }
 .pa-badge-gris{ background:#e5e7eb; color:#374151; }
@@ -468,7 +468,7 @@ export default {
    global de <span> blanco, ni siquiera se leía). */
 .pa-dark .pa-badge-verde{ background:rgba(34,197,94,.18); color:#86efac; }
 .pa-dark .pa-badge-ambar{ background:rgba(245,158,11,.2); color:#fcd34d; }
-.pa-dark .pa-badge-violeta{ background:rgba(139,92,246,.22); color:#c4b5fd; }
+.pa-dark .pa-badge-violeta{ background:rgba(var(--mn-principal-rgb), .22); color:var(--mn-100); }
 .pa-dark .pa-badge-rojo{ background:rgba(239,68,68,.2); color:#fca5a5; }
 .pa-dark .pa-badge-azul{ background:rgba(59,130,246,.2); color:#93c5fd; }
 .pa-dark .pa-badge-gris{ background:rgba(148,163,184,.18); color:#cbd5e1; }

@@ -28,5 +28,5 @@ return [
 
     // Metadatos del servidor devueltos en initialize.
     'server_name' => 'megaisp-roadmap',
-    'server_version' => '1.0.0',
+    'server_version' => '1.1.0',
 ];

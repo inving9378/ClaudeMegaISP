@@ -170,8 +170,8 @@ export default {
     transition: background 0.2s;
 }
 .ia-input-area.dragging {
-    background: #eef2ff;
-    border-top: 2px dashed #6366f1;
+    background: var(--mn-50);
+    border-top: 2px dashed var(--mn-principal);
 }
 .ia-input-row {
     display: flex;
@@ -224,7 +224,7 @@ body[data-layout-mode="dark"] .ia-input-area {
 }
 body[data-layout-mode="dark"] .ia-input-area.dragging {
     background: #2d3036;
-    border-top-color: #818cf8;
+    border-top-color: var(--mn-300);
 }
 body[data-layout-mode="dark"] .ia-input-area textarea.form-control {
     background-color: #2d3036;

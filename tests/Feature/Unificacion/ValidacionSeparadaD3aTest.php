@@ -21,7 +21,7 @@ class ValidacionSeparadaD3aTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->assertSame('megaisp_test', DB::connection()->getDatabaseName(), 'Solo en megaisp_test');
+        $this->assertTrue(\Tests\GuardBaseDePruebas::esBaseDePruebas(DB::connection()->getDatabaseName()), 'Solo en megaisp_test');
     }
 
     /** @return array{0:int,1:Task} */

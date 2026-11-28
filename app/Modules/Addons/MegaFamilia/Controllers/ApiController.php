@@ -1612,13 +1612,13 @@ class ApiController extends Controller
             $stored = $photo->storeAs(
                 'uploads/' . $directory,
                 'foto_' . time() . '_' . Str::random(6) . '.' . $ext,
-                'public'
+                \App\Services\Fotos\FotosPrivadasService::DISCO
             );
             if ($stored) {
                 // Path relativo (no URL absoluta): el cliente antepone su propia
                 // base URL (el host por el que entró). Evita atar el path a un
                 // APP_URL/IP fijo — clave para acceso multi-host y producto SaaS.
-                $photoPath = '/storage/' . ltrim($stored, '/');
+                $photoPath = $this->cierreUrl($task->id, basename($stored));
                 $task->files()->create([
                     'name'          => 'Foto de cierre - ' . $photo->getClientOriginalName(),
                     'type'          => $photo->getClientMimeType() ?: 'image/jpeg',
@@ -1677,8 +1677,8 @@ class ApiController extends Controller
 
     /**
      * Decodifica una firma en base64 (acepta data URI `data:image/png;base64,`
-     * o base64 crudo) y la guarda como PNG en el disco public. Devuelve el
-     * path público (`/storage/...`) o null si la decodificación falla.
+     * o base64 crudo) y la guarda como PNG en el disco privado. Devuelve el
+     * path de la ruta con permiso (`/tareas/{id}/cierre/foto/...`) o null si la decodificación falla.
      */
     private function storeSignature(string $signature, string $directory): ?string
     {
@@ -1692,11 +1692,17 @@ class ApiController extends Controller
         }
 
         $relative = "uploads/{$directory}/firma_" . time() . '_' . Str::random(6) . '.png';
-        \Illuminate\Support\Facades\Storage::disk('public')->put($relative, $binary);
+        \Illuminate\Support\Facades\Storage::disk(\App\Services\Fotos\FotosPrivadasService::DISCO)->put($relative, $binary);
 
         // Path relativo (ver nota en updateTecnicoOrden): el cliente le antepone
         // su base URL. Servible en {host}/storage/uploads/task/{id}/closure/...
-        return '/storage/' . ltrim($relative, '/');
+        return $this->cierreUrl((int) preg_replace('/\D+/', '', explode('/', $directory)[1] ?? '0'), basename($relative));
+    }
+
+    /** #1732: path relativo de la ruta con sesión y permiso que sirve la foto/firma de cierre (ya no /storage). */
+    private function cierreUrl(int $taskId, string $archivo): string
+    {
+        return "/tareas/{$taskId}/cierre/foto/{$archivo}";
     }
 
     private function taskToOrden(\App\Models\Task $t): array

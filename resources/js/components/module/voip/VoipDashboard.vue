@@ -564,7 +564,7 @@ export default {
     display: inline-flex; align-items: center; justify-content: center;
 }
 .vd-dir--entrante { background: var(--vd-acento-suave); color: var(--vd-acento); }
-.vd-dir--saliente { background: rgba(98,80,214,.12); color: #6250d6; }
+.vd-dir--saliente { background: rgba(var(--mn-principal-rgb), .12); color: var(--mn-principal-texto); }
 .vd-dir--interna  { background: rgba(107,114,128,.12); color: var(--vd-tenue); }
 .vd-dir--campana  { background: rgba(217,119,6,.12); color: #b45309; }
 .vd-cliente a {

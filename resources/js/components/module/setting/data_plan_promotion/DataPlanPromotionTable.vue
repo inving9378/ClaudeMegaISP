@@ -15,6 +15,8 @@
 
     <q-table
         v-table-resizable="visibleColumns"
+        class="tabla-listado"
+        @mouseover="tituloSiCorta"
         :columns="visibleColumns"
         :rows="rows"
         :loading="loading"
@@ -151,6 +153,7 @@ import { useDataTable } from "../../../../composables/useDataTable";
 import VisibleColumns from "../../../../shared/VisibleColumns.vue";
 import { darkMode } from "../../../../hook/appConfig";
 import Swal from "sweetalert2";
+import { tituloSiCorta } from "../../../../helpers/tablaListado.js";
 import { hideLoading, showLoading } from "../../../../helpers/loading";
 import { message } from "../../../../helpers/toastMsg";
 import Permission from "../../../../helpers/Permission";

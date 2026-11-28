@@ -1,0 +1,27 @@
+{
+  "caja": { "id": 9001, "tipo": "segundo_nivel", "distrito": 1, "zona": 25, "caja": 2, "codigo": "D1Z25C2", "potencia_entrada_dbm": -3.0 },
+  "entradas": [ { "id": 1, "ruta": "Troncal ficticia A", "buffers": [1, 2] } ],
+  "buffers": [
+    { "id": 1, "entrada_id": 1, "numero": 1, "color": "azul", "charolas": [1] },
+    { "id": 2, "entrada_id": 1, "numero": 2, "color": "naranja", "charolas": [1, 2] }
+  ],
+  "hilos": [
+    { "id": 11, "buffer_id": 1, "numero": 1, "color": "azul", "estado": "de_linea", "perdida_db": 0 },
+    { "id": 12, "buffer_id": 1, "numero": 2, "color": "naranja", "estado": "fusionado", "perdida_db": 0.1 },
+    { "id": 13, "buffer_id": 2, "numero": 1, "color": "azul", "estado": "corte", "perdida_db": null }
+  ],
+  "charolas": [
+    { "id": 1, "numero": 1, "capacidad": 12 },
+    { "id": 2, "numero": 2, "capacidad": 24 }
+  ],
+  "splitters": [
+    { "id": 21, "charola_id": 1, "relacion": "1:8", "perdida_db": 10.5, "padre_id": null },
+    { "id": 22, "charola_id": 1, "relacion": "1:2", "perdida_db": 3.7, "padre_id": 21 }
+  ],
+  "salidas": [
+    { "id": 31, "splitter_id": 21, "salida": 6, "cascada": [6, 1], "cliente_id": 41 },
+    { "id": 32, "splitter_id": 21, "salida": 3, "cascada": [3], "cliente_id": null }
+  ],
+  "clientes": [ { "id": 41, "nombre": "Cliente Ficticio Uno", "servicio": "activo", "onu": "online", "rx_dbm": -21.4 } ],
+  "lecturas": [ { "cliente_id": 41, "rx_dbm": -21.4, "onu": "online", "leida_at": "2026-11-18T10:00:00-06:00", "fuente": "FuenteDatosOlt" } ]
+}

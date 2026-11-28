@@ -242,7 +242,7 @@ export default {
     font-weight: 600;
     padding: 0 6px;
     border-radius: 4px;
-    color: var(--mkt-primario, #5156be);
+    color: var(--mkt-primario, var(--mn-principal-texto));
     border: 1px solid currentColor;
     line-height: 16px;
 }

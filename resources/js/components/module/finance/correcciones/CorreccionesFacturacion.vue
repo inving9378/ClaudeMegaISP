@@ -245,12 +245,12 @@ const atendida = computed(() => dialogo.value?.accion === "descartar" && dialogo
 <style scoped>
 .cf-wrap { max-width: 1100px; }
 .cf-card { background: #fff; border: 1px solid #e5e7eb; border-radius: 12px; margin: 12px 0; }
-.cf-head { padding: 10px 16px; font-weight: 700; font-size: 0.92rem; background: #EEF2FF; color: #3730A3;
+.cf-head { padding: 10px 16px; font-weight: 700; font-size: 0.92rem; background: var(--mn-50); color: var(--mn-700);
     border-bottom: 1px solid #f1f3f5; border-radius: 12px 12px 0 0; }
 .cf-body { padding: 12px 16px; font-size: 13px; }
 .cf-fila { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .cf-cliente { font-weight: 600; color: #1f2937; }
-.cf-chip { font-size: 11.5px; font-weight: 600; padding: 2px 9px; border-radius: 999px; background: #E0E7FF; color: #3730A3; }
+.cf-chip { font-size: 11.5px; font-weight: 600; padding: 2px 9px; border-radius: 999px; background: var(--mn-100); color: var(--mn-700); }
 .cf-chip-suave { background: #F1F5F9; color: #475569; }
 .cf-est-aplicada { background: #DCFCE7; color: #166534; }
 .cf-est-descartada { background: #FEE2E2; color: #991B1B; }
@@ -259,12 +259,12 @@ const atendida = computed(() => dialogo.value?.accion === "descartar" && dialogo
 .cf-aviso { font-size: 12.5px; background: #FEF2F2; color: #991B1B; border-radius: 8px; padding: 6px 10px; margin-top: 8px; }
 .cf-tabs { display: flex; gap: 6px; margin-top: 4px; }
 .cf-tabs button { border: 1px solid #e5e7eb; background: #fff; border-radius: 999px; padding: 4px 14px; font-size: 13px; }
-.cf-tabs button.activo { background: #4F46E5; border-color: #4F46E5; color: #fff; }
+.cf-tabs button.activo { background: var(--mn-principal); border-color: var(--mn-principal); color: #fff; }
 .cf-tabla { font-size: 12.5px; }
 .cf-cambia td { background: #FFFBEB; }
 .cf-opcion { display: flex; gap: 10px; align-items: flex-start; border: 1px solid #e5e7eb; border-radius: 10px; padding: 8px 10px; margin: 8px 0 0; cursor: pointer; }
 .cf-opcion input { margin-top: 4px; }
-.cf-opcion.sel { border-color: #6366F1; background: #F5F7FF; }
+.cf-opcion.sel { border-color: var(--mn-principal); background: #F5F7FF; }
 .cf-acciones { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
 .cf-label { display: block; font-size: 12px; font-weight: 600; color: #475569; margin-bottom: 4px; }
 .cf-error { color: #B91C1C; font-size: 12.5px; margin-top: 8px; }
@@ -279,11 +279,11 @@ const atendida = computed(() => dialogo.value?.accion === "descartar" && dialogo
 .cf-dark .cf-tabla { color: #e5e7eb; }
 .cf-dark .cf-cambia td { background: #2a2414; }
 .cf-dark .cf-opcion { border-color: #2c2c34; }
-.cf-dark .cf-opcion.sel { background: #26262c; border-color: #818CF8; }
+.cf-dark .cf-opcion.sel { background: #26262c; border-color: var(--mn-300); }
 .cf-dark .cf-tabs button { background: #1d1d21; border-color: #2c2c34; color: #e5e7eb; }
-.cf-dark .cf-tabs button.activo { background: #4F46E5; color: #fff !important; }
+.cf-dark .cf-tabs button.activo { background: var(--mn-principal); color: #fff !important; }
 /* El tema oscuro global pinta de blanco el texto de los span: los distintivos fijan el suyo. */
-.cf-dark .cf-chip { background: #312E81; color: #E0E7FF !important; }
+.cf-dark .cf-chip { background: var(--mn-800); color: var(--mn-100) !important; }
 .cf-dark .cf-chip-suave { background: #334155; color: #E2E8F0 !important; }
 .cf-dark .cf-est-aplicada { background: #14532D; color: #BBF7D0 !important; }
 .cf-dark .cf-est-descartada { background: #7F1D1D; color: #FECACA !important; }

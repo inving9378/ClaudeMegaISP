@@ -32,8 +32,32 @@ class ClientMainInformationObserver
         }
     }
 
+    /** #1548: la caché por celda del mapa depende de la geodata (y del borrado lógico) de los clientes. */
+    private function invalidarZonaSiGeodata(ClientMainInformation $c, bool $siempre = false): void
+    {
+        if ($siempre || $c->wasChanged('geodata') || $c->wasChanged('deleted_at')) {
+            // Un fallo de la caché del mapa nunca debe impedir guardar un cliente ni crear su usuario (created()).
+            try {
+                \App\Modules\Addons\MapaRed\Repositories\MapaRedProyectRepository::invalidateNodesCache();
+            } catch (\Throwable $e) {
+                report($e);
+            }
+        }
+    }
+
+    public function deleted(ClientMainInformation $clientMainInformation)
+    {
+        $this->invalidarZonaSiGeodata($clientMainInformation, !empty($clientMainInformation->geodata));
+    }
+
+    public function restored(ClientMainInformation $clientMainInformation)
+    {
+        $this->invalidarZonaSiGeodata($clientMainInformation, !empty($clientMainInformation->geodata));
+    }
+
     public function created(ClientMainInformation $clientMainInformation)
     {
+        $this->invalidarZonaSiGeodata($clientMainInformation, !empty($clientMainInformation->geodata));
         $this->createNewUserRoleClient($clientMainInformation);
     }
 
@@ -47,9 +71,11 @@ class ClientMainInformationObserver
 
     public function updated(ClientMainInformation $clientMainInformation)
     {
+        $this->invalidarZonaSiGeodata($clientMainInformation);
 
         $previousEstado = $clientMainInformation->getOriginal('estado');
         $clientMainInformation->load('client');
+
         if (
             $previousEstado === ComunConstantsController::STATE_BLOCKED &&
             $clientMainInformation->estado === ComunConstantsController::STATE_ACTIVE

@@ -21,6 +21,13 @@ class ResizableTable {
         const ths = thead.querySelectorAll("th");
 
         ths.forEach((th, index) => {
+            // Se vuelve a preparar cada vez que cambian las columnas: se quitan las asas de la vez
+            // anterior para no acumularlas, y la última columna se queda sin asa ni posición en
+            // línea (si la tuvo cuando no era la última), para poder fijarla a la derecha (#1342).
+            th.querySelectorAll(":scope > .col-resize-handle").forEach((vieja) => vieja.remove());
+            if (index === ths.length - 1) {
+                th.style.position = "";
+            }
             if (index < ths.length - 1) {
                 const handle = document.createElement("div");
                 handle.className = "col-resize-handle";

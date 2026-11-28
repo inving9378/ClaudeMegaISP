@@ -7,7 +7,9 @@ use App\Modules\Addons\MapaRed\Models\MapaRedDevice;
 use App\Modules\Addons\MapaRed\Models\MapaRedDevicePort;
 use App\Modules\Addons\MapaRed\Models\MapaRedDevicePortConnection;
 use App\Modules\Addons\MapaRed\Repositories\MapaRedDeviceRepository;
+use App\Modules\Addons\MapaRed\Support\DisposicionRack;
 use App\Modules\Addons\MapaRed\Support\LayerConfig;
+use App\Modules\Addons\MapaRed\Support\TipoConector;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -20,6 +22,9 @@ class DevicesController extends Controller
 {
     use LayerConfig;
 
+    /** #1331 — columnas que solo escribe DisposicionController. */
+    private const CAMPOS_DISPOSICION = ['rack_u', 'alto_u', 'capacidad_u'];
+
     protected $repository;
 
     public function __construct()
@@ -27,10 +32,68 @@ class DevicesController extends Controller
         $this->repository = new MapaRedDeviceRepository();
     }
 
+    /**
+     * #1331: sin los campos de U. #1663: la disposición de puertos (filas, origen, orden) se guarda normalizada con el
+     * gemelo PHP del motor único, así la pantalla y el servidor siempre leen lo mismo.
+     */
+    private function datosNormalizados(Request $request): array
+    {
+        // #2220: `tipo_conector` no es columna del equipo; se aplica a sus puertos después de guardar.
+        // #2231: `colores_cola` se aplica a los puertos después de guardar.
+        $datos = $request->except([...self::CAMPOS_DISPOSICION, 'tipo_conector', 'colores_cola']);
+        if (isset($datos['data']['disposicion']) && is_array($datos['data']['disposicion'])) {
+            $datos['data']['disposicion'] = DisposicionRack::normalizarDisposicion($datos['data']['disposicion']);
+            unset($datos['data']['disposicion_supuesta']); // #1790: guardada por una persona = ya no es supuesto
+        }
+        // #1673: origen del panel (ODF fuera de modo buffer): solo «izq» o «der»; en modo buffer de 12 no aplica.
+        if (isset($datos['data']) && is_array($datos['data']) && array_key_exists('origen_panel', $datos['data'])) {
+            $datos['data']['origen_panel'] = DisposicionRack::normalizarOrigenPanel($datos['data']['origen_panel'], ! empty($datos['data']['buffer12']));
+        }
+
+        // #1609: olt_id solo vale en equipos tipo olt y existentes en `olts`; si no, null.
+        $datos = $this->sinOltInvalida($datos);
+
+        return $datos;
+    }
+
+    /**
+     * #2029: si la persona cambió el primer número de tarjeta, deja de ser supuesto (así la regla por defecto no lo pisa).
+     * Guardar sin cambiarlo (p. ej. solo el nombre) no lo confirma.
+     */
+    private function sinSupuestoCorregido(MapaRedDevice $equipo, array $datos): array
+    {
+        if (isset($datos['data']['primera_tarjeta'], $equipo->data['primera_tarjeta'])
+            && (int) $datos['data']['primera_tarjeta'] !== (int) $equipo->data['primera_tarjeta']) {
+            unset($datos['data']['primera_tarjeta_supuesta']);
+        }
+
+        return $datos;
+    }
+
+    /** #1609 — olt_id solo aplica a equipos tipo olt y debe existir en `olts`; si no, se guarda null. */
+    private function sinOltInvalida(array $datos): array
+    {
+        if (! array_key_exists('olt_id', $datos)) {
+            return $datos;
+        }
+        $id = (int) $datos['olt_id'];
+        $datos['olt_id'] = ($id > 0 && ($datos['type'] ?? 'olt') === 'olt'
+            && \App\Modules\Addons\GestionRed\Models\Olt::whereKey($id)->exists()) ? $id : null;
+
+        return $datos;
+    }
+
     public function store(Request $request)
     {
-        $object = $this->repository->create($request->all());
+        // #1331 — las U del rack solo las decide la disposición: el equipo nuevo va a la primera
+        // U libre (si el rack ya tiene disposición guardada), nunca a lo que mande la pantalla.
+        $pulido = $this->pulidoPedido($request);
+        $colas = $this->colasPedidas($request);
+        $object = $this->repository->create($this->datosNormalizados($request));
+        DisposicionRack::ubicarNuevo($object);
         $object->createPorts();
+        $this->aplicarPulido($object, $pulido);
+        $this->aplicarColas($object, $colas);
         $object->load('ports');
         $this->ligarPuertosConEquipo($object);
         return response()->json($object);
@@ -39,10 +102,62 @@ class DevicesController extends Controller
     public function update(Request $request, $id)
     {
         $object = $this->repository->find($id);
-        $object = $this->repository->update($object, $request->all());
+        abort_if(! $object, 404); // #1370: 404 si ya no existe
+        $pulido = $this->pulidoPedido($request);
+        $colas = $this->colasPedidas($request);
+        // #1331 — editar un equipo no toca sus U: una copia vieja en pantalla no pisa lo guardado.
+        // #2182 — el rack de un equipo solo cambia con «mover»; una copia vieja en pantalla no lo regresa.
+        $datos = $this->sinSupuestoCorregido($object, $this->datosNormalizados($request));
+        if ($object->parent_id) {
+            unset($datos['parent_id']);
+        }
+        $object = $this->repository->update($object, $datos);
         $object->createPorts();
+        $this->aplicarPulido($object, $pulido);
+        $this->aplicarColas($object, $colas);
         $layer = $object->layer ?? $object->device->layer;
         return $this->layerConfig($layer);
+    }
+
+    /** #2220 — tipo de conector elegido para el equipo completo (apc|upc); sin el campo no se toca ningún puerto. */
+    private function pulidoPedido(Request $request): ?string
+    {
+        return $request->validate(['tipo_conector' => 'nullable|in:' . implode(',', TipoConector::PULIDOS)])['tipo_conector'] ?? null;
+    }
+
+    private function aplicarPulido(MapaRedDevice $equipo, ?string $pulido): void
+    {
+        if ($pulido !== null) {
+            TipoConector::aplicar($equipo, $pulido);
+            $equipo->unsetRelation('ports');
+        }
+    }
+
+    /**
+     * #2231 — color del splitter y de cada cola ({número de salida: color TIA-598 1–12 o null}). Sin el campo
+     * no se toca ningún puerto.
+     */
+    private function colasPedidas(Request $request): ?array
+    {
+        return $request->validate([
+            'color_splitter' => 'sometimes|in:blanco,pintado',
+            'colores_cola' => 'sometimes|nullable|array',
+            'colores_cola.*' => 'nullable|integer|between:1,12',
+        ])['colores_cola'] ?? null;
+    }
+
+    private function aplicarColas(MapaRedDevice $equipo, ?array $colas): void
+    {
+        if ($colas === null || $equipo->type !== 'splitter') {
+            return;
+        }
+        foreach ($equipo->ports()->where('type', '!=', 'in')->get() as $puerto) {
+            $numero = (int) $puerto->name;
+            if (array_key_exists($numero, $colas)) {
+                $puerto->update(['color_cola' => $colas[$numero]]);
+            }
+        }
+        $equipo->unsetRelation('ports');
     }
 
     public function destroy($id)
@@ -75,6 +190,17 @@ class DevicesController extends Controller
         $object->fill($request->all());
         $object->save();
         return response()->json($object);
+    }
+
+    /** #1582 — enciende/apaga la lámpara de un puerto de la placa. */
+    public function encenderPuerto(Request $request, int $portId)
+    {
+        $data = $request->validate(['encendido' => 'required|boolean']);
+        $port = MapaRedDevicePort::findOrFail($portId);
+        $port->encendido = (bool) $data['encendido'];
+        $port->save();
+
+        return response()->json(['id' => $port->id, 'encendido' => (bool) $port->encendido]);
     }
 
     public function addPorts(Request $request, $id)

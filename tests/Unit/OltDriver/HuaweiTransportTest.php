@@ -23,7 +23,7 @@ class HuaweiTransportTest extends TestCase
     private function makeTransport(FakeSession $session, ?ReadOnlyGuard $guard = null): HuaweiTransport
     {
         return new HuaweiTransport(
-            config:  ['host' => '10.50.11.2', 'connect_timeout' => 5],
+            config:  ['host' => '192.0.2.1', 'connect_timeout' => 5],
             session: $session,
             guard:   $guard ?? new ReadOnlyGuard(new NullLogger()),
             logger:  new NullLogger(),

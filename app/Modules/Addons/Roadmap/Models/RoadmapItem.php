@@ -272,6 +272,7 @@ TXT;
         'en_progreso',
         'completado',
         'cancelado',
+        'listo-para-ver',     // #1817: UI visible esperando visto bueno visual (gate de frontend)
     ];
 
     protected $attributes = [
@@ -354,6 +355,15 @@ TXT;
 
     protected static function booted(): void
     {
+        // #1413 — la marca «orden directa de Irving» solo se escribe por OrdenDirectaIrving::marcar().
+        // Cualquier otro actor (terminal, auditor, job, observer) es rechazado al guardar.
+        static::saving(function (self $item) {
+            if ($item->isDirty(['orden_directa_irving_at', 'orden_directa_por'])
+                && ! \App\Modules\Addons\Roadmap\Services\OrdenDirectaIrving::escribiendo()) {
+                throw new \DomainException('orden_directa_irving_at/orden_directa_por solo se escriben por OrdenDirectaIrving::marcar().');
+            }
+        });
+
         // #1078 — una PERSONA que aprueba, reencola o cambia la instrucción de un item es la novedad
         // que justifica otra vuelta: reinicia la espera por vueltas vacías. Los procesos del
         // circuito (cron, colas, terminales, la API externa) corren sin sesión y NO la reinician;
@@ -722,6 +732,31 @@ TXT;
 
                 $log = $item->log ?: [];
 
+                // #1823 — dev-only y sin frontera dura: se toma la opción recomendada en vez de
+                // crear seguimiento; queda en el log (actor jarvis:opcion-recomendada-dev).
+                $auto = $jarvis->resolverConOpcionRecomendada($item, $porGenerar);
+                if ($auto['resueltas'] !== []) {
+                    $porGenerar = $auto['pendientes'];
+                    $preg = is_array($item->preguntas) ? $item->preguntas : [];
+                    foreach ($auto['resueltas'] as $r) {
+                        foreach ($preg as $k => $q) {
+                            if (is_array($q) && ($q['id'] ?? null) === ($r['id'] ?? null) && ($q['pregunta'] ?? null) === ($r['pregunta'] ?? null)) {
+                                $preg[$k]['opcion_elegida'] = $r['opcion_elegida'];
+                            }
+                        }
+                        $log[] = [
+                            'ts'     => now()->toIso8601String(),
+                            'por'    => 'jarvis:opcion-recomendada-dev',
+                            'evento' => 'opcion_recomendada_aplicada',
+                            'pregunta' => (string) ($r['pregunta'] ?? ''),
+                            'opcion' => (string) ($r['_texto_elegido'] ?? ''),
+                            'motivo' => 'Regla permanente (#1795): solo dev y sin frontera dura → opción recomendada en vez de seguimiento (#1823).',
+                        ];
+                    }
+                    $item->preguntas = $preg;
+                    $item->log = $log;
+                }
+
                 if ($porGenerar !== []) {
                     $hijo  = $jarvis->generarSeguimientoPreguntas($item, $porGenerar);
                     $log[] = [
@@ -830,6 +865,10 @@ TXT;
         // PARAGUAS — cuando un SUB-ITEM cierra, se revisa si era el último: si sí, el padre cierra
         // solo. Va en `saved` (no en `saving`) para que la fila del hijo ya esté escrita cuando se
         // cuenten los hermanos abiertos; si no, el propio hijo se contaría a sí mismo.
+        // #1467: cualquier cambio de item invalida la caché corta de /circuito/estado.
+        static::saved(fn () => \Illuminate\Support\Facades\Cache::forget('torre.circuito_estado'));
+        static::deleted(fn () => \Illuminate\Support\Facades\Cache::forget('torre.circuito_estado'));
+
         static::saved(function (self $item) {
             if (empty($item->origen_item_id)) {
                 return;
@@ -869,6 +908,17 @@ TXT;
             \App\Modules\Addons\Roadmap\Jobs\ClasificarRiesgoJob::dispatch($item->id)->afterCommit();
         });
 
+        // #2155 — un título con rótulo SOLO HUMANO / root marca `solo_humano`, que el reclamo ya
+        // respeta. Va ANTES del registro de banderas para que el cambio quede en el log.
+        static::saving(function (self $item) {
+            if ($item->isDirty('title') && ! $item->solo_humano && static::tituloPideSoloHumano($item->title)) {
+                $item->solo_humano        = true;
+                $item->solo_humano_motivo = 'Rótulo de retención en el título.';
+                $item->solo_humano_por    = static::actorActual();
+                $item->solo_humano_at     = now();
+            }
+        });
+
         // FASE 2A.4 — TRAZABILIDAD DE LOS FRENOS DE DESPACHO.
         //
         // El `log` del item solo registraba DECISIONES, nunca cambios de bandera. Por eso los flags
@@ -896,7 +946,7 @@ TXT;
 
             $cambios = [];
             foreach (['excluir_pool_automatico', 'esperando_merge_irving', 'bloqueado_por_bucle', 'motivo_bloqueo',
-                      'origen_bloqueo', 'bloqueo_expira_en'] as $col) {
+                      'origen_bloqueo', 'bloqueo_expira_en', 'solo_humano', 'automatizacion_override'] as $col) {
                 if ($item->isDirty($col)) {
                     $cambios[$col] = ['antes' => $item->getOriginal($col), 'despues' => $item->{$col}];
                 }
@@ -1015,6 +1065,48 @@ TXT;
     {
         // Columna primero (fuente nueva); el rótulo en el título es el fallback legacy.
         return $this->origen_bloqueo === 'humano' || $this->tieneRotuloBloqueo();
+    }
+
+    /** #2155 — rótulo de retención al INICIO del título: `[SOLO HUMANO …]` o `[… root]`. */
+    public const RE_ROTULO_SOLO_HUMANO = '/^\s*\[(?:[^\]]*SOLO[\s_-]+HUMANO\b[^\]]*|[^\]]*\broot\s*)\]/iu';
+
+    public static function tituloPideSoloHumano(?string $title): bool
+    {
+        return (bool) preg_match(self::RE_ROTULO_SOLO_HUMANO, (string) $title);
+    }
+
+    /**
+     * #2155 — PUNTO ÚNICO: ¿una persona retuvo este item? Devuelve el motivo, o null.
+     * Ningún carril automático (ya decidido, mecánico, política de la Torre, auto-merge) aprueba
+     * ni suelta lo que aquí devuelve motivo.
+     *
+     * `solo_humano_at` NO cuenta: al liberar un item se apaga `solo_humano` y la fecha se queda.
+     * `excluir_pool_automatico` tampoco va aquí: es el estado normal de lo que espera merge; los
+     * carriles de aprobación lo revisan aparte.
+     *
+     * Si el item llegó con columnas recortadas, las que faltan se leen de la BD: una columna
+     * ausente llega `null` sin error y se leería como «sin retención».
+     */
+    public function retenidoPorPersona(): ?string
+    {
+        $columnas = ['title', 'solo_humano', 'automatizacion_override', 'requiere_sesion_supervisada', 'origen_bloqueo'];
+        $datos    = $this->getAttributes();
+        $faltan   = array_values(array_diff($columnas, array_keys($datos)));
+        $item     = $this;
+
+        if ($faltan && $this->exists) {
+            $fila = static::query()->whereKey($this->getKey())->first($faltan);
+            $item = (new static)->setRawAttributes($datos + ($fila?->getAttributes() ?? []));
+        }
+
+        return match (true) {
+            (bool) $item->solo_humano                      => 'Item marcado `solo_humano`: sólo lo mueve una persona.',
+            $item->automatizacion_override === 'manual'    => 'Item en automatización `manual`: ningún carril automático lo toca.',
+            (bool) $item->requiere_sesion_supervisada      => 'Item marcado `requiere_sesion_supervisada`: Irving pidió estar presente, no se auto-despacha.',
+            $item->tieneFrenoHumano()                      => 'Item con freno humano vigente: decisión de Irving por definición.',
+            static::tituloPideSoloHumano($item->title)     => 'El título lleva rótulo SOLO HUMANO / root: sólo lo mueve una persona.',
+            default                                        => null,
+        };
     }
 
     /**
@@ -1280,6 +1372,8 @@ TXT;
         // comparten `scopeDespachable` y el UPDATE atómico de `claimNextParalelo` (también el
         // despacho dirigido), todos los caminos de reclamo quedan cubiertos.
         $q->where(fn ($x) => $x->whereNull('solo_humano')->orWhere('solo_humano', false))
+          // #2155 — `manual` también frena el reclamo de un item YA aprobado.
+          ->where(fn ($x) => $x->whereNull('automatizacion_override')->orWhere('automatizacion_override', '!=', 'manual'))
           ->where(fn ($x) => $x->whereNull('excluir_pool_automatico')->orWhere('excluir_pool_automatico', false))
           ->where(fn ($x) => $x->whereNull('esperando_merge_irving')->orWhere('esperando_merge_irving', false))
           // #921 — un item AGENDADO a futuro no es trabajo pendiente: fuera del pool hasta su fecha,
@@ -1362,8 +1456,7 @@ TXT;
      * mandan a «Esperan tu decisión» y ninguna persona lo ha vuelto a aprobar desde entonces (eso
      * reinicia `vueltas_vacias`, ver `booted()`). Ningún actor automático lo re-aprueba.
      *
-     * Si el item salió de una consulta con columnas recortadas (`circuito:destrabar-bandeja` usa
-     * `COLUMNAS_NECESARIAS`) y no trae `vueltas_vacias`, se lee de la BD: con la columna ausente
+     * Si el item salió de una consulta con columnas recortadas (un `select` corto) y no trae `vueltas_vacias`, se lee de la BD: con la columna ausente
      * el contador llegaba `null` → 0, y el carril mecánico re-aprobaba #1000 cada 6 minutos.
      */
     public function agotoVueltasVacias(): bool
@@ -1547,6 +1640,12 @@ TXT;
                     . ($this->motivo_bloqueo ? ' (' . $this->motivo_bloqueo . ')' : '')
                     . ': el circuito no lo va a tomar mientras siga puesto. Aprobar y desbloquear son '
                     . 'dos cosas distintas — si ya quieres que corra, quita el freno.'];
+        }
+
+        if ($this->automatizacion_override === 'manual') {
+            return ['code' => 'override_manual', 'accion' => 'cambiar_automatizacion',
+                'error' => 'Este item está en automatización «manual»: ninguna terminal lo toma aunque esté aprobado. '
+                    . 'Si ya quieres que corra, cambia su automatización a «hereda».'];
         }
 
         if ($this->esperando_merge_irving) {
@@ -2628,5 +2727,14 @@ TXT;
                      ->orderByRaw("FIELD(priority,'baja','media','alta') DESC")
                      ->orderBy('position')
                      ->orderBy('id');
+    }
+
+    /**
+     * #1741 — decision_fuente es varchar(32); una fuente larga (p. ej. "sesion:<persona> (<detalle>)")
+     * hacía fallar el UPDATE con SQLSTATE 22001 y la decisión no se guardaba. Se recorta al escribir.
+     */
+    public function setDecisionFuenteAttribute($value): void
+    {
+        $this->attributes['decision_fuente'] = $value === null ? null : mb_substr((string) $value, 0, 32);
     }
 }

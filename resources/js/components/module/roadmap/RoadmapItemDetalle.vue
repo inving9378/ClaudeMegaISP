@@ -6,6 +6,24 @@
       <h1 class="rid-title"><span class="rid-idnum">#{{ item.id }}</span> {{ item.title }}</h1>
     </div>
 
+    <!-- #1821 — visto bueno visual: solo con permiso y con el item esperándolo. Sin caducidad por tiempo. -->
+    <div v-if="item.visto_bueno && item.visto_bueno.pendiente && item.visto_bueno.puede" class="rid-section rid-vb">
+      <strong>Visto bueno visual pendiente</strong>
+      <span v-if="item.visto_bueno.desde"> · esperando desde {{ fecha(item.visto_bueno.desde) }}</span>
+      <span v-if="item.visto_bueno.rechazos"> · rechazos previos: {{ item.visto_bueno.rechazos }}</span>
+      <div class="rid-vb-acc">
+        <q-btn color="positive" icon="check" label="Aprobar" :loading="vbBusy" @click="vbAprobar" />
+        <q-btn color="negative" icon="close" label="Rechazar" :disable="vbBusy" @click="vbRechazando = !vbRechazando" />
+      </div>
+      <div v-if="vbRechazando" class="rid-vb-rech">
+        <q-input v-model="vbComentario" type="textarea" outlined dense autogrow
+                 label="¿Qué hay que corregir? (obligatorio)" />
+        <q-btn color="negative" label="Confirmar rechazo" :loading="vbBusy"
+               :disable="vbComentario.trim().length < 3" @click="vbRechazar" />
+      </div>
+      <div v-if="vbMsg" class="rid-vb-msg">{{ vbMsg }}</div>
+    </div>
+
     <!-- #936 — depende de #935 (DiagnosticoItemService): item.diagnostico = {causa, explicacion, accion, procedencia}.
          Ausente/null mientras #935 no exista → el bloque simplemente no se renderiza (no-op). -->
     <div v-if="item.diagnostico" class="rid-diag" :class="diagCls(item.diagnostico.causa)">
@@ -116,6 +134,7 @@
 </template>
 
 <script>
+import { ref } from 'vue';
 import { darkMode } from '../../../hook/appConfig.js';
 
 export default {
@@ -140,11 +159,32 @@ export default {
             aprobado_revisor:   'aprobado (revisor)',
             requiere_irving:    'requiere decisión de Irving',
             aprobado_irving:    'aprobado (Irving)',
+            'listo-para-ver':   'listo para ver (visto bueno visual)',
             rechazado:          'rechazado',
             en_progreso:        'en progreso',
             completado:         'completado',
             cancelado:          'cancelado',
         };
+        // #1821 — visto bueno visual (aprobar → merge / rechazar → vuelve a ejecución).
+        const vbBusy = ref(false);
+        const vbRechazando = ref(false);
+        const vbComentario = ref('');
+        const vbMsg = ref('');
+        const vbPost = async (accion, body = {}) => {
+            vbBusy.value = true;
+            try {
+                const { data } = await window.axios.post(`/api/roadmap/item/${item.id}/visto-bueno/${accion}`, body);
+                vbMsg.value = data.mensaje || 'Listo.';
+                setTimeout(() => window.location.reload(), 1500);
+            } catch (e) {
+                vbMsg.value = e?.response?.data?.mensaje || e?.response?.data?.message || 'No se pudo completar la acción.';
+            } finally {
+                vbBusy.value = false;
+            }
+        };
+        const vbAprobar = () => vbPost('aprobar');
+        const vbRechazar = () => vbPost('rechazar', { comentario: vbComentario.value });
+
         const estadoTxt = (e) => ESTADOS[e] || e || '—';
         const estadoCls = (e) => {
             if (e === 'completado') return 'rid-badge-ok';
@@ -215,12 +255,16 @@ export default {
         }
 
         const fmtBytes = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n >= 1024 ? Math.round(n / 1024) + ' KB' : (n || 0) + ' B'); // #9991165
-        return { item, subtasks, fmtBytes, darkMode, lvClass, estadoTxt, estadoCls, textoOpcion, esElegida, textoLog, fecha, diagIcon, diagCls, diagAcciones };
+        return { item, subtasks, fmtBytes, darkMode, lvClass, estadoTxt, estadoCls, textoOpcion, esElegida, textoLog, fecha, diagIcon, diagCls, diagAcciones, vbBusy, vbRechazando, vbComentario, vbMsg, vbAprobar, vbRechazar };
     },
 };
 </script>
 
 <style scoped>
+.rid-vb { border: 1px solid #f0b429; background: rgba(240,180,41,.12); padding: 10px 14px; border-radius: 8px; }
+.rid-vb-acc { display: flex; gap: 8px; margin-top: 8px; }
+.rid-vb-rech { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.rid-vb-msg { margin-top: 6px; font-weight: 600; }
 .rid-wrap{max-width:920px;margin:24px auto;padding:24px;font-family:inherit;color:#1f2937;}
 .rid-dark{color:#e5e7eb;}
 .rid-head{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:8px;}
@@ -266,7 +310,7 @@ export default {
 .rid-pending{color:#92400e;}
 
 .rid-section{margin-bottom:20px;}
-.rid-resumen{font-size:1.05rem;font-weight:500;background:#f9fafb;border-left:3px solid #6366f1;padding:10px 14px;border-radius:4px;}
+.rid-resumen{font-size:1.05rem;font-weight:500;background:#f9fafb;border-left:3px solid var(--mn-principal);padding:10px 14px;border-radius:4px;}
 .rid-dark .rid-resumen{background:#1f2937;}
 .rid-h2{font-size:.95rem;font-weight:700;margin:0 0 6px;color:#374151;}
 .rid-dark .rid-h2{color:#d1d5db;}

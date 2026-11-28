@@ -7,6 +7,7 @@ use App\Modules\Addons\Talento\Models\TalentoCajaBaseline;
 use App\Modules\Addons\Talento\Models\TalentoColaborador;
 use App\Modules\Addons\Talento\Models\TalentoHealthBonusLog;
 use App\Modules\Addons\Talento\Models\TalentoLedgerEntry;
+use App\Modules\Addons\Talento\Models\TalentoPenalty;
 use App\Modules\Addons\Talento\Models\TalentoWorkOrder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -34,8 +35,7 @@ class HealthBonusService
             return $previo;
         }
 
-        $bonusAmount = (float) (DB::table('settings')->where('key', 'talento_health_bonus_amount')->value('value') ?? 30);
-        $maxLossDb   = (float) (DB::table('settings')->where('key', 'talento_health_bonus_max_loss_db')->value('value') ?? 1.0);
+        [$bonusAmount, $maxLossDb] = $this->parametros($order->colaborador);
 
         // Resolve caja_ref from the order
         $cajaRef     = $this->resolveCajaRef($order);
@@ -108,8 +108,7 @@ class HealthBonusService
             return $previo;
         }
 
-        $bonusAmount = (float) (DB::table('settings')->where('key', 'talento_health_bonus_amount')->value('value') ?? 30);
-        $maxLossDb   = (float) (DB::table('settings')->where('key', 'talento_health_bonus_max_loss_db')->value('value') ?? 1.0);
+        [$bonusAmount, $maxLossDb] = $this->parametros($colaborador);
 
         // UNI-T D8b-2: mismo reconocimiento por rol que el pago (apagado = factor 1.0, sin cambio).
         $bonusAmount = round($bonusAmount * app(ReconocimientoPorRolService::class)->factor('task', (int) $task->id, (int) $userId), 2);
@@ -160,6 +159,26 @@ class HealthBonusService
                 $val = (float)$raw;
                 if ($val < 0) { $clientPwr = $val; $powerSource = 'client_additional'; }
             }
+        }
+
+        // 18-nov-2026 (plática Irving–David): si el cliente quedó en el rango bajo o fuera de rango, castigo
+        // del puesto en vez de bono. Va antes de mirar la caja: la potencia del cliente basta para saberlo.
+        if ($clientPwr !== null && $task->is_billable && ($castigo = $this->castigoPorPotencia($colaborador, $clientPwr))) {
+            $this->aplicarCastigo($task, $colaborador, $castigo);
+
+            return TalentoHealthBonusLog::create([
+                'tarea_id'           => $task->id,
+                'colaborador_id'     => $colaborador->id,
+                'caja_ref'           => $cajaRef,
+                'baseline_power_dbm' => $baselinePwr,
+                'client_power_dbm'   => $clientPwr,
+                'loss_db'            => $baselinePwr !== null ? round($baselinePwr - $clientPwr, 2) : null,
+                'max_loss_db'        => $maxLossDb,
+                'bonus_awarded'      => false,
+                'bonus_amount'       => 0,
+                'power_source'       => $powerSource,
+                'skip_reason'        => $castigo['motivo'],
+            ]);
         }
 
         if ($baselinePwr === null || $clientPwr === null) {
@@ -229,6 +248,101 @@ class HealthBonusService
      * J2a: con el interruptor encendido, si ya hay un movimiento 'bonus' de ese origen y colaborador
      * devuelve el log existente (marcado con ya_existia) en vez de evaluar/pagar otra vez.
      */
+    /**
+     * Monto y pérdida máxima del bono (18-nov-2026, F2b): los de la regla de sueldo de su puesto si trae
+     * bono_calidad; si no, los generales de Talento → Potencia de cajas, como antes.
+     * @return array{0: float, 1: float}
+     */
+    private function parametros(?TalentoColaborador $colaborador): array
+    {
+        $monto = (float) (DB::table('settings')->where('key', 'talento_health_bonus_amount')->value('value') ?? 30);
+        $tolerancia = (float) (DB::table('settings')->where('key', 'talento_health_bonus_max_loss_db')->value('value') ?? 1.0);
+
+        $regla = $this->reglaDelPuesto($colaborador);
+        if ($regla && $regla->bono_calidad !== null) {
+            $monto = (float) $regla->bono_calidad;
+            $tolerancia = $regla->calidad_max_db !== null ? (float) $regla->calidad_max_db : $tolerancia;
+        }
+
+        return [$monto, $tolerancia];
+    }
+
+    /** La regla de sueldo del puesto de la persona (la que trae sus bonos y castigos), o null. */
+    private function reglaDelPuesto(?TalentoColaborador $colaborador): ?\App\Modules\Addons\Talento\Models\TalentoWeeklyRule
+    {
+        $user = $colaborador?->user;
+        if (! $user) {
+            return null;
+        }
+        $reglas = app(TalentoWeeklyRuleEvaluationService::class);
+
+        return $reglas->reglaDePagoPara($reglas->rolesDeNegocio($user), $user->login_user);
+    }
+
+    /**
+     * Castigo del puesto por la potencia con que quedó el cliente (18-nov-2026), o null:
+     *  - peor que calidad_dbm_fuera (p. ej. -27.8 con -27) → descuento_calidad_fuera;
+     *  - calidad_dbm_bajo o menos (p. ej. -26.4 con -26)   → descuento_calidad_bajo.
+     * @return array{monto: float, motivo: string}|null
+     */
+    private function castigoPorPotencia(TalentoColaborador $colaborador, float $clientPwr): ?array
+    {
+        $regla = $this->reglaDelPuesto($colaborador);
+        if (! $regla) {
+            return null;
+        }
+        $dbm = fn ($v) => rtrim(rtrim(number_format((float) $v, 2, '.', ''), '0'), '.');
+        if ($regla->calidad_dbm_fuera !== null && (float) $regla->descuento_calidad_fuera > 0 && $clientPwr < (float) $regla->calidad_dbm_fuera) {
+            return [
+                'monto'  => (float) $regla->descuento_calidad_fuera,
+                'motivo' => "Castigo: el cliente quedó en {$dbm($clientPwr)} dBm, fuera de rango (peor que {$dbm($regla->calidad_dbm_fuera)} dBm)",
+            ];
+        }
+        if ($regla->calidad_dbm_bajo !== null && (float) $regla->descuento_calidad_bajo > 0 && $clientPwr <= (float) $regla->calidad_dbm_bajo) {
+            return [
+                'monto'  => (float) $regla->descuento_calidad_bajo,
+                'motivo' => "Castigo: el cliente quedó en {$dbm($clientPwr)} dBm, en el rango bajo ({$dbm($regla->calidad_dbm_bajo)} dBm o menos)",
+            ];
+        }
+
+        return null;
+    }
+
+    /**
+     * El castigo es una penalización «Potencia baja del cliente» (se puede apelar) que cae en la semana en
+     * que se validó la orden. La firma quien valida; sin sesión, MEGAISP. Una sola vez por orden.
+     */
+    private function aplicarCastigo(Task $task, TalentoColaborador $colaborador, array $castigo): void
+    {
+        $tipo = DB::table('talento_penalty_types')->where('name', 'Potencia baja del cliente')->value('id');
+        if (! $tipo) {
+            return; // falta la migración del tipo: no se castiga a ciegas
+        }
+        $nota = "Orden #{$task->id}. {$castigo['motivo']}.";
+        if (TalentoPenalty::where('colaborador_id', $colaborador->id)->where('penalty_type_id', $tipo)
+            ->where('notes', 'like', "Orden #{$task->id}.%")->exists()) {
+            return;
+        }
+        $penalties = app(PenaltyService::class);
+        $firma = $penalties->firmanteDe(auth()->user() ?? \App\Models\User::systemBot());
+        if (! $firma) {
+            return;
+        }
+        $w = \App\Modules\Addons\Talento\Support\PayWeek::boundsFor(
+            $task->validated_at ? \Carbon\Carbon::parse($task->validated_at) : now()
+        );
+        $penalties->apply([
+            'colaborador_id'  => $colaborador->id,
+            'penalty_type_id' => $tipo,
+            'amount'          => $castigo['monto'],
+            'applied_by'      => $firma->id,
+            'created_by'      => auth()->id(),
+            'period_start'    => $w['period_start'],
+            'period_end'      => $w['period_end'],
+            'notes'           => $nota,
+        ]);
+    }
+
     private function bonoYaRegistrado(string $refType, int $refId, $colaboradorId, string $logCol): ?TalentoHealthBonusLog
     {
         if (! config('unificacion.interruptores.bono_salud_idempotente')) {

@@ -11,7 +11,7 @@
 
                     <div class="row align-items-center">
                         <div class="col-sm">
-                            <div id="transaction-total" data-colors='["#777aca", "#5156be", "#a8aada"]' class="apex-charts"></div>
+                            <div id="transaction-total" data-colors='["--mn-400", "--mn-principal", "--mn-300"]' class="apex-charts"></div>
                         </div>
                         <div class="col-sm align-self-center">
                             <div class="mt-4 mt-sm-0">

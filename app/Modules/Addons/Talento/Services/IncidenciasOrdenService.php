@@ -2,14 +2,20 @@
 
 namespace App\Modules\Addons\Talento\Services;
 
+use App\Models\Task;
+use App\Models\User;
+use App\Modules\Addons\Talento\Controllers\TalentoMobileApiController;
+use App\Modules\Addons\Talento\Models\TalentoColaborador;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * Incidencias de órdenes en `tasks` (#1326): lo que el técnico reporta con «No puedo completar».
+ * Incidencias de órdenes en `tasks` (#1326): lo que el técnico reporta con «No puedo completar» (desde la app 1.39,
+ * «Cancelar orden»: pide cancelarla y el supervisor la aprueba —se elimina— o la rechaza —se la regresa—).
  *
- * Una incidencia sin atender manda la orden al supervisor: el técnico la ve como «Incidencia» y no la
+ * Una incidencia sin atender manda la orden al supervisor: el técnico ya no la ve en sus listas (solo su detalle, como «Incidencia») y no la
  * puede iniciar, y quien gestiona órdenes la ve en la bandeja de Talento › Órdenes. Editarla,
  * reprogramarla, eliminarla o regresarla al técnico la deja atendida.
  */
@@ -70,6 +76,68 @@ class IncidenciasOrdenService
             ->from('talento_work_order_incidents as i')
             ->whereColumn('i.tarea_id', 'tasks.id')
             ->whereNull('i.atendida_at'));
+    }
+
+    /**
+     * Lo contrario: las que no tienen incidencia sin atender. 21-nov-2026 (David): la orden que el técnico canceló
+     * con «No puedo completar» sale de sus listas (Hoy, atrasadas, calendario, semana, mapa) mientras el supervisor
+     * la atiende; si se la regresa, vuelve a salirle. El detalle de la orden sí lo sigue abriendo.
+     */
+    public function scopeSinAbierta(Builder $query): Builder
+    {
+        if (! self::disponible()) {
+            return $query;
+        }
+
+        return $query->whereNotExists(fn ($q) => $q->select(DB::raw(1))
+            ->from('talento_work_order_incidents as i')
+            ->whereColumn('i.tarea_id', 'tasks.id')
+            ->whereNull('i.atendida_at'));
+    }
+
+    /**
+     * Aviso al teléfono de quien tiene que atenderla (21-nov-2026): quien asignó la orden y el jefe directo del
+     * técnico, si gestionan órdenes. En la web la ven en la bandeja de Talento › Órdenes.
+     */
+    public function avisarSupervisor(Task $task, User $tecnico, string $motivo, ?string $nota): void
+    {
+        $jefe = TalentoColaborador::where('user_id', $tecnico->id)->value('supervisor_id');
+        $ids = array_filter([(int) $task->assigned_by, (int) TalentoColaborador::whereKey($jefe)->value('user_id')]);
+        $quien = trim($tecnico->name . ' ' . $tecnico->father_last_name);
+        $texto = mb_strimwidth(trim((self::MOTIVOS[$motivo] ?? $motivo) . ($nota ? ": {$nota}" : '')), 0, 160, '…');
+
+        foreach (User::whereIn('id', array_unique($ids))->where('id', '!=', $tecnico->id)->get() as $supervisor) {
+            if (! $supervisor->can('talento.work_orders.manage')) {
+                continue;
+            }
+            try {
+                TalentoMobileApiController::sendPushToUser(
+                    $supervisor->id,
+                    'Orden cancelada por el técnico',
+                    "{$quien} no pudo hacer la orden #{$task->id}. {$texto}",
+                    ['type' => 'incidencia_reportada', 'tarea_id' => (string) $task->id]
+                );
+            } catch (\Throwable $e) {
+                Log::warning('Talento incidencias: no salió el aviso al supervisor', ['task_id' => $task->id, 'error' => $e->getMessage()]);
+            }
+        }
+    }
+
+    /** El supervisor no aprobó la cancelación: la orden le vuelve a salir al técnico y se le avisa. */
+    public function avisarRechazo(Task $task): void
+    {
+        foreach ($task->users()->get(['users.id']) as $tecnico) {
+            try {
+                TalentoMobileApiController::sendPushToUser(
+                    $tecnico->id,
+                    'No se aprobó la cancelación',
+                    "Tu supervisor no aprobó cancelar la orden #{$task->id}; sigue en tu lista.",
+                    ['type' => 'ot_assigned', 'ot_id' => $task->id]
+                );
+            } catch (\Throwable $e) {
+                Log::warning('Talento incidencias: no salió el aviso al técnico', ['task_id' => $task->id, 'error' => $e->getMessage()]);
+            }
+        }
     }
 
     /** Deja atendidas las incidencias abiertas de una orden. Devuelve cuántas. */

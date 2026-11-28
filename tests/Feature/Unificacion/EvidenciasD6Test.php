@@ -21,7 +21,7 @@ class EvidenciasD6Test extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->assertSame('megaisp_test', DB::connection()->getDatabaseName(), 'Solo en megaisp_test');
+        $this->assertTrue(\Tests\GuardBaseDePruebas::esBaseDePruebas(DB::connection()->getDatabaseName()), 'Solo en megaisp_test');
     }
 
     /** Orden de Talento con un tipo propio; $conDbm = el tipo exige la lectura de potencia. */

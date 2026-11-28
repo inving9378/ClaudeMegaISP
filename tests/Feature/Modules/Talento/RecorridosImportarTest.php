@@ -119,7 +119,9 @@ class RecorridosImportarTest extends TestCase
         $show = $this->actingAs($this->gestor)->getJson("/talento/api/recorridos/{$rec->id}")->assertOk();
         $this->assertSame(['categoría', 'severidad', 'descripción', 'ubicación'], $show->json('hallazgos.2.faltantes'));
         $this->assertTrue($show->json('puede_editar'));
-        $this->assertCount(9, $show->json('categorias'));
+        // 25-nov-2026: todas las del catálogo, activas o no, con su carpeta.
+        $this->assertCount(TalentoHallazgoCategoria::count(), $show->json('categorias'));
+        $this->assertContains('Obra civil', array_column($show->json('categorias'), 'grupo'));
         $this->actingAs($this->gestor)->get($show->json('hallazgos.0.fotos.0.url'))->assertOk()->assertHeader('Content-Type', 'image/jpeg');
         $this->actingAs($this->gestor)->get("/talento/api/recorridos/{$rec->id}/original")->assertOk();
     }
@@ -164,9 +166,9 @@ class RecorridosImportarTest extends TestCase
         $this->actingAs($this->gestor)->postJson("/talento/api/recorridos/$id/enviar")->assertStatus(422)
             ->assertJsonPath("errors.hallazgos.$hid", ['categoría', 'severidad', 'descripción']);
 
-        $otro = TalentoHallazgoCategoria::where('nombre', 'Otro')->value('id');
+        $corte = TalentoHallazgoCategoria::where('nombre', 'Corte de FO')->value('id');
         $this->actingAs($this->gestor)->putJson("/talento/api/recorridos/$id/hallazgos/$hid", [
-            'categoria_id' => $otro, 'severidad' => 'alta', 'descripcion' => 'Cable de prueba colgando',
+            'categoria_id' => $corte, 'severidad' => 'alta', 'descripcion' => 'Cable de prueba colgando',
         ])->assertOk()->assertJsonPath('hallazgos.0.faltantes', []);
 
         $this->actingAs($this->gestor)->postJson("/talento/api/recorridos/$id/enviar")->assertOk()
@@ -224,8 +226,8 @@ class RecorridosImportarTest extends TestCase
             ->assertJsonPath('0.id', $this->col->id)->assertJsonCount(1);
 
         $nueva = $this->actingAs($this->gestor)->postJson('/talento/api/hallazgo-categorias', [
-            'nombre' => 'Categoría de prueba', 'severidad_sugerida' => 'media',
-        ])->assertCreated();
+            'nombre' => 'Categoría de prueba', 'grupo' => 'Obra civil', 'severidad_sugerida' => 'media',
+        ])->assertCreated()->assertJsonPath('grupo', 'Obra civil');
         $this->assertGreaterThan(90, $nueva->json('orden'));
         $this->actingAs($this->gestor)->postJson('/talento/api/hallazgo-categorias', ['nombre' => 'Otro'])->assertStatus(422);
 
@@ -237,8 +239,8 @@ class RecorridosImportarTest extends TestCase
         $this->actingAs($this->gestor)->putJson('/talento/api/hallazgo-categorias/' . $nueva->json('id'), [
             'nombre' => 'Categoría de prueba', 'activo' => false,
         ])->assertOk()->assertJsonPath('activo', false);
-        $poste = TalentoHallazgoCategoria::where('nombre', 'Poste dañado o inclinado')->value('id');
-        $this->actingAs($this->gestor)->putJson("/talento/api/recorridos/$id/hallazgos/$hid", ['categoria_id' => $poste])->assertOk();
+        $patrullaje = TalentoHallazgoCategoria::where('nombre', 'Patrullaje')->value('id');
+        $this->actingAs($this->gestor)->putJson("/talento/api/recorridos/$id/hallazgos/$hid", ['categoria_id' => $patrullaje])->assertOk();
         $this->actingAs($this->gestor)->putJson("/talento/api/recorridos/$id/hallazgos/$hid", ['categoria_id' => $nueva->json('id')])
             ->assertStatus(422)->assertJsonValidationErrors('categoria_id');
     }

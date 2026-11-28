@@ -1,8 +1,11 @@
 <?php
 
 use App\Modules\Addons\CrmEmpresarial\Controllers\ConfiguracionServicioController;
+use App\Modules\Addons\CrmEmpresarial\Controllers\ContratoController;
 use App\Modules\Addons\CrmEmpresarial\Controllers\ConversionController;
 use App\Modules\Addons\CrmEmpresarial\Controllers\DocumentoEmisionController;
+use App\Modules\Addons\CrmEmpresarial\Controllers\FirmaController;
+use App\Modules\Addons\CrmEmpresarial\Controllers\PlantillaMarkdownController;
 use App\Modules\Addons\CrmEmpresarial\Controllers\PropuestaController;
 use App\Modules\Addons\CrmEmpresarial\Controllers\SegmentoController;
 use Illuminate\Support\Facades\Route;
@@ -39,7 +42,27 @@ Route::middleware(['web', 'auth', 'check_route_permission'])
         Route::get('/api/expedientes/{expediente}/conversion', [ConversionController::class, 'estado'])->name('conversion.estado');
         Route::post('/api/expedientes/{expediente}/conversion', [ConversionController::class, 'convertir'])->name('conversion.convertir');
 
+        // Contratos empresariales (item #564)
+        Route::get('/api/expedientes/{expediente}/contratos', [ContratoController::class, 'index'])->name('contratos.index');
+        Route::get('/api/contratos/{uuid}', [ContratoController::class, 'show'])->name('contratos.show');
+        Route::post('/api/propuestas/{propuesta}/contrato', [ContratoController::class, 'generar'])->name('contratos.generar');
+        Route::put('/api/contratos/{uuid}', [ContratoController::class, 'editar'])->name('contratos.editar');
+        Route::post('/api/contratos/{uuid}/transicion', [ContratoController::class, 'transicion'])->name('contratos.transicion');
+        Route::post('/api/contratos/{uuid}/derivar', [ContratoController::class, 'derivar'])->name('contratos.derivar');
+
+        // Firma desde el expediente (item #566)
+        Route::get('/api/expedientes/{expediente}/firmas', [FirmaController::class, 'index'])->name('firmas.index');
+        Route::post('/api/expedientes/{expediente}/firmas', [FirmaController::class, 'enviar'])->name('firmas.enviar');
+        Route::post('/api/firmas/{vinculo}/reenviar', [FirmaController::class, 'reenviar'])->name('firmas.reenviar');
+        Route::post('/api/firmas/{vinculo}/cancelar', [FirmaController::class, 'cancelar'])->name('firmas.cancelar');
+
         // Emisiones de documento (item #604)
         Route::get('/api/emisiones/{uuid}', [DocumentoEmisionController::class, 'show'])->name('emisiones.show');
         Route::get('/api/emisiones/{uuid}/{formato}', [DocumentoEmisionController::class, 'descargar'])->name('emisiones.descargar');
+    
+        // Plantillas Markdown de Internet dedicado: importar, vista previa, emitir demo, historial (item #561)
+        Route::get('/plantillas-markdown', [PlantillaMarkdownController::class, 'index'])->name('plantillas-md.index');
+        Route::post('/plantillas-markdown', [PlantillaMarkdownController::class, 'importar'])->name('plantillas-md.importar');
+        Route::get('/plantillas-markdown/{id}/vista-previa', [PlantillaMarkdownController::class, 'vistaPrevia'])->name('plantillas-md.vista-previa');
+        Route::post('/plantillas-markdown/{id}/emitir', [PlantillaMarkdownController::class, 'emitir'])->name('plantillas-md.emitir');
     });

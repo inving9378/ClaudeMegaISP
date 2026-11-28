@@ -151,6 +151,9 @@ function singleKey(term, key) {
 
 export const newWindow = (term) => singleKey(term, "c");
 
+// Historial: copy-mode de tmux (C-b [). El historial real vive en tmux (history-limit 50000).
+export const enterCopyMode = (term) => singleKey(term, "[");
+
 export function selectWindow(term, tab) {
     if (!tab || !WINDOW_ID.test(tab.id) || !Number.isInteger(tab.index)) return false;
     if (tab.index <= 9) return singleKey(term, String(tab.index));

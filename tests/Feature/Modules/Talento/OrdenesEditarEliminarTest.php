@@ -203,13 +203,25 @@ class OrdenesEditarEliminarTest extends TestCase
         $this->assertNotNull($hecha->fresh());
     }
 
-    public function test_fuera_de_pendiente_no_se_edita_ni_elimina_aunque_se_llame_a_la_api(): void
+    public function test_en_curso_se_elimina_pero_no_se_edita_y_cerradas_no_aceptan_ninguno(): void
     {
         $gestor = $this->gestor();
         $col    = $this->colaborador();
         $dia    = now()->addDays(4)->format('Y-m-d');
-        $casos  = [
-            'en curso'   => $this->orden($col, "$dia 08:00:00", 'InProgress'),
+
+        // En curso: editar sigue prohibido (422); eliminar se permite desde #1860.
+        $enCurso = $this->orden($col, "$dia 08:00:00", 'InProgress');
+        $this->actingAs($gestor)->putJson("/talento/api/ordenes/{$enCurso->id}", ['notes' => 'no debe entrar'])
+            ->assertStatus(422)
+            ->assertJsonPath('error', OrdenPendienteService::MSG_NO_EDITABLE)
+            ->assertJsonPath('ya_no_pendiente', true);
+        $this->assertSame('nota original', Task::find($enCurso->id)->description, 'en curso: no se editó');
+        $this->actingAs($gestor)->deleteJson("/talento/api/ordenes/{$enCurso->id}", ['motivo' => 'duplicada'])
+            ->assertOk();
+        $this->assertNull(Task::find($enCurso->id), 'en curso: salió de los listados');
+
+        // Completada, validada y cancelada: ni editar ni eliminar.
+        $casos = [
             'completada' => $this->orden($col, "$dia 10:00:00", 'Done'),
             'validada'   => $this->orden($col, "$dia 12:00:00", 'Done', ['validated_at' => now()]),
             'cancelada'  => $this->orden($col, "$dia 14:00:00", 'Archivado'),
@@ -222,14 +234,12 @@ class OrdenesEditarEliminarTest extends TestCase
                 ->assertJsonPath('ya_no_pendiente', true);
             $this->actingAs($gestor)->deleteJson("/talento/api/ordenes/{$orden->id}", ['motivo' => 'duplicada'])
                 ->assertStatus(422)
-                ->assertJsonPath('error', OrdenPendienteService::MSG_NO_ELIMINABLE)
                 ->assertJsonPath('ya_no_pendiente', true);
 
             $fresca = Task::find($orden->id);
             $this->assertNotNull($fresca, "$caso: no se eliminó");
             $this->assertSame('nota original', $fresca->description, "$caso: no se editó");
         }
-        $this->assertSame(0, TalentoOrderEvent::whereIn('orden_id', collect($casos)->pluck('id'))->where('origen', 'task')->count());
     }
 
     public function test_pendiente_atrasada_si_se_edita_y_se_elimina(): void

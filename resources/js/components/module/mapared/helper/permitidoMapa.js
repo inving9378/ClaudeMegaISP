@@ -1,0 +1,148 @@
+// #2048 — «el árbol manda»: lo único que puede pintarse en el mapa es lo marcado en el árbol más lo que
+// toca una ruta o zona encendida. Lógica pura (sin Vue ni Leaflet) para poder probarla en Node.
+
+export const claveDeCapa = (id) => `layer-${id}`;
+
+/** Claves del árbol que toca una respuesta de ruta encendida: tramos, cajas y el site/OLT de origen. */
+export const clavesDeRuta = (datos) => {
+    const ids = [
+        ...(datos?.tramos ?? []).map((t) => t.layer_id),
+        ...(datos?.cajas ?? []).map((c) => c.id),
+        datos?.origen?.site_id,
+    ];
+    return [...new Set(ids.filter((id) => id != null).map(claveDeCapa))];
+};
+
+// #2061 — un cable que se ve solo por ser parte de una ruta encendida no se pinta pesado: queda como base tenue
+// bajo las hormigas. Marcado a mano conserva su estilo.
+export const ESTILO_CABLE_TENUE = { weight: 1.5, opacity: 0.25 };
+export const cableSoloPorRuta = (key, porRuta = [], encendidos = []) => porRuta.includes(key) && encendidos.includes(key);
+
+/** Atenúa o devuelve su estilo a la línea; el estilo pleno queda guardado en la capa. */
+export const atenuarCable = (capa, atenuar) => {
+    if (capa?.properties?.type !== "polyline" || typeof capa.setStyle !== "function") return;
+    if (atenuar && !capa.estiloPleno) {
+        capa.estiloPleno = { weight: capa.options.weight, opacity: capa.options.opacity };
+        capa.setStyle(ESTILO_CABLE_TENUE);
+    } else if (!atenuar && capa.estiloPleno) {
+        capa.setStyle(capa.estiloPleno);
+        capa.estiloPleno = null;
+    }
+};
+
+/** permitido = marcados ∪ encendido. */
+export const conjuntoPermitido = (marcados = [], porRuta = []) => new Set([...marcados, ...porRuta]);
+
+/** Una capa sin `key` no es un elemento de la red (p. ej. el pin de una dirección buscada): no se filtra. */
+export const estaPermitida = (permitidos, key) => key == null || permitidos.has(key);
+
+/**
+ * Sincroniza las marcas del árbol con las rutas encendidas.
+ * marcados: tickedNodes · porRuta: claves que marcó una ruta (no el usuario) · antes/ahora: claves que tocaban
+ * y tocan las rutas · cargando: hay rutas sin respuesta todavía (no se desmarca nada hasta saberlo).
+ * Devuelve { marcados, porRuta, tocadas }. Lo marcado a mano nunca se desmarca; lo que el usuario desmarque
+ * estando encendida la ruta no se vuelve a marcar solo.
+ */
+export const sincronizarMarcas = ({ marcados = [], porRuta = [], antes = [], ahora = [], cargando = false }) => {
+    const marcas = new Set(marcados);
+    const auto = new Set(porRuta.filter((k) => marcas.has(k)));
+    const ahoraSet = new Set(ahora);
+    if (!cargando) {
+        auto.forEach((k) => {
+            if (!ahoraSet.has(k)) {
+                marcas.delete(k);
+                auto.delete(k);
+            }
+        });
+    }
+    const yaTocadas = new Set(antes);
+    ahoraSet.forEach((k) => {
+        if (!yaTocadas.has(k) && !marcas.has(k)) {
+            marcas.add(k);
+            auto.add(k);
+        }
+    });
+    const tocadas = cargando ? [...new Set([...antes, ...ahora])] : [...ahoraSet];
+    return { marcados: [...marcas], porRuta: [...auto], tocadas };
+};
+
+/** Posición de cada caja de la ruta, por clave del árbol. */
+export const puntosDeRuta = (datos) =>
+    Object.fromEntries((datos?.cajas ?? []).filter((c) => c.posicion).map((c) => [claveDeCapa(c.id), [c.posicion.lat, c.posicion.lng]]));
+
+/** De los nodos que devolvió la zona, solo los pedidos. */
+export const nodosPorMarcar = (nodos, claves) => {
+    const pedidas = new Set(claves);
+    return (nodos ?? []).filter((n) => pedidas.has(n.key));
+};
+
+// #2152 — con rutas encendidas, la capa Clientes puede quedarse solo con los clientes de esas rutas.
+export const claveDeCliente = (id) => `client-${id}`;
+
+/** Clientes pintables de una ruta (`clientes_mapa`): clave del árbol → posición. */
+export const clientesDeRuta = (datos) =>
+    Object.fromEntries((datos?.clientes_mapa ?? []).map((c) => [claveDeCliente(c.id), [c.lat, c.lng]]));
+
+/** Una ruta cuenta como encendida mientras se calcula o si hay algo que pintar; una sin camino no filtra nada. */
+export const rutaFiltraClientes = (r) => !!r && (!!r.cargando || !!(r.datos?.tramos?.length || r.datos?.cajas?.length));
+
+/** Filtro de la capa Clientes: null = sin filtro (como siempre); si no, las claves que se pueden ver. */
+export const filtroDeClientes = ({ activo, hayRutas, clientes = {} }) => (activo && hayRutas ? new Set(Object.keys(clientes)) : null);
+
+/** `elegido`: el cliente que se acaba de buscar o abrir se ve aunque no sea de una ruta. */
+export const clienteVisible = (key, filtro, elegido = null) => filtro === null || filtro.has(key) || key === elegido;
+
+/** El interruptor «Solo de rutas encendidas» se recuerda por usuario; sin dato, activo. */
+export const claveSoloDeRutas = (usuarioId) => `mapared-solo-clientes-ruta:${usuarioId ?? "anon"}`;
+export const leerSoloDeRutas = (almacen, usuarioId) => {
+    try { return almacen?.getItem(claveSoloDeRutas(usuarioId)) !== "0"; } catch (e) { return true; }
+};
+export const guardarSoloDeRutas = (almacen, usuarioId, activo) => {
+    try { almacen?.setItem(claveSoloDeRutas(usuarioId), activo ? "1" : "0"); } catch (e) { /* solo sesión */ }
+};
+
+// Capas que piden sus datos a su propio endpoint: también se limitan al conjunto permitido.
+/** Cobertura: solo la de las NAPs permitidas. */
+export const filtrarCobertura = (features, permitidos) =>
+    (features ?? []).filter((f) => permitidos.has(claveDeCapa(f?.properties?.nap_id)));
+
+/** Cortes: solo los de una caja o troncal permitida. */
+export const filtrarCortes = (cortes, permitidos) =>
+    (cortes ?? []).filter((c) => permitidos.has(claveDeCapa(c.caja_id)) || permitidos.has(claveDeCapa(c.cable_id)));
+
+/** Los sectores no son elementos del árbol: solo se ven los montados sobre un marcador permitido (±~30 m). */
+export const TOLERANCIA_SECTOR = 0.0003;
+export const filtrarSectores = (features, puntos) =>
+    (features ?? []).filter((f) => {
+        const [lng, lat] = f?.geometry?.coordinates ?? [];
+        return puntos.some(([la, ln]) => Math.abs(la - lat) <= TOLERANCIA_SECTOR && Math.abs(ln - lng) <= TOLERANCIA_SECTOR);
+    });
+
+// «Encender toda la rama» (decisión de Irving): marcar el site o una carpeta a mano no cambia; esta opción
+// marca todo lo que cuelga y recuerda qué agregó, para apagar solo eso.
+/** Claves de los elementos (con posición) que cuelgan de un nodo del árbol ya armado. */
+export const hojasDeRama = (nodo) => {
+    const hojas = [];
+    const pila = [nodo];
+    while (pila.length) {
+        const n = pila.pop();
+        if (!n) continue;
+        if (n.coords || n.has_coords) hojas.push(n.key); // has_coords: árbol ligero (#2226)
+        (n.children ?? []).forEach((h) => pila.push(h));
+    }
+    return hojas;
+};
+
+/** Lo que estaba marcado por una ruta pasa a ser de la rama: apagar la ruta ya no lo desmarca. */
+export const encenderRama = ({ marcados = [], porRuta = [], hojas = [] }) => {
+    const marcas = new Set(marcados);
+    const auto = new Set(porRuta);
+    const agregadas = hojas.filter((k) => !marcas.has(k) || auto.has(k));
+    agregadas.forEach((k) => { marcas.add(k); auto.delete(k); });
+    return { marcados: [...marcas], porRuta: [...auto], agregadas };
+};
+
+export const apagarRama = ({ marcados = [], agregadas = [] }) => {
+    const fuera = new Set(agregadas);
+    return marcados.filter((k) => !fuera.has(k));
+};

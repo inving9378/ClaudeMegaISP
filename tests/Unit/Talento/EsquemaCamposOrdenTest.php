@@ -161,10 +161,19 @@ class EsquemaCamposOrdenTest extends TestCase
     public function test_checklist_acepta_texto_y_cantidad(): void
     {
         $r = E::normalizarChecklist(['Toallitas', ['label' => 'Fleje', 'cantidad' => '20', 'unidad' => 'm'], '  ', ['label' => 'X', 'cantidad' => 'mucho']]);
-        $this->assertSame(['label' => 'Toallitas', 'cantidad' => null, 'unidad' => null], $r['items'][0]);
+        // #1202 punto 4: sin artículo del inventario ligado, el material no se descuenta de la custodia.
+        $this->assertSame(['label' => 'Toallitas', 'cantidad' => null, 'unidad' => null, 'inventory_item_id' => null], $r['items'][0]);
         $this->assertSame(20.0, $r['items'][1]['cantidad']);
         $this->assertCount(3, $r['items']);
         $this->assertArrayHasKey('checklist.3.cantidad', $r['errors']);
+    }
+
+    public function test_checklist_liga_un_articulo_del_inventario_por_su_id(): void
+    {
+        $r = E::normalizarChecklist([['label' => 'Cinchos', 'inventory_item_id' => '42'], ['label' => 'Mal', 'inventory_item_id' => 'abc'], ['label' => 'Cero', 'inventory_item_id' => 0]]);
+        $this->assertSame(42, $r['items'][0]['inventory_item_id']);
+        $this->assertArrayHasKey('checklist.1.inventory_item_id', $r['errors']);
+        $this->assertArrayHasKey('checklist.2.inventory_item_id', $r['errors']);
     }
 
     public function test_titulo_con_identificadores_sin_repetir_tipo(): void

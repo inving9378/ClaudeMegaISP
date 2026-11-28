@@ -11,16 +11,6 @@
     @endif
 </div>
 
-@php
-function estadoFacturaBadge($estado) {
-    $e = strtolower($estado ?? '');
-    if (str_contains($e,'pagado') || str_contains($e,'paid')) return ['badge-success', 'Pagada'];
-    if (str_contains($e,'atrasado') || str_contains($e,'overdue')) return ['badge-danger', 'Atrasada'];
-    if (str_contains($e,'pagar')) return ['badge-warning', 'Pendiente'];
-    return ['badge-secondary', $estado];
-}
-@endphp
-
 <div class="card" style="padding:0; overflow:hidden">
     @if($facturas->isEmpty())
         <div style="text-align:center; padding:3rem; color:var(--text-muted)">
@@ -42,7 +32,7 @@ function estadoFacturaBadge($estado) {
             </thead>
             <tbody>
                 @foreach($facturas as $f)
-                    @php [$cls,$label] = estadoFacturaBadge($f->estado); @endphp
+                    @php [$cls,$label] = \App\Modules\Addons\PortalCliente\Support\EstadoFactura::insignia($f->estado); @endphp
                     <tr>
                         <td style="font-weight:600">{{ $f->number }}</td>
                         <td>{{ $f->document_date !== '0' && $f->document_date ? $f->document_date : '—' }}</td>
@@ -51,7 +41,7 @@ function estadoFacturaBadge($estado) {
                         <td style="color:var(--text-muted); font-size:.82rem">{{ $f->payment_date ?? '—' }}</td>
                         <td style="white-space:nowrap">
                             <a href="{{ route('portal.facturas.show', $f->id) }}" class="btn btn-outline btn-sm">Ver</a>
-                            @if(config('openpay.sandbox') && ! str_contains(strtolower($f->estado ?? ''), 'pagado'))
+                            @if(config('openpay.sandbox') && \App\Modules\Addons\PortalCliente\Support\EstadoFactura::pagable($f->estado))
                             <a href="{{ route('portal.facturas.show', $f->id) }}" class="btn btn-primary btn-sm" style="margin-left:.35rem">
                                 💳 Pagar
                             </a>

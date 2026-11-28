@@ -25,11 +25,97 @@ class RoadmapIntakeService
     {
     }
 
+    /** #2099 — únicos estados con los que puede NACER un item dado de alta desde fuera. */
+    public const ESTADOS_ALTA_EXTERNA = ['pendiente_revision', 'requiere_irving'];
+
+    /** #2099 — clases de item que se pueden dar de alta desde fuera. */
+    public const TIPOS_ALTA_EXTERNA = ['manual', 'hallazgo', 'respuesta'];
+
+    /** #2099 — campos del alta externa, compartidos por la API externa y el conector MCP. */
+    public function reglasAltaExterna(): array
+    {
+        return [
+            'title'             => ['required', 'string', 'max:255'],
+            'description'       => ['sometimes', 'nullable', 'string', 'max:20000'],
+            'prompt'            => ['sometimes', 'nullable', 'string', 'max:20000'],
+            'modulo'            => ['sometimes', 'nullable', 'string', 'max:100'],
+            'nivel_riesgo'      => ['sometimes', 'nullable', 'string', 'in:' . implode(',', RoadmapItem::NIVELES_RIESGO)],
+            'tipo'              => ['sometimes', 'nullable', 'string', 'in:' . implode(',', self::TIPOS_ALTA_EXTERNA)],
+            'estado_aprobacion' => ['sometimes', 'nullable', 'string', 'in:' . implode(',', self::ESTADOS_ALTA_EXTERNA)],
+            'origen_item_id'    => ['sometimes', 'nullable', 'integer', 'min:1'],
+        ];
+    }
+
+    /** #2099 — acepta los nombres en español (`titulo`, `descripcion`) además de los de siempre. */
+    public function aliasAlta(array $datos): array
+    {
+        foreach (['titulo' => 'title', 'descripcion' => 'description'] as $alias => $campo) {
+            if (array_key_exists($alias, $datos) && ! array_key_exists($campo, $datos)) {
+                $datos[$campo] = $datos[$alias];
+            }
+            unset($datos[$alias]);
+        }
+
+        return $datos;
+    }
+
+    /** Un alta externa necesita decir QUÉ hay que hacer: descripción o plan. */
+    public function sinContenido(array $datos): bool
+    {
+        return trim((string) ($datos['description'] ?? '')) === ''
+            && trim((string) ($datos['prompt'] ?? '')) === '';
+    }
+
+    /** Freno de mano: un lazo descontrolado del otro lado no puede inundar la Hoja de Ruta. Null = hay cupo. */
+    public function topeDiarioExterno(): ?string
+    {
+        $tope = (int) config('roadmap_externo.max_items_dia', 60);
+        $hoy  = RoadmapItem::where('created_at', '>=', now()->startOfDay())
+            ->where('log', 'like', '%"via":"externo"%')->count();
+        if ($tope <= 0 || $hoy < $tope) {
+            return null;
+        }
+
+        return "Tope diario de alta externa alcanzado ({$hoy}/{$tope}). Se reinicia mañana; "
+            . 'súbelo con ROADMAP_EXTERNAL_MAX_ITEMS_DIA si es intencional.';
+    }
+
+    /** Explica al emisor cómo quedó su alta. */
+    public function avisoAlta(RoadmapItem $item, ?string $nivelDeclarado): string
+    {
+        $aviso = "El item nace en {$item->estado_aprobacion} con nivel {$item->nivel_riesgo}: crear no aprueba.";
+        if ($nivelDeclarado !== null && $nivelDeclarado !== $item->nivel_riesgo) {
+            $aviso .= " Se pidió nivel {$nivelDeclarado}: desde fuera no se puede bajar de B y una "
+                . 'frontera dura lo sube a C.';
+        }
+
+        return $aviso;
+    }
+
+    /** Item ABIERTO con el mismo título normalizado (mayúsculas, acentos y espacios no cuentan). */
+    public function abiertoConMismoTitulo(string $title): ?RoadmapItem
+    {
+        $buscado = RoadmapDuplicadoService::normalizar($title);
+        $abiertos = RoadmapItem::query()
+            ->whereNotIn('estado_aprobacion', ['completado', 'cancelado', 'rechazado'])
+            ->whereNotIn('status', ['done', 'cancelled'])
+            ->whereNull('archivado_at')
+            ->select(['id', 'title']);
+
+        foreach ($abiertos->cursor() as $candidato) {
+            if (RoadmapDuplicadoService::normalizar((string) $candidato->title) === $buscado) {
+                return RoadmapItem::find($candidato->id);
+            }
+        }
+
+        return null;
+    }
+
     /**
      * Crea un item. Devuelve el item ya persistido.
      *
      * @param  array   $datos   title (req), description, prompt, modulo, nivel_riesgo, priority,
-     *                          origen_item_id, target_version
+     *                          origen_item_id, target_version, tipo, estado_aprobacion
      * @param  string  $autor   quién lo crea: 'claude-cowork' | 'wt-3' | 'jarvis' | 'claude-code'
      * @param  bool    $interno true si el autor corre ON-BOX (terminal/Jarvis/CC). Decide cómo se
      *                          sella `nivel_riesgo_origen`, del que depende el guard #260: un nivel
@@ -54,6 +140,23 @@ class RoadmapIntakeService
             }
         }
 
+        // #2099 — alta externa: mismo título que un item abierto = no se duplica, se devuelve ese
+        // (`wasRecentlyCreated` en false, igual que con `clave_externa`).
+        if (! $interno && ($mismo = $this->abiertoConMismoTitulo(mb_substr($title, 0, 255)))) {
+            return $mismo;
+        }
+
+        $tipo = $interno ? null : ($datos['tipo'] ?? null);
+        if ($tipo === 'respuesta' && empty($datos['origen_item_id'])) {
+            throw new InvalidArgumentException("Un item tipo='respuesta' necesita origen_item_id.");
+        }
+        $estado = $interno ? null : ($datos['estado_aprobacion'] ?? null);
+        if ($estado !== null && ! in_array($estado, self::ESTADOS_ALTA_EXTERNA, true)) {
+            throw new InvalidArgumentException(
+                "estado_aprobacion '{$estado}' no permitido al crear: solo " . implode(' o ', self::ESTADOS_ALTA_EXTERNA) . '.'
+            );
+        }
+
         $padre = null;
         if (! empty($datos['origen_item_id'])) {
             $padre = RoadmapItem::find((int) $datos['origen_item_id']);
@@ -76,17 +179,15 @@ class RoadmapIntakeService
             }
         }
 
-        // El valor tal cual lo mandó quien crea (se conserva para auditoría más abajo, se aplique
-        // o no). CIRC-05 pieza C (#9990948, decisión de Irving q1=Opción1 "ignorar silenciosamente
-        // y recalcular siempre server-side"): la vía EXTERNA nunca puede fijar su propio
-        // nivel_riesgo — se descarta en silencio (sin 422; el clasificador de triaje-null #419 lo
-        // calcula después) y solo la vía INTERNA (terminal/Jarvis/CC, la que ya confía el guard
-        // #260) puede declararlo directo.
+        // El valor tal cual lo mandó quien crea (se conserva en el log para auditoría).
+        // La vía INTERNA (terminal/Jarvis/CC) fija el nivel que declare. La EXTERNA nunca baja del
+        // default B (CIRC-05 pieza C, #9990948): un B o C declarado se respeta y un A se guarda como
+        // B, porque el autopilot aprueba los A sin mirar su origen (#2099).
         $nivelDeclarado = $datos['nivel_riesgo'] ?? null;
-        $nivel          = $interno ? $nivelDeclarado : null;
-        if ($nivel !== null && ! in_array($nivel, RoadmapItem::NIVELES_RIESGO, true)) {
-            throw new InvalidArgumentException("nivel_riesgo inválido '{$nivel}' (A, B o C).");
+        if ($nivelDeclarado !== null && ! in_array($nivelDeclarado, RoadmapItem::NIVELES_RIESGO, true)) {
+            throw new InvalidArgumentException("nivel_riesgo inválido '{$nivelDeclarado}' (A, B o C).");
         }
+        $nivel = $interno ? $nivelDeclarado : ($nivelDeclarado === 'C' ? 'C' : 'B');
 
         $prioridad = $datos['priority'] ?? null;
         if ($prioridad !== null && ! in_array($prioridad, ['alta', 'media', 'baja'], true)) {
@@ -107,24 +208,28 @@ class RoadmapIntakeService
         $item->origen_item_id = $padre?->id;
         $item->clave_externa  = $claveExterna;
 
-        // El nivel solo puede venir declarado por la vía interna (ver arriba): si se aplicó, su
-        // origen siempre es 'interno' (la externa nunca llega a este punto con $nivel !== null).
+        // El origen queda 'externo' cuando el nivel lo declaró quien llama desde fuera: el guard
+        // #260 impide entonces que ese item pase a `aprobado_claude` por la misma vía.
         $item->nivel_riesgo = $nivel;
         if ($nivel !== null) {
-            $item->nivel_riesgo_origen = 'interno';
+            $item->nivel_riesgo_origen = (! $interno && $nivelDeclarado !== null) ? 'externo' : 'interno';
         }
 
-        // #9990960 (CIRC-05 pieza B 3/4) — la alta EXTERNA (Cowork) siempre debe llevar el bloque
-        // "Canal de respuesta (obligatorio)" al final del prompt (regla permanente del proyecto,
-        // spec de #9990947). Las altas internas (terminales/Jarvis/CC) no lo requieren: ya operan
-        // dentro del propio circuito y no cambian su comportamiento actual. Idempotente: si el
-        // prompt ya trae el bloque (ej. un reintento), no se duplica.
+        // Alta EXTERNA: el bloque "Canal de respuesta (obligatorio)" va al final de la descripción y
+        // del plan (#9990960, #2099); si solo llegó uno de los dos, sirve para ambos. Las altas
+        // internas no cambian: ya operan dentro del propio circuito.
         if (! $interno) {
-            $item->prompt = RoadmapItem::conCanalDeRespuesta((string) $item->prompt);
+            $descripcion = (string) ($item->description ?? $item->prompt);
+            $plan        = (string) ($item->prompt ?? $item->description);
+            $item->description = RoadmapItem::conCanalDeRespuesta($descripcion);
+            $item->prompt      = RoadmapItem::conCanalDeRespuesta($plan);
+            $item->tipo        = $tipo ?? 'manual';
         }
 
-        // CANDADO: nace sin aprobar, siempre. No hay parámetro que lo cambie.
-        $item->estado_aprobacion = 'pendiente_revision';
+        // CANDADO: nace sin aprobar, siempre. Lo único elegible es dejarlo esperando a Irving
+        // (pedido externo, respuesta o nivel C).
+        $exigeIrving = ! $interno && ($estado === 'requiere_irving' || $tipo === 'respuesta' || $nivel === 'C');
+        $item->estado_aprobacion = $exigeIrving ? 'requiere_irving' : 'pendiente_revision';
         $item->status            = 'pending';
 
         $item->log = [[
@@ -135,7 +240,28 @@ class RoadmapIntakeService
             'padre'   => $padre?->id,
         ]];
 
+        // #1815 (fase 1 de #1797) — validación determinista de completitud (sin IA), con interruptor.
+        // Solo el módulo vacío marca «incompleto» (el título ya se rechaza arriba); el resto solo advierte.
+        $completitud = $this->evaluarCompletitud($item);
+        if ($completitud['incompleto']) {
+            $item->motivo_espera  = 'intake_incompleto';
+            $item->motivo_bloqueo = $completitud['motivo'];
+        }
+        if ($completitud['incompleto'] || $completitud['advertencias']) {
+            $log = $item->log ?? [];
+            $log[] = [
+                'ts' => now()->toIso8601String(), 'por' => $autor,
+                'evento' => $completitud['incompleto'] ? 'intake_incompleto' : 'intake_advertencia',
+                'detalle' => $completitud['incompleto'] ? $completitud['motivo'] : implode(' ', $completitud['advertencias']),
+            ];
+            $item->log = $log;
+        }
+
         $item->save();
+
+        if (! $interno && $item->nivel_riesgo !== 'C') {
+            $this->endurecerPorFrontera($item, $exigeIrving);
+        }
 
         $this->reportes->append(
             $item,
@@ -145,15 +271,76 @@ class RoadmapIntakeService
                 ? "Item creado como sub-item de seguimiento de #{$padre->id}."
                 : 'Item creado en la Hoja de Ruta.',
             null,
-            ['via' => $interno ? 'interno' : 'externo', 'padre' => $padre?->id, 'nivel_declarado' => $nivelDeclarado, 'nivel_aplicado' => $nivel]
+            ['via' => $interno ? 'interno' : 'externo', 'padre' => $padre?->id, 'nivel_declarado' => $nivelDeclarado, 'nivel_aplicado' => $item->nivel_riesgo]
         );
 
         Log::channel('roadmap_externo')->info('item-creado', [
             'id' => $item->id, 'por' => $autor, 'via' => $interno ? 'interno' : 'externo',
-            'padre' => $padre?->id, 'modulo' => $item->modulo, 'nivel_declarado' => $nivelDeclarado, 'nivel_aplicado' => $nivel,
+            'padre' => $padre?->id, 'modulo' => $item->modulo, 'nivel_declarado' => $nivelDeclarado, 'nivel_aplicado' => $item->nivel_riesgo,
         ]);
 
+        // `refresh()` conserva `wasRecentlyCreated`, que es como el llamador distingue alta de dedupe.
         return $item->refresh();
+    }
+
+    /**
+     * #2099 — un alta externa ya trae nivel, así que el triaje de nivel null (#419) no la vería.
+     * Se corre aquí: si toca una frontera dura sigue el MISMO camino del triaje (con su válvula de
+     * contexto); si no, se queda como estaba. Solo puede endurecer; si falla, no tumba el alta.
+     */
+    private function endurecerPorFrontera(RoadmapItem $item, bool $exigeIrving): void
+    {
+        try {
+            $revisor = app(RevisorService::class);
+            $triaje  = $revisor->triarNivelNull($item);
+            if (($triaje['nivel'] ?? null) !== 'C') {
+                return;
+            }
+
+            $origen = $item->nivel_riesgo_origen;
+            $revisor->aplicarTriajeNull($item, $triaje);
+
+            $item->refresh();
+            $item->nivel_riesgo_origen = $origen;
+            if ($exigeIrving) {
+                $item->estado_aprobacion = 'requiere_irving';
+            }
+            $item->save();
+        } catch (\Throwable $e) {
+            Log::channel('roadmap_externo')->warning('triaje-alta-externa-fallo', [
+                'item' => $item->id, 'error' => $e->getMessage(),
+            ]);
+        }
+    }
+
+    /**
+     * #1815 — ¿nace completo? Determinista. Incompleto = falta título o módulo (con el interruptor
+     * `circuito.intake_completitud.enabled` en ON). Descripción/plan vacíos solo generan advertencia.
+     *
+     * @return array{incompleto:bool, motivo:?string, advertencias:array<int,string>}
+     */
+    public function evaluarCompletitud(RoadmapItem $item): array
+    {
+        $r = ['incompleto' => false, 'motivo' => null, 'advertencias' => []];
+        if (! config('circuito.intake_completitud.enabled', true)) {
+            return $r;
+        }
+        $faltan = [];
+        if (trim((string) $item->title) === '') {
+            $faltan[] = 'título';
+        }
+        if (trim((string) $item->modulo) === '') {
+            $faltan[] = 'módulo';
+        }
+        if ($faltan) {
+            $r['incompleto'] = true;
+            $r['motivo'] = 'Intake incompleto: falta ' . implode(' y ', $faltan) . '.';
+        }
+        if (trim((string) $item->description) === '' && trim((string) $item->prompt) === '') {
+            $r['advertencias'][] = 'Sin descripción ni plan: se completa por defecto desde el título.';
+        }
+
+        return $r;
     }
 
     /**
@@ -162,7 +349,8 @@ class RoadmapIntakeService
      * anti-bucle-infinito por datos corruptos (cadena cíclica), NO el límite de negocio
      * (ese es `max_profundidad_creacion`).
      */
-    private function profundidadDesdeRaiz(RoadmapItem $item): int
+    /** Público (#1463): `JarvisService::caberEnVuelta()` lo usa para saber si el item ya no se puede dividir. */
+    public function profundidadDesdeRaiz(RoadmapItem $item): int
     {
         $profundidad = 1;
         $actual = $item;

@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -f /var/www/megaisp/deploy/circuito/guardia-permisos.py ] || python3 -I /var/www/megaisp/deploy/circuito/guardia-permisos.py hook --modo=bloquear",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

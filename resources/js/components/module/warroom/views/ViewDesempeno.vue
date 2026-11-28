@@ -366,7 +366,7 @@ onMounted(() => load());
     transition: border-color 0.15s;
 }
 .wr-date-input:focus,
-.wr-select:focus { border-color: rgba(83,74,183,0.7); }
+.wr-select:focus { border-color: rgba(var(--mn-principal-rgb), 0.7); }
 .wr-select option,
 .wr-select optgroup { background: #1a1a2e; color: #e8e8f0; }
 
@@ -391,12 +391,12 @@ onMounted(() => load());
     white-space: nowrap;
 }
 .wr-gran-pill.active {
-    background: #534AB7;
+    background: var(--mn-principal);
     color: #fff;
 }
 .wr-gran-pill:hover:not(.active) {
-    background: rgba(83,74,183,0.25);
-    color: #c0b8ff;
+    background: rgba(var(--mn-principal-rgb), 0.25);
+    color: var(--mn-100);
 }
 
 .wr-btn-refresh {
@@ -444,9 +444,9 @@ onMounted(() => load());
 
 /* ── Agrupación por departamento ─────────────────────────────────────────── */
 .wr-dept-header td {
-    background: rgba(83,74,183,0.12) !important;
-    border-top: 1px solid rgba(83,74,183,0.3) !important;
-    border-bottom: 1px solid rgba(83,74,183,0.2) !important;
+    background: rgba(var(--mn-principal-rgb), 0.12) !important;
+    border-top: 1px solid rgba(var(--mn-principal-rgb), 0.3) !important;
+    border-bottom: 1px solid rgba(var(--mn-principal-rgb), 0.2) !important;
     padding: 5px 10px;
 }
 .wr-dept-header-cell {
@@ -464,8 +464,8 @@ onMounted(() => load());
 }
 .wr-dept-badge {
     font-size: 10px;
-    background: rgba(83,74,183,0.2);
-    color: #c5bfff;
+    background: rgba(var(--mn-principal-rgb), 0.2);
+    color: var(--mn-100);
     border-radius: 4px;
     padding: 1px 6px;
     white-space: nowrap;

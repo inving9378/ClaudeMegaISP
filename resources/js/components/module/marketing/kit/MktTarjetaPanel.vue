@@ -118,7 +118,7 @@ export default {
     overflow: hidden;
 }
 .mkt-panel--bloque .mkt-panel__cabeza { border-bottom: 1px solid #f1f3f5; }
-.mkt-panel--lila   .mkt-panel__cabeza { background: #EEEDFE; }
+.mkt-panel--lila   .mkt-panel__cabeza { background: var(--mn-50); }
 .mkt-panel--azul   .mkt-panel__cabeza { background: #E6F1FB; }
 .mkt-panel--verde  .mkt-panel__cabeza { background: #E1F5EE; }
 .mkt-panel--crema  .mkt-panel__cabeza { background: #FAEEDA; }
@@ -126,7 +126,7 @@ export default {
 .mkt-panel--salmon .mkt-panel__cabeza { background: #FAECE7; }
 .mkt-panel--rosa   .mkt-panel__cabeza { background: #FBEAF0; }
 .mkt-panel--gris   .mkt-panel__cabeza { background: #F1EFE8; }
-.mkt-panel--lila   .mkt-panel__titulo { color: #3C3489; }
+.mkt-panel--lila   .mkt-panel__titulo { color: var(--mn-700); }
 .mkt-panel--azul   .mkt-panel__titulo { color: #0C447C; }
 .mkt-panel--verde  .mkt-panel__titulo { color: #085041; }
 .mkt-panel--crema  .mkt-panel__titulo { color: #633806; }
@@ -139,7 +139,7 @@ export default {
 /* Oscuro (igual que .cic-dark; `tema` viene de MktRaiz): cabecera gris oscura y línea de color abajo del bloque. */
 .mkt-panel--oscuro.mkt-panel--bloque .mkt-panel__cabeza { background: #26262c; border-color: #2c2c34; }
 .mkt-panel--oscuro.mkt-panel--bloque .mkt-panel__titulo { color: #e5e7eb; }
-.mkt-panel--oscuro.mkt-panel--lila   { border-bottom: 3px solid #7F77DD; }
+.mkt-panel--oscuro.mkt-panel--lila   { border-bottom: 3px solid var(--mn-principal); }
 .mkt-panel--oscuro.mkt-panel--azul   { border-bottom: 3px solid #378ADD; }
 .mkt-panel--oscuro.mkt-panel--verde  { border-bottom: 3px solid #1D9E75; }
 .mkt-panel--oscuro.mkt-panel--crema  { border-bottom: 3px solid #EF9F27; }
@@ -147,7 +147,7 @@ export default {
 .mkt-panel--oscuro.mkt-panel--salmon { border-bottom: 3px solid #D85A30; }
 .mkt-panel--oscuro.mkt-panel--rosa   { border-bottom: 3px solid #D4537E; }
 .mkt-panel--oscuro.mkt-panel--gris   { border-bottom: 3px solid #888780; }
-.mkt-panel--oscuro.mkt-panel--lila   .mkt-panel__icono { color: #AFA9EC; }
+.mkt-panel--oscuro.mkt-panel--lila   .mkt-panel__icono { color: var(--mn-300); }
 .mkt-panel--oscuro.mkt-panel--azul   .mkt-panel__icono { color: #85B7EB; }
 .mkt-panel--oscuro.mkt-panel--verde  .mkt-panel__icono { color: #5DCAA5; }
 .mkt-panel--oscuro.mkt-panel--crema  .mkt-panel__icono { color: #FAC775; }

@@ -323,7 +323,7 @@ onUnmounted(() => {
 
     --wr-green:   #1D9E75;
     --wr-blue:    #185FA5;
-    --wr-purple:  #534AB7;
+    --wr-purple:  var(--mn-principal);
     --wr-orange:  #BA7517;
     --wr-pink:    #D4537E;
 
@@ -404,8 +404,8 @@ onUnmounted(() => {
 }
 
 /* Acento de color por sección (línea + texto) */
-.warroom-container .wr-tab-btn.wr-tab-resumen.wr-tab-active     { color: #c5bfff; }
-.warroom-container .wr-tab-btn.wr-tab-resumen.wr-tab-active::after     { background: #8b80f8; }
+.warroom-container .wr-tab-btn.wr-tab-resumen.wr-tab-active     { color: var(--mn-100); }
+.warroom-container .wr-tab-btn.wr-tab-resumen.wr-tab-active::after     { background: var(--mn-300); }
 .warroom-container .wr-tab-btn.wr-tab-finanzas.wr-tab-active    { color: #5ddbb3; }
 .warroom-container .wr-tab-btn.wr-tab-finanzas.wr-tab-active::after    { background: #1D9E75; }
 .warroom-container .wr-tab-btn.wr-tab-operaciones.wr-tab-active { color: #f5c47a; }
@@ -855,8 +855,8 @@ onUnmounted(() => {
     display: flex;
     align-items: center;
     gap: 16px;
-    background: rgba(83,74,183,0.15);
-    border: 1px solid rgba(83,74,183,0.4);
+    background: rgba(var(--mn-principal-rgb), 0.15);
+    border: 1px solid rgba(var(--mn-principal-rgb), 0.4);
     border-radius: 8px;
     padding: 8px 14px;
     margin-bottom: 12px;

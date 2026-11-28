@@ -91,7 +91,16 @@ class ClientInformationController extends Controller
             $client->billing_configuration->type_billing_id = $input['type_of_billing_id'];
 
             $client->billing_configuration->save();
-            if (!empty($input['box_nomenclator'])) {
+            // #1956: la ficha usa el mismo buscador de cajas que el modal de servicio (#1931) y la misma
+            // validación/asignación (`BuscadorNomenclaturaService::ocupar`, UPDATE condicional `client_id is null`).
+            // Si el cliente ya tiene puerto en esa caja no se toma otro. Sin caja elegida sigue el flujo de siempre.
+            $cajaId = $input['nomenclatura_caja_id'] ?? null;
+            unset($input['nomenclatura_caja_id']);
+            if ($cajaId) {
+                $fila = Nomenclature::where('client_id', $client->id)->where('mapared_layer_id', (int) $cajaId)->first()
+                    ?: app(\App\Modules\Core\Clientes\Services\BuscadorNomenclaturaService::class)->ocupar((int) $cajaId, (int) $client->id);
+                $input['box_nomenclator'] = (string) $fila->id;
+            } elseif (!empty($input['box_nomenclator'])) {
                 $nomenclature = Nomenclature::find($input['box_nomenclator']);
                 if ($nomenclature->client_id != null && $nomenclature->client_id != $client->id) {
                     // Preparamos el mensaje de error con los duplicados
@@ -100,6 +109,12 @@ class ClientInformationController extends Controller
                     ];
                     return response()->json([
                         'errors' => $errors
+                    ], 422);
+                }
+
+                if ($nomenclature->client_id != $client->id && $nomenclature->estaReservada()) {
+                    return response()->json([
+                        'errors' => ['box_nomenclator' => ["Esta Nomenclatura pertenece a una caja que aún está en Proyectos"]]
                     ], 422);
                 }
 

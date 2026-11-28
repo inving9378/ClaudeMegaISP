@@ -43,6 +43,19 @@ class ClientInternetServiceObserver
         $this->verifyIsActiveOrNotAndRectifyMikrotik($clientInternetService);
         $clientUserRepository = new ClientUserRepository();
         $clientUserRepository->create($clientInternetService->client_name, $clientInternetService->router_id, $clientInternetService->id, $clientInternetService->client_id);
+        $this->dispararAutoDropMapaRed($clientInternetService);
+    }
+
+    /** M6 Fase 2 (#1300): encola el drop del Mapa de Red si el interruptor está ON; nunca bloquea. */
+    protected function dispararAutoDropMapaRed(ClientInternetService $svc): void
+    {
+        try {
+            if (config('mapared.auto_drop_enabled')) {
+                \App\Modules\Addons\MapaRed\Jobs\CrearEnlaceServicioActivacionJob::dispatch($svc->id);
+            }
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('[mapared.auto_drop] no se pudo encolar: ' . $e->getMessage());
+        }
     }
 
     public function updating(ClientInternetService $clientInternetService)
@@ -61,6 +74,10 @@ class ClientInternetServiceObserver
 
     public function updated(ClientInternetService $clientInternetService)
     {
+        // #1357: cambiar de paquete durante la promoción pierde los meses sin cobro restantes.
+        if ($clientInternetService->wasChanged('internet_id')) {
+            \App\Services\Finance\Billing\PromoSinCobro::perder((int) $clientInternetService->client_id, 'cambio de paquete');
+        }
         $previousPassword = $clientInternetService->getOriginal('password');
         if ($previousPassword != $clientInternetService->password) {
             $this->updatePasswordInRouter($clientInternetService);

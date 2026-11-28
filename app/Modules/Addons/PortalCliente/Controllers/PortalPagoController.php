@@ -7,6 +7,7 @@ use App\Models\Payment;
 use App\Modules\Addons\PortalCliente\Services\OpenpayService;
 use App\Modules\Addons\PortalCliente\Services\OpenpayTransactionException;
 use App\Modules\Addons\PortalCliente\Services\PortalPaymentReceiptService;
+use App\Modules\Addons\PortalCliente\Support\EstadoFactura;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -56,10 +57,18 @@ class PortalPagoController extends Controller
         }
 
         // ── Verificar que la factura no esté ya pagada ─────────────────
-        if ($this->estaFacuraPagada($factura->estado)) {
+        if (EstadoFactura::pagada($factura->estado)) {
             return response()->json([
                 'success' => false,
                 'error'   => 'Esta factura ya fue pagada. Actualiza la página.',
+            ]);
+        }
+
+        // ── Con un abono ya hecho no se cobra el total: el resto se paga con soporte ──
+        if (EstadoFactura::parcial($factura->estado)) {
+            return response()->json([
+                'success' => false,
+                'error'   => 'Esta factura ya tiene un abono. Para pagar el resto, contacta a soporte.',
             ]);
         }
 
@@ -247,11 +256,5 @@ class PortalPagoController extends Controller
             app(\App\Services\Finance\Invoice\InvoiceMirrorService::class)
                 ->mirrorPaid($factura->id, $clientId, $amount, $payment->id);
         });
-    }
-
-    private function estaFacuraPagada(string $estado): bool
-    {
-        return str_contains(strtolower($estado), 'pagado')
-            || str_contains(strtolower($estado), 'paid');
     }
 }

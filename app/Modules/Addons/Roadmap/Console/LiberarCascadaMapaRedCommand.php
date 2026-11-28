@@ -58,6 +58,15 @@ class LiberarCascadaMapaRedCommand extends Command
 
     public function handle(RoadmapCircuitoService $svc): int
     {
+        // 2026-11-12 — apagado a propósito (config/circuito.php → procesos_programados): el cron lo sigue
+        // llamando y aquí no hace nada, ni falla.
+        $cfg = (array) config('circuito.procesos_programados.circuito:liberar-cascada-mapa-red', []);
+        if (! empty($cfg['apagado'])) {
+            $this->line('Apagado a propósito: ' . ($cfg['motivo_apagado'] ?? 'sin motivo anotado') . ' No se libera nada.');
+
+            return self::SUCCESS;
+        }
+
         $secuencia = $this->secuenciaEpica();
 
         // Candado de cordura: ya no hay un techo fijo que pueda violarse, pero sin ningún id

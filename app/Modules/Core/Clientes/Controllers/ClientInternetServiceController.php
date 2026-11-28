@@ -100,6 +100,17 @@ class ClientInternetServiceController extends Controller
         if ($request->import) {
             $this->imporDataToTable($input);
         } else {
+            // #1931: la caja elegida en el buscador; el servicio y el puerto se guardan juntos o ninguno.
+            $cajaId = $input['nomenclatura_caja_id'] ?? null;
+            unset($input['nomenclatura_caja_id']);
+            if ($cajaId) {
+                return \Illuminate\Support\Facades\DB::transaction(function () use ($input, $cajaId, $id) {
+                    $model = $this->data['model']::create($input);
+                    app(\App\Modules\Core\Clientes\Services\BuscadorNomenclaturaService::class)->ocupar((int) $cajaId, (int) $id);
+
+                    return $model;
+                });
+            }
             $model = $this->data['model']::create($input);
             return $model;
         }
@@ -282,6 +293,7 @@ class ClientInternetServiceController extends Controller
         }
 
         $descriptionOld = $model->description;
+        $internetAnterior = $model->internet_id;
         $internetRepository = new InternetRepository();
 
         // Deshabilitar eventos para evitar 'updating'
@@ -302,6 +314,12 @@ class ClientInternetServiceController extends Controller
             $model->estado = $input['estado'];
             $model->save();
         });
+
+        // #1357: este guardado va sin eventos (observadores), así que la pérdida de los meses sin
+        // cobro por cambio de paquete se invoca aquí de forma explícita.
+        if ((string) $internetAnterior !== (string) $input['internet_id']) {
+            \App\Services\Finance\Billing\PromoSinCobro::perder((int) $model->client_id, 'cambio de paquete');
+        }
 
         // Registrar el cambio en el log
         $logService = new LogService();

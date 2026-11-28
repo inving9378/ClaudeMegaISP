@@ -19,6 +19,8 @@ use Illuminate\Support\Facades\Route;
  * o super-administrator pueda entrar sin permisos por URL adicionales.
  */
 
+// «Solo lectura» NO entra (16-nov-2026): su terminal queda apagada mientras `!` dentro de Claude no esté
+// encerrado (falta socat en el servidor). Ver docs/bitacora/2026-11-16-cuenta-consulta-practica.md.
 Route::middleware(['web', 'auth', 'role:DESARROLLADOR|super-administrator'])
     ->prefix('devtools')
     ->group(function () {

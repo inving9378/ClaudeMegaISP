@@ -91,7 +91,7 @@
             <template v-slot:body-cell-uptime="props">
                 <q-td :props="props">
                     <div class="column items-center">
-                        <q-chip outline color="indigo-6" size="sm" icon="timer">
+                        <q-chip outline color="primary" size="sm" icon="timer">
                             {{ props.value }}
                         </q-chip>
                         <div class="text-grey-6" style="font-size: 10px">Desde: {{ props.row.start_at }}</div>

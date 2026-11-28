@@ -156,6 +156,22 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Dependencia sobre un paraguas ya mezclado (#2247)
+    |--------------------------------------------------------------------------
+    |
+    | Con `true`, un `depende_de` hacia un paraguas con su trabajo propio ya en main y aprobado
+    | cuenta como cumplido aunque sus sub-items sigan abiertos. `false` restaura la regla anterior.
+    | `aviso_min`: minutos que un item puede seguir frenado por un paraguas así antes de que la
+    | vigilia de JARVIS lo avise en la Torre.
+    |
+    */
+    'dependencia_paraguas_mezclado' => [
+        'enabled'   => (bool) env('CIRCUITO_DEP_PARAGUAS_MEZCLADO', true),
+        'aviso_min' => (int) env('CIRCUITO_DEP_PARAGUAS_AVISO_MIN', 120),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Agente REVISOR (#338)
     |--------------------------------------------------------------------------
     |
@@ -478,6 +494,24 @@ return [
         'trim',
         explode(',', (string) env('CIRCUITO_MENCION_RETIENE', 'dinero,credenciales'))
     ))),
+
+    /*
+    | #1803 (fase 1 de #1795) — «opción recomendada, dev-only»: ante una duda, la terminal avanza con
+    | la opción recomendada (regla de oro) en vez de preguntar. ON por default; apagado = comportamiento
+    | anterior. Solo dev: lo que decide el default es esta clave (env CIRCUITO_OPCION_RECOMENDADA_DEV);
+    | el comando `circuito:opcion-recomendada` guarda un override en `settings` que gana sobre ella.
+    */
+    // #1795/#1805 — regla permanente «opción recomendada» (solo dev). Valor por defecto del interruptor;
+    // el valor vivo lo guarda la Torre en `settings` (circuito_opcion_recomendada_dev). ON por default.
+    'opcion_recomendada_dev' => [
+        'enabled' => (bool) env('CIRCUITO_OPCION_RECOMENDADA_DEV', true),
+    ],
+
+    // #1815 (fase 1 de #1797) — el intake marca «incompleto» (motivo_espera=intake_incompleto) el item
+    // que nace sin módulo; descripción/plan vacíos solo advierten. Solo dev, ON por default.
+    'intake_completitud' => [
+        'enabled' => (bool) env('CIRCUITO_INTAKE_COMPLETITUD', true),
+    ],
 
     'autopilot' => [
         'enabled'             => (bool) env('CIRCUITO_AUTOPILOT', true),
@@ -894,12 +928,31 @@ return [
             'max_nivel' => env('CIRCUITO_JARVIS_YA_DECIDIDO_MAX_NIVEL', 'C'),
         ],
 
+        // #1817 — tope de items en 'listo-para-ver' (gate de frontend, setting circuito_frontend_gate).
+        'listo_para_ver' => ['tope' => (int) env('CIRCUITO_LISTO_PARA_VER_TOPE', 6)],
+
         'automerge' => [
             'enabled' => (bool) env('CIRCUITO_JARVIS_AUTOMERGE', true),
 
             // Tope de auto-merges por ciclo. Cap chico a propósito: un merge malo es más caro de
             // deshacer que una aprobación mala, y así el daño de un ciclo cabe en un vistazo.
             'cap_por_ciclo' => (int) env('CIRCUITO_JARVIS_AUTOMERGE_CAP', 5),
+
+            // #1750 — el MergeRunner corre, antes de commitear el merge, las pruebas POR NOMBRE que toca
+            // la rama (sobre megaisp_test, con el candado /tmp/megaisp-pruebas.lock) y, si toca endpoints
+            // de Mapa de red, la compuerta de rendimiento #1320. Falla = merge abortado, main intacto.
+            'pruebas' => [
+                'enabled' => (bool) env('CIRCUITO_JARVIS_AUTOMERGE_PRUEBAS', true),
+                'max_archivos' => 25,
+                'timeout' => 1500,
+            ],
+
+            // #1750 fase 2 — REVERSA AUTOMÁTICA, APAGADA. Solo Irving la enciende
+            // (CIRCUITO_JARVIS_AUTOMERGE_REVERSA=true): si tras mezclar fallan pruebas o build, el
+            // MergeRunner hace `git revert -m 1` del merge, deja el item en revisión y avisa.
+            'reversa' => [
+                'enabled' => (bool) env('CIRCUITO_JARVIS_AUTOMERGE_REVERSA', false),
+            ],
 
             /*
             | #1065 — AUTO-MERGE DE NIVEL C. APAGADO por defecto: solo Irving lo enciende
@@ -923,6 +976,18 @@ return [
             | inocente. Es la diferencia entre "el item dice que no toca prod" y "el diff no toca
             | prod": lo segundo es verificable.
             */
+            /*
+            | #1724 — FASE 1 de la mezcla automática a dev: solo nivel A y sin migraciones, permisos
+            | ni seguridad. Fase 2 (B) APAGADA: solo Irving la enciende (CIRCUITO_JARVIS_AUTOMERGE_NIVEL_B).
+            */
+            'nivel_b' => ['enabled' => (bool) env('CIRCUITO_JARVIS_AUTOMERGE_NIVEL_B', false)],
+            'modulos_manuales' => ['Seguridad', 'GestionRed', 'OLT'],
+            'rutas_manuales_fase1' => [
+                'migrations/', 'config/route_permission.php', 'Permission', 'RolesAndPermissions',
+                'PasswordService', 'Modules/Core/Auth', 'Modules/Addons/Seguridad', 'Modules/Addons/GestionRed',
+                'Seeders/',
+            ],
+
             'rutas_sensibles' => [
                 '.env', 'deploy/', 'config/deployment.php', 'config/database.php',
                 'app/Console/Commands/Active/RemoteDeployCommand.php',
@@ -1551,6 +1616,11 @@ return [
             'motor'         => 'Re-triage',
             'cadencia_horas' => null,
             'max_horas'   => 48,
+            // 2026-11-12 (David): la Torre está inactiva a propósito. Re-triage soltaría los frenos del
+            // clasificador y regresaría items al pool, así que se queda sin agendar y el Semáforo lo
+            // pinta apagado, no vencido. Para volver a vigilarlo: CIRCUITO_RETRIAGE_APAGADO=false.
+            'apagado'        => (bool) env('CIRCUITO_RETRIAGE_APAGADO', true),
+            'motivo_apagado' => 'La Torre está inactiva a propósito: re-triage soltaría frenos y regresaría items al pool.',
             // Un DRY-RUN no caducó nada, así que no cuenta como "el proceso corrió". Sin esto, un
             // `circuito:re-triage` a mano desde una sesión enmascararía que el cron no existe —
             // que es exactamente la mentira que este vigilante viene a evitar.
@@ -1776,6 +1846,13 @@ return [
             'si_no_corre' => 'la cascada MR-01→MR-07 deja de avanzar sola aunque el item anterior '
                 . 'ya haya cerrado, y nadie lo nota hasta revisar a mano',
             'cadencia'    => 'cada 10 min (cron-wrap.sh)',
+            // 2026-11-12 (David): apagado. Fallaba en cada vuelta porque la épica ya no es #936 (ese
+            // número hoy es otro item, sin sub-items), el trabajo de Mapa de Red se lleva a mano y
+            // retenido, y la Torre está inactiva a propósito. Con esto el cron lo sigue llamando pero
+            // el comando no hace nada. Para reactivarlo: CIRCUITO_LIBERADOR_MAPA_RED_APAGADO=false
+            // (y antes corregir LiberarCascadaMapaRedCommand::EPICA).
+            'apagado'        => (bool) env('CIRCUITO_LIBERADOR_MAPA_RED_APAGADO', true),
+            'motivo_apagado' => 'Obsoleto: la épica #936 ya no es la de Mapa de Red, ese trabajo va a mano y retenido, y la Torre está inactiva.',
         ],
 
         // #9990238 (FASE 4 de #9990235) — `circuito:compuertas-sonda` también tiene cron PROPIO
@@ -1940,6 +2017,24 @@ return [
             // 'a' = am/pm minúsculas. Único ejemplo real visto: "10pm" (sin minutos porque
             // cayó en punto; no hay evidencia local de cómo se ve con minutos != 00).
             'formato_hora' => 'ga',
+        ],
+    ],
+
+    /*
+    | #1413 — «orden directa de Irving» (App\Modules\Addons\Roadmap\Services\OrdenDirectaIrving).
+    | La marca le quita al item SOLO el freno del revisor por la categoría `credenciales`.
+    |
+    | - `logins`: users.login_user que pueden ponerla por la vía sesión. Va en el .env porque el repo
+    |   es público (CIRCUITO_ORDEN_DIRECTA_LOGINS="login1,login2"). Vacío = nadie: falla cerrada.
+    | - `rutas`: nombre de la ÚNICA ruta desde la que cada vía puede marcar. Desde la consola (tinker,
+    |   una terminal del circuito) no hay ruta, así que se rechaza. #1416 crea esas rutas con estos
+    |   nombres; la de la API externa valida el token de escritura antes de llamar a marcar().
+    */
+    'orden_directa' => [
+        'logins' => array_values(array_filter(array_map('trim', explode(',', (string) env('CIRCUITO_ORDEN_DIRECTA_LOGINS', ''))))),
+        'rutas' => [
+            'sesion'      => 'roadmap.orden-directa',
+            'api-externa' => 'roadmap-externo.orden-directa',
         ],
     ],
 

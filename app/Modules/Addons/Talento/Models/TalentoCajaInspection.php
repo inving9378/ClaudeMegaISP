@@ -11,6 +11,7 @@ class TalentoCajaInspection extends BaseModel
     public $timestamps = false; // solo created_at manual
 
     protected $fillable = [
+        'bytes', 'bytes_original', 'exif_json',
         'caja_ref', 'project_id', 'inspected_by', 'photo_path',
         'captured_lat', 'captured_lng', 'captured_in_app',
         'fusion_loss_measured', 'power_measured', 'aesthetic_score',

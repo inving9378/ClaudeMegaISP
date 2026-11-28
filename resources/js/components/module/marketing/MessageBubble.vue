@@ -49,8 +49,8 @@ export default {
   border-color: color-mix(in srgb, var(--mkt-exito, #2ab57d) 30%, transparent);
 }
 .mkt-burbuja--sale.mkt-burbuja--bot {
-  background: color-mix(in srgb, var(--mkt-primario, #5156be) 12%, var(--mkt-fondo-tarjeta, #fff));
-  border-color: color-mix(in srgb, var(--mkt-primario, #5156be) 28%, transparent);
+  background: color-mix(in srgb, var(--mkt-primario, var(--mn-principal)) 12%, var(--mkt-fondo-tarjeta, #fff));
+  border-color: color-mix(in srgb, var(--mkt-primario, var(--mn-principal)) 28%, transparent);
 }
 .mkt-burbuja__meta { display: flex; align-items: center; justify-content: flex-end; gap: 4px; margin-top: 2px; font-size: 11px; color: var(--mkt-texto-suave, #74788d); white-space: normal; }
 @media (max-width: 599px) {

@@ -2,7 +2,7 @@
 
 return [
     /*
-     * Item #1018 — disciplina expansiva. Ninguna migración pendiente puede traer una
+     * Item #1018 (+#1436: la versión se acepta con o sin V y sufijo de fecha; la fecha se registra con `releases:marcar-aplicada-prod`) — disciplina expansiva. Ninguna migración pendiente puede traer una
      * operación destructiva (dropColumn/dropTable/renameColumn/truncate/change() reductor)
      * salvo que el item ligado a la rama declare explícitamente `contraccion_de: V{n}` en su
      * spec y esa versión ya lleve esta cantidad de días aplicada en producción

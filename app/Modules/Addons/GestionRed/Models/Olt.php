@@ -356,7 +356,7 @@ class Olt extends Model
                             'dns1' => $obj['dns1'],
                             'dns2' => $obj['dns2'],
                             'username' => $obj['username'],
-                            'password' => $obj['password'],
+                            'password' => \App\Casts\SecretoCifrado::cifrar($obj['password']),
 
                             'odb_name' => $obj['odb_name'],
                             'longitude' => $obj['longitude'],

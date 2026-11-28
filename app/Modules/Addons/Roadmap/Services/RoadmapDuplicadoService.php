@@ -40,7 +40,8 @@ class RoadmapDuplicadoService
      */
     public function buscar(string $title, ?string $description, ?int $exceptId = null): ?array
     {
-        $texto = self::normalizar($title . ' ' . (string) $description);
+        // El bloque de canal es igual en muchos items: compararlo los haría parecer duplicados.
+        $texto = self::normalizar($title . ' ' . RoadmapItem::sinCanalDeRespuesta((string) $description));
         if (mb_strlen($texto) < self::LARGO_MINIMO) {
             return null;
         }
@@ -55,7 +56,8 @@ class RoadmapDuplicadoService
 
         $mejor = null;
         foreach ($query->cursor() as $candidato) {
-            $textoCandidato = self::normalizar($candidato->title . ' ' . (string) $candidato->description);
+            $textoCandidato = self::normalizar($candidato->title . ' '
+                . RoadmapItem::sinCanalDeRespuesta((string) $candidato->description));
             if (mb_strlen($textoCandidato) < self::LARGO_MINIMO) {
                 continue;
             }

@@ -354,7 +354,7 @@ export default {
       this.woSearchTimeout = setTimeout(async () => {
         if (!this.createModal.woSearch) return;
         const { data } = await axios.get('/talento/api/ordenes', {
-          params: { search: this.createModal.woSearch, status: 'pending', per_page: 10 }
+          params: { search: this.createModal.woSearch, status: 'pending', per_page: 10, order: 'fecha' }
         });
         this.createModal.woSuggestions = data?.data ?? [];
       }, 300);

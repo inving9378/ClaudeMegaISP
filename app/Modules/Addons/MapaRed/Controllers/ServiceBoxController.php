@@ -69,7 +69,7 @@ class ServiceBoxController extends Controller
 
     public function removeClient(Request $request, $id)
     {
-        $port = MapaRedDevicePort::find($id);
+        $port = MapaRedDevicePort::findOrFail($id); // #1370: 404 si ya no existe
         $layer = $port->device->layer;
         DB::transaction(function () use ($request, $port) {
             $drop = MapaRedDevicePort::where('client_id', $port->client_id)->where('type', 'drop_out')->first();

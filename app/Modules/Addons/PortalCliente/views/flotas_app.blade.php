@@ -4,6 +4,7 @@
 @section('content')
 {{-- Flotas Portal=Panel (#657): mismas pantallas Vue del panel, paquete ligero portal-flotas.js --}}
 <link rel="stylesheet" href="/assets/css/bootstrap.min.css">
+<link rel="stylesheet" href="{{ asset('assets/css/tema-color.css') }}?v={{ filemtime(public_path('assets/css/tema-color.css')) }}">
 <link rel="stylesheet" href="/plugins/quasar/extras/bootstrap-icons/bootstrap-icons.css">
 @include('addon-portal-cliente::partials.flotas_estilos')
 

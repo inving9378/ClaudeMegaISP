@@ -44,7 +44,7 @@ use Illuminate\Support\Facades\DB;
 class OrdenPendienteService
 {
     public const MSG_NO_EDITABLE   = 'Esta orden ya fue iniciada o cerrada y no se puede editar. Actualiza la lista.';
-    public const MSG_NO_ELIMINABLE = 'Esta orden ya fue iniciada o cerrada y no se puede eliminar. Actualiza la lista.';
+    public const MSG_NO_ELIMINABLE = 'Esta orden ya fue completada o cerrada y no se puede eliminar. Actualiza la lista.';
     public const MSG_TIPO_FIJO     = 'Esta orden no puede cambiar a ese tipo: las de planta externa conservan el tipo con que se crearon. Cancélala y crea una nueva con el tipo correcto.';
 
     public const MOTIVOS_ELIMINACION = [
@@ -63,6 +63,31 @@ class OrdenPendienteService
     public static function esPendiente(Task $task): bool
     {
         return $task->status === 'ToDo' && $task->validated_at === null;
+    }
+
+    /** #1860: abierta = Pendiente, En curso o Atrasada (una atrasada es una pendiente con día pasado). */
+    public static function esAbierta(Task $task): bool
+    {
+        return in_array($task->status, ['ToDo', 'InProgress'], true) && $task->validated_at === null;
+    }
+
+    /**
+     * #1860: qué impide eliminar una orden abierta, en lenguaje sencillo, o null si se puede.
+     * Solo BLOQUEA; no toca dinero ni inventario.
+     */
+    public static function impedimentoEliminar(Task $task): ?string
+    {
+        if (DB::table('talento_ledger_entries')->where('reference_type', Task::class)->where('reference_id', $task->id)->exists()) {
+            return 'Tiene un cobro o pago ligado: no se puede eliminar. Pide a administración que lo resuelva primero.';
+        }
+        if (! empty($task->olt_onu_id) || trim((string) $task->modem_sn) !== '') {
+            return 'Tiene un equipo asignado: regrésalo al almacén antes de eliminarla.';
+        }
+        if (DB::table('talento_work_order_checklist_items')->where('tarea_id', $task->id)->whereNotNull('custodia_at')->exists()) {
+            return 'Ya se descontó material de la custodia del técnico: no se puede eliminar.';
+        }
+
+        return null;
     }
 
     /**
@@ -169,6 +194,12 @@ class OrdenPendienteService
                 $cambios['auxiliares'] = [self::nombres($auxAntes), self::nombres($auxDespues)];
             }
 
+            // 18-nov-2026: una hora nueva va en punto o a la media (la que ya tenía se respeta).
+            $horaNueva = isset($cambios['fecha']) && $inicioFinal?->format('H:i') !== $inicioActual?->format('H:i');
+            if ($horaNueva && ! $this->choque->horaPermitida($inicioFinal)) {
+                return $this->falla(422, ChoqueAgendaOrdenes::MENSAJE_HORA);
+            }
+
             // ── Choque de agenda: solo si cambió la fecha/hora o la persona ──
             // Regla única compartida con Crear y Reprogramar (#1227): ChoqueAgendaOrdenes.
             if ($inicioFinal && ($colabNuevo || isset($cambios['fecha']))) {
@@ -225,6 +256,28 @@ class OrdenPendienteService
                 $cambios['prospecto'] = [self::prospectoTexto($task->crm_lead_id), self::prospectoTexto($leadFinal)];
             }
 
+            // ── Garantía del trabajo del técnico (18-nov-2026), la misma regla que al crearla ──
+            if ($colabNuevo || isset($cambios['tipo']) || $cambiaCliente) {
+                $garantia = app(GarantiaResponsableService::class)->alAsignar(
+                    (int) $tipoFinal->id,
+                    $clientIdFinal ? (int) $clientIdFinal : null,
+                    $colabNuevo ? $colabNuevo->user_id : $usuarioAnterior?->id,
+                    $task->id
+                );
+                if (isset($garantia['error'])) {
+                    return $this->falla(422, $garantia['error']) + ['garantia' => $garantia['responsable']];
+                }
+                $campos = $garantia['campos'];
+                if ($campos['garantia_de_tarea_id'] || $task->garantia_de_tarea_id) {
+                    $updates['garantia_de_tarea_id'] = $campos['garantia_de_tarea_id'];
+                    $updates['points']      = $campos['points'];
+                    $updates['is_billable'] = $campos['is_billable'] ? 1 : 0;
+                    if ((int) $task->points !== (int) $campos['points']) {
+                        $cambios['puntos'] = [(int) $task->points, (int) $campos['points']];
+                    }
+                }
+            }
+
             // ── Notas ── (con plantilla, las notas son solo el bloque NOTAS de la descripción)
             $notasActuales = $datosOrden ? EsquemaCamposOrden::notasDe($task->description) : $task->description;
             $notasFinal = $notasActuales;
@@ -266,7 +319,8 @@ class OrdenPendienteService
                     );
                 }
                 if ($valoresFinal !== null) {
-                    $updates['title'] = EsquemaCamposOrden::titulo($tipoActual?->name ?? '', $datosOrden->template?->title, $esquema, $valores);
+                    $updates['title'] = EsquemaCamposOrden::titulo($tipoActual?->name ?? '', $datosOrden->template?->title, $esquema, $valores,
+                        app(EvaluacionHallazgosService::class)->actividadDeOrden($task->id));
                     $datosOrden->update(['values' => (object) $valores, 'updated_by' => $actorId]);
                 }
             } else {
@@ -366,8 +420,11 @@ class OrdenPendienteService
             if (! $task) {
                 return $this->noEncontrada($id);
             }
-            if (! self::esPendiente($task)) {
+            if (! self::esAbierta($task)) {
                 return $this->falla(422, self::MSG_NO_ELIMINABLE) + ['ya_no_pendiente' => true];
+            }
+            if ($impide = self::impedimentoEliminar($task)) {
+                return $this->falla(422, $impide);
             }
 
             $asignado = $task->users->first();
@@ -415,6 +472,57 @@ class OrdenPendienteService
         unset($r['_avisos']);
 
         return $r;
+    }
+
+    /**
+     * #1860: deshace una eliminación (SoftDeletes) y limpia el motivo. Queda en el log de la orden.
+     *
+     * @return array{ok:bool, codigo:int, mensaje?:string}
+     */
+    public function restaurar(int $id, int $actorId): array
+    {
+        $task = Task::onlyTrashed()->whereKey($id)->whereNotNull('talento_type_id')->first();
+        if (! $task) {
+            return $this->falla(404, 'Esta orden no está eliminada. Actualiza la lista.');
+        }
+        $task->restore();
+        DB::table('tasks')->where('id', $id)->update(['motivo_eliminacion' => null, 'eliminada_por' => null, 'updated_by' => $actorId, 'updated_at' => now()]);
+        TalentoOrderEventRecorder::registrar('task', $id, 'order.restored', 'deleted', 'pending', $actorId, 'Orden restaurada', []);
+        activity('talento')->performedOn($task)->causedBy(User::find($actorId))->log('Orden de trabajo restaurada');
+
+        return ['ok' => true, 'codigo' => 200];
+    }
+
+    /**
+     * #1860: «Me la cancelaron» sin permiso para eliminar: la orden queda «Cancelada, pendiente de
+     * supervisor» = incidencia «El cliente canceló» sin atender (la bandeja del supervisor de #1326,
+     * que la elimina o la regresa). Una En curso vuelve a Pendiente; sale de vencidas por la bandeja.
+     */
+    public function enviarASupervisor(int $id, ?string $nota, int $actorId): array
+    {
+        return DB::transaction(function () use ($id, $nota, $actorId) {
+            $task = Task::whereKey($id)->whereNotNull('talento_type_id')->lockForUpdate()->first();
+            if (! $task) {
+                return $this->noEncontrada($id);
+            }
+            if (! self::esAbierta($task)) {
+                return $this->falla(422, self::MSG_NO_ELIMINABLE) + ['ya_no_pendiente' => true];
+            }
+            if (app(IncidenciasOrdenService::class)->abierta($task->id)) {
+                return ['ok' => true, 'codigo' => 200]; // ya estaba con el supervisor
+            }
+            DB::table('talento_work_order_incidents')->insert([
+                'work_order_id' => null, 'tarea_id' => $task->id, 'motivo' => 'cliente_cancelo',
+                'nota' => $nota ? mb_substr(trim($nota), 0, 500) : 'Cancelada: pendiente de supervisor',
+                'server_at' => now(), 'created_by' => $actorId, 'created_at' => now(), 'updated_at' => now(),
+            ]);
+            if ($task->status === 'InProgress') {
+                DB::table('tasks')->where('id', $task->id)->update(['status' => 'ToDo', 'updated_at' => now()]);
+            }
+            TalentoOrderEventRecorder::registrar('task', $task->id, 'order.incident', $task->status, 'pending', $actorId, 'cliente_cancelo', []);
+
+            return ['ok' => true, 'codigo' => 200];
+        });
     }
 
     /** Se conserva por compatibilidad: la regla vive en ChoqueAgendaOrdenes::buscar (#1227). */

@@ -142,6 +142,9 @@ final class Actor
      */
     public static function trackDeRoles(iterable $roles): string
     {
+        // ⚠️ Los nombres de track quedaron al revés del vocabulario del negocio (17-nov-2026): para Irving,
+        // planta interna = TECNICO_INSTALADOR (instala con el cliente) y planta externa = TECNICO_PLANTA
+        // (la red). Aquí son solo identificadores; lo que ve la gente sale de TalentoColaborador::nombrePuesto().
         $roles = collect($roles);
         $mostrador = config('unificacion.interruptores.track_unico', false)
             ? self::ROLES_MOSTRADOR : ['Mostrador'];

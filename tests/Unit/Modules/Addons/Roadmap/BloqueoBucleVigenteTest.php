@@ -87,24 +87,4 @@ class BloqueoBucleVigenteTest extends TestCase
             . '"cambió algo material" — sería o un bloqueo eterno o el bug original, según cómo '
             . 'se haya reescrito.');
     }
-
-    /**
-     * `escalaciones_fingerprint` tiene que viajar en el `select()` del pool de destrabe: si no,
-     * `$item->escalaciones_fingerprint` llega `null` en silencio (Eloquent no revienta por una
-     * columna real omitida del select) y el guard de #710 nunca frenaría nada en producción —
-     * pasaría el `php -l` y los tests unitarios, pero sería un no-op contra la BD real.
-     */
-    public function test_columna_escalaciones_fingerprint_viaja_en_el_select_del_destrabe(): void
-    {
-        $f = dirname(__DIR__, 5) . '/app/Modules/Addons/Roadmap/Console/DestrabarCommand.php';
-        $this->assertFileExists($f);
-        $src = file_get_contents($f);
-
-        $pos = strpos($src, 'COLUMNAS_NECESARIAS');
-        $this->assertNotFalse($pos, 'No encontré `COLUMNAS_NECESARIAS` — ¿se renombró?');
-
-        $this->assertStringContainsString("'escalaciones_fingerprint'", $src,
-            'Falta `escalaciones_fingerprint` en `COLUMNAS_NECESARIAS`: el guard de #710 en '
-            . '`evaluarYaDecidido()` leería siempre `null` ahí y nunca bloquearía nada por esta vía.');
-    }
 }

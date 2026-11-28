@@ -8,6 +8,8 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 /**
  * Hallazgo de un recorrido (item #1311): categoría, severidad, descripción y ubicación. La
  * evaluación del supervisor (descartar o convertir en órdenes) es del item #1312.
+ * estado: pendiente | convertido (tiene orden) | descartado | hecho (26-nov-2026: ya se hizo, se cerró sin
+ * orden). motivo_descarte guarda el motivo al descartar o la nota opcional al cerrarlo como hecho.
  */
 class TalentoHallazgo extends BaseModel
 {

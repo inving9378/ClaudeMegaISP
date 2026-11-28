@@ -393,7 +393,7 @@
                 <q-btn
                     :label="object ? 'Guardar' : 'Crear regla de comisión'"
                     no-caps
-                    color="indigo-7"
+                    color="primary"
                     @click="save"
                 />
             </q-card-actions>

@@ -6,8 +6,17 @@ trait CleanSignals
 {
     public function cleanSignal($signal)
     {
-        return ($signal && $signal !== '-')
-            ? str_replace([' dBm', ' '], '', $signal)
-            : null;
+        if (!$signal || $signal === '-') {
+            return null;
+        }
+
+        $limpia = str_replace([' dBm', ' '], '', $signal);
+
+        // Una potencia óptica Rx positiva es físicamente inválida (#1685): se descarta.
+        if (is_numeric($limpia) && (float) $limpia > 0) {
+            return null;
+        }
+
+        return $limpia;
     }
 }

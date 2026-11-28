@@ -15,7 +15,20 @@ return [
     'dashboard_view_block_server_status' => ['/', '/home', '/index', '/dashboard', '/get-stats-server-card-in-dashboard-c'],
     'dashboard_view_card_identidad_cobertura' => ['/', '/home', '/index', '/dashboard'],
 
-    'release_view_release' => ['/releases', '/releases/{version}'],
+    // #2199 — Control de desarrollo (autorizan en el controlador).
+    'roadmap.control.view' => ['/api/roadmap/control', '/api/roadmap/control/**'],
+    'roadmap.control.tecnico' => ['/api/roadmap/control/tecnico/**'],
+    'roadmap.control.inventario' => ['/api/roadmap/control/inventario/**'],
+    'roadmap.control.evaluar' => ['/api/roadmap/control/evaluaciones/**'],       // #2202
+    'roadmap.control.certificar' => ['/api/roadmap/control/certificaciones/**'], // #2202
+    'roadmap.control.exportar' => ['/api/roadmap/control/exportar'],              // #2203
+    'roadmap.control.priorizar' => ['/api/roadmap/control/priorizacion/**'],     // #2206, #2207
+
+    'release_view_release' => [
+        '/releases', '/releases/{version}',
+        // #2017: lecturas
+        '/releases/{id}/plan-regreso', '/releases/{releaseId}/descriptions', '/releases/generate-changelog/{requestId}',
+    ],
     'release_add_release' => ['/releases/store'],
     'release_edit_release' => ['/releases/update/{id}'],
     'release_add_description' => ['/releases/description/store'],
@@ -53,7 +66,7 @@ return [
     ],
 
     //Crm
-    'crm_view_crm' => ['/crm/listar', '/crm/table'],
+    'crm_view_crm' => ['/crm', '/crm/listar', '/crm/table'],
     'crm_add_crm' => ['/crm/crear', '/crm/add', '/crm/success/{id}'],
     'crm_edit_crm' => ['/crm/update/{id}', '/crm/success/{id}', '/crm/editar/{id}', '/crm/information/{crmId}/get-crm-main-information-id-and-crm-lead-information-id', '/crm/update-last-contacted/{id}'],
     'crm_delete_crm' => ['/crm/destroy/{id}'],
@@ -68,9 +81,13 @@ return [
     'crm_document_view_huerfanos' => ['/crm/documentos-huerfanos', '/crm/documentos-huerfanos/data', '/crm/documentos-huerfanos/csv'],
 
     //Client
-    'client_view_dashboard' => ['/cliente', '/cliente/get-data-client-to-select-component/{id}'],
+    'client_view_dashboard' => ['/cliente', '/cliente/get-data-client-to-select-component/{id}',
+        '/cliente/payment_today', '/cliente/suspend_today', // #2004: listados que abren las tarjetas del Dashboard
+    ],
     'client_view_client' => [
-        '/cliente/listar', '/cliente/table', '/cliente/get-client-with-balance/{id}', '/cliente/get-tickets-open/{id}', '/configuracion/template-task/get-data-template/{id}', '/cliente/billing/get-type-of-billing-by-client-id/{id}', '/cliente/get-client-id-by-client-main-information-id/{id}',
+        '/cliente/get-receipt-for-client', '/cliente/get-user-for-client', // #1778: antes sin filtro de permisos
+        '/cliente/payment_today', '/cliente/suspend_today', // #2019: listados «cobrar/suspender hoy»
+        '/cliente/listar', '/cliente/table', '/cliente/get-client-with-balance/{id}', '/cliente/nomenclatura-cajas/de-cliente/{id}', '/cliente/get-tickets-open/{id}', '/configuracion/template-task/get-data-template/{id}', '/cliente/billing/get-type-of-billing-by-client-id/{id}', '/cliente/get-client-id-by-client-main-information-id/{id}',
         // Estadísticas + ping monitoring (item #264 — huérfanas, mismo permiso de lectura que el resto de la ficha)
         '/cliente/statistics/get-active-connections/{id}',
         '/cliente/statistics/get-consumption-summary/{id}',
@@ -107,6 +124,7 @@ return [
         '/cliente/document/table',
         '/cliente/has-service/{id}',
         '/cliente/billing/update-billing-configuration/{id}',
+        '/cliente/billing/update-reminders-configuration/{id}', // #2004
         '/cliente/get-client-status/{id}',
         '/cliente/get-promotions/{id}',
         '/cliente/get-period-by-amount/{id}',
@@ -121,6 +139,10 @@ return [
         '/cliente/plan-promotions/{id}',
     ],
     'client_delete_client' => ['/cliente/destroy/{id}'],
+    // #1361 (promo 3x6): capturar los meses sin cobro; verlos va con la pestaña de facturación.
+    'client_edit_promo_meses_sin_cobro' => [
+        '/cliente/billing/promo-sin-cobro/{id}/guardar',
+    ],
     'client_edit_fecha_corte' => [
         '/cliente/edit_court_date'
     ],
@@ -141,7 +163,7 @@ return [
         '/cliente/clientinternetservice/macs/{id}',
         '/cliente/get-client-filtered-by-internet-service/{id}'
     ],
-    'client_service_internet_add_client' => ['/cliente/clientinternetservice/crear/{id}'],
+    'client_service_internet_add_client' => ['/cliente/clientinternetservice/crear/{id}', '/cliente/nomenclatura-cajas/buscar'],
     'client_service_internet_edit_client' => [
         '/cliente/clientinternetservice/update/{id}',
         '/cliente/clientinternetservice/change-internet/{id}',
@@ -155,7 +177,7 @@ return [
         '/cliente/get-client-filtered-by-voz-service/{id}'
     ],
     'client_service_voz_add_client' => ['/cliente/clientvozservice/crear/{id}'],
-    'client_service_voz_edit_client' => ['/cliente/clientvozservice/update/{id}'],
+    'client_service_voz_edit_client' => ['/cliente/clientvozservice/update/{id}', '/cliente/clientvozservice/change-voz/{id}'],
     'client_service_voz_delete_client' => ['/cliente/clientvozservice/destroy/{id}'],
 
     'client_service_bundle_view_client' => [
@@ -186,16 +208,18 @@ return [
         '/cliente/get-client-filtered-by-custom-service/{id}',
     ],
     'client_service_custom_add_client' => ['/cliente/clientcustomservice/crear/{id}'],
-    'client_service_custom_edit_client' => ['/cliente/clientcustomservice/update/{id}'],
+    'client_service_custom_edit_client' => ['/cliente/clientcustomservice/update/{id}', '/cliente/clientcustomservice/change-custom/{id}'],
     'client_service_custom_delete_client' => ['/cliente/clientcustomservice/destroy/{id}'],
 
     'client_document_view_client' => ['/cliente/document/listar', '/cliente/document/contrato/{documentId}', '/cliente/document/vista-previa/{idClient}/{template}', '/cliente/document/table'],
     'client_document_add_client' => ['/cliente/document/add/{idClient}', '/cliente/document/generate_contract/{id}', '/cliente/document/load_content_template', '/cliente/document/show_content_template', '/cliente/document/upload-file/{id}'],
     'client_document_edit_client' => ['/cliente/document/update/{idClient}', '/cliente/document/generate_contract/{id}', '/cliente/document/load_content_template', '/cliente/document/show_content_template', '/cliente/document/upload-file/{id}'],
-    'client_document_delete_client' => ['/cliente/document/destroy{id}'],
+    'client_document_delete_client' => ['/cliente/document/destroy/{id}'],
 
     //Pagos
     'client_billing_view_tab_client' => [
+        '/cliente/billing/promo-sin-cobro/{id}',
+        '/cliente/billing/vista-previa-dia-cobro/{id}',
         '/cliente/billing/get-billing-information-block/{id}',
         '/cliente/billing/get-reminder-payment-amount/{id}',
         '/cliente/debit/{id}',
@@ -221,6 +245,10 @@ return [
     'client_payroll_payment_add_client' => [
         '/cliente/billing/payment/crear/{id}',
         '/cliente/billing/payment/ticket/{id}/enviar',
+        // #2004: formulario de pago y cobro de instalación/activación
+        '/cliente/billing/payment/tecnicos',
+        '/cliente/payment_instalation_cost/services',
+        '/cliente/payment_activation_cost',
     ],
     'client_payroll_payment_view_client' => [
         '/cliente/billing/payment/table',
@@ -228,7 +256,8 @@ return [
         '/cliente/billing/payment/ticket/{id}/pdf',
     ],
     'client_payroll_payment_edit_client' => [
-        'cliente/billing/payment/update/{id}'
+        '/cliente/billing/payment/update/{id}',
+        '/cliente/billing/payment/tecnicos', // #2004
     ],
     'client_payroll_payment_delete_client' => [
         '/cliente/billing/payment/destroy/{id}'
@@ -315,7 +344,32 @@ return [
         '/configuracion/comisiones/{id}/get-commissions-pending',
         '/sellers/seller',
         '/sellers/seller/table',
-        '/vendedores/{seller}/seguimiento-vendedor/{user}'
+        '/vendedores/{seller}/seguimiento-vendedor/{user}',
+        '/vendedores/{id}/pdf', // credencial del vendedor (#1957)
+        '/vendedores/payments', // #2008: solo redirige a /vendedores
+        '/sellers/seller/get-prospects/{id}', // #2008: devuelve el mismo listado que /sellers/seller/table
+    ],
+    'seller_edit_seller' => [
+        '/vendedores/{id}/update', // estado y tipo del vendedor (#1957)
+        '/sellers/seller/editar/{id}', // #2008
+        '/sellers/seller/update/{id}', // #2008
+    ],
+    // #2008: alta, baja y pagos de vendedores que no tenían permiso registrado.
+    'seller_add_seller' => ['/sellers/seller/add'],
+    'seller_delete_seller' => ['/sellers/seller/destroy/{id}'],
+    'seller_edit_payment' => [
+        '/vendedores/payments-sellers/{id}/edit',
+        '/vendedores/payments-sellers/{id}/edit-payment',
+        '/vendedores/payments-sellers/{id}/update',
+        '/vendedores/payments-sellers/payment-signature/{id}',
+    ],
+    'seller_delete_payment' => ['/vendedores/payments-sellers/{id}/destroy'],
+    'seller_download_payment' => [
+        '/vendedores/payments-sellers/{id_seller}/{id_payment}/get-ticket-of-seller',
+        '/vendedores/payments-sellers/{id_seller}/{id_payment}/download-receipt-pdf',
+        '/vendedores/payments-sellers/payment-receipt/{id}',
+        '/vendedores/payments-sellers/payment-receipt-by-type/{id}',
+        '/vendedores/payments-sellers/discount-receipt/{id}',
     ],
     'seller_view_billing' => [
         '/vendedores/payments-sellers/pending-payments-by-seller/{seller}',
@@ -342,17 +396,39 @@ return [
         '/inventory/inventory_item/add_movement',
         '/sellers/cuts/get-user-current-box/{id}',
     ],
-    'seller_view_dashboard' => ['/vendedores/dashboard', '/vendedores/seguimiento-me', '/vendedores/{id}/getDataById', '/configuracion/metodos-de-pago/get-all-methods'],
-    'seller_view_statics' => ['/vendedores/salesAndProspects/{startDate}/{endDate}/{id}', '/vendedores/{id}/compareSales', '/vendedores/salesByMedium/{startDate}/{endDate}/{id}', '/vendedores/{id}/prospectsByStatus/{startDate}/{endDate}'],
+    'seller_view_dashboard' => [
+        '/vendedores/dashboard', '/vendedores/seguimiento-me', '/vendedores/{id}/getDataById', '/configuracion/metodos-de-pago/get-all-methods',
+        // #2008: totales y gráficas generales de ventas (solo conteos y nombres de vendedor).
+        '/vendedores/ventas/salesByMedium/{startDate}/{endDate}',
+        '/vendedores/ventas/salesByMonth',
+        '/vendedores/ventas/salesAndProspectsByDateRange/{startDate}/{endDate}',
+        '/vendedores/ventas/rankingSales/{startDate}/{endDate}',
+        '/vendedores/ventas/total-prospects',
+        '/vendedores/ventas/total-sales',
+        '/vendedores/ventas/total-lost-sales',
+    ],
+    'seller_view_statics' => [
+        '/vendedores/salesAndProspects/{startDate}/{endDate}/{id}', '/vendedores/{id}/compareSales', '/vendedores/salesByMedium/{startDate}/{endDate}/{id}', '/vendedores/{id}/prospectsByStatus/{startDate}/{endDate}',
+        // #2019: estadísticas del Dashboard (/statics/*), solo con el interruptor I3. Apagado = solo administradores.
+        ...((bool) env('UNIFICACION_VENDEDORES_I3', false) ? ['/statics/**'] : []),
+    ],
     ...((bool) env('UNIFICACION_VENDEDORES_I3', false) ? [
-        'seller_view_statics_i3' => ['/statics/**'],
         'seller_view_prospects' => ['/vendedores/prospectos', '/vendedores/prospectos/**'],
     ] : []),
     'seller_view_sales' => ['/vendedores/ventas/{id}/salesBySeller'],
     'seller_follow_payment_client' => ['/configuracion/reglas-comisiones/get-rule-by-seller/{id}', '/vendedores/payments/{id}/getListPayments'],
     'seller_view_all_payments_for_seller' => ['/vendedores/payments-sellers/{id}/get-all-payments-of-seller'],
     'seller_view_all_transactions_for_seller' => ['/vendedores/transacciones/{id}/{startDate}/{endDate}/{methodPayment}/get-transactions-by-seller'],
-    'seller_add_payment' => ['/vendedores/ventas/{id}/salesBySeller'],
+    'seller_add_payment' => [
+        '/vendedores/ventas/{id}/salesBySeller',
+        // #2008: registrar pagos y cobros al vendedor, con sus cálculos previos.
+        '/vendedores/payments-sellers/create',
+        '/vendedores/payments-sellers/store',
+        '/vendedores/payments-sellers/details',
+        '/vendedores/payments-sellers/details-from-payment-type',
+        '/vendedores/payments-sellers/details-from-discount-type',
+        '/vendedores/payments-sellers/collect-debt',
+    ],
 
     'selleritems_view_selleritems' => [
         '/inventory/inventory_item_stock/get_items_by_user/{id}',
@@ -468,13 +544,13 @@ return [
     'invoice_print_invoice' => ['/finanzas/invoices/print/{id}'],
     'finanzas_prefactura_generar' => ['/finanzas/invoices/prefactura/{id}'],
     'invoice_delete_invoice' => ['/finanzas/invoices/destroy/{id}'],
+    'invoice_edit_invoice' => ['/finanzas/invoices/edit-period/{id}'], // #2007
 
     'finance_view_general_accounting' => [
         '/finanzas/general-accounting',
         '/finanzas/general-accounting/get-data',
         '/finanzas/general-accounting/get-bar-data',
         '/finanzas/general-accounting/get-donut-data',
-        '/finanzas/category/add'
     ],
     'finance_view_general_accounting_income' => [
         '/finanzas/general-accounting/income',
@@ -483,12 +559,14 @@ return [
     'finance_add_general_accounting_income' => [
         '/finanzas/general-accounting/income/add',
         '/finanzas/general-accounting/operation/add',
+        '/finanzas/general-accounting/category/add', // #2007
     ],
     'finance_edit_general_accounting_income' => [
         '/finanzas/general-accounting/income/update/{id}',
+        '/finanzas/general-accounting/operation/update/{id}', // #2007: el controller exige el del tipo
     ],
     'finance_delete_general_accounting_income' => [
-        '/finanzas/general-accounting/income/delete/{id}',
+        '/finanzas/general-accounting/income/destroy/{id}', // #2007
     ],
     'finance_view_general_accounting_expense' => [
         '/finanzas/general-accounting/expense',
@@ -497,20 +575,55 @@ return [
     'finance_add_general_accounting_expense' => [
         '/finanzas/general-accounting/expense/add',
         '/finanzas/general-accounting/operation/add',
+        '/finanzas/general-accounting/category/add', // #2007
     ],
     'finance_edit_general_accounting_expense' => [
         '/finanzas/general-accounting/expense/update/{id}',
+        '/finanzas/general-accounting/operation/update/{id}', // #2007: el controller exige el del tipo
     ],
     'finance_delete_general_accounting_expense' => [
-        '/finanzas/general-accounting/income/delete/{id}',
+        '/finanzas/general-accounting/expense/destroy/{id}', // #2007
     ],
     //OLTs
     'gestion-red.provision.preview' => [
         '/olts/provision/preview',
     ],
 
+    // #1777: rutas /olts que no estaban registradas (solo admin/dev las alcanzaban por bypass)
+    'gestion-red.olts.ver' => [
+        '/olts/mapa-red',
+        '/olts/geo-capas',
+        '/olts/cards/{id}',
+        '/olts/pon-ports/{id}',
+        '/olts/uplink-ports/{id}',
+        '/olts/vlans/{id}',
+        '/olts/dashboard-interruptions',
+        '/olts/dashboard',
+        '/olts/settings/smartolt-config/status',
+    ],
+    'gestion-red.olts.editar' => [
+        '/olts/settings/odbs/store',
+    ],
+    // El middleware compara solo por ruta (no por método): GET y POST de smartolt-config comparten permiso.
+    'gestion-red.olts.configurar' => [
+        '/olts/settings/smartolt-config',
+        '/olts/settings/smartolt-config/test',
+    ],
+    'gestion-red.olts.sincronizar' => [
+        '/olts/settings/smartolt-config/import',
+    ],
+
     'olt_view' => [
         '/olts',
+        // #1776 (F2 de #1730, decisión de Irving q2/q3 opción 1): rutas que antes caían en fail-closed
+        '/olts/dashboard',
+        '/olts/geo-capas',
+        '/olts/cards/{id}',
+        '/olts/pon-ports/{id}',
+        '/olts/uplink-ports/{id}',
+        '/olts/vlans/{id}',
+        '/olts/dashboard-interruptions',
+        '/olts/settings/smartolt-config/status',
         '/olts/list',
         '/olts/zones',
         '/olts/type-onus',
@@ -600,7 +713,7 @@ return [
     ],
 
     'odb_add' => [
-        '/olts/settings/zones/store',
+        '/olts/settings/odbs/store', // #1776: antes apuntaba por error a zones/store (ya lo cubre zone_add)
     ],
 
     'vlan_add' => [
@@ -901,7 +1014,7 @@ return [
     'mikrotik_sync_retry' => [
         '/red/mikrotik-sync/api/servicios/{tipo}/{id}/reintentar',
     ],
-    'router_view_router' => ['/red/router', '/red/router/table', '/red/router/listar', '/configuracion/service_in_address_list'],
+    'router_view_router' => ['/red/router', '/red/router/table', '/red/router/listar', '/red/router/mikrotik/table', '/red/router/mikrotik/read-notification/{id}', '/configuracion/service_in_address_list'],
     'router_add_router' => [
         '/red/router/crear',
         '/red/router/add',
@@ -984,6 +1097,7 @@ return [
         '/scheduling/task',
         '/scheduling/task/table',
         '/scheduling/task/add',
+        '/scheduling/task/horario',
         '/scheduling/task/update/{id}',
         '/scheduling/task/editar/{id}',
         '/scheduling/task/update-task-to-calendar',
@@ -1061,17 +1175,17 @@ return [
 
     'state_view_state' => ['/administracion/estado', '/administracion/estado/table'],
     'state_add_state' => ['/administracion/estado/add'],
-    'state_edit_state' => ['/administracion/estado/editar/{id}', '/estado/update/{id}'],
+    'state_edit_state' => ['/administracion/estado/editar/{id}', '/administracion/estado/update/{id}'],
     'state_delete_state' => ['/administracion/estado/destroy/{id}'],
 
     'municipality_view_municipality' => ['/administracion/municipio', '/administracion/municipio/table'],
     'municipality_add_municipality' => ['/administracion/municipio/add'],
-    'municipality_edit_municipality' => ['/administracion/municipio/editar/{id}', '/municipio/update/{id}'],
+    'municipality_edit_municipality' => ['/administracion/municipio/editar/{id}', '/administracion/municipio/update/{id}'],
     'municipality_delete_municipality' => ['/administracion/municipio/destroy/{id}'],
 
     'colony_view_colony' => ['/administracion/colonia', '/administracion/colonia/table'],
     'colony_add_colony' => ['/administracion/colonia/add'],
-    'colony_edit_colony' => ['/administracion/colonia/editar/{id}', '/colonia/update/{id}'],
+    'colony_edit_colony' => ['/administracion/colonia/editar/{id}', '/administracion/colonia/update/{id}'],
     'colony_delete_colony' => ['/administracion/colonia/destroy/{id}'],
 
     //inventario
@@ -1414,21 +1528,56 @@ return [
         '/administracion/user',
         '/administracion/user/table',
         '/administracion/user/get-all-users',
+        // Catálogos de dirección del formulario de usuario (#2005).
+        '/administracion/addresses/states',
+        '/administracion/addresses/{id}/municipalities',
+        '/administracion/addresses/{id}/colonies',
     ],
     'user_add_user' => [
         '/administracion/user/crear',
         '/administracion/user/create',
+        // Catálogos de dirección del formulario de usuario (#2005).
+        '/administracion/addresses/states',
+        '/administracion/addresses/{id}/municipalities',
+        '/administracion/addresses/{id}/colonies',
     ],
     'user_edit_user' => [
         '/administracion/user/{id}/editar',
         '/administracion/user/{id}/update',
-        '/administracion/user/get-data-user/{id}'
+        '/administracion/user/get-data-user/{id}',
+        '/administracion/user/{id}/bloquear', // #2005
+        // Catálogos de dirección del formulario de usuario (#2005).
+        '/administracion/addresses/states',
+        '/administracion/addresses/{id}/municipalities',
+        '/administracion/addresses/{id}/colonies',
     ],
     'user_delete_user' => [
         '/administracion/user/{id}/destroy',
+        // #2005: el botón activar/desactivar del listado se muestra con este permiso.
+        '/administracion/user/{id}/inactive-or-active',
     ],
     'user_permission_user' => [
         //visual
+    ],
+
+    // #2005: rutas del módulo Usuarios sin permiso registrado, ligadas a los permisos que creó #1769. Hoy esos permisos
+    // solo los tienen roles que ya pasan sin revisión: no cambia quién entra; delegarlos es decisión de Irving.
+    'administracion.permisos.gestionar' => [
+        '/administracion/permisos/catalog',
+        '/administracion/permisos/get-permission-for-role/{id}',
+        '/administracion/permisos/update-permission-for-role/{id}',
+        '/administracion/permisos/sync-roles', // el controlador además exige super-administrator
+    ],
+    'configuracion.procesos_masivos.ejecutar' => [
+        '/administracion/clean-all-client-service',
+        '/administracion/add-clients-imported-to-mikrotik',
+        '/administracion/set-state-municipality-and-colony',
+        '/administracion/suspend_clients',
+        '/administracion/billing_services',
+        '/administracion/billing_services_to_client_active_promise_payment',
+        '/administracion/active-schedule-process',
+        '/administracion/check-schedule-process',
+        '/administracion/rectify_address_list',
     ],
 
     // Documentation
@@ -1439,6 +1588,11 @@ return [
         '/administracion/documentation/documentation_submenu/',
         '/administracion/documentation/documentation_submenu/{id}',
         '/administracion/documentation/documentation_content/{submenu_id}/contents',
+        // #2017: las mismas lecturas sin la diagonal final, más la tabla y el árbol
+        '/administracion/documentation/documentation_menu',
+        '/administracion/documentation/documentation_menu/table',
+        '/administracion/documentation/documentation_menu/tree',
+        '/administracion/documentation/documentation_submenu',
     ],
     'documentation_add_documentation' => [
         '/administracion/documentation/documentation_menu/add',
@@ -1466,8 +1620,9 @@ return [
         '/administracion/sucursal/add',
     ],
     'edit_sucursal' => [
-        '/administracion/sucursal/editar-role/{id}',
-        '/administracion/sucursal/update-role/{id}',
+        // #2018: aquí había rutas `-role` que no existen; editar/guardar quedaba solo para administradores.
+        '/administracion/sucursal/editar/{id}',
+        '/administracion/sucursal/update/{id}',
     ],
     'delete_sucursal' => [
         '/administracion/sucursal/destroy/{id}',
@@ -1486,7 +1641,11 @@ return [
     ],
 
     //Configuración
-    'config_view_module' => ['/configuracion'],
+    'config_view_module' => [
+        '/configuracion',
+        // #2017
+        '/admin/configuracion-nueva',
+    ],
     'config_view_system' => [
         //Campos adicionales
         '/configuracion/additional-fields',
@@ -1529,6 +1688,8 @@ return [
         '/administracion/document_type_template/update/{id}',
         '/administracion/document_type_template/destroy/{id}',
         '/administracion/document_type_template/table',
+        // #2017
+        '/administracion/document_template/show_content_template/{id}',
         //
     ],
 
@@ -1548,6 +1709,8 @@ return [
         '/administracion/document_template/get_data_template/{id}',
         '/administracion/document_type_template',
         '/administracion/document_type_template/table',
+        // #2017
+        '/administracion/document_template/show_content_template/{id}',
     ],
     'documentos.create' => [
         '/administracion/document_template/add',
@@ -1570,6 +1733,69 @@ return [
     // desde Clientes/CRM vía ruta neutral, separada de Administración.
     'plantillas.preview' => [
         '/plantillas/preview',
+    ],
+
+    // #2017: despliegue (redespliegue, reintento y su estado/log).
+    'releases.despliegue.gestionar' => [
+        '/releases/{id}/redeploy',
+        '/releases/deployment/{id}/retry',
+        '/releases/deployment/{id}/status',
+        '/releases/deployment/{id}/log',
+    ],
+
+    // #2017: Configuración. Los *.gestionar (#1769) solo los tienen super-administrator y DESARROLLADOR.
+    'service_in_address_list_add_service_in_address_list' => [
+        '/configuracion/service_in_address_list/add',
+    ],
+    'service_in_address_list_edit_service_in_address_list' => [
+        '/configuracion/service_in_address_list/editar/{id}',
+        '/configuracion/service_in_address_list/update/{id}',
+    ],
+    'service_in_address_list_delete_service_in_address_list' => [
+        '/configuracion/service_in_address_list/destroy/{id}',
+        '/configuracion/service_in_address_list/mikrotik-remove-address-list/{id}',
+    ],
+    'config_view_messages' => [
+        '/configuracion/billing-reminder/editar/{id}',
+        '/configuracion/email-setting/editar/{id}',
+    ],
+    'configuracion.cobranza.gestionar' => [
+        '/configuracion/billing-reminder/editar/{id}',
+        '/configuracion/email-setting/editar/{id}',
+        '/configuracion/billing-reminder/update/{id}',
+        '/configuracion/email-setting/update/{id}',
+        '/configuracion/rules/save-general-config',
+        '/configuracion/envios-automaticos',
+        '/configuracion/envios-automaticos/estado',
+        '/configuracion/envios-automaticos/encender',
+        '/configuracion/envios-automaticos/apagar',
+        '/configuracion/envios-automaticos/ritmo',
+        '/configuracion/envios-automaticos/proforma/encender',
+        '/configuracion/envios-automaticos/proforma/apagar',
+        '/configuracion/envios-automaticos/proforma/dias',
+        '/configuracion/envios-automaticos/depurar/conteo',
+        '/configuracion/envios-automaticos/depurar',
+        '/configuracion/envios-automaticos/cola',
+        '/configuracion/envios-automaticos/cola/listar',
+        '/configuracion/envios-automaticos/cola/conteo',
+        '/configuracion/envios-automaticos/cola/aplicar',
+    ],
+    'configuracion.seguridad.gestionar' => [
+        '/configuracion/api-movil',
+        '/configuracion/api-movil/get',
+        '/configuracion/api-movil/update',
+        '/configuracion/api-movil/tokens',
+        '/configuracion/api-movil/tokens/data',
+        '/configuracion/api-movil/tokens/{id}/revoke',
+        '/configuracion/api-movil/tokens/revoke-all',
+        '/configuracion/api-movil/docs',
+        '/configuracion/api-movil/docs/endpoints',
+        '/configuracion/api-movil/logs',
+        '/configuracion/api-movil/logs/data',
+        '/configuracion/api-movil/logs/csv',
+        '/configuracion/api/catalogo/catalog',
+        '/configuracion/api/catalogo/keys',
+        '/configuracion/api/catalogo/keys/{id}',
     ],
 
     //Principal
@@ -1636,6 +1862,8 @@ return [
         '/configuracion/nomenclature/update/{id}',
         '/configuracion/nomenclature/get-nomenclature-by-client/{id}',
         '/configuracion/nomenclature/add-multiple-nomenclatures',
+        // #2017
+        '/configuracion/nomenclature/change-client',
     ],
     'nomenclature_delete_nomenclature' => [
         '/configuracion/nomenclature/destroy/{id}',
@@ -1664,6 +1892,10 @@ return [
         '/configuracion/list-template-verification/destroy/{id}',
         '/configuracion/list-template-verification/table',
         '/configuracion/list-template-verification/get-check-list-template/{id}',
+        // #2017
+        '/configuracion/team',
+        '/configuracion/team/table',
+        '/configuracion/team/editar/{id}',
     ],
 
     //Clientes Potenciales
@@ -1753,6 +1985,9 @@ return [
         '/configuracion/rangos-venta/sector-three',
         '/configuracion/rangos-venta/{id}/edit',
         '/configuracion/rangos-venta/{id}/update',
+        // #2017
+        '/configuracion/rules/general-config',
+        '/configuracion/rules/get-all',
     ],
 
     'company_information_view_company_information' => [
@@ -2184,6 +2419,9 @@ return [
         // ficha()/miFicha(): talento.view a nivel de ruta, esPropia/supervisor/
         // talento.employees.view a nivel de controller (ver progreso()).
         '/talento/api/colaboradores/{id}/progreso',
+        // #2006: metas vigentes de la persona (lectura); mismo gate que progreso/regla — el
+        // controller (puedeVerCompensacionDe()) deja a uno mismo, su supervisor o staff.
+        '/talento/api/colaboradores/{id}/metas',
         // "Gestión de acceso" (29-sep, pedido explícito de David): el
         // supervisor directo de un colaborador puede editar SU cuenta de
         // sistema (contraseña/contacto/rol) desde /administracion/user —
@@ -2217,6 +2455,10 @@ return [
         // dos ni siquiera llegaba al controller (28-sep-2026).
         '/talento/api/colaboradores/{id}/regla',
         '/talento/api/colaboradores/{id}/regla/historial',
+        // 17-nov-2026: regla propia (excepción) y volver a la de su puesto; mismo control en el
+        // controller que assignRule() (permiso de gestión o supervisor directo).
+        '/talento/api/colaboradores/{id}/regla-propia',
+        '/talento/api/colaboradores/{id}/regla-puesto',
         // Catálogo de reglas — un supervisor sin talento.compensation.view
         // lo necesita para el selector de "Asignar regla" (rules(), mismo
         // criterio de excepción que arriba).
@@ -2341,6 +2583,9 @@ return [
         // una regla es una decisión de staff, no de autoservicio.
         '/talento/api/reglas-desempeno/evaluaciones',
         '/talento/api/reglas-desempeno/evaluaciones/**',
+        // 18-nov-2026: descuentos por retardos pendientes (mismo criterio: el controller restringe).
+        '/talento/api/reglas-desempeno/asistencia-pendientes',
+        '/talento/api/reglas-desempeno/asistencia/**',
         // Pestañas de la ficha propia que salían vacías para Vendedor y Mostrador (2026-10-19):
         // la ficha las muestra a uno mismo por decisión de David (28-sep, "lo demás lo debe ver
         // todo el mundo"), pero estas lecturas solo estaban bajo el permiso de staff de cada
@@ -2358,6 +2603,8 @@ return [
         '/talento/api/colaboradores/{id}/embajador-data',
         '/talento/api/asistencia',
         '/talento/api/asistencia/{id}',
+        '/talento/api/asistencia/ausencias',
+        '/talento/api/asistencia/semanas',
         '/talento/api/courses',
         '/talento/api/courses/{id}',
         '/talento/api/exams/{id}/take',
@@ -2410,6 +2657,11 @@ return [
         '/talento/api/colaboradores',
         '/talento/api/colaboradores/{id}',
         '/talento/api/colaboradores/{id}/regla',
+        '/talento/api/colaboradores/{id}/regla-propia',
+        '/talento/api/colaboradores/{id}/regla-puesto',
+        // #2006: historial de cambios de supervisión (lectura). El controller exige talento.manage;
+        // no va bajo un .view porque ninguno bastaría para verlo.
+        '/talento/api/colaboradores/{id}/supervision-historial',
     ],
     // Alta de perfiles (2026-10-21): separada de talento.manage para que Mostrador edite fichas
     // sin poder darlas de alta. El controller (store/usersDisponibles) hace la restricción real.
@@ -2418,6 +2670,7 @@ return [
     'talento.reglas_desempeno.view' => [
         '/talento/reglas-desempeno',
         '/talento/api/reglas-desempeno',
+        '/talento/api/reglas-desempeno/puestos',
     ],
     'talento.reglas_desempeno.manage' => [
         '/talento/api/reglas-desempeno',
@@ -2445,6 +2698,8 @@ return [
         '/talento/api/asistencia',
         '/talento/api/asistencia/hoy',
         '/talento/api/asistencia/{id}',
+        '/talento/api/asistencia/ausencias',
+        '/talento/api/asistencia/semanas',
         '/talento/mapa-en-vivo',
         '/talento/api/ubicacion/en-vivo',
         '/talento/api/ubicacion/{colaboradorId}/ruta',
@@ -2456,6 +2711,8 @@ return [
         '/talento/api/asistencia/checkout',
         '/talento/api/asistencia/ping',
         '/talento/api/asistencia/{id}',
+        '/talento/api/asistencia/ausencias',
+        '/talento/api/asistencia/ausencias/{id}',
         '/talento/api/asistencia/{id}/extension',
     ],
     'talento.attendance.checkin' => [
@@ -2474,6 +2731,7 @@ return [
         // el permiso general de gestión ni siquiera podía VER la lista.
         '/talento/api/ordenes',
         '/talento/api/ordenes/{id}',
+        '/talento/api/ordenes/{id}/restaurar', // #1860 (el controller exige talento.ordenes.eliminar)
         // "Asignar trabajo" desde la ficha del cliente o del prospecto (2026-10-22).
         '/talento/api/ordenes/asignables',
         // #1324: quiénes marcaron asistencia hoy en «Nueva orden» (el controller acota a su equipo si no gestiona).
@@ -2517,6 +2775,7 @@ return [
         '/talento/api/clientes-orden',
         // #1326: regresar al técnico una orden con incidencia (bandeja de Órdenes).
         '/talento/api/ordenes/{id}/incidencia/regresar',
+        '/talento/api/ordenes/{id}/cancelada', // #1860: «Me la cancelaron» sin fecha → supervisor
     ],
     'talento.work_orders.manage' => [
         // 2026-10-21: sin esta línea solo el rol admin llegaba (la dirección no tenía permiso);
@@ -2550,6 +2809,7 @@ return [
         // 2026-10-21: sin esta línea solo el rol admin llegaba (la dirección no tenía permiso);
         // el controller hace la restricción real.
         '/talento/api/ordenes/{id}/validate',
+        '/talento/api/ordenes/{id}/calificacion',
         '/talento/api/ordenes/{id}/return',
         // #1286: pedir fotos de corrección al técnico sobre una orden terminada, y darla por buena o cancelarla.
         '/talento/api/ordenes/{id}/correccion',
@@ -2763,6 +3023,12 @@ return [
         '/talento/api/recorridos/**',
         '/talento/api/hallazgo-categorias',
     ],
+    // 23-nov-2026: encuestas de atención de Mostrador.
+    'talento.encuestas.manage' => [
+        '/talento/encuestas',
+        '/talento/api/encuestas',
+        '/talento/api/encuestas/**',
+    ],
     'talento.recorridos.categorias.manage' => [
         '/talento/recorridos',
         '/talento/api/hallazgo-categorias',
@@ -2936,6 +3202,26 @@ return [
         '/talento/articulos-vendedor',
         '/talento/api/articulos-vendedor',
     ],
+    // #1710 (R1/F1): revisión de evidencia — alertas por orden y reglas por tipo de orden.
+    'talento.evidencia_alertas.view' => [
+        '/talento/api/evidencia-alertas/{origen}/{ordenId}',
+    ],
+    'talento.evidencia_alertas.editar' => [
+        '/talento/api/evidencia-alertas/{alertaId}/resolver',
+    ],
+    // #1712 (R3/F2): IA de visión en solo alerta — gasto del mes y foto de documentos con permiso propio.
+    'talento.evidencia_ia.view' => [
+        '/talento/api/evidencia-ia/estado',
+    ],
+    'talento.evidencia_documento.view' => [
+        '/talento/api/evidencia-foto/{mediaId}',
+    ],
+    'talento.evidencia_reglas.view' => [
+        '/talento/api/evidencia-reglas',
+    ],
+    'talento.evidencia_reglas.editar' => [
+        '/talento/api/evidencia-reglas/{id}',
+    ],
     'talento.config.evidencias' => [
         '/talento/config/evidencias',
         '/talento/api/config/evidencias',
@@ -3039,6 +3325,125 @@ return [
         '/mapa-red/**',
     ],
 
+    // #1660 — mediciones de potencia del técnico: permiso PROPIO, separado de ver o editar el mapa. Quien solo
+    // tiene este permiso entra únicamente a la ficha por QR y a sus mediciones (el controlador revisa el resto).
+    'mapa_red_medicion_registrar' => [
+        '/mapa-red/c/{codigo}',
+        '/mapa-red/api/qr/{codigo}/ficha',
+        '/mapa-red/api/qr/{codigo}/mediciones',
+        '/mapa-red/api/cajas/{id}/mediciones',
+        '/mapa-red/api/mediciones/{id}',
+    ],
+    'mapa_red_medicion_marcar_dudosa' => [
+        '/mapa-red/api/cajas/{id}/mediciones',
+        '/mapa-red/api/mediciones/{id}/dudosa',
+        '/mapa-red/api/mediciones/revision',
+    ],
+
+    // #2186 — listado y CSV de clientes sin ubicación por ruta encendida (el archivo de rutas exige además este permiso).
+    'mapa_red.clientes_sin_ubicacion.ver' => [
+        '/mapa-red/api/rutas-sin-ubicacion/{tipo}/{ref}',
+    ],
+
+    // #1696 (Caja de servicio · S1) — permisos POR ACCIÓN (docs/mapared/caja-servicio.md). Un path por acción; la lectura del
+    // modelo y de troncales cercanas exige mapa_red.caja.view (troncales cercanas también la usa «Agregar entrada»).
+    'mapa_red.caja.view' => [
+        '/mapa-red/api/cajas/{id}/modelo',
+        '/mapa-red/api/clientes/{id}/cajas', // #1702: «Ver caja» desde la ficha del cliente
+        '/mapa-red/api/cajas/{id}/troncales-cercanas',
+    ],
+    // #1930 — el controlador lo exige al pasar una caja de segundo nivel a Red; la ruta es solo de registro (no existe).
+    'mapa_red.caja.confirmar_paso_red' => [
+        '/mapa-red/api/change-classification/paso-red',
+    ],
+    'mapa_red.caja.editar' => [
+        '/mapa-red/api/cajas/{id}/acciones/ficha-editar',
+    ],
+    'mapa_red.caja.entrada.crear' => [
+        '/mapa-red/api/cajas/{id}/acciones/entrada-agregar',
+    ],
+    'mapa_red.caja.entrada.editar' => [
+        '/mapa-red/api/cajas/{id}/acciones/entrada-troncal',
+    ],
+    'mapa_red.caja.entrada.eliminar' => [
+        '/mapa-red/api/cajas/{id}/acciones/entrada-quitar',
+    ],
+    'mapa_red.caja.charola.crear' => [
+        '/mapa-red/api/cajas/{id}/acciones/charola-crear',
+    ],
+    'mapa_red.caja.charola.editar' => [
+        '/mapa-red/api/cajas/{id}/acciones/charola-hilos',
+    ],
+    'mapa_red.caja.charola.eliminar' => [
+        '/mapa-red/api/cajas/{id}/acciones/charola-quitar',
+    ],
+    'mapa_red.caja.fusion.crear' => [
+        '/mapa-red/api/cajas/{id}/acciones/fusionar',
+    ],
+    'mapa_red.caja.fusion.eliminar' => [
+        '/mapa-red/api/cajas/{id}/acciones/fusion-deshacer',
+    ],
+    'mapa_red.caja.corte.crear' => [
+        '/mapa-red/api/cajas/{id}/acciones/corte-marcar',
+    ],
+    'mapa_red.caja.corte.eliminar' => [
+        '/mapa-red/api/cajas/{id}/acciones/corte-quitar',
+    ],
+    'mapa_red.caja.splitter.crear' => [
+        '/mapa-red/api/cajas/{id}/acciones/splitter-crear',
+    ],
+    'mapa_red.caja.splitter.eliminar' => [
+        '/mapa-red/api/cajas/{id}/acciones/splitter-quitar',
+    ],
+    'mapa_red.caja.cascada.crear' => [
+        '/mapa-red/api/cajas/{id}/acciones/cascada-crear',
+    ],
+    'mapa_red.caja.cascada.eliminar' => [
+        '/mapa-red/api/cajas/{id}/acciones/cascada-deshacer',
+    ],
+    'mapa_red.caja.cliente.crear' => [
+        '/mapa-red/api/cajas/{id}/acciones/cliente-declarar',
+    ],
+    'mapa_red.caja.cliente.editar' => [
+        '/mapa-red/api/cajas/{id}/acciones/cliente-editar',
+    ],
+    'mapa_red.caja.salida.editar' => [
+        '/mapa-red/api/cajas/{id}/acciones/salida-fusionar',
+    ],
+    'mapa_red.caja.salida.eliminar' => [
+        '/mapa-red/api/cajas/{id}/acciones/salida-liberar',
+    ],
+    'mapa_red.caja.reserva.crear' => [
+        '/mapa-red/api/cajas/{id}/acciones/reserva-crear',
+    ],
+    'mapa_red.caja.reserva.eliminar' => [
+        '/mapa-red/api/cajas/{id}/acciones/reserva-quitar',
+    ],
+    'mapa_red.caja.cable.editar' => [
+        '/mapa-red/api/cajas/{id}/acciones/cable-ocultar',
+    ],
+    'mapa_red.caja.zona.view' => [
+        '/mapa-red/api/cajas/{id}/zona', // #1702
+    ],
+    'mapa_red.caja.encender.crear' => [
+        '/mapa-red/api/cajas/{id}/acciones/encender',
+        '/mapa-red/api/cajas/{id}/zona/encender', // #1702
+    ],
+
+    // #1706 (S10) — presupuesto óptico de la caja.
+    'mapa_red.caja.presupuesto.view' => [
+        '/mapa-red/api/cajas/{id}/presupuesto',
+    ],
+    'mapa_red.caja.presupuesto.editar' => [
+        '/mapa-red/api/presupuesto/puertos-pon/{id}',
+        '/mapa-red/api/presupuesto/organizadores/{id}',
+        '/mapa-red/api/presupuesto/puertos/{id}/excepcion',
+        '/mapa-red/api/presupuesto/troncales/{id}',
+    ],
+    'mapa_red.caja.declarada.crear' => [
+        '/mapa-red/api/cajas/{id}/presupuesto/declarada',
+    ],
+
     // ══════════════════════════════════════════════════════════════════════════
     // Catálogos del motor de ventas (item #9990808, Fase 1 de #9990781)
     // ══════════════════════════════════════════════════════════════════════════
@@ -3134,5 +3539,51 @@ return [
         '/talento/api/plantillas-orden/plantillas/{id}/exportar',
         '/talento/api/plantillas-orden/importar',
     ],
+
+    // Item #1200 Fase E2: pantalla «Equipos» (equipos fijos de planta externa y supervisor del área).
+    // El controlador vuelve a exigir el permiso en su constructor.
+    'talento.teams.manage' => [
+        '/talento/equipos',
+        '/talento/api/equipos',
+        '/talento/api/equipos/{id}',
+        '/talento/api/equipos/{id}/desactivar',
+        '/talento/api/equipos/{id}/integrantes',
+        '/talento/api/equipos/{id}/integrantes/{colaboradorId}',
+        '/talento/api/areas/{id}/supervisor',
+    ],
+
+    // Item #1200 Fase E3: equipos y personas del área para asignar una orden a un equipo.
+    'talento.work_orders.assign_team' => [
+        '/talento/api/equipos-asignables',
+    ],
+
+    // #1732 (F1): foto y firma de cierre de órdenes de la app vieja, servidas solo con sesión y permiso.
+    'fotos_cierre_ver' => [
+        '/tareas/{id}/cierre/foto/{archivo}',
+    ],
+
+    // Supervisión S1a (#1875): permisos por acción; S1b (#1876) cuelga sus endpoints de supervision.asignar; S1c (#1877), los de supervision.areas.editar.
+    'supervision.ver' => [
+        '/supervision/equipos',
+        '/supervision/api/equipos',
+    ],
+    'supervision.asignar' => [
+        '/supervision/api/supervisores/{id}/marcar',
+        '/supervision/api/supervisores/{id}/quitar',
+        '/supervision/api/asignar',
+        '/supervision/api/subalternos/{id}/quitar',
+        '/supervision/api/mover',
+        '/supervision/api/historial/{id}',
+        '/supervision/api/ficha/{id}',
+        '/supervision/api/capacidades/{id}',
+        '/supervision/api/supervisor-directo/{id}',
+    ],
+    'supervision.areas.editar' => [
+        '/supervision/areas',
+        '/supervision/areas/{id}',
+        '/supervision/areas/supervisor/{supervisor}/asignar',
+        '/supervision/areas/supervisor/{supervisor}/quitar/{area}',
+    ],
+    'supervision.reportes.ver' => [],
 
 ];

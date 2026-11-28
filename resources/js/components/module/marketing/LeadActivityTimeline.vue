@@ -76,7 +76,7 @@ export default {
 }
 .mkt-linea__item--exito { --tono: var(--mkt-exito, #2ab57d); }
 .mkt-linea__item--info { --tono: var(--mkt-info, #4ba6ef); }
-.mkt-linea__item--primario { --tono: var(--mkt-primario, #5156be); }
+.mkt-linea__item--primario { --tono: var(--mkt-primario, var(--mn-principal)); }
 .mkt-linea__item--peligro { --tono: var(--mkt-peligro, #fd625e); }
 .mkt-linea__icono {
   display: inline-flex;

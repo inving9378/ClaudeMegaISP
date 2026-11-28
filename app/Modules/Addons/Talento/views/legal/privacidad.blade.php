@@ -93,6 +93,21 @@
                     colaborador tiene una jornada abierta.</td>
             </tr>
             <tr>
+                <td><strong>Ruta del recorrido (ubicación con la app en segundo plano)</strong></td>
+                <td>Solo para el personal de planta externa y solo mientras tiene un recorrido activo: desde que
+                    toca «Iniciar recorrido» hasta que toca «Terminar recorrido», la app registra su ubicación
+                    cada pocos segundos aunque la pantalla esté apagada o use otra app, y muestra una notificación
+                    fija mientras graba. Se usa para trazar el tramo de red que se revisó, calcular la distancia y
+                    marcar las paradas de más de 4 minutos. La ve el encargado de planta externa junto con los
+                    pines del recorrido. Fuera de un recorrido activo no se registra la ruta.</td>
+            </tr>
+            <tr>
+                <td><strong>Datos guardados en el teléfono sin señal</strong></td>
+                <td>Si no hay conexión, lo que el colaborador consulta (sus órdenes, su mapa) y lo que hace
+                    (fotos, pines, puntos de la ruta, entrada y salida) se guarda en el teléfono y se envía solo al
+                    volver la señal, con la hora en que se hizo. Al enviarse se borra del teléfono.</td>
+            </tr>
+            <tr>
                 <td><strong>Fotografías (cámara)</strong></td>
                 <td>Para documentar evidencia de las órdenes de trabajo (instalaciones, reparaciones,
                     mediciones) y para la firma digital de clientes dentro de una orden de trabajo.</td>

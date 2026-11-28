@@ -41,6 +41,17 @@ MODE="${CIRCUITO_BUILD_MODE:-dev}"
 # eran la causa del bug. El mismo patrón aplicaría al deploy de prod (RemoteDeployCommand
 # npm_build) — queda anotado para un item aparte, no se toca aquí (decisión de Irving).
 STAGE="build-staging-$$-$(date +%s%N)"
+# #2059: caché persistente de webpack. Apagada por default hasta medir la ganancia (para encenderla:
+# `MIX_CACHE=1 bash deploy/circuito/npm-build.sh`). Con caché el staging lleva nombre FIJO: la caché
+# de la minificación se guarda por nombre de archivo de salida y con un nombre nuevo en cada build
+# nunca acertaría. Un candado por checkout evita que dos builds compartan staging y caché.
+export MIX_CACHE="${MIX_CACHE:-0}"
+if [ "$MIX_CACHE" = "1" ]; then
+  exec {CFD}>"$RUNTIME/cache-$(pwd -P | md5sum | cut -c1-8).lock"
+  flock "$CFD"
+  STAGE="build-staging-cache"
+  rm -rf "public/$STAGE"
+fi
 export MIX_JS_STAGE_DIR="$STAGE"
 find public -maxdepth 1 -name 'build-staging-*' -mmin +60 -exec rm -rf {} + 2>/dev/null
 
@@ -59,6 +70,10 @@ if [ "$RC" -eq 0 ] && [ -f "$STAGE_DIR/js/app.js" ]; then
   # ruta final ANTES del swap, para que el instante en que public/js cambia, el manifest ya sea
   # consistente con él.
   [ -f public/mix-manifest.json ] && sed -i "s#/${STAGE}/js/#/js/#g" public/mix-manifest.json
+  # #2215: lo mismo dentro del JS. Webpack resuelve los fragmentos asíncronos (los import() diferidos
+  # de las dependencias, p. ej. canvg y dompurify de jsPDF) con la ruta del staging, que se borra al
+  # terminar: sin esto esas cargas piden /build-staging-…/js/N.js y reciben 404.
+  grep -lF "${STAGE}/js/" "$STAGE_DIR"/js/*.js 2>/dev/null | xargs -r sed -i "s#${STAGE}/js/#js/#g"
   # #9990570: swap ARCHIVO POR ARCHIVO (no reemplazo del directorio completo). public/js/ también
   # contiene vendor estáticos trackeados en git y NO producidos por webpack (driver.min.js,
   # maps.js, qrcode.min.js — ver comentario de .gitignore), que master.blade.php y MegaFamilia

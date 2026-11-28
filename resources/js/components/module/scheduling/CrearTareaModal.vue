@@ -156,11 +156,13 @@
                         <!-- Hora -->
                         <div class="col-md-6">
                             <label class="form-label">Hora</label>
-                            <input
-                                v-model="form.start_time"
-                                type="time"
-                                class="form-control"
-                            />
+                            <select v-model="form.start_time" class="form-select">
+                                <option value="">Sin hora</option>
+                                <option v-for="h in opcionesHora" :key="h.valor" :value="h.valor" :disabled="h.ocupada">{{ h.texto }}</option>
+                            </select>
+                            <small v-if="horaOcupada" class="text-danger">
+                                <i class="fa fa-exclamation-circle me-1"></i>A esa hora ya tiene la orden {{ horaOcupada }}.
+                            </small>
                         </div>
 
                         <!-- Descripción -->
@@ -209,6 +211,13 @@ import { ref, reactive, computed, watch, onMounted, nextTick } from "vue";
 // Tickets: 1=Urgente, 2=Alta, 3=Normal, 4=Baja (ver AssignedTicket.vue)
 // Tareas: Alta / Media / Baja
 const TICKET_TO_TASK_PRIORITY = { 1: "Alta", 2: "Alta", 3: "Media", 4: "Baja" };
+// 18-nov-2026: la hora va en punto o a la media, igual que las órdenes de Talento (ChoqueAgendaOrdenes).
+const MEDIAS_HORAS = Array.from({ length: 27 }, (_, i) => {
+    const min = 7 * 60 + i * 30;
+    const h = Math.floor(min / 60);
+    const m = String(min % 60).padStart(2, "0");
+    return { valor: `${String(h).padStart(2, "0")}:${m}`, texto: `${h % 12 === 0 ? 12 : h % 12}:${m} ${h < 12 ? "a.m." : "p.m."}` };
+});
 
 export default {
     name: "CrearTareaModal",
@@ -226,6 +235,8 @@ export default {
         const loadingOptions = ref(true);
         const loadingUsers = ref(false);
         const errors = reactive({});
+        // 23-nov-2026: horas que ya tiene ocupadas quien recibe la tarea ese día ("HH:mm" → "#1720 Instalación a las 10:00").
+        const ocupadas = ref({});
 
         const form = reactive({
             title: "",
@@ -376,6 +387,31 @@ export default {
             loadOptions();
         });
 
+        // Como «Nueva orden»: las horas ocupadas se ven y no se pueden elegir.
+        watch(
+            () => [form.assigned_to, form.start_date],
+            async ([userId, fecha]) => {
+                ocupadas.value = {};
+                if (!userId || !fecha) return;
+                try {
+                    const { data } = await axios.get("/scheduling/task/horario", { params: { user_id: userId, fecha } });
+                    if (String(form.assigned_to) !== String(userId) || form.start_date !== fecha) return;
+                    ocupadas.value = Object.fromEntries((data.franjas || []).filter((f) => f.ocupada).map((f) => [f.hora, f.por]));
+                } catch (e) {
+                    // sin horario: al guardar el servidor sigue revisando el choque
+                }
+            }
+        );
+
+        const opcionesHora = computed(() =>
+            MEDIAS_HORAS.map((h) => ({
+                ...h,
+                ocupada: !!ocupadas.value[h.valor] && h.valor !== form.start_time,
+                texto: h.texto + (ocupadas.value[h.valor] ? " · ocupada" : ""),
+            }))
+        );
+        const horaOcupada = computed(() => (form.start_time ? ocupadas.value[form.start_time] || null : null));
+
         const canSave = computed(
             () =>
                 form.title.trim().length > 2 &&
@@ -416,6 +452,8 @@ export default {
         }
 
         return {
+            opcionesHora,
+            horaOcupada,
             modalEl,
             projects,
             users,

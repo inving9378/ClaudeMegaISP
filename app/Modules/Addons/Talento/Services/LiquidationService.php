@@ -7,7 +7,6 @@ use App\Modules\Addons\Talento\Models\TalentoCompensationRule;
 use App\Modules\Addons\Talento\Models\TalentoAttendance;
 use App\Modules\Addons\Talento\Models\TalentoColaborador;
 use App\Modules\Addons\Talento\Services\ProjectActivityService;
-use App\Modules\Addons\Talento\Models\TalentoCompensationRuleHistory;
 use App\Modules\Addons\Talento\Models\TalentoFund;
 use App\Modules\Addons\Talento\Models\TalentoLedgerEntry;
 use App\Modules\Addons\Talento\Models\TalentoLiquidation;
@@ -89,11 +88,8 @@ class LiquidationService
         $this->loanService->revertirDeducciones($colaboradorId, $periodStart, $periodEnd);
         $this->fundService->revertirDeducciones($colaboradorId, $periodStart, $periodEnd);
 
-        // Get the effective rule at period_start (latest snapshot assigned before/on period_start)
-        $ruleSnapshot = TalentoCompensationRuleHistory::where('colaborador_id', $colaboradorId)
-            ->where('assigned_at', '<=', $periodEnd)
-            ->orderBy('assigned_at', 'desc')
-            ->value('data');
+        // Regla vigente al cierre: la propia del colaborador o la de su puesto (ReglaDePagoService, 17-nov-2026).
+        $ruleSnapshot = app(ReglaDePagoService::class)->datos($colaboradorId, $periodEnd);
 
         $baseSalary       = $ruleSnapshot ? (float)($ruleSnapshot['base_salary'] ?? 0) : 0.0;
         $weeklyQuota      = $ruleSnapshot ? TalentoCompensationRule::cuotaSemanal($ruleSnapshot) : 0;
@@ -109,6 +105,15 @@ class LiquidationService
             ->where('day_type', 'absent')
             ->forPeriod($filterStart, $filterEnd)
             ->count();
+        // 18-nov-2026: las ausencias sin goce de sueldo se descuentan igual que una falta, y la asistencia
+        // y puntualidad de la semana dejan sus bonos en el ledger antes de sumarlo (AsistenciaSemanaService).
+        $asistencia  = app(AsistenciaSemanaService::class);
+        $absentDays += $asistencia->diasSinGoce($colaborador, $window);
+        $asistencia->evaluar($colaborador, $window);
+        // 18-nov-2026 (F2c): bono por la calidad del trabajo que calificó el supervisor.
+        app(CalificacionTrabajoService::class)->evaluar($colaborador, $window);
+        // 23-nov-2026: bono por la atención al cliente que miden las encuestas de Mostrador.
+        app(EncuestaAtencionService::class)->evaluar($colaborador, $window);
         // no_work_company days → base is protected (not deducted)
         $baseProration = $periodDays > 0 && $absentDays > 0
             ? max(0.0, round($baseSalary * (1 - ($absentDays / $periodDays)), 2))
@@ -462,10 +467,7 @@ class LiquidationService
         $u     = $this->countBillableUnits($colaboradorId, $window);
         $units = $u['total'];
 
-        $ruleData = TalentoCompensationRuleHistory::where('colaborador_id', $colaboradorId)
-            ->where('assigned_at', '<=', $window['period_end'] . ' 23:59:59')
-            ->orderByDesc('assigned_at')
-            ->value('data');
+        $ruleData = app(ReglaDePagoService::class)->datos($colaboradorId, $window['period_end'] . ' 23:59:59');
 
         $quota          = $ruleData ? TalentoCompensationRule::cuotaSemanal($ruleData) : 0;
         $baseSalary     = $ruleData ? (float)($ruleData['base_salary'] ?? 0) : 0.0;

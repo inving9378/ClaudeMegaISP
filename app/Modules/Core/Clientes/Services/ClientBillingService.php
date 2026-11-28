@@ -10,6 +10,7 @@ use App\Modules\Core\Clientes\Models\Client;
 use App\Models\TypeBilling;
 use App\Repositories\BalanceRepository;
 use App\Services\Finance\Billing\CapaContrato;
+use App\Services\Finance\Billing\PromoSinCobro;
 use App\Services\Finance\Billing\ReglasFacturacion;
 use App\Services\Finance\Invoice\ProformaAnticipada;
 use Carbon\Carbon;
@@ -185,6 +186,13 @@ class ClientBillingService
             // FR-07 (#541, decisión de Irving 2026-10-17): con BILLING_CAPA_CONTRATO encendido y para
             // ciclos desde la fecha de las reglas, la capa de contrato decide (vigente / cumplido con
             // tope de facturas sin pago / renovado). Apagada o ciclo anterior → la regla de siempre.
+            // #1357: promo de meses sin cobro (interruptor apagado por defecto). Gana sobre Bloqueado y
+            // sobre el tope de contrato: el mes se salta, el contador baja y corte/pago avanzan.
+            if (PromoSinCobro::omiteCargo($client)) {
+                PromoSinCobro::consumirMes($client);
+                return true;
+            }
+
             // #1090: con el interruptor encendido, un cliente Bloqueado no acumula el mes de servicio.
             if (ReglasFacturacion::omiteCargoPorBloqueo($client)) {
                 $this->logService->log($client, 'Cliente #' . $client->id . ' está Bloqueado — no se le carga el mes de servicio (BILLING_NO_CARGAR_MES_BLOQUEADO).');

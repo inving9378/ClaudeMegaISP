@@ -23,6 +23,7 @@ use App\Modules\Addons\Talento\Models\TalentoPenaltyType;
 use App\Modules\Addons\Talento\Models\TalentoActivityReportParticipant;
 use App\Modules\Addons\Talento\Models\TalentoRoute;
 use App\Modules\Addons\Talento\Services\LiquidationService;
+use App\Modules\Addons\Talento\Services\ReglaDePagoService;
 use App\Modules\Addons\Talento\Support\Actor;
 use App\Modules\Addons\Talento\Controllers\TalentoEmployeeDocumentController;
 use App\Modules\Addons\Talento\Controllers\TalentoAcademyController;
@@ -234,16 +235,27 @@ class TalentoMobileEquipoController extends Controller
             // 30-oct-2026: lo demás que muestra la web (Mi dinero y la pestaña Compensación).
             'fondo' => PortalTecnicoController::fondoDe($col->id, $w),
             'prestamos' => PortalTecnicoController::prestamosDe($col->id, $w),
-            'regla' => TalentoCompensationRuleHistory::where('colaborador_id', $col->id)
-                ->orderByDesc('assigned_at')
-                ->get()
-                ->map(fn ($h) => [
-                    'assigned_at' => optional($h->assigned_at)->toDateString(),
-                    'nombre' => $h->data['name'] ?? null,
-                    'sueldo_base' => round((float) ($h->data['base_salary'] ?? 0), 2),
-                    'cuota' => (int) ($h->data['weekly_quota_units'] ?? 0),
-                    'periodo' => $h->data['period'] ?? 'weekly',
+            // 17-nov-2026: primero la regla de su puesto si es la que le toca; luego sus reglas propias.
+            'regla' => collect([app(ReglaDePagoService::class)->vigente($col->id)])
+                ->filter(fn ($v) => $v && $v['origen'] === 'puesto')
+                ->map(fn ($v) => [
+                    'assigned_at' => $v['desde'],
+                    'nombre' => $v['nombre'] . ' (la de su puesto)',
+                    'sueldo_base' => round((float) $v['data']['base_salary'], 2),
+                    'cuota' => (int) $v['data']['weekly_quota_units'],
+                    'periodo' => 'weekly',
                 ])
+                ->concat(TalentoCompensationRuleHistory::where('colaborador_id', $col->id)
+                    ->whereNotNull('data')
+                    ->orderByDesc('assigned_at')
+                    ->get()
+                    ->map(fn ($h) => [
+                        'assigned_at' => optional($h->assigned_at)->toDateString(),
+                        'nombre' => $h->data['name'] ?? null,
+                        'sueldo_base' => round((float) ($h->data['base_salary'] ?? 0), 2),
+                        'cuota' => (int) ($h->data['weekly_quota_units'] ?? 0),
+                        'periodo' => $h->data['period'] ?? 'weekly',
+                    ]))
                 ->values(),
         ]));
     }

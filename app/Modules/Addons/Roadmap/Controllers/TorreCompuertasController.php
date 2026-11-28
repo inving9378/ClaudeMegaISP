@@ -101,6 +101,8 @@ class TorreCompuertasController extends Controller
 
         return match ($datos['accion']) {
             'pausar', 'reanudar'    => $this->accionPausa($datos['accion']),
+            'automerge_a_pausar', 'automerge_a_reanudar' => $this->accionAutoMergeA($datos['accion'] === 'automerge_a_pausar'),
+            'opcion_recomendada_encender', 'opcion_recomendada_apagar' => $this->accionOpcionRecomendada($datos['accion'] === 'opcion_recomendada_encender'),
             'nivel'                 => $this->accionNivel((string) ($datos['valor'] ?? '')),
             'auditor_encender'      => $this->accionAuditor(true),
             'auditor_apagar'        => $this->accionAuditor(false),
@@ -255,6 +257,34 @@ class TorreCompuertasController extends Controller
         TorreCompuertaCambio::registrar('pausa', $accion, $antes, $despues);
 
         return response()->json(['ok' => true, 'mensaje' => "Freno de mano: {$antes} → {$despues}."]);
+    }
+
+    private function accionAutoMergeA(bool $pausar): JsonResponse
+    {
+        $u = auth()->user();
+        if (! $u->can('circuito.pause')) {
+            return $this->sinPermiso('circuito.pause');
+        }
+        $antes = $this->circuito->autoMergeAPausado() ? 'PAUSADA' : 'activa';
+        $this->circuito->setAutoMergeBCPausado($pausar, 'torre:' . ($u->login_user ?? $u->id), 'interruptor de la Torre', 'a');
+        $despues = $this->circuito->autoMergeAPausado() ? 'PAUSADA' : 'activa';
+        TorreCompuertaCambio::registrar('automerge_a', $pausar ? 'automerge_a_pausar' : 'automerge_a_reanudar', $antes, $despues);
+
+        return response()->json(['ok' => true, 'mensaje' => "Mezcla automática de A: {$antes} → {$despues}."]);
+    }
+
+    private function accionOpcionRecomendada(bool $encender): JsonResponse
+    {
+        $u = auth()->user();
+        if (! $u->can('torre.config.edit')) {
+            return $this->sinPermiso('torre.config.edit');
+        }
+        $antes = $this->circuito->opcionRecomendadaDev() ? 'encendida' : 'apagada';
+        $this->circuito->setOpcionRecomendadaDev($encender, 'torre:' . ($u->login_user ?? $u->id));
+        $despues = $this->circuito->opcionRecomendadaDev() ? 'encendida' : 'apagada';
+        TorreCompuertaCambio::registrar('opcion_recomendada_dev', $encender ? 'opcion_recomendada_encender' : 'opcion_recomendada_apagar', $antes, $despues);
+
+        return response()->json(['ok' => true, 'mensaje' => "Opción recomendada (dev): {$antes} → {$despues}."]);
     }
 
     private function accionNivel(string $valor): JsonResponse

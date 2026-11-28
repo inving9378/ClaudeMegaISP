@@ -216,7 +216,8 @@
                     $authUser = auth()->user();
                     $canSee = fn ($perm) => empty($perm) || ($authUser && $authUser->can($perm));
                     $addonDynamic = collect($addonMenuItems ?? [])
-                        ->reject(fn ($m) => in_array($m['_module'] ?? '', $sidebarHardcoded, true))
+                        // Una entrada con "config_flag" no tiene bloque fijo arriba: se pinta aquí aunque su módulo lo tenga (UNI-T N2.1).
+                        ->reject(fn ($m) => in_array($m['_module'] ?? '', $sidebarHardcoded, true) && empty($m['config_flag']))
                         ->reject(fn ($m) => in_array($m['_module'] ?? '', $sidebarSuppressed, true))
                         ->filter(fn ($m) => $canSee($m['permission'] ?? null))
                         ->values();
@@ -301,7 +302,11 @@
     #side-menu .menu-item-desarrollador > a.link-desarrollador {
         color: #ff8c00 !important;
         font-weight: 600;
-        border-left: 3px solid #ff8c00;
+        border-left: 3px solid transparent;
+    }
+    /* #2090: la barra y el fondo solo cuando se está en una de sus pantallas; fijos se leían como «activo». */
+    #side-menu .menu-item-desarrollador > a.link-desarrollador.active {
+        border-left-color: #ff8c00;
         background: rgba(255, 140, 0, 0.06);
     }
     #side-menu .menu-item-desarrollador > a.link-desarrollador:hover {
@@ -314,7 +319,15 @@
     #side-menu .menu-item-desarrollador > a.link-desarrollador:hover svg {
         color: #ffffff;
     }
-    [data-layout-mode="dark"] #side-menu .menu-item-desarrollador > a.link-desarrollador {
+    [data-layout-mode="dark"] #side-menu .menu-item-desarrollador > a.link-desarrollador.active {
         background: rgba(255, 140, 0, 0.10);
+    }
+
+    /* #2090: Mapas marcado también en /mapa-red (en claro el tema no pintaba la entrada activa). */
+    #side-menu a.link-mapas.active {
+        color: var(--mn-principal-texto) !important;
+        font-weight: 600;
+        border-left: 3px solid var(--mn-principal);
+        background: rgba(var(--mn-principal-rgb), 0.10);
     }
 </style>

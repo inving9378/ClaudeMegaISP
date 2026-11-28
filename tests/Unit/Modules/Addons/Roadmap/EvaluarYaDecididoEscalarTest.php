@@ -108,7 +108,7 @@ class EvaluarYaDecididoEscalarTest extends TestCase
 
         $cuerpo = substr($src, $pos, (int) strpos($src, 'public const APROBADOR_YA_DECIDIDO') - $pos);
 
-        $this->assertStringContainsString('requiere_sesion_supervisada', $cuerpo,
+        $this->assertStringContainsString('retenidoPorPersona()', $cuerpo,
             'Se quitó (o se movió fuera de `evaluarYaDecidido`) el guard de `requiere_sesion_supervisada`. '
             . 'Sin él, el carril "ya decidido" vuelve a ignorar el flag que Irving fija explícitamente '
             . 'para decir "esto no se auto-despacha, necesito estar presente".');

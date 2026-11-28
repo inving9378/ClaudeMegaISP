@@ -84,8 +84,17 @@ class CierrePlantillaService
                     continue;
                 }
                 $usada = round((float) $usada, 2);
+                // #1202 punto 4: lo que se descuenta de la custodia se cuenta por pieza.
+                if ($item->inventory_item_id && $usada != floor($usada)) {
+                    $errores["checklist.$i"] = "«{$item->label}» se cuenta por pieza: anota un número entero.";
+                    continue;
+                }
             } else {
                 $usada = null;
+            }
+            if ($item->custodia_at && $usada !== $item->cantidad_usada) {
+                $errores["checklist.$i"] = "«{$item->label}» ya se descontó de la custodia; su cantidad ya no cambia.";
+                continue;
             }
             // Con una cantidad usada mayor que cero el material cuenta como usado aunque no lo haya marcado.
             $marcado = filter_var($c['checked'] ?? false, FILTER_VALIDATE_BOOLEAN) || ($usada !== null && $usada > 0);
@@ -122,7 +131,7 @@ class CierrePlantillaService
     {
         return TalentoWorkOrderChecklistItem::where('tarea_id', $taskId)
             ->orderBy('sort_order')->orderBy('id')
-            ->get(['id', 'label', 'cantidad', 'unidad', 'checked', 'cantidad_usada'])
+            ->get(['id', 'label', 'cantidad', 'unidad', 'inventory_item_id', 'checked', 'cantidad_usada', 'custodia_descontada', 'custodia_faltante', 'custodia_at'])
             ->map(fn ($i) => [
                 'id'             => $i->id,
                 'label'          => $i->label,
@@ -130,6 +139,12 @@ class CierrePlantillaService
                 'unidad'         => $i->unidad,
                 'checked'        => (bool) $i->checked,
                 'cantidad_usada' => $i->cantidad_usada !== null ? (float) $i->cantidad_usada : null,
+                // #1202 punto 4: se cuenta por pieza y se descuenta de la custodia al validarse la orden.
+                'por_pieza'      => (bool) $i->inventory_item_id,
+                'custodia'       => $i->custodia_at ? [
+                    'descontada' => (int) $i->custodia_descontada,
+                    'faltante'   => (int) $i->custodia_faltante,
+                ] : null,
             ])->values()->all();
     }
 }

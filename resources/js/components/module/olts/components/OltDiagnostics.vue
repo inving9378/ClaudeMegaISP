@@ -1,6 +1,8 @@
 <template>
     <q-table
         v-table-resizable="visibleColumns"
+        class="tabla-listado"
+        @mouseover="tituloSiCorta"
         :columns="visibleColumns"
         :rows="rows"
         :loading="loading"
@@ -120,16 +122,16 @@
         <template v-slot:body-cell-mode="props">
             <td class="text-center">
                 <q-badge
-                    color="indigo-10"
+                    color="primary"
                     v-if="props.row.wan_mode === 'PPPoE'"
                     >{{ `${props.row.mode.substring(0, 1)}:PPPoE` }}</q-badge
                 >
                 <q-badge
-                    color="indigo-10"
+                    color="primary"
                     v-else-if="props.row.mode === 'Routing'"
                     >Router</q-badge
                 >
-                <q-badge color="indigo-10" v-else>{{ props.row.mode }}</q-badge>
+                <q-badge color="primary" v-else>{{ props.row.mode }}</q-badge>
             </td>
         </template>
         <template v-slot:body-cell-voip_service="props">
@@ -213,6 +215,7 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted, watch } from "vue";
 import { darkMode } from "../../../../hook/appConfig";
+import { tituloSiCorta } from "../../../../helpers/tablaListado.js";
 import { useDataTable } from "../../../../composables/useDataTable";
 import { getONUs } from "../helper/request";
 import PanelOnu from "./onus/PanelOnu.vue";

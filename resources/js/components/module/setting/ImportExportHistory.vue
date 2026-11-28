@@ -92,12 +92,12 @@
                             :color="
                                 props.row.type === 'import'
                                     ? 'blue-2'
-                                    : 'purple-2'
+                                    : 'teal-2'
                             "
                             :text-color="
                                 props.row.type === 'import'
                                     ? 'blue-10'
-                                    : 'purple-10'
+                                    : 'teal-10'
                             "
                             :icon="
                                 props.row.type === 'import'
@@ -220,7 +220,7 @@
                             >
                                 <div class="text-subtitle2 q-mb-sm">
                                     <i
-                                        class="fas fa-robot text-purple"
+                                        class="fas fa-robot text-primary"
                                     ></i>
                                     Análisis del archivo
                                 </div>

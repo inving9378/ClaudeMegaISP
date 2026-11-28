@@ -87,3 +87,24 @@ Route::middleware(['web', 'auth'])->group(function () {
     Route::post('/has-permission-to-view/{view}', [PermissionController::class, 'hasPermissionToView']);
     Route::post('/all-view-has-permission', [PermissionController::class, 'allViewHasPermission']);
 });
+
+// Supervisión S1b (#1876): gestión de supervisores y subalternos (permiso supervision.asignar).
+Route::middleware(['web', 'auth', 'check_route_permission'])->prefix('supervision/api')->group(function () {
+    $c = \App\Modules\Core\Usuarios\Controllers\SupervisionController::class;
+    Route::get('/equipos', [$c, 'equipos']);
+    Route::post('/supervisores/{id}/marcar', [$c, 'marcar']);
+    Route::post('/supervisores/{id}/quitar', [$c, 'quitar']);
+    Route::post('/asignar', [$c, 'asignar']);
+    Route::post('/subalternos/{id}/quitar', [$c, 'quitarSubalterno']);
+    Route::post('/mover', [$c, 'mover']);
+    Route::get('/historial/{id}', [$c, 'historial']);
+    Route::get('/ficha/{id}', [$c, 'ficha']);
+    Route::post('/capacidades/{id}', [$c, 'capacidades']);
+    Route::post('/supervisor-directo/{id}', [$c, 'supervisorDirecto']);
+});
+// «Tu supervisor» (S3-a #1943): cualquier usuario autenticado, solo sobre sí mismo.
+Route::middleware(['web', 'auth'])->get('supervision/api/mi-supervisor', [\App\Modules\Core\Usuarios\Controllers\SupervisionController::class, 'tuSupervisor']);
+
+// Supervisión S2 (#1865): pantalla «Equipos» (permiso supervision.ver).
+Route::middleware(['web', 'auth', 'check_route_permission'])->get('/supervision/equipos',
+    [\App\Modules\Core\Usuarios\Controllers\SupervisionController::class, 'pantalla'])->name('supervision.equipos');

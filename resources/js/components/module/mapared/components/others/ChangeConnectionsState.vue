@@ -5,12 +5,8 @@
         :size="size"
         :color="show ? 'dark' : 'primary'"
         :icon="show ? 'mdi-eye-off-outline' : 'mdi-eye-outline'"
-        @click.stop="
-            () => {
-                show = !show;
-                disableConnections(ports, show);
-            }
-        "
+        :loading="cargando"
+        @click.stop="alternar"
         v-if="avaiable"
         ><q-tooltip
             >{{ show ? "Ocultar" : "Mostrar" }}
@@ -31,9 +27,11 @@
 <script setup>
 import { computed, onMounted, ref, watch } from "vue";
 import {
+    asegurarConexiones,
     disableConnections,
-    isAvaiableConnection,
+    estadoOjoPuertos,
     connections,
+    versionVisibilidad,
 } from "../../../../../composables/useMapConnections";
 
 defineOptions({
@@ -57,53 +55,35 @@ const props = defineProps({
 });
 
 const show = ref(true);
+const cargando = ref(false);
+
+/** #1338 — en el site, la primera vez que se enciende se piden sus conexiones (un solo envío). */
+const alternar = async () => {
+    const mostrar = !show.value;
+    if (mostrar) {
+        cargando.value = true;
+        try {
+            await asegurarConexiones(props.ports);
+        } finally {
+            cargando.value = false;
+        }
+    }
+    show.value = mostrar;
+    disableConnections(props.ports, mostrar);
+};
 
 onMounted(() => {
     updateState();
 });
 
-watch(
-    connections,
-    (n) => {
-        updateState();
-    },
-    {
-        deep: true,
-    }
-);
+// #1442 — sin `deep`: solo cuando cambia la lista (reemplazo o altas/bajas) o sube la versión de visibilidad.
+watch([connections, () => connections.value.length, versionVisibilidad], () => updateState());
 
+// #1514 — consulta el índice único (una pasada por cambio) en vez de recorrer connections por cada ojo.
 const updateState = () => {
-    const visibles = connections.value.filter((c) => c.visible);
-    if (visibles.length === 0) {
-        show.value = false;
-    } else {
-        let v = 0;
-        for (let i = 0; i < props.ports.length; i++) {
-            const port = props.ports[i];
-            const conn = visibles.find(
-                (c) =>
-                    (c.from_id === port.id &&
-                        c.from_type === port.model_type) ||
-                    (c.to_id === port.id && c.to_type === port.model_type)
-            );
-            if (conn) {
-                v++;
-            }
-        }
-        if (v === props.ports.filter((p) => !isAvaiableConnection(p)).length) {
-            show.value = true;
-        } else {
-            show.value = false;
-        }
-    }
+    const { total, visibles, hayVisibles } = estadoOjoPuertos(props.ports);
+    show.value = hayVisibles && visibles === total;
 };
 
-const avaiable = computed(() => {
-    for (let i = 0; i < props.ports.length; i++) {
-        if (!isAvaiableConnection(props.ports[i])) {
-            return true;
-        }
-    }
-    return false;
-});
+const avaiable = computed(() => estadoOjoPuertos(props.ports).total > 0);
 </script>

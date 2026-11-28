@@ -268,8 +268,8 @@ export default {
     color: #3d3a4d;
 }
 .pausa-tag-neutro {
-    background: #ede9fe;
-    color: #4b36c4;
+    background: var(--mn-50);
+    color: var(--mn-principal-texto);
 }
 .pausa-bitacora-item {
     font-size: 13px;

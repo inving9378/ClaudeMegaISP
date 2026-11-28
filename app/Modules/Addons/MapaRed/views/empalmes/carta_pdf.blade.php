@@ -40,7 +40,7 @@
                     <tr>
                         <td>
                             @if($fila['hilo_a'])
-                                <span class="swatch" style="background-color: {{ $fila['hilo_a']['color'] ?? '#fff' }};"></span>
+                                <span class="swatch" style="background-color: {{ \App\Modules\Addons\MapaRed\Support\FiberColorScheme::resolver($fila['hilo_a']['color'] ?? null)['hex'] ?? '#fff' }};"></span>
                                 #{{ $fila['hilo_a']['numero'] }}
                             @else
                                 —
@@ -48,7 +48,7 @@
                         </td>
                         <td>
                             @if($fila['hilo_a'] && $fila['hilo_a']['buffer'])
-                                <span class="swatch" style="background-color: {{ $fila['hilo_a']['buffer_color'] ?? '#fff' }};"></span>
+                                <span class="swatch" style="background-color: {{ \App\Modules\Addons\MapaRed\Support\FiberColorScheme::resolver($fila['hilo_a']['buffer_color'] ?? null)['hex'] ?? '#fff' }};"></span>
                                 {{ $fila['hilo_a']['buffer'] }}
                             @else
                                 —
@@ -58,7 +58,7 @@
                         <td>{{ $fila['perdida_db'] ?? '—' }}</td>
                         <td>
                             @if($fila['extremo_b'] && $fila['extremo_b']['tipo'] === 'hilo')
-                                <span class="swatch" style="background-color: {{ $fila['extremo_b']['color'] ?? '#fff' }};"></span>
+                                <span class="swatch" style="background-color: {{ \App\Modules\Addons\MapaRed\Support\FiberColorScheme::resolver($fila['extremo_b']['color'] ?? null)['hex'] ?? '#fff' }};"></span>
                                 Hilo #{{ $fila['extremo_b']['numero'] }} (cable {{ $fila['extremo_b']['cable_id'] }})
                             @elseif($fila['extremo_b'] && $fila['extremo_b']['tipo'] === 'puerto')
                                 Puerto {{ $fila['extremo_b']['numero'] }} ({{ $fila['extremo_b']['rol'] }})

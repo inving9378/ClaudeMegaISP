@@ -1,7 +1,7 @@
 # MultiOLT — Provisión Huawei MA5800-X7 (MEGANETWORKX7)
 
-> **OLT de referencia:** `10.50.11.2` · VRP V100R018C00 SPH505 · OLT id=3 en BD  
-> **Método:** telnet TCP/23 · usuario `smartoltusr` · vía `HuaweiTransport`  
+> **OLT de referencia:** `<IP_OLT_REFERENCIA>` (ver `.env` → `OLT_HUAWEI_HOST`) · VRP V100R018C00 SPH505 · OLT id=3 en BD  
+> **Método:** telnet TCP/23 · usuario `<USUARIO_OLT>` · vía `HuaweiTransport`  
 > **Capturado:** 2026-06-15 (W0) · READ-ONLY contra la OLT real  
 > **Regla de oro:** este documento es la **verdad de campo**. No inventar sintaxis.
 

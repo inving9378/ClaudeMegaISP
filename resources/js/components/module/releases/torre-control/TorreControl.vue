@@ -511,6 +511,9 @@
     <!-- Visor "Trabajando ahora" (#349): stepper de fases por sesión + resumen de la vuelta -->
     <torre-trabajando-ahora :sesiones="sesiones" :resumen="resumenUltima" :now-ms="nowMs" :pausado="pausado" :dark="darkMode" />
 
+    <!-- #1880 — el watchdog solo avisa si a storage le faltan permisos (php-fpm daría 500). -->
+    <div v-for="(a, i) in alertasStorage" :key="'storage-' + i" class="tc-alert">⚠️ <b>{{ a.detalle }}</b></div>
+
     <!-- CIRC-02c Fase 2 (#9991140) — watchdog del hilo de respuestas (RespuestasWatchdogService,
          Fase 1 #9991139): respuestas con ejecutar=true sin consumir hace >60 min con el circuito
          corriendo — señal de que una terminal debió tomarlas y no lo hizo. -->
@@ -808,6 +811,7 @@
 <script>
 import { ref, reactive, computed, watch, onMounted, onUnmounted, nextTick } from 'vue';
 import axios from 'axios';
+import { pedirEstadoCircuito } from '../../../../hook/estadoCircuito.js';
 import { darkMode } from '../../../../hook/appConfig.js';
 import { useEscuchar, verMas } from './torreEscuchar.js';
 import TorreTrabajandoAhora from './TorreTrabajandoAhora.vue';
@@ -860,6 +864,7 @@ export default {
         const fronteraDuraDetalleAbierto = ref(false);
         // CIRC-02c Fase 2 (#9991140) — watchdog del hilo de respuestas (RespuestasWatchdogService,
         // Fase 1 #9991139): dos señales de "no se está consumiendo" (ver banner + KPI + badge).
+        const alertasStorage = ref([]);   // #1880 — alertas `permisos_storage` del watchdog
         const watchdogRespuestas = ref({ pendientes_60min: [], sin_respuesta_7dias: [], contador_pendientes: 0 });
         const watchdogPendienteIds = computed(() => new Set(watchdogRespuestas.value.pendientes_60min.map((r) => r.item_id)));
         function sinRespuestaDias(itemId) {
@@ -1479,15 +1484,22 @@ export default {
             }
         }
 
-        async function pollEstado() {
+        // #1449 — sin encimar sondeos: si el anterior no ha vuelto, no se lanza otro; y con la
+        // pestaña del navegador oculta no se sondea (el tick periódico lo pide `desdeTimer`).
+        let pollEstadoEnCurso = false;
+        async function pollEstado(desdeTimer = false) {
+            if (pollEstadoEnCurso) return;
+            if (desdeTimer === true && typeof document !== 'undefined' && document.hidden) return;
+            pollEstadoEnCurso = true;
             try {
-                const { data } = await axios.get('/api/roadmap/circuito/estado');
+                const { data } = await pedirEstadoCircuito();
                 const wasRunning = running.value;
                 applyEstado(data);
                 if (logOpen.value) nextTick(scrollLog);
                 // Al TERMINAR una vuelta, refresca el panorama (nuevas ejecuciones/decisiones).
                 if (wasRunning && !running.value) load();
             } catch (e) { /* silencioso: no romper la Torre por un poll */ }
+            finally { pollEstadoEnCurso = false; }
         }
 
         function toggleLog() {
@@ -1531,6 +1543,7 @@ export default {
                 ejecuciones.value = data.ejecuciones || [];
                 noAvanza.value = data.no_avanza || [];   // #880 — "por qué no avanza este item"
                 if (data.autopilot) autopilot.value = data.autopilot;   // #507 banner del autopilot
+                if (data.watchdog) alertasStorage.value = (data.watchdog.alertas || []).filter((a) => a.tipo === 'permisos_storage');
                 digest.value = data.digest || null;   // #791 foto del último `circuito:digest`
                 mergesVivos.value = data.merges_pendientes || null;
                 applyEstado(data);
@@ -1836,10 +1849,10 @@ export default {
             load();
             initVoces();
             // Polling en vivo del estado ligero + ticker local para el cronómetro/heartbeat.
-            estadoTimer = setInterval(pollEstado, 4000);
+            estadoTimer = setInterval(() => pollEstado(true), 4000);
             tickTimer = setInterval(() => { nowMs.value = Date.now(); }, 1000);
             // #9991140 — polling propio del watchdog de respuestas, cada 15s.
-            watchdogTimer = setInterval(cargarWatchdogRespuestas, 15000);
+            watchdogTimer = setInterval(() => { if (!document.hidden) cargarWatchdogRespuestas(); }, 15000);
         });
         onUnmounted(() => {
             if (estadoTimer) clearInterval(estadoTimer);
@@ -1891,7 +1904,7 @@ export default {
             // #766 — KPI "Frontera dura": aperturas de la válvula.
             fronteraDura, fronteraDuraDetalleAbierto,
             // CIRC-02c Fase 2 (#9991140) — watchdog del hilo de respuestas.
-            watchdogRespuestas, watchdogPendienteIds, sinRespuestaDias, irWatchdogItem,
+            alertasStorage, watchdogRespuestas, watchdogPendienteIds, sinRespuestaDias, irWatchdogItem,
             respEstadoClase, respEstadoLabel,
         };
     },
@@ -1934,7 +1947,7 @@ export default {
 .tc-barbtns{display:flex;gap:8px;align-items:center;flex:0 0 auto;}
 /* #1030 — etiqueta de tipo en la bandeja: decisión, respuesta o insumo */
 .tc-tipo{font-size:10.5px;font-weight:700;padding:2px 7px;border-radius:999px;text-transform:uppercase;letter-spacing:.03em;white-space:nowrap;}
-.tc-tipo-decision{background:#eef2ff;color:#4338ca;}
+.tc-tipo-decision{background:var(--mn-50);color:var(--mn-principal-texto);}
 .tc-tipo-respuesta{background:#ecfeff;color:#0e7490;}
 .tc-tipo-insumo{background:#fff7ed;color:#c2410c;}
 .tc-bandeja-cuenta{margin:-6px 0 6px;}
@@ -2038,10 +2051,10 @@ export default {
 .tc-frn{font-size:11px;font-weight:700;border-radius:6px;padding:1px 8px;white-space:nowrap;}
 .tc-frn-hum{background:#fef2f2;color:#b91c1c;}
 .tc-frn-cls{background:#fffbeb;color:#b45309;}
-.tc-frn-prod{background:#eef2ff;color:#4338ca;}
+.tc-frn-prod{background:var(--mn-50);color:var(--mn-principal-texto);}
 .tc-dark .tc-frn-hum{background:rgba(248,113,113,.15);color:#f87171;}
 .tc-dark .tc-frn-cls{background:rgba(251,191,36,.15);color:#fbbf24;}
-.tc-dark .tc-frn-prod{background:rgba(129,140,248,.18);color:#a5b4fc;}
+.tc-dark .tc-frn-prod{background:rgba(var(--mn-principal-rgb), .18);color:var(--mn-200);}
 .tc-dec-label{font-size:11px;font-weight:700;letter-spacing:.03em;text-transform:uppercase;color:var(--tc-muted);margin-bottom:2px;}
 .tc-desc-wrap{margin-top:10px;}
 .tc-desc-toggle{font-size:12px;font-weight:600;color:var(--tc-accent);background:none;border:none;padding:0;cursor:pointer;}
@@ -2074,7 +2087,7 @@ export default {
 .tc-pregunta{border-left:3px solid var(--tc-line);padding-left:10px;}
 .tc-pregunta-t{font-size:13px;font-weight:600;color:var(--tc-ink);}
 .tc-pregunta-num{color:var(--tc-accent);margin-right:4px;}
-.tc-fase-badge{display:inline-block;font-size:10px;font-weight:700;color:#3730a3;background:#e0e7ff;border-radius:6px;padding:1px 6px;margin-left:6px;vertical-align:middle;}
+.tc-fase-badge{display:inline-block;font-size:10px;font-weight:700;color:var(--mn-700);background:var(--mn-100);border-radius:6px;padding:1px 6px;margin-left:6px;vertical-align:middle;}
 .tc-opt{font-size:12px;padding:5px 10px;border-radius:8px;border:1px solid var(--tc-line);background:#fff;color:var(--tc-ink);cursor:pointer;text-align:left;}
 .tc-opt:hover{border-color:var(--tc-accent);}
 .tc-opt-sel{border-color:var(--tc-accent);background:#f0fdfa;color:#0f766e;font-weight:600;box-shadow:0 0 0 2px #0d948822;}
@@ -2260,7 +2273,7 @@ export default {
 .tc-dark .tc-resp-badge-info{background:rgba(148,163,184,.15);color:#94a3b8;}
 .tc-dark .tc-aviso-1030{background:rgba(251,191,36,.12);color:#fbbf24;border-color:#5b4a20;}
 .tc-dark .tc-aviso-1030-ok{background:rgba(45,212,191,.10);color:#5eead4;border-color:#155e52;}
-.tc-dark .tc-tipo-decision{background:rgba(129,140,248,.18);color:#a5b4fc;}
+.tc-dark .tc-tipo-decision{background:rgba(var(--mn-principal-rgb), .18);color:var(--mn-200);}
 .tc-dark .tc-tipo-respuesta{background:rgba(34,211,238,.15);color:#67e8f9;}
 .tc-dark .tc-tipo-insumo{background:rgba(251,146,60,.15);color:#fdba74;}
 .tc-dark .tc-btn-voz{background:#0f172a;color:#2dd4bf;border-color:#2a3550;}
@@ -2292,7 +2305,7 @@ export default {
 .tc-dark .tc-pregunta{border-left-color:#2a3550;}
 .tc-dark .tc-modulo-chip{background:#1c2740;color:#8b97ab;}
 .tc-dark .tc-desc-panel{background:#0f172a;border-color:#2a3550;}
-.tc-dark .tc-fase-badge{color:#c7d2fe;background:rgba(99,102,241,.22);}
+.tc-dark .tc-fase-badge{color:var(--mn-100);background:rgba(var(--mn-principal-rgb), .22);}
 .tc-dark .tc-opt-rec{border-color:#22c55e;background:rgba(34,197,94,.12);}
 .tc-dark .tc-opt-badge{color:#bbf7d0;background:rgba(34,197,94,.25);}
 .tc-dark .tc-aviso-err{color:#fecaca;background:rgba(239,68,68,.18);}
@@ -2312,9 +2325,9 @@ export default {
 .tc-execsum-sep{color:var(--tc-muted);font-weight:400;}
 .tc-dark .tc-execsum-auto{color:#4ade80;} .tc-dark .tc-execsum-dec{color:#fbbf24;}
 /* #958 — contador clickeable "N agendados" (expande la lista título+fecha, no gaveta ciega) */
-.tc-execsum-btn{background:none;border:none;padding:0;font:inherit;font-weight:700;color:#4338ca;cursor:pointer;}
+.tc-execsum-btn{background:none;border:none;padding:0;font:inherit;font-weight:700;color:var(--mn-principal-texto);cursor:pointer;}
 .tc-execsum-btn:hover,.tc-execsum-btn-on{text-decoration:underline;}
-.tc-dark .tc-execsum-btn{color:#a5b4fc;}
+.tc-dark .tc-execsum-btn{color:var(--mn-200);}
 .tc-agendados-list{margin:2px 0 12px;padding:8px 10px;border:1px solid var(--tc-line);border-radius:8px;background:var(--tc-bg2,rgba(0,0,0,.02));}
 .tc-dark .tc-agendados-list{background:rgba(255,255,255,.03);}
 .tc-exec-item{display:flex;gap:10px;align-items:center;padding:9px 0;border-top:1px solid var(--tc-line);}

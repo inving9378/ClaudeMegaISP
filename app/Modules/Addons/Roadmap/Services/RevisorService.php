@@ -251,7 +251,9 @@ class RevisorService
                 // causa real era una frontera dura (dinero/seguridad/prod) como si era solo el
                 // techo de nivel del carril: dos causas distintas con el mismo texto.
                 $det = app(JarvisService::class)->fronteraDuraDeItemDetalle($item);
-                if ($det['categoria'] !== null) {
+                if ($retencion = $item->retenidoPorPersona()) {
+                    $detalle = $retencion;
+                } elseif ($det['categoria'] !== null) {
                     $detalle = "retenido por frontera dura «{$det['categoria_detectada']}», término «{$det['termino']}» — {$det['motivo']}";
                 } else {
                     $techo = app(TorreAutomationPolicy::class)->nivelEfectivo('revisor');
@@ -756,6 +758,17 @@ TXT;
      * riesgos/opciones/recomendación para que IRVING decida. Escribe el brief en comentarios_claude
      * y deja el item en requiere_irving. Falla-segura: si la IA falla, solo deja nota + requiere_irving.
      */
+    /** #1816 — null si el interruptor está apagado o el item toca frontera dura; si no, el clasificador sin motivos. */
+    public function opcionRecomendadaDevBriefC(RoadmapItem $item): ?array
+    {
+        if (!app(RoadmapCircuitoService::class)->opcionRecomendadaActiva()) {
+            return null;
+        }
+        $c = app(FronteraDuraClassifier::class)->clasificar([], trim($item->title . "\n" . $item->description));
+
+        return $c['frontera'] ? null : $c;
+    }
+
     public function briefarC(RoadmapItem $item): array
     {
         $texto = '';
@@ -801,7 +814,25 @@ TXT;
             $item->log = self::conEscalado($item->log ?: [], $escalado, 'revisor(brief-C)');
         }
         // #662 — el revisor NUNCA baja una aprobación humana: si Irving ya aprobó, solo se anexa el brief.
-        if ($item->estado_aprobacion !== 'aprobado_irving') {
+        // #1816 (fase de #1796) — con el interruptor encendido y SIN frontera dura, se toma la opción
+        // recomendada del brief y el item NO se retiene para Irving; se deja registrado en el log.
+        // Apagado, o con frontera dura = comportamiento anterior (a la bandeja de Irving).
+        $opcionRec = $item->estado_aprobacion !== 'aprobado_irving' ? $this->opcionRecomendadaDevBriefC($item) : null;
+        if ($opcionRec !== null) {
+            $log = $item->log ?: [];
+            $log[] = [
+                'ts'     => now()->toIso8601String(),
+                'por'    => 'revisor(brief-C)',
+                'evento' => 'opcion_recomendada_dev',
+                'de'     => (string) $item->estado_aprobacion,
+                'a'      => 'aprobado_revisor',
+                'motivo' => 'Dev-only, sin frontera dura: se toma la opción recomendada del brief (reportada, reversible).',
+            ];
+            $item->log               = $log;
+            $item->estado_aprobacion = 'aprobado_revisor';
+            $item->revisado_at       = now();
+            $item->aprobado_por      = 'revisor(brief-C)';
+        } elseif ($item->estado_aprobacion !== 'aprobado_irving') {
             $previo = (string) $item->estado_aprobacion;
             $log = $item->log ?: [];
             $log[] = [
@@ -1300,7 +1331,9 @@ TXT;
                 // #979 — mismo defecto que en aplicarVeredicto(): el mensaje no distinguía
                 // frontera dura real de simple techo de nivel del carril des-trabador.
                 $det = app(JarvisService::class)->fronteraDuraDeItemDetalle($item);
-                if ($det['categoria'] !== null) {
+                if ($retencion = $item->retenidoPorPersona()) {
+                    $detalle = $retencion;
+                } elseif ($det['categoria'] !== null) {
                     $detalle = "retenido por frontera dura «{$det['categoria_detectada']}», término «{$det['termino']}» — {$det['motivo']}";
                 } else {
                     $techo = app(TorreAutomationPolicy::class)->nivelEfectivo('destrabe');
@@ -1341,6 +1374,19 @@ TXT;
         }
         $item->revisado_at = now();
         $item->save();
+
+        // #1820 — dev-only y fuera de la frontera dura: opción recomendada en vez de bandeja de Irving.
+        if (! $v['reejecutable']) {
+            try {
+                $rec = app(OpcionRecomendadaDevService::class)->intentar($item, $v['categoria']);
+                if ($rec['aplicado']) {
+                    $v['reejecutable'] = true;
+                    $v['razon'] = trim($v['razon'] . ' | Destrabado por regla «opción recomendada» (dev-only).');
+                }
+            } catch (\Throwable $e) {
+                Log::warning('destrabar: opción recomendada dev falló', ['item' => $item->id, 'e' => $e->getMessage()]);
+            }
+        }
 
         if (! $v['reejecutable']) {
             $this->encolarBriefAsincrono($item);

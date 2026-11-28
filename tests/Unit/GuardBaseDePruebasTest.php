@@ -59,10 +59,12 @@ class GuardBaseDePruebasTest extends TestCase
         $fuente = file_get_contents(__DIR__.'/../CreatesApplication.php');
 
         $this->assertStringContainsString(
-            'GuardBaseDePruebas::verificarApp($app)',
+            'GuardBaseDePruebas::verificarApp($app, $terminal, $recreaLaBase)',
             $fuente,
             'CreatesApplication::createApplication() ya no llama al candado de la base de pruebas'
         );
+        // 20-nov: y sigue detectando la terminal, para que cada slot use solo su base.
+        $this->assertStringContainsString('GuardBaseDePruebas::terminalActual(', $fuente);
     }
 
     public function test_phpunit_xml_declara_una_base_que_pasa_el_candado(): void
@@ -81,5 +83,38 @@ class GuardBaseDePruebasTest extends TestCase
             GuardBaseDePruebas::esBaseDePruebas($declarada),
             "phpunit.xml declara DB_DATABASE={$declarada}, que NO es una base de pruebas"
         );
+    }
+    /** 20-nov: bases por terminal. Dentro de un slot, solo SU base; nunca la compartida ni la de otra. */
+    public function test_cada_terminal_usa_solo_su_base(): void
+    {
+        putenv('MEGAISP_TERMINAL');
+        $this->assertSame(3, GuardBaseDePruebas::terminalActual('/home/meganet/circuito/wt-3'));
+        $this->assertNull(GuardBaseDePruebas::terminalActual('/var/www/megaisp'));
+        $this->assertSame('megaisp_wt3_test', GuardBaseDePruebas::baseDeTerminal(3, false));
+        $this->assertSame('megaisp_wt3_fresh_test', GuardBaseDePruebas::baseDeTerminal(3, true));
+
+        GuardBaseDePruebas::verificarTerminal(3, 'megaisp_wt3_test', false);
+        GuardBaseDePruebas::verificarTerminal(null, 'megaisp_test', false); // fuera de los slots, como antes
+
+        foreach ([['megaisp_test', false], ['megaisp_wt4_test', false], ['megaisp', false], ['megaisp_wt3_test', true]] as [$base, $recrea]) {
+            try {
+                GuardBaseDePruebas::verificarTerminal(3, $base, $recrea);
+                $this->fail("wt-3 no debió aceptar {$base}");
+            } catch (RuntimeException $e) {
+                $this->assertStringContainsString('SUITE DETENIDA', $e->getMessage());
+            }
+        }
+    }
+
+    public function test_la_carpeta_del_slot_manda_sobre_el_entorno(): void
+    {
+        putenv('MEGAISP_TERMINAL=wt-5');
+        try {
+            $this->assertSame(5, GuardBaseDePruebas::terminalActual('/var/www/megaisp'));
+            $this->expectException(RuntimeException::class);
+            GuardBaseDePruebas::terminalActual('/home/meganet/circuito/wt-2');
+        } finally {
+            putenv('MEGAISP_TERMINAL');
+        }
     }
 }

@@ -27,7 +27,7 @@
 
         <q-card-section class="q-pa-none">
             <div v-if="loading" class="flex flex-center" style="min-height: 350px">
-                <q-spinner-bars color="indigo-6" size="40px"/>
+                <q-spinner-bars color="primary" size="40px"/>
             </div>
 
             <template v-else>

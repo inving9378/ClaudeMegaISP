@@ -325,6 +325,20 @@
                         <span v-if="selectionCopied" class="dt-copy-hint">Copiado</span>
                         <span v-else-if="selectionCopyMsg" class="dt-copy-hint">{{ selectionCopyMsg }}</span>
                     </button>
+                    <button
+                        class="dt-icon-btn dt-terminal-copy-btn"
+                        @click="copyLastResponse"
+                        :title="lastRespMsg || 'Copiar última respuesta (desde el último mensaje enviado hasta el final)'"
+                        :class="{ 'dt-copied': lastRespCopied, 'dt-copy-err': lastRespMsg && !lastRespCopied }"
+                    >
+                        <i :class="lastRespCopied ? 'fas fa-check' : 'fas fa-reply-all'"></i>
+                        <span v-if="lastRespCopied" class="dt-copy-hint">Copiado</span>
+                        <span v-else-if="lastRespMsg" class="dt-copy-hint">{{ lastRespMsg }}</span>
+                    </button>
+                    <button class="dt-icon-btn" @click="openHistory" :title="historyMsg || 'Historial (modo copia de tmux: flechas/PgUp para subir, q para salir)'">
+                        <i class="fas fa-history"></i>
+                        <span v-if="historyMsg" class="dt-copy-hint">{{ historyMsg }}</span>
+                    </button>
                     <button class="dt-icon-btn" @click="probeTtyd" title="Reintentar conexión">
                         <i class="fas fa-sync"></i>
                     </button>
@@ -347,6 +361,10 @@
                     @load="onIframeLoad"
                     @error="onIframeError"
                 ></iframe>
+                <button v-if="ttydReachable !== false && !atBottom" class="dt-goto-bottom" @click="goToBottom" title="Ir al final de la salida">
+                    <i class="fas fa-arrow-down"></i>
+                    <span>{{ hasNewOutput ? 'Salida nueva' : 'Ir al final' }}</span>
+                </button>
                 <!-- Cada causa con su mensaje: antes todo decía «enciéndela con sudo», también
                      con la sesión vencida (401), y se corría el script sin que hiciera falta. -->
                 <div v-else class="dt-ttyd-setup">
@@ -394,6 +412,7 @@
 import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick, watch } from "vue";
 import { renderMarkdown, bindCodeCopyButtons } from "../../../composables/useMarkdown.js";
 import DevtoolsTerminalTabs from "./DevtoolsTerminalTabs.vue";
+import { enterCopyMode } from "./helper/tmux-tabs.js";
 
 export default {
     name: "DevtoolsPanel",
@@ -949,6 +968,18 @@ export default {
             }
         };
 
+        // "Historial" — entra al copy-mode de tmux, donde vive el historial real.
+        const historyMsg = ref('');
+        const openHistory = () => {
+            const term = terminalIframe.value?.contentWindow?.term;
+            if (!term || !enterCopyMode(term)) {
+                historyMsg.value = 'No disponible';
+                setTimeout(() => { historyMsg.value = ''; }, 2500);
+                return;
+            }
+            try { term.focus(); } catch (_) {}
+        };
+
         const ttydReachable = ref(null);
         // Status HTTP del sondeo (0 = sin red, null = sin dato): elige el mensaje del
         // panel. 401/403 los pone el auth_request de nginx, antes de llegar a ttyd.
@@ -977,9 +1008,95 @@ export default {
                 ttydReachable.value = false;
             }
         };
+        // ---- D1 (#1294): scroll, «Ir al final» y «Copiar última respuesta» ----
+        // xterm ya conserva la posición si el usuario sube (no salta con salida nueva);
+        // aquí solo se mide dónde está para mostrar el botón y el aviso de salida nueva.
+        const SCROLLBACK_MIN = 10000;
+        const atBottom = ref(true);
+        const hasNewOutput = ref(false);
+        const lastRespCopied = ref(false);
+        const lastRespMsg = ref('');
+        let hookedTerm = null;
+        let lastInputMarker = null;
+        const isAtBottom = (term) => {
+            const b = term.buffer.active;
+            return b.viewportY >= b.baseY;
+        };
+        const hookScroll = () => {
+            const term = terminalIframe.value?.contentWindow?.term;
+            if (!term) {
+                if (scrollHookRetries++ < 20) setTimeout(hookScroll, 500);
+                return;
+            }
+            scrollHookRetries = 0;
+            if (hookedTerm === term) return;
+            hookedTerm = term;
+            lastInputMarker = null;
+            try {
+                if ((term.options.scrollback || 0) < SCROLLBACK_MIN) term.options.scrollback = SCROLLBACK_MIN;
+                const refresh = () => {
+                    atBottom.value = isAtBottom(term);
+                    if (atBottom.value) hasNewOutput.value = false;
+                };
+                term.onScroll(refresh);
+                term.onWriteParsed(() => {
+                    const abajo = isAtBottom(term);
+                    atBottom.value = abajo;
+                    hasNewOutput.value = abajo ? false : true;
+                });
+                // Cada Enter enviado marca dónde empieza la «última respuesta».
+                term.onData((d) => {
+                    if (d === '\r' || (d.length > 1 && d.includes('\r') && !d.startsWith('\x1b'))) {
+                        try {
+                            lastInputMarker?.dispose();
+                            lastInputMarker = term.registerMarker(0);
+                        } catch (_) {}
+                    }
+                });
+            } catch (_) {}
+        };
+        let scrollHookRetries = 0;
+        const goToBottom = () => {
+            const term = terminalIframe.value?.contentWindow?.term;
+            if (!term) return;
+            try { term.scrollToBottom(); term.focus(); } catch (_) {}
+            atBottom.value = true;
+            hasNewOutput.value = false;
+        };
+        const copyLastResponse = async () => {
+            const term = terminalIframe.value?.contentWindow?.term;
+            const flash = (msg) => { lastRespMsg.value = msg; setTimeout(() => { lastRespMsg.value = ''; }, 2500); };
+            if (!term) return flash('Terminal no disponible');
+            const buf = term.buffer.active;
+            // Marcador liberado = ya salió del scrollback: se copia desde el inicio del buffer.
+            const ini = lastInputMarker && !lastInputMarker.isDisposed ? lastInputMarker.line + 1 : 0;
+            const out = [];
+            for (let i = ini; i < buf.length; i++) {
+                const l = buf.getLine(i);
+                if (!l) continue;
+                const t = l.translateToString(true);
+                if (l.isWrapped && out.length) out[out.length - 1] += t; else out.push(t);
+            }
+            while (out.length && !out[out.length - 1].trim()) out.pop();
+            const text = out.join('\n');
+            if (!text.trim()) return flash('Sin respuesta');
+            try {
+                await copyText(text);
+                lastRespCopied.value = true;
+                setTimeout(() => { lastRespCopied.value = false; }, 2500);
+            } catch (_) {
+                flash('Error');
+            }
+        };
+
         const onIframeLoad = () => {
             ttydReachable.value = true;
             selectionHookRetries = 0;
+            scrollHookRetries = 0;
+            hookedTerm = null;
+            atBottom.value = true;
+            hasNewOutput.value = false;
+            setTimeout(hookScroll, 800);
             // Pequeño delay: la terminal puede tardar ~1s en montar después de load
             setTimeout(hookCopyOnSelect, 800);
             terminalTabs.value?.attach(terminalIframe.value?.contentWindow);
@@ -1150,6 +1267,14 @@ export default {
             selectionCopied,
             selectionCopyMsg,
             copySelection,
+            openHistory,
+            atBottom,
+            hasNewOutput,
+            goToBottom,
+            copyLastResponse,
+            lastRespCopied,
+            lastRespMsg,
+            historyMsg,
             // misc
             close,
         };
@@ -1794,6 +1919,23 @@ export default {
     position: relative;
     background: #000;
     user-select: text;
+}
+.dt-goto-bottom {
+    position: absolute;
+    right: 18px;
+    bottom: 14px;
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    border: 0;
+    border-radius: 16px;
+    background: var(--mn-principal);
+    color: #fff;
+    font-size: 12px;
+    cursor: pointer;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
 }
 .dt-terminal-body iframe {
     width: 100%;

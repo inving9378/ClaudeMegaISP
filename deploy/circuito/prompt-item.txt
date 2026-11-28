@@ -103,6 +103,9 @@ FLUJO (haz EXACTAMENTE esto para el item #__ITEM_ID__)
 2. ¿CABE EN UNA VUELTA? Antes de tocar código:
    php artisan circuito:cabida __ITEM_ID__ --sid=__SID__
    - exit 0 (CABE) → sigue al paso 3 normal.
+     Si el motivo es `profundidad_maxima_no_se_divide` o `rama_con_commits_propios_continua`, NO
+     preguntes ni descompongas: trabaja por bloques con un commit por bloque (si la vuelta se corta
+     con commits, el circuito la reanuda) y continúa desde lo ya commiteado en la rama.
    - exit 1 (NO CABE) → NO empieces a picar código. Descompón directo (sin crear rama):
        php artisan circuito:sub-item __ITEM_ID__ --sid=__SID__ \
          --titulo="<fase 1>" --spec="<detalle>"

@@ -20,8 +20,8 @@ laboratorio. **Fase B (`setOnuSpeedProfile`, service-ports/VLANs por perfil) NO 
   (`ReadOnlyGuard.php:85`) — sin cambios. Ninguna SN de producción está en la lista.
 - `tests/Unit/OltDriver/*` — **345 tests verdes** (1566 assertions), reverificado el 2026-08-28
   (`php artisan test tests/Unit/OltDriver/`). El item mencionaba 329; el número creció con W3.
-- OLT de laboratorio configurada en `.env`: `OLT_HUAWEI_HOST=10.50.11.2`, `OLT_HUAWEI_PORT=23`,
-  `OLT_HUAWEI_USER=smartoltusr` (password en `.env`, no se reproduce aquí). Alcanzabilidad de red
+- OLT de laboratorio configurada en `.env`: `OLT_HUAWEI_HOST=<IP_OLT_LAB>`, `OLT_HUAWEI_PORT=23`,
+  `OLT_HUAWEI_USER=<USUARIO_OLT>` (password en `.env`, no se reproduce aquí). Alcanzabilidad de red
   **no verificada** por el circuito (tocar la OLT, aunque sea con `display`, ya es un byte hacia
   hardware real — se deja para la sesión con Irving).
 - ONT de prueba: **SN `HWTCFEFCC9A2`**, `onuId = '1:0/3/2:0'` (formato `{oltId}:{frame}/{slot}/{port}:{ontId}`
@@ -31,7 +31,7 @@ laboratorio. **Fase B (`setOnuSpeedProfile`, service-ports/VLANs por perfil) NO 
 ## 2. Checklist de precondiciones (antes de escribir el primer byte)
 
 - [ ] Irving presente en la sesión, de principio a fin.
-- [ ] Confirmado que `10.50.11.2` es la OLT de **laboratorio** (no una OLT de campo/producción).
+- [ ] Confirmado que `<IP_OLT_LAB>` es la OLT de **laboratorio** (no una OLT de campo/producción).
 - [ ] Sync de SmartOLT de esta OLT **pausado** (los métodos `deauthorizeOnu`/`authorizeOnu` lo piden
       explícitamente en su docblock — evita que un sync concurrente pise el estado a medio ciclo).
 - [ ] Confirmado que el ONT `HWTCFEFCC9A2` sigue físicamente conectado y es el mismo de W3 (no lo

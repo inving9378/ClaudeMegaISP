@@ -31,6 +31,7 @@ public/mix-manifest.json
 /public/css/app.css
 # #9990491: staging transitorio del swap atómico del bundle (deploy/circuito/npm-build.sh)
 /public/build-staging-*
+/.webpack-cache
 public/credencial
 public/perfiles
 public/uploads

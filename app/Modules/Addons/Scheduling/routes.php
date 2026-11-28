@@ -36,6 +36,7 @@ Route::middleware(['web', 'auth', 'check_route_permission'])->prefix('scheduling
         Route::post('/table', [TaskController::class, 'table']);
         Route::post('/update/{id}', [TaskController::class, 'update']);
         Route::post('/add', [TaskController::class, 'store']);
+        Route::get('/horario', [TaskController::class, 'horario']);
         Route::get('/crear', [TaskController::class, 'create']);
         Route::post('/destroy/{id}', [TaskController::class, 'destroy']);
         Route::get('/editar/{id}', [TaskController::class, 'edit']);

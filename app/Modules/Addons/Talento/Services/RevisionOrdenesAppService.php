@@ -69,19 +69,27 @@ class RevisionOrdenesAppService
         $porValidar = $task->status === 'Done' && ! $task->validated_at && $this->disponible($user);
 
         return array_merge($this->unified->detalleDeTarea($task), $this->personas($task), [
+            // 27-nov-2026 (jefe de planta externa): quién la cerró, aunque se le haya mandado a otro.
+            'cerro' => $task->completed_by ? $this->nombreDe(User::find($task->completed_by)) : null,
             'terminada_at' => $this->fecha($task->finish_at),
             'puntos' => (float) $task->points,
             'puede_validar' => $porValidar,
             'puede_devolver' => $porValidar,
+            // 18-nov-2026 (F2c): la app 1.34 muestra las estrellas cuando la regla del puesto las usa.
+            'pide_calificacion' => $porValidar && app(CalificacionTrabajoService::class)->pide($task),
         ]);
     }
 
-    public function validar(User $user, int $id): array
+    /** $calificacion (18-nov-2026, F2c): de 1 a 5, si la regla del puesto la usa; la app la manda desde la 1.34. */
+    public function validar(User $user, int $id, ?int $calificacion = null): array
     {
         if (! $this->porValidar($user)->whereKey($id)->exists()) {
             return $this->yaNoEspera();
         }
         $r = $this->unified->validarAdmin($id, OrdenReferencia::ORIGEN_TAREA);
+        if ($r['success'] && $calificacion) {
+            app(CalificacionTrabajoService::class)->calificar(Task::findOrFail($id), $calificacion, $user->id);
+        }
 
         return $r['success'] ? ['success' => true] : $r;
     }
@@ -178,10 +186,15 @@ class RevisionOrdenesAppService
         ]);
     }
 
+    private function nombreDe(?User $u): ?string
+    {
+        return $u ? trim($u->name . ' ' . $u->father_last_name) : null;
+    }
+
     /** El responsable de la orden y, si fue en equipo, sus auxiliares. */
     private function personas(Task $task): array
     {
-        $nombre = fn ($u) => trim($u->name . ' ' . $u->father_last_name);
+        $nombre = fn ($u) => $this->nombreDe($u);
         $responsableId = OrdenEquipo::responsableUserId($task);
         $responsable = $task->users->firstWhere('id', $responsableId) ?? $task->users->first();
 

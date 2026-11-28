@@ -15,6 +15,8 @@
         </q-banner>
         <q-table
             v-table-resizable="visibleColumns"
+            class="tabla-listado"
+            @mouseover="tituloSiCorta"
             :dark="darkMode"
             :rows="rows"
             :columns="visibleColumns"
@@ -168,6 +170,7 @@ import Modal from "../../../../shared/ModalSimple.vue";
 import VueDatePicker from "@vuepic/vue-datepicker";
 import { darkMode } from "../../../../hook/appConfig.js";
 import { debounce } from "lodash";
+import { tituloSiCorta } from "../../../../helpers/tablaListado.js";
 import moment from "moment/moment.js";
 
 const props = defineProps({

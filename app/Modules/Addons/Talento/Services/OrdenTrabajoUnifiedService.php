@@ -5,6 +5,7 @@ namespace App\Modules\Addons\Talento\Services;
 use App\Models\Task;
 use App\Models\User;
 use App\Modules\Addons\Talento\Models\TalentoColaborador;
+use App\Modules\Addons\Talento\Models\TalentoLiquidation;
 use App\Modules\Addons\Talento\Models\TalentoWorkOrder;
 use App\Modules\Addons\Talento\Models\TalentoWorkOrderChecklistItem;
 use App\Modules\Addons\Talento\Models\TalentoWorkOrderData;
@@ -13,8 +14,10 @@ use App\Modules\Addons\Talento\Models\TalentoWorkOrderType;
 use App\Modules\Addons\Talento\Support\EsquemaCamposOrden;
 use App\Modules\Addons\Talento\Support\OrdenEquipo;
 use App\Modules\Addons\Talento\Support\OrdenReferencia;
+use App\Modules\Addons\Talento\Support\PayWeek;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
@@ -74,6 +77,17 @@ class OrdenTrabajoUnifiedService
             $query->whereRaw('1=0');
         }
     }
+
+    /**
+     * #2222: columnas por las que se ordena el listado web (lista blanca). «fecha» no es una columna:
+     * es el orden por fecha agendada (o de creación si no tiene) que usan Campo y Rutas.
+     */
+    public const ORDEN_COLUMNAS = ['id', 'colaborador', 'cliente', 'tipo', 'puntos', 'agendada', 'estado', 'fecha'];
+
+    // El estado se ordena por avance de la orden, no por abecedario.
+    private const ORDEN_ESTADOS = [
+        'pending', 'in_progress', 'pending_activation', 'active', 'survey_pending', 'completed', 'validated', 'cancelled',
+    ];
 
     // ── Resolución de usuario ─────────────────────────────────────────────────
 
@@ -191,6 +205,8 @@ class OrdenTrabajoUnifiedService
             'folio'        => $task->id,
             'origen'       => 'task',         // discriminador de origen (tabla tasks)
             'tipo'         => $task->talentoType?->name ?? '—',
+            // #1202: en planta externa el identificador («Zona 3 · Caja 12») distingue una orden de otra.
+            'titulo'       => $task->talentoType?->area === \App\Modules\Addons\Talento\Models\TalentoWorkOrderType::AREA_PLANTA_EXTERNA ? ($task->title ?: null) : null,
             'status'       => $incidencia ? 'incidencia' : $this->estadoDeTarea($task),
             'incidencia'   => $incidencia ? ['motivo' => $incidencia['motivo_texto'], 'nota' => $incidencia['nota']] : null,
             'correccion'   => $correccion ? [
@@ -239,7 +255,8 @@ class OrdenTrabajoUnifiedService
         ]);
     }
 
-    private function detailFromTask(Task $task): array
+    /** $userId: quien ve el detalle, para marcarle «tú» en el equipo de la orden (null = un tercero). */
+    private function detailFromTask(Task $task, ?int $userId = null): array
     {
         $typeId = $task->talento_type_id;
 
@@ -285,7 +302,92 @@ class OrdenTrabajoUnifiedService
             'evidencias_requeridas'   => $requeridas,
             // #1202: lo que la plantilla pide al cerrar (campos y materiales), o null.
             'plantilla'               => app(CierrePlantillaService::class)->datos($task->id),
+            // App de campo (27-nov-2026): con quién se hace la orden, como en la web (#1200 Fase E4).
+            'equipo_trabajo'          => $this->equipoTrabajoDeTarea($task, $userId),
         ]);
+    }
+
+    /**
+     * App de campo (27-nov-2026): el equipo de la orden, igual que lo muestra la web (#1200 Fase E4):
+     * el equipo fijo con que se asignó (si se asignó a uno), el líder (responsable) y sus compañeros
+     * (#1325). Null si la orden es de una sola persona.
+     *
+     * La llave es `equipo_trabajo` y no `equipo`, porque en la app `ot.equipo` es el equipo de red
+     * (el router) del cliente.
+     */
+    private function equipoTrabajoDeTarea(Task $task, ?int $userId = null): ?array
+    {
+        // Con las órdenes en equipo apagadas (así sube a producción) la orden es de una persona, como
+        // en la lista de «Mi día» (conResumenEquipo).
+        if (! OrdenEquipo::activo()) {
+            return null;
+        }
+        $equipo     = $this->equipoDeTarea($task);
+        $auxiliares = $this->auxiliaresDeTarea($task);
+        if (! $equipo && ! $auxiliares) {
+            return null;
+        }
+
+        $liderId = OrdenEquipo::responsableUserId($task);
+        $lider   = $liderId ? User::find($liderId, ['id', 'name', 'father_last_name', 'mother_last_name']) : null;
+
+        return [
+            'nombre'     => $equipo['nombre'] ?? null,
+            'personas'   => count($auxiliares) + ($lider ? 1 : 0),
+            'lider'      => $lider ? [
+                'nombre'  => trim(implode(' ', array_filter([$lider->name, $lider->father_last_name, $lider->mother_last_name]))),
+                'eres_tu' => $userId !== null && $lider->id === $userId,
+            ] : null,
+            'companeros' => array_map(fn ($a) => [
+                'nombre'  => $a['nombre'],
+                'eres_tu' => $userId !== null && $a['user_id'] === $userId,
+            ], $auxiliares),
+        ];
+    }
+
+    /**
+     * App de campo (27-nov-2026): en cada tarjeta de «Mi día», el equipo fijo de la orden y cuántas
+     * personas la hacen, para toda la lista en tres consultas. Solo marca las órdenes de más de una
+     * persona o asignadas a un equipo; el detalle trae el resto (equipoTrabajoDeTarea).
+     */
+    private function conResumenEquipo(array $ordenes): array
+    {
+        $ids = collect($ordenes)->where('origen', 'task')->pluck('id')->map(fn ($id) => (int) $id)->unique()->values()->all();
+        if (! $ids || ! OrdenEquipo::activo()) {
+            return $ordenes;
+        }
+
+        $conCopia = Schema::hasColumn('talento_order_participants', 'equipo_id');
+        $filas = DB::table('talento_order_participants')
+            ->where('origen', 'task')->whereIn('orden_id', $ids)
+            ->get(array_merge(['orden_id', 'rol'], $conCopia ? ['equipo_id'] : []));
+
+        $personas = $filas->countBy('orden_id')->all();
+        // Sin filas guardadas, los asignados salen de task_user (como OrderParticipantsService::listar).
+        $sinFilas = array_values(array_diff($ids, array_keys($personas)));
+        if ($sinFilas) {
+            $personas += DB::table('task_user')->whereIn('task_id', $sinFilas)
+                ->selectRaw('task_id, COUNT(*) as n')->groupBy('task_id')->pluck('n', 'task_id')->all();
+        }
+
+        $equipoDeOrden = $conCopia
+            ? $filas->where('rol', 'principal')->whereNotNull('equipo_id')->pluck('equipo_id', 'orden_id')->all()
+            : [];
+        $nombres = $equipoDeOrden
+            ? DB::table('talento_equipos')->whereIn('id', array_unique($equipoDeOrden))->pluck('nombre', 'id')->all()
+            : [];
+
+        return array_map(function ($o) use ($personas, $equipoDeOrden, $nombres) {
+            if (($o['origen'] ?? null) !== 'task') {
+                return $o;
+            }
+            $id     = (int) $o['id'];
+            $nombre = isset($equipoDeOrden[$id]) ? ($nombres[$equipoDeOrden[$id]] ?? null) : null;
+            $n      = (int) ($personas[$id] ?? 1);
+            $o['equipo_trabajo'] = ($nombre || $n > 1) ? ['nombre' => $nombre, 'personas' => $n] : null;
+
+            return $o;
+        }, $ordenes);
     }
 
     private function estaAtrasada(Task $task, ?string $scheduledAt): bool
@@ -310,6 +412,7 @@ class OrdenTrabajoUnifiedService
 
         $fromWorkOrders = TalentoWorkOrder::with(['type'])
             ->where('colaborador_id', $colaboradorId)
+            ->where('status', '!=', 'incidencia')
             ->whereDate('scheduled_at', $today)
             ->orderBy('scheduled_at')
             ->get()
@@ -321,6 +424,7 @@ class OrdenTrabajoUnifiedService
             ? Task::with(['talentoType'])
                 ->when(! $incluyeGenerales, fn($q) => $q->whereNotNull('talento_type_id'))
                 ->whereHas('users', fn($q) => $q->where('users.id', $userId))
+                ->tap(fn ($q) => app(IncidenciasOrdenService::class)->scopeSinAbierta($q))
                 ->whereDate('start_date', $today)
                 ->orderBy('start_date')
                 ->orderBy('start_time')
@@ -362,9 +466,9 @@ class OrdenTrabajoUnifiedService
                 ->map(fn($t) => $this->summaryFromTask($t))
             : collect();
 
-        return $atrasadas->merge($conCorreccion)->merge($fromWorkOrders)->merge($fromTasks)
+        return $this->conResumenEquipo($atrasadas->merge($conCorreccion)->merge($fromWorkOrders)->merge($fromTasks)
             ->unique(fn ($o) => $o['origen'] . ':' . $o['id'])
-            ->values()->all();
+            ->values()->all());
     }
 
     /**
@@ -383,6 +487,7 @@ class OrdenTrabajoUnifiedService
         $tareas = ($userId)
             ? Task::with(['talentoType'])
                 ->whereHas('users', fn($q) => $q->where('users.id', $userId))
+                ->tap(fn ($q) => app(IncidenciasOrdenService::class)->scopeSinAbierta($q))
                 ->where(fn($q) => $q->whereNull('archived')->orWhere('archived', false))
                 ->whereNotIn('status', ['Archivado', 'Cancelled', 'Canceled', 'Cancelado', 'Cancelada'])
                 ->whereDate('start_date', '<=', $hasta)
@@ -560,6 +665,230 @@ class OrdenTrabajoUnifiedService
     }
 
     /**
+     * UNI-T N3.1 (#2190): «Mis tareas», las asignadas al usuario (`task_user`), órdenes de Talento
+     * incluidas (`es_tarea_general` las distingue) y sin las archivadas. Aquí ningún permiso amplía la
+     * vista. Las OTs antiguas de talento_work_orders no son tareas y no entran.
+     *
+     * @param array{estado?: ?string, desde?: ?string, hasta?: ?string} $filtros fechas sobre start_date
+     */
+    public function misTareas(int $userId, array $filtros, int $perPage, int $page): array
+    {
+        $query = Task::with(['talentoType'])
+            ->whereHas('users', fn ($q) => $q->where('users.id', $userId))
+            ->where(fn ($q) => $q->whereNull('archived')->orWhere('archived', false));
+        if (! empty($filtros['estado'])) {
+            $this->filtrarEstadoTarea($query, $filtros['estado']);
+        }
+        if (! empty($filtros['desde'])) {
+            $query->whereDate('start_date', '>=', $filtros['desde']);
+        }
+        if (! empty($filtros['hasta'])) {
+            $query->whereDate('start_date', '<=', $filtros['hasta']);
+        }
+
+        $pagina = $query->orderByDesc('start_date')->orderByDesc('start_time')->orderByDesc('id')
+            ->paginate($perPage, ['*'], 'page', $page);
+        $resumenes = $this->resumenesDeTareas($pagina->items());
+
+        $data = collect($pagina->items())->map(function (Task $t) use ($resumenes) {
+            $inicio = \App\Services\TaskScheduleService::start($t->start_date, $t->start_time);
+            $general = ! $t->talento_type_id;
+
+            return array_merge($resumenes[$t->id], [
+                'tipo'             => $general ? 'Tarea' : $resumenes[$t->id]['tipo'],
+                'titulo'           => $t->title ?: null,
+                'fecha'            => $inicio?->toDateString(),
+                'hora'             => $t->start_time ? $inicio?->format('H:i') : null,
+                'es_tarea_general' => $general,
+            ]);
+        })->values();
+
+        return [
+            'data'         => $data,
+            'current_page' => $pagina->currentPage(),
+            'last_page'    => $pagina->lastPage(),
+            'total'        => $pagina->total(),
+        ];
+    }
+
+    /**
+     * Órdenes de la semana de pago para la app (18-nov-2026, app 1.34; plática Irving–David: «en las
+     * órdenes le tiene que aparecer todo lo de la semana, que se le vayan acumulando y se le marquen las
+     * completadas y las que no»). Entra lo programado en la semana y lo validado en ella (eso es lo que se
+     * paga); en la semana en curso, también lo atrasado y lo terminado que espera validación (cuenta en la
+     * semana en que se valide). Cada orden trae sus puntos y si ya cuentan. El total de puntos no se suma
+     * aquí: sale de LiquidationService::countBillableUnits, el mismo número que el pago.
+     * Solo órdenes en `tasks`: las OTs viejas de talento_work_orders ya no se crean (3 en dev, ninguna desde octubre).
+     */
+    public function semanaDe(int $colaboradorId, array $window, bool $enCurso): array
+    {
+        $this->correccionesAbiertas = null;
+        $userId = $this->getUserId($colaboradorId);
+        if (! $userId) {
+            return [];
+        }
+        // El sábado de apertura cierra a las 18:00 la semana anterior: lo programado ese día es de aquella.
+        $primerDia = \Carbon\Carbon::parse($window['period_start'])->addDay()->toDateString();
+        $porRol    = app(ReconocimientoPorRolService::class);
+
+        $item = fn (Task $t) => $this->itemSemana($t, $window, $porRol, $userId);
+
+        $ordenes = Task::with(['talentoType'])
+            ->whereNotNull('talento_type_id')
+            ->whereHas('users', fn ($q) => $q->where('users.id', $userId))
+            ->tap(fn ($q) => app(IncidenciasOrdenService::class)->scopeSinAbierta($q))
+            ->where(function ($q) use ($window, $primerDia, $enCurso) {
+                $q->whereBetween('start_date', [$primerDia, $window['period_end']])
+                    ->orWhereBetween('validated_at', [$window['start_instant'], $window['end_instant']]);
+                if ($enCurso) {
+                    $q->orWhere(fn ($q) => $q->where('status', 'Done')->whereNull('validated_at'));
+                }
+            })
+            ->orderBy('start_date')
+            ->orderBy('start_time')
+            ->get()
+            ->map($item)
+            ->toBase();
+
+        // Lo atrasado de antes de la semana sigue a la vista (#1158), igual que en Mi día.
+        if ($enCurso && config('talento.ordenes_atrasadas_en_mi_dia', true)) {
+            $ordenes = app(AgendaOrdenesService::class)->atrasadasDe($userId, $item)->merge($ordenes);
+        }
+
+        return $ordenes->unique('id')->values()->all();
+    }
+
+    /**
+     * Una orden en las listas de la semana de la app: su resumen, sus puntos (con el reparto por rol),
+     * si ya cuentan en la semana $window y en qué grupo va.
+     */
+    private function itemSemana(Task $t, array $window, ReconocimientoPorRolService $porRol, int $userId): array
+    {
+        $resumen = $this->summaryFromTask($t);
+        $puntos  = $t->is_billable && $t->points > 0
+            ? round($t->points * $porRol->factor('task', (int) $t->id, $userId), 1)
+            : 0;
+        $fecha = \App\Services\TaskScheduleService::start($t->start_date, $t->start_time)?->toDateString();
+
+        return $resumen + [
+            'fecha'    => $fecha,
+            'puntos'   => $puntos,
+            'cuenta'   => $puntos > 0 && $t->status === 'Done' && $t->validated_at
+                && $t->validated_at->between($window['start_instant'], $window['end_instant']),
+            'atrasada' => $this->estaAtrasada($t, $fecha),
+            'grupo'    => match ($resumen['status']) {
+                'validated'                            => 'validada',
+                'completed'                            => 'por_validar',
+                'pending', 'in_progress', 'incidencia' => 'por_hacer',
+                default                                => 'otra',
+            },
+        ];
+    }
+
+    /**
+     * «Órdenes» de la app 1.35 (18-nov-2026, plática Irving–David: «las órdenes son todas las que ya
+     * hicieron… y cuando les paguemos ese trabajo ya tienen que desaparecer de esta sección»): lo
+     * terminado que aún no se paga. Las que esperan validación y, por semana de pago, las validadas
+     * cuya semana no está pagada. Una semana sale de aquí cuando su liquidación queda «pagada».
+     * Se mira hasta talento.ordenes_por_pagar_semanas atrás para que quien no tiene liquidación en el
+     * sistema no arrastre órdenes para siempre (esas siguen en el historial).
+     *
+     * @return array{por_validar: array, semanas: array<int, array{window: array, liquidacion: ?TalentoLiquidation, ordenes: array}>}
+     */
+    public function porPagarDe(int $colaboradorId): array
+    {
+        $this->correccionesAbiertas = null;
+        $userId = $this->getUserId($colaboradorId);
+        if (! $userId) {
+            return ['por_validar' => [], 'semanas' => []];
+        }
+        $porRol = app(ReconocimientoPorRolService::class);
+        $actual = PayWeek::current();
+        $desde  = $actual['start_instant']->copy()->subWeeks(max(1, (int) config('talento.ordenes_por_pagar_semanas', 8)));
+        $liquidaciones = TalentoLiquidation::where('colaborador_id', $colaboradorId)
+            ->where('period_start', '>=', $desde->copy()->subWeek()->toDateString())
+            ->get()
+            ->keyBy(fn (TalentoLiquidation $l) => $l->period_start->toDateString());
+
+        $tareas = Task::with(['talentoType'])
+            ->whereNotNull('talento_type_id')
+            ->whereHas('users', fn ($q) => $q->where('users.id', $userId))
+            ->where('status', 'Done')
+            ->where(fn ($q) => $q->whereNull('validated_at')->orWhere('validated_at', '>=', $desde))
+            ->orderByDesc('validated_at')
+            ->orderBy('start_date')
+            ->orderBy('start_time')
+            ->get();
+
+        $porValidar = [];
+        $semanas    = [];
+        foreach ($tareas as $t) {
+            if (! $t->validated_at) {
+                $porValidar[] = $this->itemSemana($t, $actual, $porRol, $userId);
+                continue;
+            }
+            $w   = PayWeek::boundsFor($t->validated_at->copy());
+            $liq = $liquidaciones->get($w['period_start']);
+            if ($liq?->status === 'paid') {
+                continue;
+            }
+            $semanas[$w['period_start']] ??= ['window' => $w, 'liquidacion' => $liq, 'ordenes' => []];
+            $semanas[$w['period_start']]['ordenes'][] = $this->itemSemana($t, $w, $porRol, $userId);
+        }
+        krsort($semanas);
+
+        return ['por_validar' => $porValidar, 'semanas' => array_values($semanas)];
+    }
+
+    /**
+     * Historial de la app 1.35: las semanas de pago ya cerradas (hasta $semanas atrás) con cuántas
+     * órdenes se validaron en cada una y si ya se pagó. El detalle de una semana es semanaDe().
+     */
+    public function historialSemanasDe(int $colaboradorId, int $semanas = 26): array
+    {
+        $userId = $this->getUserId($colaboradorId);
+        if (! $userId) {
+            return [];
+        }
+        $actual = PayWeek::current();
+        $desde  = $actual['start_instant']->copy()->subWeeks($semanas);
+
+        $porSemana = Task::whereNotNull('talento_type_id')
+            ->whereHas('users', fn ($q) => $q->where('users.id', $userId))
+            ->where('status', 'Done')
+            ->whereBetween('validated_at', [$desde, $actual['start_instant']->copy()->subSecond()])
+            ->get(['id', 'validated_at'])
+            ->groupBy(fn (Task $t) => PayWeek::boundsFor($t->validated_at->copy())['period_start']);
+
+        $liquidaciones = TalentoLiquidation::where('colaborador_id', $colaboradorId)
+            ->where('period_start', '>=', $desde->toDateString())
+            ->where('period_start', '<', $actual['period_start'])
+            ->get()
+            ->keyBy(fn (TalentoLiquidation $l) => $l->period_start->toDateString());
+
+        return $porSemana->keys()->merge($liquidaciones->keys())->unique()->sortDesc()->values()
+            ->map(function (string $inicio) use ($porSemana, $liquidaciones) {
+                $liq = $liquidaciones->get($inicio);
+                $w   = PayWeek::boundsFor(\Carbon\Carbon::parse($inicio)->addDay());
+
+                return [
+                    'periodo_inicio' => $w['period_start'],
+                    'periodo_fin'    => $w['period_end'],
+                    'ordenes'        => $porSemana->get($inicio)?->count() ?? 0,
+                    'estado'         => match ($liq?->status) {
+                        'paid'   => 'pagada',
+                        'closed' => 'liquidada',
+                        default  => 'por_pagar',
+                    },
+                    'puntos'         => $liq ? (int) $liq->total_units : null,
+                    'monto'          => $liq ? (float) $liq->gross_pay : null,
+                    'pagada_el'      => $liq?->paid_at?->toDateString(),
+                ];
+            })
+            ->all();
+    }
+
+    /**
      * Detalle completo de una OT (otShow).
      */
     public function detail(int $id, int $colaboradorId): ?array
@@ -570,13 +899,13 @@ class OrdenTrabajoUnifiedService
             ->where('colaborador_id', $colaboradorId)
             ->first();
         if ($ot) {
-            return $this->detailFromWorkOrder($ot);
+            return $this->conAlertasEvidencia($this->detailFromWorkOrder($ot), 'work_order', $ot->id);
         }
 
         $task = $this->resolveTask($id, $colaboradorId);
         if ($task) {
             $task->load('talentoType');
-            return $this->detailFromTask($task);
+            return $this->conAlertasEvidencia($this->detailFromTask($task, $this->getUserId($colaboradorId)), 'task', $task->id);
         }
 
         return null;
@@ -605,7 +934,7 @@ class OrdenTrabajoUnifiedService
         $this->correccionesAbiertas = null;
         $task->loadMissing('talentoType');
 
-        return $this->detailFromTask($task);
+        return $this->conAlertasEvidencia($this->detailFromTask($task), 'task', $task->id);
     }
 
     /**
@@ -772,6 +1101,9 @@ class OrdenTrabajoUnifiedService
                 $task->update(['status' => 'ToDo']);
             }
             $this->transicionar('task', $task->id, 'order.incident', $mappedStatus, 'pending', $userId, $data['motivo'] ?? null);
+            if ($tecnico = User::find($userId)) {
+                app(IncidenciasOrdenService::class)->avisarSupervisor($task, $tecnico, $data['motivo'], $data['nota'] ?? null);
+            }
             return ['success' => true, 'incident_id' => $incidentId, 'status' => 'incidencia'];
         }
 
@@ -874,6 +1206,11 @@ class OrdenTrabajoUnifiedService
         $dir       = "talento/media/{$dirPrefix}{$entityId}";
         $name      = Str::uuid() . ($file->guessExtension() === 'png' ? '.png' : '.jpg');
         $path      = $file->storeAs($dir, $name, 'local');
+        // #1733: servicio común de fotos (EXIF → 1600 px / 80 → marca proporcional), solo subidas nuevas.
+        $foto = \App\Services\Fotos\FotoComunService::procesar(
+            \Illuminate\Support\Facades\Storage::disk('local')->path($path),
+            'Meganet ISP · ' . now()->format('d/m/Y H:i:s') . ' · ' . round($lat, 5) . ', ' . round($lng, 5)
+        );
 
         $mediaId = DB::table('talento_work_order_media')->insertGetId([
             'client_uuid'         => $data['client_uuid'] ?? null,
@@ -884,7 +1221,7 @@ class OrdenTrabajoUnifiedService
             'file_path'           => $path,
             'captured_lat'        => $lat,
             'captured_lng'        => $lng,
-            'captured_at'         => now(),
+            'captured_at'         => now(),   // #1734: se sustituye por la hora del teléfono en horaCapturaColumnas()
             'server_captured_at'  => now(),
             'captured_in_app'     => true,
             'watermark_applied'   => true,
@@ -894,11 +1231,16 @@ class OrdenTrabajoUnifiedService
             'potencia_dbm'        => $potencia,
             'gps_accuracy_m'      => $accuracy,
             'justificacion'       => $data['justificacion'] ?? null ?: null,
+            'serial'              => ($data['serial'] ?? null) ?: null,
             'source'              => $data['source'] ?? 'mobile',   // portal web manda 'portal_web'; app móvil no se afecta
 
             'created_by'          => $userId,
             'created_at'          => now(),
-        ] + ($correccion ? ['correccion_id' => $correccion->id] : []));
+        ] + ($correccion ? ['correccion_id' => $correccion->id] : [])
+          + $this->origenCapturaColumna($data)
+          + $this->horaCapturaColumnas($data)
+          + $this->r2Columnas($data, $path)
+          + \App\Services\Fotos\FotoComunService::columnas('talento_work_order_media', $foto));
 
         // Auto-start si aún está pendiente
         if ($isTask) {
@@ -912,6 +1254,8 @@ class OrdenTrabajoUnifiedService
         }
 
         $saludRed = $potencia !== null ? $this->calcularSaludRed($potencia) : null;
+
+        $this->revisarEvidencia($isTask ? 'task' : 'work_order', $isTask ? $task->id : $wo->id, 'subida', $userId);
 
         return ['success' => true, 'media_id' => $mediaId, 'salud_red' => $saludRed];
     }
@@ -1066,6 +1410,10 @@ class OrdenTrabajoUnifiedService
             $dbm = $this->verificarGateDbm($wo->type_id, 'work_order_id', $wo->id);
             if (isset($dbm['error'])) return $dbm['error'];
 
+            $this->revisarEvidencia('work_order', $wo->id, 'cierre', auth()->id());
+            $bloqueo = $this->bloqueoCierreEvidencia('work_order', $wo->id);
+            if (isset($bloqueo['error'])) return $bloqueo['error'];
+
             $updates = ['status' => 'completed', 'completed_at' => now()];
             if (! empty($data['nota_tecnico'])) {
                 $updates['nota_tecnico'] = $data['nota_tecnico'];
@@ -1078,6 +1426,7 @@ class OrdenTrabajoUnifiedService
                 'status'       => 'completed',
                 'completed_at' => $wo->completed_at,
                 'dbm_tier'     => $dbm['tier'],
+                'evidencia_avisos' => $bloqueo['avisos'],
             ];
         }
 
@@ -1105,6 +1454,10 @@ class OrdenTrabajoUnifiedService
             $dbm = $this->verificarGateDbm($task->talento_type_id, 'tarea_id', $task->id);
             if (isset($dbm['error'])) return $dbm['error'];
 
+            $this->revisarEvidencia('task', $task->id, 'cierre', auth()->id());
+            $bloqueo = $this->bloqueoCierreEvidencia('task', $task->id);
+            if (isset($bloqueo['error'])) return $bloqueo['error'];
+
             $updates = ['status' => 'Done'];
             if (! config('unificacion.interruptores.validacion_separada')) {
                 $updates['validated_at'] = now();
@@ -1112,9 +1465,18 @@ class OrdenTrabajoUnifiedService
             if (! empty($data['nota_tecnico'])) {
                 $updates['nota_tecnico'] = $data['nota_tecnico'];
             }
+            // 27-nov-2026 (jefe de planta externa): queda quién la cerró aunque se la hayan mandado a otro, también con
+            // las transiciones (D2) apagadas; con ellas prendidas transicionar() lo vuelve a escribir igual.
+            if (Schema::hasColumn('tasks', 'completed_by')) {
+                $updates['completed_by'] = auth()->id();
+            }
             $task->update($updates);
             $task->refresh();
             $this->transicionar('task', $task->id, 'order.completed', 'in_progress', 'completed', auth()->id(), null, ['completed_by']);
+            // #1202 punto 4: sin la revisión del supervisor la orden queda validada al terminarla.
+            if ($task->validated_at) {
+                $this->descontarCustodia($task);
+            }
             // #1286: si el supervisor la había devuelto, su nota queda atendida y la orden vuelve a su revisión.
             app(CorreccionEvidenciasService::class)->alCompletar($task->id, $this->getUserId($colaboradorId), $data['nota_tecnico'] ?? null);
             $this->cerrarTicketSiCorresponde($task);
@@ -1127,6 +1489,7 @@ class OrdenTrabajoUnifiedService
                 'status'       => 'completed',
                 'completed_at' => $task->finish_at,
                 'dbm_tier'     => $dbm['tier'],
+                'evidencia_avisos' => $bloqueo['avisos'],
             ];
         }
 
@@ -1321,6 +1684,16 @@ class OrdenTrabajoUnifiedService
         ];
     }
 
+    /** #1200 Fase E4: {id, nombre} del equipo con que se asignó la orden (la copia guardada), o null. */
+    private function equipoDeTarea(Task $task): ?array
+    {
+        $principal = collect(app(OrderParticipantsService::class)->listar('task', $task->id))->firstWhere('rol', 'principal');
+        $equipoId = $principal['equipo_id'] ?? null;
+        $nombre = $equipoId ? DB::table('talento_equipos')->where('id', $equipoId)->value('nombre') : null;
+
+        return $nombre ? ['id' => (int) $equipoId, 'nombre' => $nombre] : null;
+    }
+
     /** #1325: [{colaborador_id, user_id, nombre}] de los auxiliares de una orden en equipo. */
     private function auxiliaresDeTarea(Task $task): array
     {
@@ -1390,6 +1763,8 @@ class OrdenTrabajoUnifiedService
             ] : null,
             // #1325: auxiliares del responsable (vacío sin órdenes en equipo).
             'auxiliares'     => $this->auxiliaresDeTarea($task),
+            // #1200 Fase E4: equipo de origen (copia al asignar); el responsable es el líder.
+            'equipo'         => $this->equipoDeTarea($task),
             // #1326: incidencia sin atender (la orden está con el supervisor).
             'incidencia'     => ! $task->trashed() && in_array($task->status, ['ToDo', 'InProgress'], true)
                 ? app(IncidenciasOrdenService::class)->abierta($task->id)
@@ -1437,6 +1812,9 @@ class OrdenTrabajoUnifiedService
         // #1225: "Ver eliminadas" — solo las órdenes borradas (lógico) de `tasks`; el controller ya
         // revisó el permiso. Las antiguas no se eliminan desde aquí, así que no entran.
         $eliminadas    = ! empty($filters['eliminadas']);
+        // #2222: por defecto la orden más reciente (número mayor) arriba.
+        $orden         = in_array($filters['order'] ?? null, self::ORDEN_COLUMNAS, true) ? $filters['order'] : 'id';
+        $descendente   = (bool) ($filters['dir'] ?? true);
 
         // Filtro "Buscar prospecto" (#9991201): TalentoWorkOrder no tiene crm_lead_id
         // (tabla sin uso, 0 filas — decisión ya tomada al construir #9991205/#9991206),
@@ -1525,8 +1903,17 @@ class OrdenTrabajoUnifiedService
                 '_sort_ts' => $t->start_date ? strtotime($t->start_date) : (strtotime((string) $t->created_at) ?: 0),
             ]));
 
-        $all = $workOrders->merge($tasks)
-            ->sortByDesc('_sort_ts')
+        // Las órdenes de la tabla vieja solo traen client_id: el nombre se resuelve para la página
+        // que sale, salvo al ordenar por cliente, que lo necesita en todas.
+        $conCliente = fn ($item) => ($item['_source'] ?? null) === 'work_order'
+            ? $item + ['cliente' => $this->clienteResumen($item['client_id'] ?? null)]
+            : $item;
+        $todas = $workOrders->concat($tasks);
+        if ($orden === 'cliente') {
+            $todas = $todas->map($conCliente);
+        }
+
+        $all = $this->ordenarListado($todas, $orden, $descendente)
             ->map(function ($item) {
                 unset($item['_sort_ts']);
                 return $item;
@@ -1538,10 +1925,7 @@ class OrdenTrabajoUnifiedService
         $page     = min(max(1, $page), $lastPage);
         $data     = $all->slice(($page - 1) * $perPage, $perPage)->values()->all();
 
-        // Las órdenes de la tabla vieja solo traen client_id: el nombre se resuelve solo para esta página.
-        $data = array_map(fn ($item) => ($item['_source'] ?? null) === 'work_order'
-            ? $item + ['cliente' => $this->clienteResumen($item['client_id'] ?? null)]
-            : $item, $data);
+        $data = array_map($conCliente, $data);
 
         return [
             'data'         => $data,
@@ -1550,6 +1934,54 @@ class OrdenTrabajoUnifiedService
             'total'        => $total,
             'per_page'     => $perPage,
         ];
+    }
+
+    /**
+     * #2222: ordena el conjunto filtrado completo, antes de paginar. Las órdenes sin dato en la columna
+     * van al final en los dos sentidos y los empates se resuelven por número de orden (mayor arriba),
+     * para que no se mezclen entre páginas.
+     */
+    private function ordenarListado(\Illuminate\Support\Collection $ordenes, string $columna, bool $descendente): \Illuminate\Support\Collection
+    {
+        $filas = $ordenes->map(fn ($o) => [$this->claveDeOrden($o, $columna), $o])->all();
+
+        usort($filas, function (array $a, array $b) use ($descendente) {
+            [$va, $oa] = $a;
+            [$vb, $ob] = $b;
+            $cmp = ($va === null) <=> ($vb === null);
+            if ($cmp === 0 && $va !== null) {
+                $cmp = is_string($va) ? strnatcmp($va, $vb) : $va <=> $vb;
+                $cmp = $descendente ? -$cmp : $cmp;
+            }
+
+            // Último desempate: una orden antigua puede repetir el número de una vigente.
+            return $cmp ?: ($ob['id'] <=> $oa['id']) ?: strcmp($oa['_source'], $ob['_source']);
+        });
+
+        return collect(array_column($filas, 1));
+    }
+
+    private function claveDeOrden(array $o, string $columna): int|float|string|null
+    {
+        $texto = function (?string $valor): ?string {
+            $valor = trim((string) $valor);
+
+            return $valor === '' ? null : Str::lower(Str::ascii($valor));
+        };
+        $usuario = $o['colaborador']['user'] ?? [];
+
+        return match ($columna) {
+            'colaborador' => $texto(implode(' ', array_filter([
+                $usuario['name'] ?? null, $usuario['father_last_name'] ?? null, $usuario['mother_last_name'] ?? null,
+            ]))),
+            'cliente'  => $texto($o['cliente']['nombre'] ?? $o['prospecto']['nombre'] ?? null),
+            'tipo'     => $texto($o['type']['name'] ?? null),
+            'puntos'   => isset($o['points']) ? (float) $o['points'] : null,
+            'agendada' => empty($o['scheduled_at']) ? null : (strtotime((string) $o['scheduled_at']) ?: null),
+            'estado'   => ($i = array_search($o['status'] ?? null, self::ORDEN_ESTADOS, true)) === false ? null : $i,
+            'fecha'    => $o['_sort_ts'],
+            default    => (int) $o['id'],
+        };
     }
 
     /** $conEliminadas (#1225): también encuentra la orden borrada (lógico), para quien puede eliminar. */
@@ -1611,7 +2043,8 @@ class OrdenTrabajoUnifiedService
             ],
             'checklist' => TalentoWorkOrderChecklistItem::where('tarea_id', $taskId)
                 ->orderBy('sort_order')->orderBy('id')
-                ->get(['id', 'label', 'cantidad', 'unidad', 'cantidad_usada', 'checked', 'checked_at', 'checked_by'])
+                ->get(['id', 'label', 'cantidad', 'unidad', 'inventory_item_id', 'cantidad_usada', 'checked', 'checked_at', 'checked_by',
+                    'custodia_descontada', 'custodia_faltante', 'custodia_at'])
                 ->toArray(),
         ];
     }
@@ -1912,9 +2345,14 @@ class OrdenTrabajoUnifiedService
             $this->transicionar('task', $id, 'order.validated', 'completed', 'validated', auth()->id(), null, ['validated_by']);
             // #1286: validarla cierra lo que quedara abierto de su revisión.
             app(CorreccionEvidenciasService::class)->alValidar($id, auth()->id());
+            // #1202 punto 4: el material usado sale de la custodia del responsable.
+            $this->descontarCustodia($task);
 
+            // 18-nov-2026: la garantía de su propio trabajo (GarantiaResponsableService) no da bono de potencia.
             try {
-                app(\App\Modules\Addons\Talento\Services\HealthBonusService::class)->evaluateTask($task->fresh());
+                if (! $task->garantia_de_tarea_id) {
+                    app(\App\Modules\Addons\Talento\Services\HealthBonusService::class)->evaluateTask($task->fresh());
+                }
             } catch (\Throwable $e) {
                 Log::warning('Health bonus evaluation failed for task', ['task_id' => $id, 'err' => $e->getMessage()]);
             }
@@ -1988,6 +2426,19 @@ class OrdenTrabajoUnifiedService
     }
 
     /**
+     * #1202 punto 4: descuenta de la custodia el material usado. Un fallo no deshace la validación
+     * (los puntos ya cuentan); el renglón queda sin descontar y se puede repetir.
+     */
+    private function descontarCustodia(Task $task): void
+    {
+        try {
+            app(CustodiaMaterialService::class)->descontarAlValidar($task);
+        } catch (\Throwable $e) {
+            Log::warning('Descuento de custodia falló al validar la orden', ['task_id' => $task->id, 'err' => $e->getMessage()]);
+        }
+    }
+
+    /**
      * UNI-T D3b — devolver una orden completada sin validar a "en curso", con motivo obligatorio.
      * Solo con validacion_separada ON; apagado no hace nada (comportamiento actual).
      */
@@ -2048,6 +2499,117 @@ class OrdenTrabajoUnifiedService
     }
 
     // ── Helpers privados ──────────────────────────────────────────────────────
+
+    /** #1710: origen real de la imagen; solo si la migración ya está aplicada (la app es solo cámara). */
+    /**
+     * #1734 (F3): hora de captura del teléfono. Si llega y es interpretable se guarda en `captured_at`
+     * (`server_captured_at` queda con la hora del servidor). Si es absurda (futuro > 10 min o más de
+     * 72 h atrás) se guarda igual y se marca `hora_dispositivo_sospechosa` (solo si la migración ya
+     * está aplicada) para que la regla de la revisión de evidencia la evalúe.
+     */
+    private function horaCapturaColumnas(array $data): array
+    {
+        $raw = $data['captured_at'] ?? null;
+        if (! $raw) {
+            return [];
+        }
+        try {
+            $dispositivo = \Carbon\Carbon::parse($raw);
+        } catch (\Throwable $e) {
+            return [];
+        }
+        $ahora = now();
+        $out = ['captured_at' => $dispositivo->copy()->setTimezone(config('app.timezone'))];
+        if (\Illuminate\Support\Facades\Schema::hasColumn('talento_work_order_media', 'hora_dispositivo_sospechosa')) {
+            $out['hora_dispositivo_sospechosa'] = $dispositivo->gt($ahora->copy()->addMinutes(10))
+                || $dispositivo->lt($ahora->copy()->subHours(72));
+        }
+
+        return $out;
+    }
+
+    private function origenCapturaColumna(array $data): array
+    {
+        if (! \Illuminate\Support\Facades\Schema::hasColumn('talento_work_order_media', 'origen_captura')) {
+            return [];
+        }
+        $o = $data['origen_captura'] ?? null;
+
+        return ['origen_captura' => in_array($o, ['camara', 'galeria'], true) ? $o : (($data['source'] ?? 'mobile') === 'mobile' ? 'camara' : 'desconocido')];
+    }
+
+    /** #1711: longitud de onda de la lectura y huella perceptual de la foto (solo si la migración ya está aplicada). */
+    private function r2Columnas(array $data, string $path): array
+    {
+        $out = [];
+        if (\Illuminate\Support\Facades\Schema::hasColumn('talento_work_order_media', 'longitud_onda_nm')) {
+            $nm = isset($data['longitud_onda_nm']) ? (int) $data['longitud_onda_nm'] : 0;
+            $out['longitud_onda_nm'] = $nm > 0 ? $nm : null;
+        }
+        if (\Illuminate\Support\Facades\Schema::hasColumn('talento_work_order_media', 'foto_hash')) {
+            try {
+                $out['foto_hash'] = (new EvidenciaFotoCalidad())->hash(\Illuminate\Support\Facades\Storage::disk('local')->path($path));
+            } catch (\Throwable) {
+                $out['foto_hash'] = null;
+            }
+        }
+
+        return $out;
+    }
+
+    /** #1710: agrega al detalle el semáforo y las alertas de evidencia (técnico y supervisor ven lo mismo). */
+    private function conAlertasEvidencia(array $detalle, string $origen, int $ordenId): array
+    {
+        try {
+            $e = app(EvidenciaRevisionService::class)->estado($origen, $ordenId);
+        } catch (\Throwable $x) {
+            $e = ['semaforo' => 'verde', 'alertas' => []];
+        }
+        $detalle['evidencia_semaforo'] = $e['semaforo'];
+        $detalle['evidencia_alertas'] = array_map(fn ($a) => [
+            'id' => $a['id'], 'regla' => $a['regla'], 'semaforo' => $a['semaforo'], 'mensaje' => $a['mensaje'],
+            'estado' => $a['estado'], 'detectada_at' => $a['detectada_at'], 'media_id' => $a['media_id'],
+        ], $e['alertas']);
+
+        return $detalle;
+    }
+
+    /**
+     * #1713 (R4/F3): bloqueo de cierre por semáforo (solo si el tipo de orden lo tiene encendido).
+     * @return array{avisos:array}|array{error:array}
+     */
+    private function bloqueoCierreEvidencia(string $origen, int $ordenId): array
+    {
+        try {
+            $c = app(EvidenciaRevisionService::class)->evaluarCierre($origen, $ordenId);
+        } catch (\Throwable $e) {
+            \Log::warning('Bloqueo de cierre por evidencia falló (#1713): ' . $e->getMessage());
+            return ['avisos' => []]; // ante un fallo del motor no se frena el trabajo de campo
+        }
+        if ($c['bloquea']) {
+            return ['error' => [
+                'success' => false,
+                'message' => 'La evidencia tiene alertas en rojo. Corrígelas o pide a un supervisor que autorice el cierre: '
+                    . implode(' ', array_column($c['rojas'], 'mensaje')),
+                'code' => 'EVIDENCIA_BLOQUEADA',
+                'alertas' => $c['rojas'],
+                'status_code' => 422,
+            ]];
+        }
+
+        return ['avisos' => $c['avisos']];
+    }
+
+    /** #1710: revisión de evidencia en modo SOLO ALERTA; jamás debe romper la subida ni el cierre. */
+    private function revisarEvidencia(string $origen, int $ordenId, string $momento, ?int $actorId): void
+    {
+        try {
+            app(EvidenciaRevisionService::class)->revisar($origen, $ordenId, $momento, $actorId);
+            app(EvidenciaIaService::class)->revisar($origen, $ordenId, $actorId); // #1712: apagada por default, nunca lanza
+        } catch (\Throwable $e) {
+            \Log::warning('Revisión de evidencia falló (#1710): ' . $e->getMessage());
+        }
+    }
 
     /**
      * Verifica que todas las evidencias obligatorias estén subidas.

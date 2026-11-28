@@ -19,5 +19,12 @@ class ModuleServiceProvider extends BaseModuleServiceProvider
             return;
         }
         CrmMainInformation::observe(CrmMainInformationObserver::class);
+        \Illuminate\Support\Facades\Event::listen(
+            \App\Modules\Addons\FirmaElectronica\Events\FirmaSolicitudCompletada::class,
+            fn ($e) => app(Services\CrmFirmaService::class)->aplicarResultado($e->solicitudId)
+        );
+        if ($this->app->runningInConsole()) {
+            $this->commands([\App\Modules\Addons\CrmEmpresarial\Console\AvisosComercialesCommand::class]);
+        }
     }
 }

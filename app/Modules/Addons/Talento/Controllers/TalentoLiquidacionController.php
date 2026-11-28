@@ -5,7 +5,7 @@ namespace App\Modules\Addons\Talento\Controllers;
 use App\Http\Controllers\Controller;
 use App\Modules\Addons\Talento\Models\TalentoAttendance;
 use App\Modules\Addons\Talento\Models\TalentoColaborador;
-use App\Modules\Addons\Talento\Models\TalentoCompensationRuleHistory;
+use App\Modules\Addons\Talento\Services\ReglaDePagoService;
 use App\Modules\Addons\Talento\Models\TalentoLedgerEntry;
 use App\Modules\Addons\Talento\Models\TalentoLiquidation;
 use App\Modules\Addons\Talento\Models\TalentoLiquidationEvent;
@@ -149,9 +149,7 @@ class TalentoLiquidacionController extends Controller
             $liq->puede_cerrar = false;
             // Sin regla de pago el cálculo no tiene sueldo base: el monto puede salir en cero sin que
             // eso quiera decir que no se le debe nada.
-            $liq->sin_regla = ! TalentoCompensationRuleHistory::where('colaborador_id', $c->id)
-                ->where('assigned_at', '<=', Carbon::parse($semana['period_end']))
-                ->exists();
+            $liq->sin_regla = ! app(ReglaDePagoService::class)->vigente($c->id, Carbon::parse($semana['period_end']));
             $liq->setVisible(['id', 'colaborador_id', 'colaborador', 'period_start', 'period_end', 'gross_pay', 'status', 'puede_cerrar', 'sin_regla']);
             $c->setVisible(['id', 'user']);
             $c->user?->setVisible(['id', 'name', 'father_last_name', 'mother_last_name']);
@@ -287,9 +285,7 @@ class TalentoLiquidacionController extends Controller
             ->exists();
         abort_unless($conLiquidacion || TalentoColaborador::activos()->whereKey($colaborador->id)->exists(), 404);
         abort_unless(
-            TalentoCompensationRuleHistory::where('colaborador_id', $colaborador->id)
-                ->where('assigned_at', '<=', Carbon::parse($semana['period_end']))
-                ->exists(),
+            app(ReglaDePagoService::class)->vigente($colaborador->id, Carbon::parse($semana['period_end'])),
             422,
             'Esta persona no tiene sueldo dado de alta: no hay nada que pagarle todavía.'
         );

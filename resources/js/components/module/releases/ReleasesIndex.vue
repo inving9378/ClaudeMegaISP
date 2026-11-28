@@ -134,6 +134,12 @@
                 </a>
             </li>
             </template>
+            <!-- #2200 — solo con roadmap.control.view y habilitada en la instancia (lo decide el servidor). -->
+            <li class="nav-item" v-if="control_desarrollo">
+                <a class="nav-link" :class="{ active: tab === 'control' }" href="#" @click.prevent="tab = 'control'">
+                    <i class="bi bi-clipboard-data me-1"></i> Control de desarrollo
+                </a>
+            </li>
             <li class="nav-item">
                 <a class="nav-link" :class="{ active: tab === 'configuracion' }" href="#" @click.prevent="tab = 'configuracion'">
                     <i class="bi bi-gear me-1"></i> Configuración
@@ -161,6 +167,9 @@
             <button class="btn btn-sm btn-outline-secondary mt-2" @click="errorTab = ''">Reintentar</button>
         </div>
         <torre-configuracion v-else-if="tab === 'configuracion'" :key="'cfg-' + reintentos" />
+
+        <!-- ── Tab: Control de desarrollo (#2200) — se monta y pide datos solo al abrirla ── -->
+        <control-desarrollo v-if="tab === 'control' && control_desarrollo && !errorTab" :key="'ctl-' + reintentos" />
 
         <!-- ── Tab: Hoja de ruta ── -->
         <roadmap-tab v-if="tab === 'roadmap'" />
@@ -402,25 +411,28 @@ import JarvisChatDrawer from "./torre-control/JarvisChatDrawer.vue";
 import TorreCuotaPlan from "./torre-control/TorreCuotaPlan.vue";
 import TorreColaResumen from "./torre-control/TorreColaResumen.vue";
 import DeployProgressModal from "./DeployProgressModal.vue";
+import ControlDesarrollo from "./control-desarrollo/ControlDesarrollo.vue";
 import Swal from "sweetalert2";
 import Permission from "../../../helpers/Permission";
 import { allViewHasPermission } from "../../../helpers/Request";
 
 export default {
     name: "ReleasesIndex",
-    components: { ReleasesCrud, RoadmapTab, TorreModulos, TorreControl, TorrePanoramaArbol, TorreTerminales, TorreHistorialAcciones, TorreActividadEquipo, IntegracionRamas, JarvisChatDrawer, TorreCuotaPlan, TorreColaResumen, DeployProgressModal },
+    components: { ReleasesCrud, RoadmapTab, TorreModulos, TorreControl, TorrePanoramaArbol, TorreTerminales, TorreHistorialAcciones, TorreActividadEquipo, IntegracionRamas, JarvisChatDrawer, TorreCuotaPlan, TorreColaResumen, DeployProgressModal, ControlDesarrollo },
     props: {
         releases: { type: String },
         next_page_url: { type: String },
         // #1030 — id del usuario en sesión, solo para guardar preferencias de la Torre en el navegador
         // separadas por usuario (p. ej. si «Detalle técnico» queda abierto). No viaja a ningún lado.
         user_id: { type: String, default: '' },
+        // #2200 — '1' cuando el usuario puede ver Control de desarrollo en esta instancia.
+        control_desarrollo: { type: String, default: '' },
     },
     setup(props) {
         // #648 — la pestaña inicial se puede fijar por query string (`/releases?tab=configuracion`).
         // Es lo que usan los engranes de fuera de esta pantalla para traer aquí en vez de abrir cada
         // uno su propio tablero. Un valor desconocido cae a 'panorama'.
-        const TABS_VALIDAS = ['panorama', 'roadmap', 'terminales', 'integracion', 'acciones',
+        const TABS_VALIDAS = [...(props.control_desarrollo ? ['control'] : []), 'panorama', 'roadmap', 'terminales', 'integracion', 'acciones',
             'actividad-equipo', 'historial', 'historial-unico', 'configuracion'];
         // #1146 — interruptor de las pestañas viejas (acciones / equipo / versiones por separado).
         // Apagado: solo se ve «Historial». Los enlaces viejos (?tab=acciones…) caen al historial único.

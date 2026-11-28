@@ -222,6 +222,7 @@
 <script>
 import { ref, computed, onMounted, onUnmounted, nextTick, watch } from "vue";
 import axios from "axios";
+import { pedirEstadoCircuito } from "../../../../hook/estadoCircuito.js";
 import { darkMode } from "../../../../hook/appConfig.js";
 
 const FASES = [
@@ -525,9 +526,14 @@ export default {
             return { ok: secs <= LIVE_SIN_SENAL_SEG, secs };
         };
 
-        async function poll() {
+        // #1449 — sin encimar sondeos y en pausa con la pestaña del navegador oculta.
+        let pollEnCurso = false;
+        async function poll(desdeTimer = false) {
+            if (pollEnCurso) return;
+            if (desdeTimer === true && document.hidden) return;
+            pollEnCurso = true;
             try {
-                const { data } = await axios.get("/api/roadmap/circuito/estado");
+                const { data } = await pedirEstadoCircuito();
                 const nuevas = (data.trabajando && data.trabajando.sesiones) || [];
                 // #475: detecta running→terminado por sesión para disparar el gesto de "estirarse".
                 // #938 criterio 4: detecta si REALMENTE llegó contenido nuevo de consola (no solo late).
@@ -553,13 +559,14 @@ export default {
                 puedeEditarAvatar.value = !!data.puede_editar_avatar;   // #854: mismo payload del poll
                 nextTick(scrollAll);
             } catch (e) { /* silencioso: no romper la vista por un poll */ }
+            finally { pollEnCurso = false; }
         }
 
         const onKey = (e) => { if (e.key === "Escape" && expandedSid.value) toggleExpand(expandedSid.value); };
 
         onMounted(() => {
             poll();
-            pollTimer = setInterval(poll, POLL_MS);
+            pollTimer = setInterval(() => poll(true), POLL_MS);
             tickTimer = setInterval(() => { nowMs.value = Date.now(); }, 1000);
             window.addEventListener("keydown", onKey);
         });

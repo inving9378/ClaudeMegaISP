@@ -27,7 +27,7 @@ Violarlas ha causado incidentes reales (exposición de credenciales, pérdida de
 
 ## Autenticación y permisos
 - Passwords en transición `base64_encode` → bcrypt vía `App\Services\Security\PasswordService` (híbrido): `check()` acepta ambos formatos, `make()` siempre escribe bcrypt. Usar SIEMPRE `PasswordService`, nunca comparar/escribir base64 a mano. Campo de login: `login_user`, NO `email`.
-- `@can()` en Blade SÍ funciona y se usa ampliamente (sidebar, tablas de acciones, ~40 usos). No asumir que está roto; si un caso puntual falla, verificar primero que el permiso exista/esté sincronizado antes de descartar la directiva.
+- `@can()` en Blade SÍ funciona (Spatie lo conecta al Gate; probado el 2026-11-12). Hoy hay 3 usos (sidebar, CRM y VozMayorista); el resto usa `auth()->user()->can()`, que también vale. No asumir que está roto; si un caso puntual falla, verificar primero que el permiso exista/esté sincronizado antes de descartar la directiva.
 - Permisos nuevos pasan por `PermissionSyncService`. Regla: `super-administrator` y `DESARROLLADOR` reciben TODOS; los demás roles solo `.view` automáticamente. Sync: `php artisan permissions:sync-roles`.
 - `keep_data:true` en ciclo de vida de módulos NO debe eliminar permisos Spatie.
 

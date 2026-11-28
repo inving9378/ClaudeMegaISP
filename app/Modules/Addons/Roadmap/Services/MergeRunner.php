@@ -61,6 +61,8 @@ class MergeRunner
      * mecanismo que los wt-K de las terminales del circuito (detached, vendor copiado, .env/
      * node_modules symlinkeados). Ruta decidida por Irving (item #9990644, pregunta q3).
      */
+    protected const PRUEBA_RENDIMIENTO_MAPARED = 'tests/Feature/MapaRed/RendimientoApiTest.php';
+
     protected const MERGE_WORKTREE = '/home/meganet/worktrees/merge-runner';
 
     public function __construct(
@@ -150,6 +152,15 @@ class MergeRunner
      */
     public function performMerge(RoadmapItem $item, array $req = []): array
     {
+        // #1391 — PAUSA DEL AUTO-MERGE DE B Y C: última red, cubre todo camino que encole (vuelta de
+        // terminal, Jarvis, consola). Va antes de tocar git. Solo pasa la solicitud de una persona
+        // desde la Torre; el item queda «esperando merge» con su rama intacta.
+        if ($this->svc->autoMergeRetenidoPorPausaBC($item) && ! RoadmapCircuitoService::solicitudDePersona($req)) {
+            return $this->retenerParaPersona($item, 'automerge_bc_pausado',
+                "Auto-merge de items B y C en pausa (circuito:automerge-bc): el item #{$item->id} (nivel "
+                . ($item->nivel_riesgo ?: 'sin nivel') . ') lo integra una persona desde la Torre.');
+        }
+
         $branch = (string) ($item->branch ?? '');
         if ($branch === '') {
             return $this->fail("El item #{$item->id} no tiene rama registrada.", true);
@@ -158,6 +169,14 @@ class MergeRunner
         // ¿Existe la rama localmente?
         if (! $this->git(['rev-parse', '--verify', $branch])->isSuccessful()) {
             return $this->fail("La rama {$branch} no existe localmente.", true);
+        }
+
+        // #1824 — ORDEN DE MEZCLA: un dependiente que encadenó sobre la rama de un previo (que espera
+        // el merge de Irving) no entra a main antes que ese previo. Sin escalar: se reintenta solo.
+        foreach ($this->svc->previosPendientesDeMerge((int) $item->id) as $previoId => $previoRama) {
+            if (! $this->git(['merge-base', '--is-ancestor', $previoRama, 'main'])->isSuccessful()) {
+                return $this->fail("El item #{$item->id} espera a que #{$previoId} ({$previoRama}) llegue a main primero (orden de mezcla, #1824).", false);
+            }
         }
 
         // Ya integrada (rama es ancestro de main) → no-op idempotente.
@@ -185,6 +204,19 @@ class MergeRunner
 
             return ['estado' => 'ok', 'ok' => true, 'merge_commit' => $item->merge_commit ?: $tip,
                 'salida' => "La rama {$branch} ya estaba integrada en main.", 'escalado' => false, 'at' => time()];
+        }
+
+        // #1724 — FASE 1 de la mezcla automática: última red. Solo lo que mezcla una regla automática
+        // (no la solicitud de una persona desde la Torre) pasa por los candados de nivel/migraciones/
+        // permisos/seguridad. Fail-closed si no se puede leer el diff.
+        if (! RoadmapCircuitoService::solicitudDePersona($req) && $item->nivel_riesgo !== 'C') {
+            $diffF1 = $this->svc->archivosDeRama($branch);
+            $motivoF1 = $diffF1 === null
+                ? 'No se pudo leer el diff de la rama: fail-closed.'
+                : $this->svc->candadoFase1($item, $diffF1);
+            if ($motivoF1 !== null) {
+                return $this->retenerParaPersona($item, 'candado_fase1', "Mezcla automática (fase 1): {$motivoF1}");
+            }
         }
 
         // #9990843 — VISIBILIDAD, no bloqueante: si el item tiene OTRAS ramas circuito/item-<id>-*
@@ -261,12 +293,17 @@ class MergeRunner
         // Irving. `regression()` solo hace php -l + boot (NO renderiza), así que un frontend que
         // COMPILA pero truena en runtime tumbaría la Torre en ausencia. Reversible: el cambio queda
         // en su rama; Irving lo mergea a mano si está bien. Toggle: setting `circuito_frontend_gate`.
-        if ($this->frontendGateOn()) {
+        // #1821 — el visto bueno visual aprobado en la ficha (botón de persona) ya cubrió esta revisión.
+        $vistoBuenoDado = RoadmapCircuitoService::solicitudDePersona($req)
+            && collect($item->log ?: [])->where('evento', 'visto_bueno_aprobado')->isNotEmpty();
+        if ($this->frontendGateOn() && ! $vistoBuenoDado) {
             $staged = array_values(array_filter(preg_split('/\R/', trim(
                 $this->git(['diff', '--cached', '--name-only'])->getOutput()
             ))));
-            $fe = array_values(array_filter($staged, fn ($f) => (bool) preg_match('/\.(vue|jsx?|tsx?|css|scss|sass)$/i', (string) $f)));
-            if ($fe !== []) {
+            $fe = array_values(array_filter($staged, fn ($f) => (bool) preg_match('/\.(vue|jsx?|tsx?|css|scss|sass)$/i', (string) $f)
+                || str_ends_with((string) $f, '.blade.php')));
+            // #1817 — tope de items esperando visto bueno: con el cupo lleno el pool no se frena y mezcla normal.
+            if ($fe !== [] && $this->cupoListoParaVer()) {
                 $this->git(['merge', '--abort']);
 
                 return $this->holdForReview($item, $branch, $fe);
@@ -341,13 +378,21 @@ class MergeRunner
             );
         }
 
-        $this->markMerged($item, $sha, $branch);
+        $this->markMerged($item, $sha, $branch, $req, $reg['detalle'] ?? 'OK');
 
         // #9990644 (q2, aprobado por Irving) — best-effort: refleja el avance de main en
         // /var/www/megaisp (lo que sirve www-data) SOLO si ese checkout está en `main` y limpio;
         // si tiene otra rama o cambios sin commitear, NO SE TOCA (ver docblock del método). Un
         // fallo aquí nunca revierte el merge, que ya quedó firme en `main`.
         $sincronizado = $this->syncCheckoutPrincipal($sha, $shaAnterior);
+
+        // #1750 fase 2 — REVERSA AUTOMÁTICA (apagada por default; solo Irving la enciende).
+        if (config('circuito.jarvis.automerge.reversa.enabled', false)) {
+            $rev = $this->reversaSiFalla($item, $sha, $shaAnterior, $branch);
+            if ($rev !== null) {
+                return $rev;
+            }
+        }
 
         // #711 (Jarvis Parte 1) — "al cambiar main" y "al cerrarse un item" son el MISMO evento
         // en este flujo (un item se cierra integrándose aquí), así que este es el único punto de
@@ -510,7 +555,150 @@ class MergeRunner
             return ['ok' => false, 'detalle' => 'php artisan no bootea con el código fusionado: ' . trim($boot->getErrorOutput())];
         }
 
-        return ['ok' => true, 'detalle' => 'OK'];
+        // (c) #1750 — pruebas POR NOMBRE de lo que tocó la rama (+ compuerta #1320 de Mapa de Red).
+        $pruebas = $this->pruebasDelMerge(array_values($changed));
+        if (! $pruebas['ok']) {
+            return ['ok' => false, 'detalle' => $pruebas['detalle']];
+        }
+
+        return ['ok' => true, 'detalle' => 'OK' . ($pruebas['detalle'] !== '' ? '; ' . $pruebas['detalle'] : '')];
+    }
+
+    /**
+     * #1750 — archivos de prueba a correr para un merge: los `tests/**\/*Test.php` del diff, más las
+     * pruebas del mismo nombre que las clases PHP tocadas (`Foo.php` → `*Foo*Test.php`) y, si el diff
+     * toca endpoints de Mapa de red, la compuerta de rendimiento (#1320). Siempre archivos por nombre,
+     * nunca un directorio. Tope `automerge.pruebas.max_archivos`.
+     *
+     * @param  array<int,string>  $changed  rutas relativas del diff staged
+     * @return array<int,string> rutas relativas, sin repetir, que existen en workDir()
+     */
+    protected function archivosDePrueba(array $changed): array
+    {
+        $dir = $this->workDir();
+        $out = [];
+        foreach ($changed as $f) {
+            if (preg_match('#^tests/.+Test\.php$#', $f) && is_file($dir . '/' . $f)) {
+                $out[$f] = true;
+            }
+        }
+        foreach ($changed as $f) {
+            if (! preg_match('#^app/.+/([A-Za-z0-9_]+)\.php$#', $f, $m)) {
+                continue;
+            }
+            foreach (glob($dir . '/tests/{Feature,Unit}/*/*' . $m[1] . '*Test.php', GLOB_BRACE) ?: [] as $t) {
+                $out[ltrim(substr($t, strlen($dir)), '/')] = true;
+            }
+        }
+        $toca = array_filter($changed, fn ($f) => str_starts_with($f, 'app/Modules/Addons/MapaRed/Controllers/')
+            || $f === 'app/Modules/Addons/MapaRed/routes.php');
+        if ($toca !== [] && is_file($dir . '/' . self::PRUEBA_RENDIMIENTO_MAPARED)) {
+            $out[self::PRUEBA_RENDIMIENTO_MAPARED] = true;
+        }
+
+        return array_slice(array_keys($out), 0, (int) config('circuito.jarvis.automerge.pruebas.max_archivos', 25));
+    }
+
+    /** @return array{ok:bool,detalle:string} */
+    protected function pruebasDelMerge(array $changed): array
+    {
+        if (! config('circuito.jarvis.automerge.pruebas.enabled', true)) {
+            return ['ok' => true, 'detalle' => 'pruebas: apagadas por config'];
+        }
+        $archivos = $this->archivosDePrueba($changed);
+        if ($archivos === []) {
+            return ['ok' => true, 'detalle' => 'pruebas: ninguna aplica al diff'];
+        }
+        $r = $this->correrPhpunit($archivos);
+        $lista = implode(', ', array_map('basename', $archivos));
+        if ($r['omitido'] ?? false) {
+            return ['ok' => true, 'detalle' => 'pruebas OMITIDAS (' . $r['salida'] . ')'];
+        }
+        if (! $r['ok']) {
+            $mapa = in_array(self::PRUEBA_RENDIMIENTO_MAPARED, $archivos, true) ? ' [compuerta #1320 de Mapa de red]' : '';
+
+            return ['ok' => false, 'detalle' => "pruebas fallaron{$mapa} ({$lista}): " . $this->colaSalida($r['salida'])];
+        }
+
+        return ['ok' => true, 'detalle' => 'pruebas OK en megaisp_test (' . $lista . ')'];
+    }
+
+    /**
+     * Corre phpunit sobre los archivos dados, en workDir(). phpunit.xml fuerza megaisp_test y el
+     * candado /tmp/megaisp-pruebas.lock lo toma CreatesApplication (NO se envuelve con flock aquí).
+     * Si phpunit no existe en el árbol, se omite (no bloquea todos los merges por falta de infra).
+     *
+     * @return array{ok:bool,salida:string,omitido?:bool}
+     */
+    protected function correrPhpunit(array $archivos): array
+    {
+        $bin = $this->workDir() . '/vendor/bin/phpunit';
+        if (! is_file($bin)) {
+            return ['ok' => true, 'omitido' => true, 'salida' => 'sin vendor/bin/phpunit en el árbol de mezcla'];
+        }
+        $p = new Process(array_merge(['php', $bin], $archivos), $this->workDir());
+        $p->setTimeout((int) config('circuito.jarvis.automerge.pruebas.timeout', 1500));
+        $p->run();
+
+        return ['ok' => $p->isSuccessful(), 'salida' => trim($p->getOutput() . "\n" . $p->getErrorOutput())];
+    }
+
+    /**
+     * #1750 fase 2 — verifica el commit ya mezclado (árbol commiteado, no staged): arranque de artisan +
+     * pruebas por nombre del diff. Si falla, `git revert -m 1` del merge, main avanza al revert, el
+     * item queda en `requiere_irving` (en revisión) y se avisa por el log del item y el canal
+     * `roadmap_externo`. Nunca reescribe historia. Devuelve null si todo bien (o si no se pudo medir).
+     *
+     * @return array<string,mixed>|null resultado de performMerge() si revirtió
+     */
+    protected function reversaSiFalla(RoadmapItem $item, string $sha, string $shaAnterior, string $branch): ?array
+    {
+        $boot = new Process(['php', 'artisan', '--version'], $this->workDir());
+        $boot->setTimeout(60);
+        $boot->run();
+        $motivo = $boot->isSuccessful() ? null : 'artisan no bootea tras la mezcla: ' . $this->colaSalida($boot->getErrorOutput());
+        if ($motivo === null) {
+            $nombres = array_values(array_filter(preg_split('/\R/', trim(
+                $this->git(['diff', '--name-only', $sha . '^1', $sha])->getOutput()
+            ))));
+            $pr = $this->pruebasDelMerge($nombres);
+            $motivo = $pr['ok'] ? null : $pr['detalle'];
+        }
+        if ($motivo === null) {
+            return null;
+        }
+
+        $rev = $this->git(['revert', '-m', '1', '--no-edit', $sha]);
+        if (! $rev->isSuccessful()) {
+            $this->git(['revert', '--abort']);
+            $this->retenerParaPersona($item, 'reversa_fallida', "La mezcla {$sha} falló ({$motivo}) y el git revert también: " . trim($rev->getErrorOutput()));
+
+            return $this->fail("Mezcla {$sha} de {$branch} falló la verificación posterior y NO se pudo revertir sola: {$motivo}", true);
+        }
+        $shaRevert = trim($this->git(['rev-parse', 'HEAD'])->getOutput());
+        $this->git(['update-ref', 'refs/heads/main', $shaRevert]);
+        $this->syncCheckoutPrincipal($shaRevert, $sha);
+
+        $item->estado_aprobacion = 'requiere_irving';
+        $item->status = 'pending';
+        $item->archivado_at = null;
+        $log = $item->log ?: [];
+        $log[] = ['ts' => now()->toIso8601String(), 'por' => 'merge-runner', 'evento' => 'merge_revertido',
+            'branch' => $branch, 'merge_commit' => $sha, 'revert_commit' => $shaRevert, 'motivo' => $motivo];
+        $item->log = $log;
+        $item->save();
+        Log::channel('roadmap_externo')->warning('merge-revertido', ['item' => $item->id, 'merge_commit' => $sha,
+            'revert_commit' => $shaRevert, 'motivo' => $motivo]);
+
+        return ['estado' => 'revertido', 'ok' => false, 'merge_commit' => $shaRevert, 'escalado' => true, 'at' => time(),
+            'salida' => "Mezcla {$sha} revertida automáticamente ({$shaRevert}): {$motivo}. Item en revisión de Irving."];
+    }
+
+    private function colaSalida(string $s): string
+    {
+        $s = trim($s);
+
+        return strlen($s) > 600 ? '…' . substr($s, -600) : $s;
     }
 
     /**
@@ -642,6 +830,13 @@ class MergeRunner
             ->where('key', 'circuito_frontend_gate')->value('value') === '1';
     }
 
+    /** #1817 — ¿hay cupo en 'listo-para-ver'? Tope config('circuito.listo_para_ver.tope', 6). */
+    private function cupoListoParaVer(): bool
+    {
+        return RoadmapItem::where('estado_aprobacion', 'listo-para-ver')->count()
+            < (int) config('circuito.listo_para_ver.tope', 6);
+    }
+
     /**
      * Frontend tocado con el gate ON: aborta el merge y deja el item EN COLA para la revisión visual
      * de Irving (estado requiere_irving). NO es un error — el cambio queda intacto en su rama.
@@ -650,7 +845,7 @@ class MergeRunner
     private function holdForReview(RoadmapItem $item, string $branch, array $fe): array
     {
         $lista = implode(', ', array_slice($fe, 0, 6)) . (count($fe) > 6 ? '…' : '');
-        $item->estado_aprobacion  = 'requiere_irving';
+        $item->estado_aprobacion  = 'listo-para-ver';
         $item->revision_ui        = true;
         $item->revisado_at        = now();
         $item->aprobado_por       = 'merge-runner(frontend-gate)';
@@ -669,7 +864,7 @@ class MergeRunner
     }
 
     /** Marca el item como integrado + CLASIFICA UI/backend y auto-archiva lo backend. */
-    private function markMerged(RoadmapItem $item, string $sha, string $branch): void
+    private function markMerged(RoadmapItem $item, string $sha, string $branch, array $req = [], string $pruebas = 'n/a (rama ya integrada)'): void
     {
         // #9990732 — GUARDA LO CRÍTICO PRIMERO. `main` ya avanzó (update-ref, en performMerge())
         // cuando se llega aquí; si el proceso muere (timeout/kill/OOM) en cualquier paso de ABAJO
@@ -708,6 +903,16 @@ class MergeRunner
             $log[] = ['ts' => now()->toIso8601String(), 'por' => 'merge-runner', 'evento' => 'merge_a_main',
                 'branch' => $branch, 'merge_commit' => $sha,
                 'revision_ui' => $clasif['ui'], 'archivado' => ($clasif['ui'] === false)];
+            // #1724 — registro de la mezcla en el MISMO log del item (no hay uno paralelo): quién la
+            // aprobó (persona o regla automática), qué verificación corrió y su resultado.
+            $persona = RoadmapCircuitoService::solicitudDePersona($req);
+            $log[] = ['ts' => now()->toIso8601String(), 'por' => 'merge-runner', 'evento' => 'merge_registro',
+                'item' => $item->id, 'branch' => $branch, 'merge_commit' => $sha,
+                'aprobado_por' => $persona ? (string) ($req['by'] ?? 'persona')
+                    : 'regla-automatica:nivel-' . ($item->nivel_riesgo ?: 'sin-nivel') . ' (' . ($req['by'] ?? 'auto') . ')',
+                'trigger' => $req['trigger'] ?? null, 'nivel' => $item->nivel_riesgo,
+                'pruebas' => 'verificacion MergeRunner: php -l + artisan bootea + pruebas por nombre (' . $pruebas . ')',
+                'resultado' => 'ok'];
             $item->log = $log;
             $item->save();
         } catch (\Throwable $e) {
@@ -756,6 +961,21 @@ class MergeRunner
     }
 
     /** Construye un resultado de FALLO; $escalate marca que el item debe ir a la bandeja de Irving. */
+    /** Deja el item esperando a una persona: fuera del pool, rama intacta, sin escalar ni tocar git. */
+    private function retenerParaPersona(RoadmapItem $item, string $evento, string $motivo): array
+    {
+        $item->esperando_merge_irving  = true;
+        $item->excluir_pool_automatico = true;
+        $item->log = array_merge($item->log ?: [], [[
+            'ts' => now()->toIso8601String(), 'por' => 'merge-runner', 'evento' => $evento,
+            'branch' => $item->branch, 'motivo' => $motivo,
+        ]]);
+        $item->save();
+        Log::channel('roadmap_externo')->info('merge-retenido-para-persona', ['item' => $item->id, 'evento' => $evento]);
+
+        return $this->fail($motivo, false);
+    }
+
     private function fail(string $salida, bool $escalate): array
     {
         return ['estado' => 'error', 'ok' => false, 'merge_commit' => null,

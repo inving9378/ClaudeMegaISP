@@ -55,7 +55,7 @@ export default {
     flex-wrap: wrap;
     align-items: flex-end;
     gap: 4px;
-    border-bottom: 3px solid var(--mkt-carpeta, #4f46e5);
+    border-bottom: 3px solid var(--mkt-carpeta, var(--mn-principal));
 }
 .mkt-pestanas__item {
     display: inline-flex;
@@ -76,12 +76,12 @@ export default {
     border-bottom: 0;
     border-radius: 8px 8px 0 0;
 }
-.mkt-pestanas__item:hover { background: var(--mkt-carpeta-hover, #e0e7ff); color: var(--mkt-carpeta-hover-texto, #4338ca); }
-.mkt-pestanas__item:focus-visible { outline: 2px solid var(--mkt-carpeta, #4f46e5); outline-offset: 2px; }
+.mkt-pestanas__item:hover { background: var(--mkt-carpeta-hover, var(--mn-100)); color: var(--mkt-carpeta-hover-texto, var(--mn-principal-texto)); }
+.mkt-pestanas__item:focus-visible { outline: 2px solid var(--mkt-carpeta, var(--mn-principal)); outline-offset: 2px; }
 .mkt-pestanas__item--activo,
 .mkt-pestanas__item--activo:hover {
-    background: var(--mkt-carpeta, #4f46e5);
-    border-color: var(--mkt-carpeta, #4f46e5);
+    background: var(--mkt-carpeta, var(--mn-principal));
+    border-color: var(--mkt-carpeta, var(--mn-principal));
     color: #fff;
 }
 .mkt-pestanas__extra {

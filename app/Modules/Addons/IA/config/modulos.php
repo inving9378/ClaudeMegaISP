@@ -50,6 +50,7 @@ return [
     'flotas.ocr' => ['nombre' => 'Leer documentos de vehículos (foto y PDF)', 'grupo' => 'Flotas', 'requiere' => ['imagenes', 'pdf'], 'listo' => true],
     'talento.inspeccion_caja' => ['nombre' => 'Inspección de caja por foto', 'grupo' => 'Talento', 'requiere' => ['imagenes'], 'listo' => true],
     'talento.lectura_serie' => ['nombre' => 'Validar evidencias de la OT (serie/MAC e INE)', 'grupo' => 'Talento', 'requiere' => ['imagenes'], 'listo' => true],
+    'talento.evidencia_ia' => ['nombre' => 'Revisar evidencia de órdenes (foto correcta, dirección, titular, fachada) — solo alerta', 'grupo' => 'Talento', 'requiere' => ['imagenes'], 'listo' => true],
     'warroom.moderador' => ['nombre' => 'Sugerencias al moderador', 'grupo' => 'WarRoom', 'requiere' => [], 'listo' => true],
     'warroom.insights' => ['nombre' => 'Insights de indicadores', 'grupo' => 'WarRoom', 'requiere' => [], 'listo' => true],
     'releases.changelog' => ['nombre' => 'Changelog de versiones', 'grupo' => 'Sistema', 'requiere' => [], 'listo' => true],

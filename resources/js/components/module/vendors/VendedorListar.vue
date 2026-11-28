@@ -17,6 +17,8 @@
             </q-card-section>
             <q-table
                 v-table-resizable="visibleColumns"
+                class="tabla-listado tabla-listado-sin-fijar"
+                @mouseover="tituloSiCorta"
                 :rows="data"
                 :columns="visibleColumns"
                 :filter="filter"
@@ -197,6 +199,7 @@ import { useTableUrlState } from "../../../hook/useTableUrlState";
 import Modal from "../../../shared/ModalSimple.vue";
 import Breadcrumb from "../../base/shared/Breadcrumb.vue";
 import { darkMode } from "../../../hook/appConfig.js";
+import { tituloSiCorta } from "../../../helpers/tablaListado.js";
 import { useDataTable } from "../../../composables/useDataTable.js";
 
 const props = defineProps({

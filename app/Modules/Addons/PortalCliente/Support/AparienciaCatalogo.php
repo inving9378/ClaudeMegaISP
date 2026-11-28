@@ -12,7 +12,8 @@ namespace App\Modules\Addons\PortalCliente\Support;
  */
 final class AparienciaCatalogo
 {
-    public const TIPOS_IMAGEN = ['escritorio', 'movil', 'respaldo', 'logo'];
+    // «promocion» (25-nov-2026): la imagen de una promoción de la app de clientes (aviso y carrusel, 3:1).
+    public const TIPOS_IMAGEN = ['escritorio', 'movil', 'respaldo', 'logo', 'promocion'];
 
     /** Mínimos de cada tipo de imagen (ancho × alto, px). */
     public const MINIMOS = [
@@ -20,6 +21,7 @@ final class AparienciaCatalogo
         'movil'      => [600, 800],
         'respaldo'   => [1280, 600],
         'logo'       => [120, 40],
+        'promocion'  => [900, 300],
     ];
 
     /** Máximos tras re-codificar (se reduce manteniendo proporción, nunca se agranda). */
@@ -28,6 +30,7 @@ final class AparienciaCatalogo
         'movil'      => [1440, 2560],
         'respaldo'   => [2560, 2560],
         'logo'       => [1600, 400],
+        'promocion'  => [1800, 600],
     ];
 
     public const TARJETAS = ['internet', 'facturas', 'servicios', 'soporte'];

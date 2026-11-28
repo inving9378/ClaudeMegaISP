@@ -54,6 +54,71 @@ export const getProjects = async () => {
     return data;
 };
 
+// #2226: árbol sin coordenadas ni datos. null si falla (se carga entonces el árbol completo).
+export const getEsqueleto = async () => {
+    try {
+        const { data } = await axios.get("/mapa-red/api/projects/esqueleto");
+        return Array.isArray(data) && data.length ? data.map((n) => ({ ...n, ligero: true })) : null;
+    } catch (e) {
+        return null;
+    }
+};
+
+// #2226: nodos completos de las claves pedidas.
+export const getDetalle = async (keys) => {
+    try {
+        const { data } = await axios.get("/mapa-red/api/projects/detalle", { params: { keys: keys.join(",") } });
+        return data?.nodes ?? [];
+    } catch (e) {
+        return [];
+    }
+};
+
+// M2 F1c (#1545): flag APAGADO por defecto. Se prende por navegador con
+// localStorage.setItem("mapared-zona", "1"). Mientras no esté prendido nada cambia.
+export const zonaActiva = () => {
+    try {
+        return window.localStorage.getItem("mapared-zona") === "1";
+    } catch (e) {
+        return false;
+    }
+};
+
+// Endpoint #1543: nodos (mode=points, con "layers") o cuadrícula (mode=grid) de un bbox.
+// #1549: acepta signal (AbortController); una petición cancelada devuelve undefined (no es error).
+export const getZona = async (bounds, zoom, signal) => {
+    try {
+        const { data } = await axios.get("/mapa-red/api/projects/zona", {
+            params: {
+                south: bounds.getSouth(),
+                north: bounds.getNorth(),
+                west: bounds.getWest(),
+                east: bounds.getEast(),
+                zoom,
+            },
+            signal,
+        });
+        return data;
+    } catch (e) {
+        if (axios.isCancel(e)) {
+            return undefined;
+        }
+        return null;
+    }
+};
+
+// Endpoint #1544: hijos directos de un nodo del árbol (misma forma que getProjects).
+export const getHijos = async (parentKey = "root-node") => {
+    try {
+        const { data } = await axios.get("/mapa-red/api/projects/children", {
+            params: { parent_key: parentKey },
+        });
+        return data;
+    } catch (e) {
+        return [];
+    }
+};
+
 export const saveProject = async (id = null, params) => {
     let data = null;
     await axios[id ? "put" : "post"](
@@ -251,7 +316,8 @@ export const convertToNetwork = async (props) => {
             data = response.data;
         })
         .catch((e) => {
-            data = null;
+            // #1930: 422 (caja con clientes) y 403 (sin permiso de confirmar) traen su mensaje claro.
+            data = { error: e?.response?.data?.message || "No se pudo cambiar la clasificación." };
         });
     return data;
 };

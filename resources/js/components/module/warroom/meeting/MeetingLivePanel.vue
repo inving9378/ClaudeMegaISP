@@ -369,7 +369,7 @@ async function submitNote() {
     flex-shrink: 0;
     font-weight: 600;
 }
-.wlp-type-ordinaria { background: rgba(83,74,183,0.25); color: #a89ff5; }
+.wlp-type-ordinaria { background: rgba(var(--mn-principal-rgb), 0.25); color: var(--mn-300); }
 .wlp-type-acta      { background: rgba(29,158,117,0.25); color: #5ddbb3; }
 
 .wlp-close {
@@ -425,7 +425,7 @@ async function submitNote() {
 }
 .wlp-progress-fill {
     height: 100%;
-    background: #534AB7;
+    background: var(--mn-principal);
     border-radius: 2px;
     transition: width 1s linear, background 0.3s;
 }
@@ -465,7 +465,7 @@ async function submitNote() {
     transition: background 0.1s;
 }
 .wlp-agenda-current {
-    background: rgba(83,74,183,0.2);
+    background: rgba(var(--mn-principal-rgb), 0.2);
     color: #e8e8f0;
     font-weight: 500;
 }
@@ -497,7 +497,7 @@ async function submitNote() {
     padding: 5px 8px;
     font-size: 11px;
 }
-.wlp-note-pregunta  { border-left-color: #534AB7; }
+.wlp-note-pregunta  { border-left-color: var(--mn-principal); }
 .wlp-note-respuesta { border-left-color: #1D9E75; }
 .wlp-note-nota      { border-left-color: #BA7517; }
 
@@ -511,7 +511,7 @@ async function submitNote() {
     letter-spacing: 0.3px;
     color: #6b6b85;
 }
-.wlp-note-author { font-size: 9px; color: #534AB7; margin-left: auto; }
+.wlp-note-author { font-size: 9px; color: var(--mn-principal-texto); margin-left: auto; }
 .wlp-note-body   { color: #c0c0e0; line-height: 1.35; word-break: break-word; }
 
 /* Formulario nota */
@@ -529,7 +529,7 @@ async function submitNote() {
     transition: all 0.12s;
     text-align: center;
 }
-.wlp-nkbtn.active { background: rgba(83,74,183,0.2); border-color: #534AB7; color: #c5bfff; }
+.wlp-nkbtn.active { background: rgba(var(--mn-principal-rgb), 0.2); border-color: var(--mn-principal); color: var(--mn-100); }
 
 .wlp-note-input-row { display: flex; gap: 5px; align-items: flex-end; }
 .wlp-note-textarea {
@@ -547,9 +547,9 @@ async function submitNote() {
     font-family: inherit;
     line-height: 1.4;
 }
-.wlp-note-textarea:focus { border-color: #534AB7; }
+.wlp-note-textarea:focus { border-color: var(--mn-principal); }
 .wlp-note-send {
-    background: #534AB7;
+    background: var(--mn-principal);
     border: none;
     border-radius: 5px;
     color: #fff;
@@ -560,7 +560,7 @@ async function submitNote() {
     flex-shrink: 0;
     align-self: flex-end;
 }
-.wlp-note-send:hover { background: #6258d3; }
+.wlp-note-send:hover { background: var(--mn-principal); }
 .wlp-note-send:disabled { opacity: 0.4; cursor: not-allowed; }
 
 /* ── Action items ─────────────────────────────────────────────────────────── */
@@ -577,7 +577,7 @@ async function submitNote() {
 .wlp-prio-low    { background: #5ddbb3; }
 .wlp-action-text    { flex: 1; line-height: 1.3; }
 .wlp-action-assignee {
-    font-size: 9px; color: #534AB7; background: rgba(83,74,183,0.15);
+    font-size: 9px; color: var(--mn-principal-texto); background: rgba(var(--mn-principal-rgb), 0.15);
     border-radius: 3px; padding: 1px 5px; flex-shrink: 0;
 }
 
@@ -606,12 +606,12 @@ async function submitNote() {
 .wlp-ctrl-next {
     flex: 1;
     justify-content: center;
-    background: rgba(83,74,183,0.2);
-    border-color: rgba(83,74,183,0.4);
-    color: #c5bfff;
+    background: rgba(var(--mn-principal-rgb), 0.2);
+    border-color: rgba(var(--mn-principal-rgb), 0.4);
+    color: var(--mn-100);
     font-weight: 500;
 }
-.wlp-ctrl-next:hover { background: rgba(83,74,183,0.35); color: #fff; }
+.wlp-ctrl-next:hover { background: rgba(var(--mn-principal-rgb), 0.35); color: #fff; }
 
 .wlp-ctrl-end {
     background: rgba(224,82,82,0.1);
@@ -640,10 +640,10 @@ async function submitNote() {
 }
 .wlp-btn-start-meeting {
     width: 100%;
-    background: rgba(83,74,183,0.2);
-    border: 1px solid rgba(83,74,183,0.5);
+    background: rgba(var(--mn-principal-rgb), 0.2);
+    border: 1px solid rgba(var(--mn-principal-rgb), 0.5);
     border-radius: 7px;
-    color: #c5bfff;
+    color: var(--mn-100);
     font-size: 13px;
     font-weight: 500;
     padding: 9px 12px;
@@ -654,8 +654,8 @@ async function submitNote() {
     justify-content: center;
 }
 .wlp-btn-start-meeting:hover {
-    background: rgba(83,74,183,0.35);
+    background: rgba(var(--mn-principal-rgb), 0.35);
     color: #fff;
-    border-color: #534AB7;
+    border-color: var(--mn-principal);
 }
 </style>

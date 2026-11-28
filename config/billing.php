@@ -90,6 +90,37 @@ return [
     */
     'no_cargar_mes_bloqueado' => (bool) env('BILLING_NO_CARGAR_MES_BLOQUEADO', false),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Meses sin cobro de la promo 3x6 (item #1357, F2 de #1346)
+    |--------------------------------------------------------------------------
+    | Apagado (default): el cobro corre como siempre aunque el cliente tenga meses sin cobro capturados
+    | (#1361). Encendido: el cobro recurrente salta el mes, resta 1 al contador y avanza corte y pago un
+    | periodo, con línea interna de $0 «Mes de promoción». Es dinero: solo Irving lo enciende.
+    */
+    'promo_meses_sin_cobro' => (bool) env('BILLING_PROMO_MESES_SIN_COBRO', false),
+
+    /*
+    | Corte del prepago personalizado anclado al día original (#1424, F1 de #1060)
+    |--------------------------------------------------------------------------
+    | Apagado = corte actual (corte anterior + N meses, 31→28 en feb y se queda). Encendido =
+    | min(día original, días del mes destino): en meses cortos último día, luego regresa al
+    | original. Solo pagos nuevos, sin backfill. Es dinero: solo Irving lo enciende.
+    */
+    'prepago_personalizado_ancla_dia_original' => (bool) env('BILLING_PREPAGO_PERSONALIZADO_ANCLA_DIA', false),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Cambio de día de cobro con meses adelantados (item #1345, decisión B de Irving)
+    |--------------------------------------------------------------------------
+    | Apagado = setNewPaymentDateWhenBillingDateChange como siempre (solo cambia el día de
+    | fecha_pago). Encendido = conserva el mes de fecha_pago (que ya trae los meses pagados),
+    | no se desborda en meses cortos, no deja la fecha en el pasado y fija fecha_corte =
+    | fecha_pago + 1 día. Es dinero: solo Irving lo enciende. Sin él, el aviso en pantalla (D)
+    | igual muestra la fecha que quedaría, pero no se aplica.
+    */
+    'ajustar_fechas_cambio_dia_cobro' => (bool) env('BILLING_AJUSTAR_FECHAS_CAMBIO_DIA_COBRO', false),
+
     // #520: folio corto «MN-AAAA-NNNNNN» para cada factura nueva (decisión de Irving 2026-10-16).
     'folio_corto' => (bool) env('BILLING_FOLIO_CORTO', true),
 

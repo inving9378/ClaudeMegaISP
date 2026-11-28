@@ -34,9 +34,9 @@
                             "
                             size="xs"
                             dense
-                            :color="colors[fiber.number - 1].css"
+                            :color="colors[(fiber.number - 1) % 12].css"
                             :text-color="
-                                colors[fiber.number - 1].css === 'white'
+                                colors[(fiber.number - 1) % 12].css === 'white'
                                     ? 'black'
                                     : 'white'
                             "

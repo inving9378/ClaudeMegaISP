@@ -147,7 +147,7 @@ Route::group(['middleware' => ['auth']], function () {
         });
     });
 
-    Route::post('/cliente/get-receipt-for-client', 'Utils\ReceiptController@getReceiptForClient');
+    Route::post('/cliente/get-receipt-for-client', 'Utils\ReceiptController@getReceiptForClient')->middleware('check_route_permission');
     Route::post('/get-payment-period', 'Utils\UtilController@getPaymentPeriod');
 
     // SettingTableController migrado a App\Modules\Core\Configuracion\Controllers\Table
@@ -221,7 +221,7 @@ Route::group(['middleware' => ['auth']], function () {
     Route::post('/get-default-value/{date}', 'Utils\DefaultValueController@getDefaultValue');
     Route::post('/get-default-billing-date-for-client', 'Utils\DefaultValueController@getDefaultBillingDateForClient');
 
-    Route::post('/cliente/get-user-for-client', 'Utils\DefaultValueController@getDefaultValueForUserClient');
+    Route::post('/cliente/get-user-for-client', 'Utils\DefaultValueController@getDefaultValueForUserClient')->middleware('check_route_permission');
 
     Route::post('/crm/send-notification/{id}', 'Utils\NotificationController@sendNotificationCrm');
     Route::post('/get-log-activities/{id}', 'Utils\LogActivityController@getLogActivities');
@@ -305,3 +305,13 @@ Route::middleware(['web', 'auth', 'role:super-administrator|DESARROLLADOR'])
         // client-side, sin endpoint nuevo. NUNCA ejecuta nada contra el router.
         Route::get('/simulador', [\App\Http\Controllers\Network\Ipv6ConfigController::class, 'simulador'])->name('simulador');
     });
+
+// Supervisión S1c (#1877): catálogo de áreas y asignación a supervisores (permiso supervision.areas.editar).
+Route::middleware(['auth', 'check_route_permission'])->prefix('supervision/areas')->group(function () {
+    $c = \App\Http\Controllers\Module\Supervision\SupervisionAreasController::class;
+    Route::get('/', [$c, 'index'])->name('supervision.areas.index');
+    Route::post('/', [$c, 'store'])->name('supervision.areas.store');
+    Route::post('/{id}', [$c, 'update'])->whereNumber('id')->name('supervision.areas.update');
+    Route::post('/supervisor/{supervisor}/asignar', [$c, 'asignar'])->whereNumber('supervisor')->name('supervision.areas.asignar');
+    Route::post('/supervisor/{supervisor}/quitar/{area}', [$c, 'quitar'])->whereNumber(['supervisor', 'area'])->name('supervision.areas.quitar');
+});

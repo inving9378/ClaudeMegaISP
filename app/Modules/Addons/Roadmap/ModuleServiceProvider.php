@@ -30,6 +30,10 @@ class ModuleServiceProvider extends BaseModuleServiceProvider
     {
         parent::boot();
 
+        // #2205 — rutas de dependencias de Control de desarrollo, en archivo propio.
+        $this->loadRoutesFrom(__DIR__ . '/routes_control_dependencias.php');
+        $this->loadRoutesFrom(__DIR__ . '/routes_control_prioridades.php');
+
         $this->vigilarProcesosProgramados();
 
         if ($this->app->runningInConsole()) {
@@ -40,14 +44,22 @@ class ModuleServiceProvider extends BaseModuleServiceProvider
                 // paraguas ya listos para cerrar pero atascados por falta de un save() posterior.
                 \App\Modules\Addons\Roadmap\Console\RecerrarParaguasCommand::class,
                 \App\Modules\Addons\Roadmap\Console\RamaItemCommand::class,
+                // #2199 — inventario de Control de desarrollo (simulación por defecto).
+                \App\Modules\Addons\Roadmap\Console\ControlDescubrirCommand::class,
+                // #2205 — dependencias sugeridas por análisis estático (simulación por defecto).
+                \App\Modules\Addons\Roadmap\Console\ControlDependenciasCommand::class,
                 // #1050 (paso A de #1030) — etiqueta de módulo → módulo del registro.
                 \App\Modules\Addons\Roadmap\Console\MapearModulosCommand::class,
                 \App\Modules\Addons\Roadmap\Console\IntegrarItemCommand::class,
                 \App\Modules\Addons\Roadmap\Console\FlagsCommand::class,
+                \App\Modules\Addons\Roadmap\Console\CuotaRenovarCommand::class, // #1887
                 // #170 — el freno de mano fuera de la base. Van juntos y al lado de FlagsCommand
                 // porque son el mismo mecanismo visto desde consola: `flags` lo lee, éstos lo mueven.
                 \App\Modules\Addons\Roadmap\Console\PausarCommand::class,
                 \App\Modules\Addons\Roadmap\Console\ReanudarCommand::class,
+                // #1391 — pausa del auto-merge de items B y C (un solo interruptor).
+                \App\Modules\Addons\Roadmap\Console\AutoMergeBCCommand::class,
+                \App\Modules\Addons\Roadmap\Console\OpcionRecomendadaCommand::class,
                 \App\Modules\Addons\Roadmap\Console\CompuertasSondaCommand::class,
                 \App\Modules\Addons\Roadmap\Console\JarvisVigilarCommand::class,
                 \App\Modules\Addons\Roadmap\Console\RegistrarEjecucionCommand::class,
@@ -115,6 +127,7 @@ class ModuleServiceProvider extends BaseModuleServiceProvider
                 // #9991165 — bloque ADJUNTOS para el prompt de la terminal (+ guard fail-closed) y promoción a docs/
                 \App\Modules\Addons\Roadmap\Console\AdjuntosPromptCommand::class,
                 \App\Modules\Addons\Roadmap\Console\AdjuntoPromoverCommand::class,
+                \App\Modules\Addons\Roadmap\Console\EvidenciaVisualCommand::class,
                 // #566 — footprint a los "Sin clasificar": sin él cada uno serializa la flota.
                 \App\Modules\Addons\Roadmap\Console\ClasificarModuloCommand::class,
                 // #566 — re-triaje de la bandeja con el carril mecánico

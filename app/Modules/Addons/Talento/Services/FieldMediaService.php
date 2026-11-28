@@ -82,11 +82,13 @@ class FieldMediaService
         // captured_lat/captured_lng/captured_at, más abajo) no depende del
         // watermark y se registra siempre, sin importar el formato.
         $watermarkApplied = false;
+        $foto = null;
         if (!$isSensitive && in_array(strtolower($ext), ['jpg', 'jpeg', 'png', 'webp', 'avif'])) {
-            $watermarkApplied = $this->applyWatermark(
-                Storage::disk($disk)->path($path),
-                $capturedLat, $capturedLng, $capturedAt
-            );
+            // #1733: servicio común (EXIF → reducir → marca proporcional). Reduce a JPEG en sitio.
+            $ts  = $capturedAt ? \Carbon\Carbon::parse($capturedAt)->format('d/m/Y H:i:s') : now()->format('d/m/Y H:i:s');
+            $gps = ($capturedLat && $capturedLng) ? round($capturedLat, 5) . ', ' . round($capturedLng, 5) : '—';
+            $foto = \App\Services\Fotos\FotoComunService::procesar(Storage::disk($disk)->path($path), "Meganet ISP · {$ts} · {$gps}");
+            $watermarkApplied = $foto !== null;
         }
 
         // Check location proximity to order — solo aplica a work_order: tasks
@@ -125,7 +127,7 @@ class FieldMediaService
             'location_flagged'   => $locationFlagged,
             'location_distance_m'=> $distanceM !== null ? round($distanceM, 1) : null,
             'created_by'         => auth()->id(),
-        ]);
+        ] + \App\Services\Fotos\FotoComunService::columnas('talento_work_order_media', $foto));
     }
 
     /**
@@ -171,55 +173,5 @@ class FieldMediaService
         }
 
         return ($process->isSuccessful() && file_exists($dstFullPath)) ? $relativeDstPath : null;
-    }
-
-    /**
-     * Burn a visible watermark onto the image with GPS coords and timestamp.
-     * Returns true if successful, false if GD not available or failed.
-     */
-    private function applyWatermark(string $fullPath, ?float $lat, ?float $lng, ?string $capturedAt): bool
-    {
-        if (!extension_loaded('gd') || !file_exists($fullPath)) {
-            return false;
-        }
-
-        try {
-            $ext = strtolower(pathinfo($fullPath, PATHINFO_EXTENSION));
-            $img = match($ext) {
-                'png'  => @imagecreatefrompng($fullPath),
-                'webp' => @imagecreatefromwebp($fullPath),
-                'avif' => @imagecreatefromavif($fullPath),
-                default=> @imagecreatefromjpeg($fullPath),
-            };
-            if (!$img) return false;
-
-            $w = imagesx($img);
-            $h = imagesy($img);
-
-            // Semi-transparent black bar at bottom
-            $overlay = imagecreatetruecolor($w, 36);
-            imagesavealpha($overlay, true);
-            imagefill($overlay, 0, 0, imagecolorallocatealpha($overlay, 0, 0, 0, 60));
-            imagecopymerge($img, $overlay, 0, $h - 36, 0, 0, $w, 36, 55);
-            imagedestroy($overlay);
-
-            $white = imagecolorallocate($img, 255, 255, 255);
-            $ts    = $capturedAt ? \Carbon\Carbon::parse($capturedAt)->format('d/m/Y H:i:s') : now()->format('d/m/Y H:i:s');
-            $gps   = ($lat && $lng) ? round($lat, 5) . ', ' . round($lng, 5) : '—';
-            $text  = "Meganet ISP · {$ts} · {$gps}";
-
-            imagestring($img, 3, 10, $h - 28, $text, $white);
-
-            match($ext) {
-                'png'  => imagepng($img, $fullPath),
-                'webp' => imagewebp($img, $fullPath, 88),
-                'avif' => imageavif($img, $fullPath, 80),
-                default=> imagejpeg($img, $fullPath, 88),
-            };
-            imagedestroy($img);
-            return true;
-        } catch (\Throwable) {
-            return false;
-        }
     }
 }

@@ -1,5 +1,7 @@
 <template>
     <q-table
+        class="tabla-listado"
+        @mouseover="tituloSiCorta"
         v-table-resizable="visibleColumns"
         :columns="visibleColumns"
         :rows="props.object.rows"
@@ -147,6 +149,7 @@
 </template>
 
 <script setup>
+import { tituloSiCorta } from "../../../../helpers/tablaListado.js";
 import { ref, computed, onMounted, onUnmounted } from "vue";
 import { darkMode } from "../../../../hook/appConfig";
 import { useDataTable } from "../../../../composables/useDataTable";

@@ -204,6 +204,19 @@ class WatchdogService
             $this->reset('sin_despacho');
         }
 
+        // ── (4) PERMISOS de storage (#1880): una chmod errónea tumbó todo dev el 19-nov ─────────────
+        $faltan = $this->permisosStorageFaltantes();
+        if ($faltan) {
+            $alertas[] = [
+                'tipo'     => 'permisos_storage',
+                'sid'      => null,
+                'intentos' => 0,
+                'detalle'  => 'Permisos de storage incorrectos (php-fpm puede dar 500): ' . implode('; ', $faltan)
+                    . '. Repón u+rwx,g+rwxs; NO es cosa de las terminales (no hacen chmod).',
+                'desde'    => now()->toIso8601String(),
+            ];
+        }
+
         $this->setAlertas($alertas);
 
         if ($alertas) {
@@ -211,6 +224,39 @@ class WatchdogService
         }
 
         return ['pausado' => false, 'acciones' => $acciones, 'alertas' => $alertas];
+    }
+
+    /**
+     * Carpetas de storage que php-fpm (www-data, vía grupo) necesita escribir. Devuelve una línea
+     * por carpeta con bits faltantes (u+rwx, g+rwx; y setgid en sessions). Vacío = sano.
+     */
+    public function permisosStorageFaltantes(?string $base = null): array
+    {
+        $base = $base ?? storage_path();
+        $faltan = [];
+        foreach (['framework/sessions', 'framework/cache', 'framework/views', 'logs'] as $rel) {
+            $dir = $base . '/' . $rel;
+            if (! is_dir($dir)) {
+                $faltan[] = "$rel no existe";
+                continue;
+            }
+            $modo = fileperms($dir) & 07777;
+            $falta = [];
+            if (($modo & 0700) !== 0700) {
+                $falta[] = 'u+rwx';
+            }
+            if (($modo & 0070) !== 0070) {
+                $falta[] = 'g+rwx';
+            }
+            if ($rel === 'framework/sessions' && ! ($modo & 02000)) {
+                $falta[] = 'g+s';
+            }
+            if ($falta) {
+                $faltan[] = "$rel (" . decoct($modo) . ') le falta ' . implode(',', $falta);
+            }
+        }
+
+        return $faltan;
     }
 
     // ── Helpers de clasificación ────────────────────────────────────────────────────────────────
@@ -251,7 +297,10 @@ class WatchdogService
 
     private function hayTrabajo(): bool
     {
-        return count($this->svc->ejecutablesParalelo($this->svc->modulosEnVuelo(), $this->svc->getParalelismo())) > 0;
+        // #1449 — antes recalculaba ejecutablesParalelo() (~2 s, ~200 consultas) en cada petición de la
+        // Torre. `queSigue()['ronda']` es el mismo cálculo, ya en caché corta: hay trabajo si hay
+        // paralelismo y la ronda no está vacía.
+        return $this->svc->getParalelismo() > 0 && count($this->svc->queSigue()['ronda']) > 0;
     }
 
     private function schedulerVivo(): bool

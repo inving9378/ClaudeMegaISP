@@ -46,6 +46,12 @@
                                 />
                             </template>
 
+                            <NomenclaturaCajaSelect
+                                v-if="esAlta"
+                                :error="dataForm.data.errors.get('nomenclatura_id') || ''"
+                                @update:modelValue="elegirCaja"
+                            />
+
                             <hr class="mb-2" />
                             <h4 class="card-title text-center">
                                 Opciones de tarifas
@@ -91,7 +97,7 @@
 </template>
 
 <script>
-import { reactive, ref, watch, onMounted } from "vue";
+import { reactive, ref, watch, onMounted, computed } from "vue";
 
 import Form from "../../../../../helpers/Form";
 import {
@@ -101,6 +107,7 @@ import {
 } from "../../../../../helpers/Request";
 import ComponentFormDefault from "../../../../ComponentFormDefault";
 import SelectComponent from "../../../../../shared/SelectComponent";
+import NomenclaturaCajaSelect from "./NomenclaturaCajaSelect.vue";
 import { changeBalance } from "../../info/comun_variable";
 
 export default {
@@ -120,6 +127,7 @@ export default {
     components: {
         ComponentFormDefault,
         SelectComponent,
+        NomenclaturaCajaSelect,
     },
     setup(props, { emit }) {
         const disabledComponentInEdit = ref(false);
@@ -190,6 +198,17 @@ export default {
             disabledComponentInEdit.value = false;
         };
 
+        const esAlta = computed(() => props.action == `crear/${props.idClient}`);
+
+        // #1931: el Form solo envía los campos que declaró el JSON; registramos la caja elegida como uno más.
+        const elegirCaja = (layerId) => {
+            const f = dataForm.data;
+            f.originalJson = { ...(f.originalJson || {}), nomenclatura_caja_id: { type: "hidden" } };
+            f.originalData = { ...f.originalData, nomenclatura_caja_id: layerId };
+            f.nomenclatura_caja_id = layerId;
+            f.errors.clear("nomenclatura_id");
+        };
+
         const onSubmit = () => {
             dataForm.data
                 .submit(
@@ -245,6 +264,8 @@ export default {
             fieldsJson,
             dataForm,
             onSubmit,
+            esAlta,
+            elegirCaja,
             updateThisField,
             clearError,
             show,

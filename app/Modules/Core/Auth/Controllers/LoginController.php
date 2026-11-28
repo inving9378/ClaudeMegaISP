@@ -114,7 +114,9 @@ class LoginController extends Controller
             // Gate de rol: solo staff entra al panel admin. Un usuario sin rol de
             // staff (p.ej. cuenta espejo con rol 'client') recibe fallo genérico de
             // credenciales (no-disclosure: no revela que el usuario/estado existe).
-            if (! $user->hasAnyRole(self::STAFF_ROLES)) {
+            // 16-nov-2026: la cuenta de solo consulta también entra (no puede cambiar nada, ver SoloLectura).
+            // Va aparte de STAFF_ROLES porque esa lista también acota comandos de contraseñas.
+            if (! $user->hasAnyRole([...self::STAFF_ROLES, \App\Http\Middleware\SoloLectura::ROL])) {
                 return false;
             }
             // Upgrade-on-login: si seguía en base64 legacy, re-hashea a bcrypt.

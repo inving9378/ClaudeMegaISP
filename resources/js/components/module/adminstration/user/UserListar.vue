@@ -16,6 +16,8 @@
             </q-card-section>
             <q-table
                 v-table-resizable="visibleColumns"
+                class="tabla-listado"
+                @mouseover="tituloSiCorta"
                 row-key="id"
                 v-model:pagination="pagination"
                 ref="tableRef"
@@ -134,7 +136,7 @@
                                         </q-item>
                                         <q-separator />
                                         <q-item clickable v-close-popup @click="props.toggleFullscreen">
-                                            <q-item-section avatar><q-icon name="mdi-fullscreen" style="color: #9B7EDE" /></q-item-section>
+                                            <q-item-section avatar><q-icon name="mdi-fullscreen" style="color: var(--mn-principal-texto)" /></q-item-section>
                                             <q-item-section>{{ props.inFullscreen ? 'Salir de pantalla completa' : 'Expandir pantalla' }}</q-item-section>
                                         </q-item>
                                         <q-item clickable v-close-popup @click="exportar">
@@ -319,6 +321,7 @@ import Swal from "sweetalert2";
 import Modal from "../../../../shared/ModalSimple.vue";
 import { getAll, deleteUser, activeOrInactive, bloquearUser } from "./helper/request.js";
 import { adminStatusMeta } from "../../../../helpers/adminStatus.js";
+import { tituloSiCorta } from "../../../../helpers/tablaListado.js";
 import Permission from "../../../../helpers/Permission";
 import { allViewHasPermission } from "../../../../helpers/Request";
 import { darkMode, rowStatusStyle, setRowStatusStyle } from "../../../../hook/appConfig.js";

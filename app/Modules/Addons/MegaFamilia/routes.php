@@ -240,6 +240,12 @@ Route::middleware(['web', 'auth'])->prefix('megafamilia')->group(function () {
     });
 });
 
+// #1732 — foto/firma de cierre de órdenes: solo con sesión y permiso (antes por /storage sin login).
+Route::middleware(['web', 'auth', 'check_route_permission'])
+    ->get('/tareas/{id}/cierre/foto/{archivo}', [\App\Modules\Addons\MegaFamilia\Controllers\CierreFotoController::class, 'ver'])
+    ->whereNumber('id')
+    ->name('megafamilia.cierre.foto');
+
 // ---------------------------------------------------------------------------
 // API MOBILE
 // ---------------------------------------------------------------------------

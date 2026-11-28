@@ -12,6 +12,7 @@ class TalentoWorkOrderMedia extends Model
     public $timestamps = false;
 
     protected $fillable = [
+        'bytes', 'bytes_original', 'exif_json',
         'work_order_id', 'tarea_id', 'evidence_type_id', 'type', 'file_path', 'captured_lat', 'captured_lng',
         'captured_at', 'captured_in_app', 'watermark_applied',
         'location_flagged', 'location_distance_m', 'created_by',

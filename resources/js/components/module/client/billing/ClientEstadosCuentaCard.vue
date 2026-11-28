@@ -61,7 +61,7 @@ watch(() => [props.clientId, props.puedeVer], cargar, { immediate: true });
 
 <style scoped>
 .ecc-card { background: #fff; border: 1px solid #e5e7eb; border-radius: 12px; margin: 0 0 14px; overflow-x: auto; }
-.ecc-head { padding: 10px 16px; font-weight: 700; font-size: 0.92rem; background: #EEF2FF; color: #3730A3;
+.ecc-head { padding: 10px 16px; font-weight: 700; font-size: 0.92rem; background: var(--mn-50); color: var(--mn-700);
     border-bottom: 1px solid #f1f3f5; border-radius: 12px 12px 0 0; }
 .ecc-tabla { width: 100%; border-collapse: collapse; font-size: 13px; }
 .ecc-tabla th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.3px; color: #6b7280; text-align: left; padding: 8px 16px; }

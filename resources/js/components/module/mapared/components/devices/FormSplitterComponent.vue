@@ -2,7 +2,7 @@
     <q-btn
         round
         dense
-        :icon="object ? 'edit' : 'router'"
+        :icon="object ? 'edit' : 'call_split'"
         :size="object ? '13px' : null"
         color="primary"
         @click="dialog = true"
@@ -91,6 +91,20 @@
                             />
                         </div>
                     </div>
+                    <!-- #2231: el splitter se dibuja tal cual lo trae el físico. -->
+                    <div class="q-mt-sm">
+                        <label>Color del splitter</label>
+                        <div>
+                            <q-btn-toggle v-model="currentObject.color_splitter" :options="[{ label: 'Blanco', value: 'blanco' }, { label: 'Pintado', value: 'pintado' }]" dense no-caps unelevated toggle-color="primary" padding="2px 12px" />
+                        </div>
+                    </div>
+                    <div v-if="currentObject.color_splitter === 'pintado' && currentObject.data.ports" class="mr-colas">
+                        <div v-for="n in Number(currentObject.data.ports)" :key="n" class="mr-colas__puerto">
+                            <span class="mr-colas__muestra" :style="{ background: colorPorNumero(colorDe(n)).hex, color: colorPorNumero(colorDe(n)).texto }">{{ n }}</span>
+                            <q-select :model-value="colorDe(n)" :options="COLORES" :aria-label="`Color de la cola del puerto ${n}`" emit-value map-options dense outlined options-dense class="col" @update:model-value="(v) => (currentObject.colores_cola[n] = v)" />
+                        </div>
+                    </div>
+                    <CampoTipoConector v-model="currentObject.tipo_conector" :equipo="object?.id ? object : null" />
                 </q-form>
             </q-card-section>
 
@@ -114,6 +128,8 @@
 import { ref } from "vue";
 import { errorValidation, message } from "../../../../../helpers/toastMsg";
 import { rules } from "../../../../../helpers/validations";
+import { colorPorNumero, coloresFibra } from "../../../../../helpers/coloresFibra";
+import CampoTipoConector from "./CampoTipoConector.vue";
 import { saveDevice } from "../../helper/devices-request";
 import { hideLoading, showLoading } from "../../../../../helpers/loading";
 
@@ -180,10 +196,19 @@ const defaultOptions = [
 ];
 
 const portOptions = ref([]);
+const COLORES = coloresFibra.map((c, i) => ({ label: c.nombre, value: i + 1 }));
+// Sin color propio la cola lleva el de su número (TIA-598).
+const colorDe = (n) => currentObject.value.colores_cola[n] ?? ((n - 1) % COLORES.length) + 1;
+const colasGuardadas = (ports) =>
+    Object.fromEntries((ports ?? []).filter((p) => p.type !== "in" && p.color_cola).map((p) => [Number(p.name), p.color_cola]));
 
 const setDefaultData = () => {
     if (props.object) {
-        currentObject.value = { ...props.object };
+        currentObject.value = {
+            ...props.object,
+            color_splitter: props.object.color_splitter ?? "blanco",
+            colores_cola: colasGuardadas(props.object.ports),
+        };
         portOptions.value = defaultOptions.filter(
             (o) => o.value >= props.object.ports.length
         );
@@ -195,6 +220,8 @@ const setDefaultData = () => {
             position_x: 20,
             position_y: 20,
             type: "splitter",
+            color_splitter: "blanco",
+            colores_cola: {},
             data: { ports: null },
             parent_id: props.parent_id,
         };
@@ -239,17 +266,18 @@ const storeOrSave = async () => {
 };
 </script>
 
-<style scope>
-.q-field.row,
-.q-field__control.row {
+<style scoped>
+.mr-colas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; max-height: 240px; overflow: auto; margin-top: 8px; }
+.mr-colas__puerto { display: flex; align-items: center; gap: 6px; }
+.mr-colas__muestra { width: 28px; height: 22px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid #9e9e9e; border-radius: 4px; font-size: 11px; font-weight: 700; }
+:deep(.q-field.row),
+:deep(.q-field__control.row) {
     margin-left: 0px !important;
     margin-right: 0px !important;
     --bs-gutter-x: 0px !important;
 }
-.q-item__section.column {
+:deep(.q-item__section.column) {
     width: auto !important;
-}
-.q-item__section.column {
     min-width: 10px !important;
 }
 </style>

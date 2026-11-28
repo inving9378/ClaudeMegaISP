@@ -110,8 +110,8 @@ function formatTime(s) {
     display: flex;
     align-items: center;
     gap: 8px;
-    background: rgba(83,74,183,0.10);
-    border: 1px solid rgba(83,74,183,0.30);
+    background: rgba(var(--mn-principal-rgb), 0.10);
+    border: 1px solid rgba(var(--mn-principal-rgb), 0.30);
     border-radius: 6px;
     padding: 5px 12px;
     margin-bottom: 10px;
@@ -166,7 +166,7 @@ function formatTime(s) {
 
 .warroom-container .wr-mbar-section {
     font-size: 12px;
-    color: #c5bfff;
+    color: var(--mn-100);
     display: flex;
     align-items: center;
     white-space: nowrap;
@@ -224,13 +224,13 @@ function formatTime(s) {
 .warroom-container .wr-mbar-ctrl:disabled { opacity: 0.35; cursor: not-allowed; }
 
 .warroom-container .wr-mbar-ctrl-next {
-    background: rgba(83,74,183,0.2);
-    border-color: rgba(83,74,183,0.4);
-    color: #c5bfff;
+    background: rgba(var(--mn-principal-rgb), 0.2);
+    border-color: rgba(var(--mn-principal-rgb), 0.4);
+    color: var(--mn-100);
     font-weight: 500;
 }
 .warroom-container .wr-mbar-ctrl-next:hover:not(:disabled) {
-    background: rgba(83,74,183,0.35);
+    background: rgba(var(--mn-principal-rgb), 0.35);
     color: #fff;
 }
 

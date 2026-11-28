@@ -135,7 +135,8 @@ class GeoJsonParserService
             }
         }
 
-        return count($puntos) > 1 ? $puntos : null;
+        // #2240: una línea de un solo punto se devuelve para que la importación la omita con su motivo.
+        return $puntos !== [] ? $puntos : null;
     }
 
     /**
@@ -148,6 +149,8 @@ class GeoJsonParserService
             return null;
         }
 
-        return self::coordsALinea($coordinates[0]);
+        $anillo = self::coordsALinea($coordinates[0]);
+
+        return $anillo !== null && count($anillo) > 1 ? $anillo : null;
     }
 }

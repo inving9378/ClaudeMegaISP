@@ -105,6 +105,8 @@ class AgendaOrdenesService
                 'atrasada'       => $atrasada,
                 'dias_atraso'    => $atrasada ? Carbon::parse($fecha)->diffInDays(Carbon::parse($hoy)) : 0,
                 'colaborador_id' => $usuario ? $colaboradores->get($usuario->id)?->id : null,
+                // #1200 Fase E3: todos los asignados (responsable y auxiliares) para ver la carga del equipo.
+                'colaborador_ids' => $t->users->map(fn ($u) => $colaboradores->get($u->id)?->id)->filter()->values()->all(),
                 'persona'        => $usuario ? trim($usuario->name . ' ' . $usuario->father_last_name) : 'Sin asignar',
                 'cliente'        => $esProspecto
                     ? ($prospectos[$t->crm_lead_id] ?? null)
@@ -148,6 +150,7 @@ class AgendaOrdenesService
 
         return Task::with(['talentoType'])
             ->whereHas('users', fn ($q) => $q->where('users.id', $userId))
+            ->tap(fn ($q) => app(IncidenciasOrdenService::class)->scopeSinAbierta($q))
             ->where(fn ($q) => $this->scopeAtrasadas($q, $hoy))
             ->orderBy('start_date')
             ->orderBy('start_time')
@@ -192,6 +195,10 @@ class AgendaOrdenesService
 
         if ($nuevo->toDateString() < now()->toDateString()) {
             return ['ok' => false, 'mensaje' => 'La nueva fecha debe ser de hoy en adelante.', 'codigo' => 422];
+        }
+        // 18-nov-2026: una hora nueva va en punto o a la media; la que ya tenía se conserva tal cual.
+        if ($conHora && $nuevo->format('H:i') !== $anterior?->format('H:i') && ! app(ChoqueAgendaOrdenes::class)->horaPermitida($nuevo)) {
+            return ['ok' => false, 'mensaje' => ChoqueAgendaOrdenes::MENSAJE_HORA, 'codigo' => 422];
         }
 
         // Misma regla de choque de agenda que Crear y Editar (#1227), solo si el inicio cambia; la

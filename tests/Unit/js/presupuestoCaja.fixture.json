@@ -1,0 +1,21 @@
+{
+  "caja_id": 9001,
+  "longitud_onda_nm": 1490,
+  "potencia_inicial_dbm": 3.0,
+  "exacta": true,
+  "pon": { "puerto_id": 501, "dbm": 3.0, "origen": "capturado" },
+  "pasos": [
+    { "concepto": "pon", "perdida_db": 0, "origen": "capturado", "detalle": { "potencia_salida_dbm": 3.0 }, "perdida_acumulada_db": 0, "potencia_dbm": 3.0 },
+    { "concepto": "latiguillo_olt", "perdida_db": 0.3, "origen": "catalogo", "detalle": [], "perdida_acumulada_db": 0.3, "potencia_dbm": 2.7 },
+    { "concepto": "frontal_trasera", "perdida_db": 0.5, "origen": "capturado", "detalle": { "motivo": "Puerto con conector sucio" }, "perdida_acumulada_db": 0.8, "potencia_dbm": 2.2 },
+    { "concepto": "troncal", "perdida_db": 0.2, "origen": "automatico", "detalle": { "longitud_m": 800 }, "perdida_acumulada_db": 1.0, "potencia_dbm": 2.0 },
+    { "concepto": "splitter", "perdida_db": 3.5, "origen": "catalogo", "detalle": { "relacion": "1:2" }, "perdida_acumulada_db": 4.5, "potencia_dbm": -1.5 },
+    { "concepto": "troncal", "perdida_db": 0, "origen": "sin_dato", "detalle": { "longitud_m": 0 }, "perdida_acumulada_db": 4.5, "potencia_dbm": -1.5 }
+  ],
+  "esperada_dbm": -1.5,
+  "declarada": { "id": 1, "dbm": -2.0, "tecnico": "tecnico_ficticio", "origen": "declarado" },
+  "desviacion_db": -0.5,
+  "semaforo": "verde",
+  "tolerancias_db": { "verde": 1.0, "ambar": 2.0 },
+  "alertas": [ { "tipo": "desviacion", "nivel": "ambar", "mensaje": "Desviación ficticia." } ]
+}
