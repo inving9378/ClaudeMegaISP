@@ -3,6 +3,7 @@
 namespace App\Modules\Addons\Talento\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Modules\Addons\Talento\Services\PotenciaOnuService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -54,6 +55,22 @@ class TalentoEvidenciaConfigController extends Controller
             'ev_types'     => $evTypes,
             'requirements' => $reqs,
         ]);
+    }
+
+    // ── API: potencia de la ONU al cerrar (30-nov-2026, Irving) ──────────────────
+    public function potenciaOnu()
+    {
+        return response()->json(app(PotenciaOnuService::class)->config());
+    }
+
+    public function guardarPotenciaOnu(Request $request)
+    {
+        $data = $request->validate([
+            'activa'     => 'required|boolean',
+            'limite_dbm' => 'required|numeric|between:-40,-8',
+        ]);
+
+        return response()->json(app(PotenciaOnuService::class)->guardarConfig((bool) $data['activa'], (float) $data['limite_dbm']));
     }
 
     // ── API: toggle obligatoria ───────────────────────────────────────────────

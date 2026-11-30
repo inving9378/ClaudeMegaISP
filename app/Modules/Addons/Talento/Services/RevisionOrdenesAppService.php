@@ -50,9 +50,10 @@ class RevisionOrdenesAppService
             ->orderBy('finish_at')->orderBy('id')
             ->paginate($porPagina, ['*'], 'page', $pagina);
         $resumenes = $this->unified->resumenesDeTareas($p->getCollection());
+        $potencias = app(PotenciaOnuService::class)->resultadosDe('task', $p->getCollection()->pluck('id')->all());
 
         return [
-            'data' => $p->getCollection()->map(fn (Task $t) => $this->item($t, $resumenes[$t->id]))->values()->all(),
+            'data' => $p->getCollection()->map(fn (Task $t) => $this->item($t, $resumenes[$t->id], $potencias[$t->id] ?? null))->values()->all(),
             'total' => $p->total(),
             'current_page' => $p->currentPage(),
             'last_page' => $p->lastPage(),
@@ -77,6 +78,8 @@ class RevisionOrdenesAppService
             'puede_devolver' => $porValidar,
             // 18-nov-2026 (F2c): la app 1.34 muestra las estrellas cuando la regla del puesto las usa.
             'pide_calificacion' => $porValidar && app(CalificacionTrabajoService::class)->pide($task),
+            // 30-nov-2026 (Irving): lo que leyó la ONU al cerrarla. Solo aquí (supervisor y administrador); el técnico no lo ve.
+            'potencia_onu' => app(PotenciaOnuService::class)->resumen('task', $task->id),
         ]);
     }
 
@@ -167,7 +170,7 @@ class RevisionOrdenesAppService
         return $this->ordenes($user)->where('status', 'Done')->whereNull('validated_at');
     }
 
-    private function item(Task $task, array $resumen): array
+    private function item(Task $task, array $resumen, ?string $potencia = null): array
     {
         $correccion = $resumen['correccion'];
 
@@ -183,6 +186,8 @@ class RevisionOrdenesAppService
             'puntos' => (float) $task->points,
             // La devolvió y el técnico ya la corrigió: espera otra vez su revisión.
             'corregida' => ($correccion['estado'] ?? null) === 'enviada',
+            // 30-nov-2026: ok | fuera | sin_verificar | null (el tipo no pide potencia). Sin números en la lista.
+            'potencia_onu' => $potencia,
         ]);
     }
 

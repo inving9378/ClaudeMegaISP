@@ -139,7 +139,11 @@ class OLTsService
 
     // ── API call paths ────────────────────────────────────────────────────────
 
-    public function makeRequest($method, $endpoint, $params = null, string $priority = 'sync')
+    /**
+     * $opciones (30-nov-2026): opciones de Guzzle de quien llama. El cierre de una orden revisa la potencia de la ONU
+     * y no puede esperar los 120 s del cliente compartido (PotenciaOnuService pide 15).
+     */
+    public function makeRequest($method, $endpoint, $params = null, string $priority = 'sync', array $opciones = [])
     {
         $blocked = $this->guardBudget($priority, $endpoint);
         if ($blocked !== null) return $blocked;
@@ -150,7 +154,7 @@ class OLTsService
         $this->trackBudget(1);
         try {
             $client = app('SmartOlt');
-            $options = [];
+            $options = $opciones;
             if ($params) {
                 $options['form_params'] = $params;
             }
@@ -1104,9 +1108,9 @@ class OLTsService
         return $this->makeRequest('get', 'onu/get_onus_statuses');
     }
 
-    public function getSignalByExternalId($id)
+    public function getSignalByExternalId($id, string $priority = 'sync', array $opciones = [])
     {
-        return $this->makeRequest('get', 'onu/get_onu_signal/' . $id);
+        return $this->makeRequest('get', 'onu/get_onu_signal/' . $id, null, $priority, $opciones);
     }
 
     public function getStatusByExternalId($id)

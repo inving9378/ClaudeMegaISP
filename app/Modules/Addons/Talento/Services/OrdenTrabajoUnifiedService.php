@@ -1414,6 +1414,12 @@ class OrdenTrabajoUnifiedService
             $bloqueo = $this->bloqueoCierreEvidencia('work_order', $wo->id);
             if (isset($bloqueo['error'])) return $bloqueo['error'];
 
+            // 30-nov-2026 (Irving): la potencia se lee de la ONU; fuera de lo permitido no se cierra.
+            $potencia = app(PotenciaOnuService::class)->alCerrarOt($wo, auth()->id());
+            if (($potencia['resultado'] ?? null) === PotenciaOnuService::FUERA) {
+                return $this->potenciaFuera();
+            }
+
             $updates = ['status' => 'completed', 'completed_at' => now()];
             if (! empty($data['nota_tecnico'])) {
                 $updates['nota_tecnico'] = $data['nota_tecnico'];
@@ -1458,8 +1464,16 @@ class OrdenTrabajoUnifiedService
             $bloqueo = $this->bloqueoCierreEvidencia('task', $task->id);
             if (isset($bloqueo['error'])) return $bloqueo['error'];
 
+            // 30-nov-2026 (Irving): la potencia se lee de la ONU; fuera de lo permitido no se cierra.
+            $potencia = app(PotenciaOnuService::class)->alCerrarTarea($task, auth()->id());
+            if (($potencia['resultado'] ?? null) === PotenciaOnuService::FUERA) {
+                return $this->potenciaFuera();
+            }
+
             $updates = ['status' => 'Done'];
-            if (! config('unificacion.interruptores.validacion_separada')) {
+            // Sin verificar (no se pudo leer la ONU) no se valida sola: la revisa el supervisor.
+            if (! config('unificacion.interruptores.validacion_separada')
+                && ($potencia['resultado'] ?? null) !== PotenciaOnuService::SIN_VERIFICAR) {
                 $updates['validated_at'] = now();
             }
             if (! empty($data['nota_tecnico'])) {
@@ -1494,6 +1508,17 @@ class OrdenTrabajoUnifiedService
         }
 
         return ['success' => false, 'message' => 'OT no encontrada.', 'status_code' => 404];
+    }
+
+    /** Al técnico no se le dice la potencia ni el límite (Irving, 30-nov-2026): solo que no está dentro de lo permitido. */
+    private function potenciaFuera(): array
+    {
+        return [
+            'success'     => false,
+            'message'     => PotenciaOnuService::MENSAJE_FUERA,
+            'code'        => 'POTENCIA_ONU_FUERA',
+            'status_code' => 422,
+        ];
     }
 
     /**
@@ -1990,7 +2015,10 @@ class OrdenTrabajoUnifiedService
         $ot = $origen === OrdenReferencia::ORIGEN_TAREA ? null : TalentoWorkOrder::with(['colaborador.user', 'type', 'assignedBy', 'validatedBy', 'workActivities.recordedBy'])
             ->find($id);
         if ($ot) {
-            $res = $ot->toArray() + ['cliente' => $this->clienteResumen($ot->client_id)];
+            $res = $ot->toArray() + [
+                'cliente' => $this->clienteResumen($ot->client_id),
+                'potencia_onu' => app(PotenciaOnuService::class)->resumen('work_order', $ot->id),
+            ];
             if (app(OrderParticipantsService::class)->activo()) {
                 $res['participantes'] = app(OrderParticipantsService::class)->listar('work_order', $ot->id);
             }
@@ -2012,6 +2040,8 @@ class OrdenTrabajoUnifiedService
                 && (bool) config('unificacion.interruptores.validacion_separada');
             $item['puede_pedir_correccion'] = $terminada && (bool) $task->validated_at;
             $item += $this->datosDePlantilla($task->id);
+            // 30-nov-2026: lo que leyó la ONU al cerrarla (solo supervisor y administrador; el técnico no lo ve).
+            $item['potencia_onu'] = app(PotenciaOnuService::class)->resumen('task', $task->id);
             if (app(OrderParticipantsService::class)->activo()) {
                 $item['participantes'] = app(OrderParticipantsService::class)->listar('task', $task->id);
             }

@@ -570,6 +570,23 @@
                   <div class="mt-1">{{ ayudaCorreccion(detail.order.correccion) }}</div>
                 </div>
               </div>
+              <!-- 30-nov-2026 (Irving): lo que leyó la ONU al cerrarla. El técnico no lo ve en su app. -->
+              <div class="col-12" v-if="detail.order.potencia_onu && !detail.order.eliminada">
+                <div class="alert py-2 small mb-0" :class="clasePotencia(detail.order.potencia_onu)">
+                  <div class="fw-semibold">
+                    <i class="fa fa-signal me-1"></i>Potencia de la ONU: {{ textoPotencia(detail.order.potencia_onu) }}
+                  </div>
+                  <div v-if="detail.order.potencia_onu.resultado === 'sin_verificar'">
+                    {{ detail.order.potencia_onu.motivo || 'No se pudo leer la ONU.' }} Revísala antes de validar.
+                  </div>
+                  <div class="text-muted">
+                    Límite {{ dbm(detail.order.potencia_onu.limite_dbm) }} · leída {{ formatDatetime(detail.order.potencia_onu.leida_at) }}
+                    <template v-if="detail.order.potencia_onu.intentos > 1">
+                      · {{ detail.order.potencia_onu.intentos }} intentos de cerrar<template v-if="detail.order.potencia_onu.intentos_fuera">, {{ detail.order.potencia_onu.intentos_fuera }} fuera de lo permitido</template>
+                    </template>
+                  </div>
+                </div>
+              </div>
               <!-- #1286: terminada, espera la revisión del supervisor. -->
               <div class="col-12" v-if="detail.order.puede_devolver && !detail.order.correccion">
                 <div class="alert alert-warning py-2 small mb-0">
@@ -1269,6 +1286,18 @@ export default {
     this.abrirDesdePin();
   },
   methods: {
+    // 30-nov-2026: potencia leída de la ONU al cerrar la orden.
+    dbm(v) {
+      return v === null || v === undefined ? '—' : `${Number(v).toFixed(2)} dBm`;
+    },
+    textoPotencia(p) {
+      if (p.resultado === 'ok') return `${this.dbm(p.dbm)}, dentro de lo permitido`;
+      if (p.resultado === 'fuera') return `${this.dbm(p.dbm)}, fuera de lo permitido (el técnico todavía no la cierra)`;
+      return 'sin verificar';
+    },
+    clasePotencia(p) {
+      return { ok: 'alert-success', fuera: 'alert-danger' }[p.resultado] || 'alert-warning';
+    },
     // 19-nov-2026: «Crear orden» en el pin de una carpeta (Recorridos) llega aquí con ?desde_pin=ID.
     async abrirDesdePin() {
       const id = new URLSearchParams(currentSearch()).get('desde_pin');

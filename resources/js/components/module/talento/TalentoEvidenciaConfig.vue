@@ -1,5 +1,34 @@
 <template>
   <div class="talento-evidencia-config tc-wrap" :class="{ 'tc-dark': darkMode }">
+    <!-- 30-nov-2026 (Irving): la potencia se lee de la ONU al cerrar; aquí se prende y se pone el límite. -->
+    <div class="tc-card mb-3">
+      <div class="tc-cardhead p-3">
+        <h5 class="tc-h1 mb-0">Potencia de la ONU al cerrar</h5>
+        <small class="text-muted">
+          En los tipos de orden que piden «Lectura dBm» (los marcados abajo), el sistema le pregunta a SmartOLT
+          cuánto recibe la ONU del cliente. Si recibe menos que el límite, o más de -8 dBm, el técnico no puede
+          cerrar: solo ve «fuera de lo permitido», sin números. Si no se puede leer la ONU, la orden se cierra
+          «sin verificar» y espera al supervisor.
+        </small>
+      </div>
+      <div class="p-3 d-flex align-items-end flex-wrap gap-3">
+        <div class="form-check form-switch mb-1">
+          <input id="potencia-onu-activa" v-model="potencia.activa" class="form-check-input" type="checkbox" :disabled="potencia.cargando">
+          <label class="form-check-label" for="potencia-onu-activa">Revisar la potencia al cerrar</label>
+        </div>
+        <div>
+          <label class="form-label small mb-1" for="potencia-onu-limite">Lo menos que puede recibir la ONU (dBm)</label>
+          <input id="potencia-onu-limite" v-model.number="potencia.limite_dbm" class="form-control form-control-sm"
+                 type="number" step="0.1" min="-40" max="-8" style="width: 9rem" :disabled="potencia.cargando || !potencia.activa">
+        </div>
+        <button class="tc-btn tc-btn-primary" :disabled="potencia.cargando || potencia.guardando" @click="guardarPotencia">
+          <i class="fas" :class="potencia.guardando ? 'fa-spinner fa-spin' : 'fa-save'"></i> Guardar
+        </button>
+        <span v-if="potencia.guardado" class="tc-status is-ok"><i class="fas fa-check me-1"></i>Guardado</span>
+        <span v-if="potencia.error" class="text-danger small">{{ potencia.error }}</span>
+      </div>
+    </div>
+
     <div class="tc-card">
       <!-- Encabezado -->
       <div class="tc-cardhead d-flex align-items-center justify-content-between flex-wrap gap-2 p-3">
@@ -119,14 +148,52 @@ export default {
       evTypes:      [],   // [{id, name, permite_varias, ...}]
       // Set of "otId-evId" strings que están marcados como obligatorios
       requiredSet:  new Set(),
+
+      potencia: { activa: true, limite_dbm: -26.7, cargando: true, guardando: false, guardado: false, error: null },
     };
   },
 
   mounted() {
     this.load();
+    this.cargarPotencia();
   },
 
   methods: {
+    async cargarPotencia() {
+      try {
+        const { data } = await axios.get('/talento/api/config/potencia-onu');
+        this.potencia.activa = !!data.activa;
+        this.potencia.limite_dbm = data.limite_dbm;
+      } catch (e) {
+        this.potencia.error = e?.response?.data?.message ?? 'No se pudo leer la configuración de la potencia.';
+      } finally {
+        this.potencia.cargando = false;
+      }
+    },
+
+    async guardarPotencia() {
+      this.potencia.guardando = true;
+      this.potencia.guardado = false;
+      this.potencia.error = null;
+      try {
+        const { data } = await axios.put('/talento/api/config/potencia-onu', {
+          activa: this.potencia.activa,
+          limite_dbm: this.potencia.limite_dbm,
+        });
+        this.potencia.activa = !!data.activa;
+        this.potencia.limite_dbm = data.limite_dbm;
+        this.potencia.guardado = true;
+        setTimeout(() => { this.potencia.guardado = false; }, 2500);
+      } catch (e) {
+        const errores = e?.response?.data?.errors;
+        this.potencia.error = errores?.limite_dbm
+          ? 'El límite va de -40 a -8 dBm.'
+          : (e?.response?.data?.message ?? 'No se pudo guardar.');
+      } finally {
+        this.potencia.guardando = false;
+      }
+    },
+
     async load() {
       this.loading  = true;
       this.errorMsg = null;

@@ -508,6 +508,9 @@ Route::middleware(['web', 'auth', 'check_route_permission'])
             // ── Config: evidencias por tipo de OT ─────────────────────────
             Route::get('/config/evidencias',       [TalentoEvidenciaConfigController::class, 'catalogo']);
             Route::post('/config/evidencias/toggle', [TalentoEvidenciaConfigController::class, 'toggle']);
+            // 30-nov-2026 (Irving): potencia de la ONU al cerrar (encendida y límite en dBm).
+            Route::get('/config/potencia-onu', [TalentoEvidenciaConfigController::class, 'potenciaOnu']);
+            Route::put('/config/potencia-onu', [TalentoEvidenciaConfigController::class, 'guardarPotenciaOnu']);
 
             // ── Expediente RH: paquete de documentos por puesto = rol de Administración (Hijo D1) ──
             Route::get('/expediente/paquetes/puestos',      [TalentoPaqueteDocumentoController::class, 'puestos']);
