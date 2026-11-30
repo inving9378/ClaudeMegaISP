@@ -110,3 +110,108 @@
 - En dev SmartOLT no está configurado (sin dominio): ahí todas las órdenes que piden potencia se cierran «sin
   verificar», con el motivo «SmartOLT no está configurado en este sistema.». Es normal de dev; con ONU reales se
   prueba en producción.
+
+## 2026-11-30 09:12 — Primera prueba de la 1.50 en un teléfono: dos sellos encimados y una mano que pasa
+
+David probó la 1.50 poniendo la mano delante de la cámara (orden 1714 de dev, foto 80). La app no pidió otra.
+- **La mano pasa la revisión, y está bien que pase:** la foto salió nítida y con luz (brillo 124, nitidez 118 sin
+  el sello; los mínimos son 40 y 40). El brillo y la nitidez solo atrapan fotos oscuras, tapadas o movidas. Que la
+  foto no muestre lo que se pide (una mano en vez del equipo) solo lo puede ver la IA (#1712, apagada). Queda en las
+  decisiones pendientes.
+- **Dos sellos encimados al pie:**
+  - el de la app 1.50: fecha del teléfono, técnico, orden y coordenadas;
+  - el del servidor, que existe desde el 18-nov (#1733, `FotoComunService`): «Meganet ISP · hora · coordenadas».
+- **Arreglo, un solo sello, el del servidor:**
+  - `FotoComunService::marcar` admite varios renglones (con uno queda igual que antes);
+  - la evidencia de Talento sella «OT #N · técnico» y «Meganet ISP · hora de la toma · coordenadas». La hora es la del
+    teléfono (`captured_at`, en la zona del sistema), salvo que sea sospechosa; así una foto tomada sin señal no
+    lleva la hora en que se subió;
+  - la app 1.50 ya solo pone el logo, a 1600 px y 90 % (TalentoEquipo master; hay que recompilar la 1.50 con la misma
+    versión y reemplazar el APK).
+- Pruebas: `SelloDosRenglonesTest` 1/1 (nueva), `FotoComunServiceTest` 2/2.
+
+## 2026-11-30 09:18 — El mapa de la app para todo encargado que ve a su gente
+
+David aclaró lo que Irving llama «uniformar»: el mapa de la app para ver dónde andan los técnicos en tiempo real, no
+solo para planta externa.
+- **Cómo estaba:**
+  - La ubicación del día ya existe desde la 1.49: el técnico pulsa «Iniciar mi día» y el encargado ve la capa
+    «Mi gente».
+  - Pero la pestaña Mapa solo salía a planta externa, a quien revisa carpetas o al rol con «App de campo → Mapa».
+  - Un encargado de planta interna podía ver a su gente (`ve_gente`), pero no tenía la pestaña, y la red le daba
+    403.
+- **Ahora:** `MapaCampoService::veMapa` también es verdadero para quien puede ver la ubicación de su gente
+  (`TalentoMobileUbicacionController::alcance`). Eso incluye a los encargados con personal a cargo (`supervisor_id`)
+  y a quien ve a todo el personal (`talento.employees.view` o `talento.attendance.manage`: super-administrator,
+  Administrador, DESARROLLADOR). Un técnico sin gente a cargo sigue sin mapa. Es solo de servidor: no hay que
+  recompilar la app.
+- **Pruebas:**
+  - `MapaCarpetasAppTest` 10/10, con una nueva: el encargado de planta interna tiene mapa, red y «Mi gente», y su
+    técnico no.
+  - Sin cambios: `JornadaUbicacionAppTest` 3/3, `PinesEncargadoAppTest` 10/10, `PermisosAppProspectosTest` 3/3,
+    `CarpetasJefeAppTest` 5/5 y `SeccionesAppTest` 4/4.
+- **Para que un técnico salga en «Mi gente»:**
+  - tiene que tener la app 1.49 o más nueva y pulsar «Iniciar mi día»;
+  - su encargado debe estar puesto en su ficha de Talento (Supervisor). Super-administrator y Administrador ven a
+    todos.
+
+## 2026-11-30 09:18 — App 1.50 recompilada (solo el logo) y reemplazada
+
+- Compilada a pedido de David (TalentoEquipo master `681c551`, 1 min 51 s).
+- `public/downloads/meganetV150.apk`: 56,828,522 bytes, MD5 a78025b6…, versionCode 150, la misma firma (0fd4997e…).
+- Ya no trae el sello de texto de la app («[MOCK]» y la franja negra desaparecieron del JS). Sigue con el revisor de
+  la foto, el logo y el aviso de potencia.
+- Migración `2026_11_30_120000_corrige_tamano_app_talento_150`: solo corrige el tamaño registrado.
+- Se instala encima de la 1.50 anterior (misma versión).
+
+## 2026-11-30 09:28 — «No le pude asignar trabajo a un técnico: no me sale en la lista»
+
+Mensaje de Irving que pasó David.
+- **Por qué no salía**, en la web, en «Nueva orden», campo Colaborador:
+  - Sin escribir nada, la lista solo enseña a quien marcó asistencia hoy (#1324). Si el técnico no ha marcado, no
+    aparece. En dev hoy nadie ha marcado.
+  - Al escribir, el buscador (`/talento/api/colaboradores` y la lista «Mi equipo») solo comparaba contra el nombre
+    de pila y el correo. El nombre de pila lo encuentra; el apellido o el nombre completo no encontraban a nadie.
+  - En dev el técnico existe, con ficha activa y rol TECNICO; buscando por su nombre de pila como super-administrator sí sale.
+- **Arreglo:**
+  - El buscador encuentra por nombre completo, apellidos, usuario o correo (`buscarPorNombre`, en las dos listas). Un
+    «%» escrito ya no trae a todos.
+  - En «Nueva orden», sin escribir, salen primero «Marcaron asistencia hoy» y abajo «Los demás», con todos los
+    colaboradores activos en orden alfabético. Así nadie falta aunque no haya marcado.
+- **Pruebas:**
+  - `BuscarColaboradorNombreCompletoTest` 1/1 (nueva).
+  - Sin cambios: `ReglaDePagoPorPuestoTest` 8/8, `RutasSinPermisoTalentoTest` 6/6 y
+    `AsignacionEquipoOrdenesTest` 10/10.
+
+## 2026-11-30 10:08 — La foto tapada, oscura o movida no se guarda: la revisa el servidor al subirla
+
+**Lo que pasó:** David volvió a probar con la mano tapando la cámara (foto 81 de la orden 1714) y la app la guardó.
+- La 1.50 corregida ya sale bien: el logo arriba y un solo sello de dos renglones.
+- La foto no servía: en el centro mide nitidez 7 contra un mínimo de 40. El revisor del teléfono (`FotoCalidad`) no
+  la paró. No se sabe si no corrió, falló en silencio o midió distinto (reduce en otro orden que el servidor). Sin
+  registros del teléfono no hay cómo saberlo.
+
+**Arreglo, que no depende del teléfono:** el servidor revisa la foto al subirla (`OrdenTrabajoUnifiedService::fotoNoSirve`).
+- **Qué mide:** el centro de la foto (`EvidenciaFotoCalidad::analizarCentro`, del 5 al 95 % de ancho y del 12 al
+  82 % de alto). Así no cuentan el logo ni el sello, que dan bordes nítidos.
+- **Mínimos:** los de la regla «foto_calidad», 40 de brillo y 40 de nitidez, configurables por tipo de orden.
+- **Si no sirve:** responde 422 `FOTO_NO_SIRVE` con el motivo. La app instalada, desde antes de la 1.50, ya muestra
+  «No se subió: … » con el motivo y los botones «Tomar otra» y «Descartar». No hay que recompilar.
+- **No aplica a:**
+  - la firma;
+  - una foto con `forzar_foto` (para una app futura con «Dejarla así»);
+  - con el interruptor apagado: `settings` `talento_fotos_rechazar_malas`, encendido si no hay fila. Se cambia en
+    Talento → Configuración de evidencias.
+- **Revisado con fotos reales de dev:** de 45 fotos, rechazaría solo 3:
+  - la mano tapando la cámara (nitidez 7);
+  - dos fotos movidas de una pantalla (33 y 35).
+  La foto real más baja que pasa mide 60.
+
+**Pruebas:**
+- `FotoNoSirveAlSubirTest` 3/3 (nueva): tapada, oscura, una con detalle, la firma, «dejarla así» y el interruptor
+  apagado.
+- Las 5 pruebas que suben una imagen negra de mentira apagan la revisión en su `setUp`.
+- A `megaisp_test` le faltaba la columna `serial` (migración `2026_11_18_230000`). Se le aplicó, y
+  `EvidenciaFirmaAppTest` (4/4), `EvidenciaFotoAppTest` (3/3) y `EvidenciaEliminarAppTest` (4/4), que fallaban
+  también en main, ya pasan.
+- `CorreccionEvidenciasTest` sigue 2/7, igual que en main.

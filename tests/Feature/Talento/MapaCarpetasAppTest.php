@@ -250,4 +250,23 @@ class MapaCarpetasAppTest extends TestCase
         $this->getJson('/talento/api/me')->assertOk()->assertJsonPath('ve_mapa', true);
         $this->getJson('/talento/api/mapa/ordenes')->assertOk();
     }
+
+    /** 30-nov-2026 (Irving): el encargado de planta interna también tiene el mapa, para ver dónde va su gente. */
+    public function test_el_encargado_con_gente_a_cargo_tiene_el_mapa_aunque_no_sea_de_planta_externa(): void
+    {
+        $encargado = $this->usuario('Planta interna');
+        $tecnico = $this->usuario('Planta interna');
+        $colEncargado = DB::table('talento_colaboradores')->where('user_id', $encargado)->value('id');
+        DB::table('talento_colaboradores')->where('user_id', $tecnico)->update(['supervisor_id' => $colEncargado]);
+
+        $this->como($encargado);
+        $this->getJson('/talento/api/me')->assertOk()->assertJsonPath('ve_mapa', true)->assertJsonPath('ve_gente', true)
+            ->assertJsonPath('app.mapa', true);
+        $this->getJson('/talento/api/mapa/red')->assertOk();
+        $this->getJson('/talento/api/equipo/ubicaciones')->assertOk();
+
+        // Su técnico, sin gente a cargo, sigue sin mapa.
+        $this->como($tecnico);
+        $this->getJson('/talento/api/me')->assertOk()->assertJsonPath('ve_mapa', false)->assertJsonPath('ve_gente', false);
+    }
 }

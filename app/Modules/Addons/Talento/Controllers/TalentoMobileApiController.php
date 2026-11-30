@@ -678,6 +678,8 @@ class TalentoMobileApiController extends Controller
             'captured_at'      => 'nullable|date',
             'client_uuid'      => 'nullable|string|max:36',
             'serial'           => 'nullable|string|max:100',
+            // 30-nov-2026: el técnico decidió dejar una foto que el servidor marcó como oscura o borrosa.
+            'forzar_foto'      => 'nullable|boolean',
         ]);
 
         $colaborador = $this->resolveColaborador($request);
@@ -700,7 +702,7 @@ class TalentoMobileApiController extends Controller
             $id,
             $colaborador->id,
             array_merge(
-                $request->only(['evidence_type_id', 'lat', 'lng', 'accuracy', 'potencia_dbm', 'justificacion', 'is_mock_location', 'origen_captura', 'longitud_onda_nm', 'captured_at', 'serial']),
+                $request->only(['evidence_type_id', 'lat', 'lng', 'accuracy', 'potencia_dbm', 'justificacion', 'is_mock_location', 'origen_captura', 'longitud_onda_nm', 'captured_at', 'serial', 'forzar_foto']),
                 ['client_uuid' => $request->client_uuid]
             ),
             $request->file('foto'),

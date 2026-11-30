@@ -110,19 +110,26 @@ final class FotoComunService
     }
 
     /** Barra inferior translúcida con el texto; tamaño de fuente proporcional al ancho. */
+    /** Franja oscura al pie con el texto. 30-nov-2026: un renglón por cada salto de línea (con uno, igual que antes). */
     private static function marcar($img, string $texto): void
     {
         $px = max(10, (int) round($img->width() * self::FUENTE_PROPORCION));
         $fuente = '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf';
-        $img->rectangle(0, $img->height() - (int) ($px * 1.9), $img->width(), $img->height(), function ($d) {
+        $lineas = array_values(array_filter(array_map('trim', explode("\n", $texto)), fn ($l) => $l !== ''));
+        $interlineado = (int) round($px * 1.35);
+        $extra = $interlineado * (count($lineas) - 1);
+        $img->rectangle(0, $img->height() - (int) ($px * 1.9) - $extra, $img->width(), $img->height(), function ($d) {
             $d->background([0, 0, 0, 0.55]);
         });
-        $img->text($texto, (int) round($px * 0.6), $img->height() - (int) round($px * 0.5), function ($f) use ($px, $fuente) {
-            if (is_file($fuente)) {
-                $f->file($fuente);
-            }
-            $f->size($px);
-            $f->color('#ffffff');
-        });
+        foreach ($lineas as $i => $linea) {
+            $y = $img->height() - (int) round($px * 0.5) - $interlineado * (count($lineas) - 1 - $i);
+            $img->text($linea, (int) round($px * 0.6), $y, function ($f) use ($px, $fuente) {
+                if (is_file($fuente)) {
+                    $f->file($fuente);
+                }
+                $f->size($px);
+                $f->color('#ffffff');
+            });
+        }
     }
 }

@@ -15,6 +15,49 @@ class EvidenciaFotoCalidad
         'banda_vacia_max' => 0.35,  // fracción de un borde que puede ser negro/uniforme
     ];
 
+    /** 30-nov-2026 (Irving): la foto oscura, tapada o movida se rechaza al subirla. Sin fila = encendido. */
+    public const CLAVE_RECHAZAR = 'talento_fotos_rechazar_malas';
+
+    public static function rechazoActivo(): bool
+    {
+        return (\Illuminate\Support\Facades\DB::table('settings')->where('key', self::CLAVE_RECHAZAR)->value('value') ?? '1') !== '0';
+    }
+
+    public static function guardarRechazo(bool $activo): bool
+    {
+        \Illuminate\Support\Facades\DB::table('settings')->updateOrInsert(['key' => self::CLAVE_RECHAZAR], ['value' => $activo ? '1' : '0', 'updated_at' => now()]);
+
+        return self::rechazoActivo();
+    }
+
+    /**
+     * Brillo y nitidez del CENTRO de la foto (del 5 al 95 % de ancho y del 12 al 82 % de alto): sin el logo de arriba
+     * ni el sello de abajo, que agregan bordes nítidos a una foto tapada. null si no se puede leer.
+     * @return array{brillo:float,nitidez:float}|null
+     */
+    public function analizarCentro(string $ruta): ?array
+    {
+        if (! is_file($ruta) || ! function_exists('imagecreatefromstring')) {
+            return null;
+        }
+        $bin = @file_get_contents($ruta);
+        $img = $bin === false ? false : @imagecreatefromstring($bin);
+        if (! $img) {
+            return null;
+        }
+        $w = imagesx($img);
+        $h = imagesy($img);
+        $centro = imagecrop($img, ['x' => (int) ($w * 0.05), 'y' => (int) ($h * 0.12), 'width' => max(1, (int) ($w * 0.9)), 'height' => max(1, (int) ($h * 0.7))]);
+        imagedestroy($img);
+        if (! $centro) {
+            return null;
+        }
+        $g = $this->gris($centro, 128, max(3, (int) round(128 * imagesy($centro) / max(1, imagesx($centro)))));
+        imagedestroy($centro);
+
+        return ['brillo' => round($this->brillo($g), 1), 'nitidez' => round($this->nitidez($g), 1)];
+    }
+
     /** @return array{ancho:int,alto:int,brillo:float,nitidez:float,banda_vacia:float,hash:string}|null null si no se puede leer */
     public function analizar(string $ruta): ?array
     {

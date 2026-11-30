@@ -29,6 +29,20 @@
       </div>
     </div>
 
+    <!-- 30-nov-2026 (Irving): la foto oscura, tapada o movida no se guarda; el técnico la toma otra vez. -->
+    <div class="tc-card mb-3">
+      <div class="p-3 d-flex align-items-center flex-wrap gap-3">
+        <div class="form-check form-switch mb-0">
+          <input id="fotos-rechazar" v-model="fotos.rechazar" class="form-check-input" type="checkbox"
+                 :disabled="fotos.cargando || fotos.guardando" @change="guardarFotos">
+          <label class="form-check-label fw-semibold" for="fotos-rechazar">Rechazar al subir las fotos oscuras, tapadas o movidas</label>
+        </div>
+        <small class="text-muted">Al técnico le sale el motivo y «Tomar otra». No aplica a la firma del cliente.</small>
+        <span v-if="fotos.guardado" class="tc-status is-ok"><i class="fas fa-check me-1"></i>Guardado</span>
+        <span v-if="fotos.error" class="text-danger small">{{ fotos.error }}</span>
+      </div>
+    </div>
+
     <div class="tc-card">
       <!-- Encabezado -->
       <div class="tc-cardhead d-flex align-items-center justify-content-between flex-wrap gap-2 p-3">
@@ -150,12 +164,14 @@ export default {
       requiredSet:  new Set(),
 
       potencia: { activa: true, limite_dbm: -26.7, cargando: true, guardando: false, guardado: false, error: null },
+      fotos: { rechazar: true, cargando: true, guardando: false, guardado: false, error: null },
     };
   },
 
   mounted() {
     this.load();
     this.cargarPotencia();
+    this.cargarFotos();
   },
 
   methods: {
@@ -168,6 +184,34 @@ export default {
         this.potencia.error = e?.response?.data?.message ?? 'No se pudo leer la configuración de la potencia.';
       } finally {
         this.potencia.cargando = false;
+      }
+    },
+
+    async cargarFotos() {
+      try {
+        const { data } = await axios.get('/talento/api/config/fotos-evidencia');
+        this.fotos.rechazar = !!data.rechazar;
+      } catch (e) {
+        this.fotos.error = 'No se pudo leer la configuración de las fotos.';
+      } finally {
+        this.fotos.cargando = false;
+      }
+    },
+
+    async guardarFotos() {
+      this.fotos.guardando = true;
+      this.fotos.guardado = false;
+      this.fotos.error = null;
+      try {
+        const { data } = await axios.put('/talento/api/config/fotos-evidencia', { rechazar: this.fotos.rechazar });
+        this.fotos.rechazar = !!data.rechazar;
+        this.fotos.guardado = true;
+        setTimeout(() => { this.fotos.guardado = false; }, 2500);
+      } catch (e) {
+        this.fotos.rechazar = !this.fotos.rechazar;
+        this.fotos.error = e?.response?.data?.message ?? 'No se pudo guardar.';
+      } finally {
+        this.fotos.guardando = false;
       }
     },
 

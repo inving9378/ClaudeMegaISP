@@ -73,6 +73,19 @@ class TalentoEvidenciaConfigController extends Controller
         return response()->json(app(PotenciaOnuService::class)->guardarConfig((bool) $data['activa'], (float) $data['limite_dbm']));
     }
 
+    // ── API: rechazar al subir las fotos oscuras, tapadas o movidas (30-nov-2026, Irving) ──────
+    public function fotosEvidencia()
+    {
+        return response()->json(['rechazar' => \App\Modules\Addons\Talento\Services\EvidenciaFotoCalidad::rechazoActivo()]);
+    }
+
+    public function guardarFotosEvidencia(Request $request)
+    {
+        $data = $request->validate(['rechazar' => 'required|boolean']);
+
+        return response()->json(['rechazar' => \App\Modules\Addons\Talento\Services\EvidenciaFotoCalidad::guardarRechazo((bool) $data['rechazar'])]);
+    }
+
     // ── API: toggle obligatoria ───────────────────────────────────────────────
 
     public function toggle(Request $request)

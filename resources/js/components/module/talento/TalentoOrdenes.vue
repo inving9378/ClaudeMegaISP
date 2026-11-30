@@ -254,21 +254,24 @@
                 <template v-else>
                   <input v-model="colSearch" @input="debounceColSearch" @focus="abrirListaCol" @blur="cerrarListaColDespues"
                          type="text" class="form-control" placeholder="Buscar colaborador…">
-                  <!-- #1324: sin escribir, quienes marcaron asistencia hoy; al buscar, ellos primero. -->
-                  <ul v-if="listaColAbierta && sugerenciasCol.length" class="list-group mt-1 position-absolute shadow" style="z-index:10001;max-height:220px;overflow-y:auto">
-                    <li v-if="!colSearch.trim()" class="list-group-item prosp-group-header small fw-semibold py-1">Marcaron asistencia hoy</li>
-                    <li v-for="c in sugerenciasCol" :key="c.id" @mousedown.prevent="selectCol(c)"
-                        class="list-group-item list-group-item-action small cursor-pointer">
-                      {{ fullName(c.user) }} <span class="text-muted">· {{ c.type }}</span>
-                      <span v-if="presente(c.id)" class="ord-presente ms-1" :class="{ salio: presente(c.id).salio }">
-                        {{ presente(c.id).salio ? `Salió · llegó ${presente(c.id).entrada}` : `Llegó ${presente(c.id).entrada}` }}
-                      </span>
-                    </li>
+                  <!-- #1324: sin escribir, quienes marcaron asistencia hoy; al buscar, ellos primero.
+                       30-nov-2026 (Irving): sin escribir, abajo «Los demás», para que nadie falte aunque no haya marcado. -->
+                  <ul v-if="listaColAbierta && gruposCol.length" class="list-group mt-1 position-absolute shadow" style="z-index:10001;max-height:260px;overflow-y:auto">
+                    <template v-for="g in gruposCol" :key="g.titulo || 'busqueda'">
+                      <li v-if="g.titulo" class="list-group-item prosp-group-header small fw-semibold py-1">{{ g.titulo }}</li>
+                      <li v-for="c in g.items" :key="c.id" @mousedown.prevent="selectCol(c)"
+                          class="list-group-item list-group-item-action small cursor-pointer">
+                        {{ fullName(c.user) }} <span class="text-muted">· {{ c.type }}</span>
+                        <span v-if="presente(c.id)" class="ord-presente ms-1" :class="{ salio: presente(c.id).salio }">
+                          {{ presente(c.id).salio ? `Salió · llegó ${presente(c.id).entrada}` : `Llegó ${presente(c.id).entrada}` }}
+                        </span>
+                      </li>
+                    </template>
                   </ul>
                   <div v-if="createModal.colaborador_id" class="mt-1 small text-success">
                     <i class="fa fa-check-circle me-1"></i>{{ createModal.colaborador_name }}
                   </div>
-                  <div v-else-if="presentesCargados && !presentes.length" class="form-text">Nadie ha marcado asistencia hoy; busca por nombre.</div>
+                  <div v-else-if="presentesCargados && !presentes.length" class="form-text">Nadie ha marcado asistencia hoy: elige de la lista o busca por nombre.</div>
                   <!-- 18-nov-2026: garantía del trabajo de alguien en los últimos 6 meses: le toca a esa persona. -->
                   <div v-if="garantiaOrden" class="alert py-2 px-2 mt-2 mb-0 small"
                        :class="Number(createModal.colaborador_id) === Number(garantiaOrden.responsable.colaborador_id) ? 'alert-warning' : 'alert-danger'">
@@ -1015,6 +1018,7 @@ export default {
       // #1324: quienes marcaron asistencia hoy (GET /talento/api/ordenes/asignacion).
       presentes: [],
       presentesCargados: false,
+      todosCol: [],
       listaColAbierta: false,
       colCloseTimeout: null,
       // #1325: órdenes en equipo (lo dice GET /talento/api/ordenes/asignacion) y el buscador de auxiliares.
@@ -1056,6 +1060,15 @@ export default {
           + (n > 1 ? ` (${cada} % cada uno).` : '.') + ' Sola, la persona recibe la orden completa.';
       }
       return 'Los auxiliares ven la orden en su app. Mientras no se active el reparto por rol, cada integrante recibe los puntos completos de la orden.';
+    },
+    // 30-nov-2026: la lista en grupos. Sin texto: quienes marcaron hoy y después «Los demás»; con texto, lo encontrado.
+    gruposCol() {
+      if (this.colSearch.trim()) return this.sugerenciasCol.length ? [{ titulo: null, items: this.sugerenciasCol }] : [];
+      const resto = this.todosCol.filter(c => !this.presente(c.id));
+      return [
+        this.presentes.length ? { titulo: 'Marcaron asistencia hoy', items: this.presentes } : null,
+        resto.length ? { titulo: this.presentes.length ? 'Los demás' : 'Colaboradores', items: resto } : null,
+      ].filter(Boolean);
     },
     // #1324: sin texto, quienes marcaron asistencia hoy; con texto, lo encontrado con ellos primero.
     sugerenciasCol() {
@@ -1403,6 +1416,13 @@ export default {
         this.presentesCargados = true;
       } catch (e) {
         this.presentes = [];
+      }
+      // 30-nov-2026: también los demás colaboradores activos (si no se pueden leer, queda el buscador).
+      try {
+        const { data } = await axios.get('/talento/api/colaboradores', { params: { status: 'active', per_page: 300 } });
+        this.todosCol = (data?.data ?? []).slice().sort((a, b) => this.fullName(a.user).localeCompare(this.fullName(b.user), 'es'));
+      } catch (e) {
+        this.todosCol = [];
       }
     },
     presente(id) { return this.presentes.find(p => p.id === id) || null; },

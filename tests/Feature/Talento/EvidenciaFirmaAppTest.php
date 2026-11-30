@@ -26,6 +26,8 @@ class EvidenciaFirmaAppTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        // 30-nov-2026: sube una imagen negra de mentira; la revisión de la foto al subirla se prueba en FotoNoSirveAlSubirTest.
+        \Illuminate\Support\Facades\DB::table('settings')->updateOrInsert(['key' => 'talento_fotos_rechazar_malas'], ['value' => '0']);
         Storage::fake('local');
 
         $userId = DB::table('users')->insertGetId([

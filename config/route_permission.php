@@ -3229,6 +3229,7 @@ return [
         '/talento/api/config/evidencias',
         '/talento/api/config/evidencias/toggle',
         '/talento/api/config/potencia-onu',
+        '/talento/api/config/fotos-evidencia',
     ],
     // Card "Documentos" en la ficha de Vendedor (Hijo E3, item #9990360)
     'talento.expediente.documentos.ver' => [

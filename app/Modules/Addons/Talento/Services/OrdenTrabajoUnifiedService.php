@@ -1183,6 +1183,12 @@ class OrdenTrabajoUnifiedService
             }
         }
 
+        // 30-nov-2026 (Irving: «fotos en negro», una mano tapando la cámara): la foto oscura, tapada o movida no se
+        // guarda; el técnico ve el motivo y «Tomar otra».
+        if ($rechazo = $this->fotoNoSirve($file, $evType, (int) ($isTask ? $task->talento_type_id : $wo->type_id), $data)) {
+            return $rechazo;
+        }
+
         $lat      = (float)$data['lat'];
         $lng      = (float)$data['lng'];
         $accuracy = isset($data['accuracy']) ? (float)$data['accuracy'] : null;
@@ -1207,9 +1213,11 @@ class OrdenTrabajoUnifiedService
         $name      = Str::uuid() . ($file->guessExtension() === 'png' ? '.png' : '.jpg');
         $path      = $file->storeAs($dir, $name, 'local');
         // #1733: servicio común de fotos (EXIF → 1600 px / 80 → marca proporcional), solo subidas nuevas.
+        // 30-nov-2026 (Irving): el único sello de la foto, al pie: la orden y el técnico, y la hora en que se tomó con
+        // las coordenadas. La app 1.50 ya solo pone el logo (antes los dos sellos se enciman).
         $foto = \App\Services\Fotos\FotoComunService::procesar(
             \Illuminate\Support\Facades\Storage::disk('local')->path($path),
-            'Meganet ISP · ' . now()->format('d/m/Y H:i:s') . ' · ' . round($lat, 5) . ', ' . round($lng, 5)
+            $this->selloEvidencia($entityId, $userId, $data, $lat, $lng)
         );
 
         $mediaId = DB::table('talento_work_order_media')->insertGetId([
@@ -2537,6 +2545,60 @@ class OrdenTrabajoUnifiedService
      * 72 h atrás) se guarda igual y se marca `hora_dispositivo_sospechosa` (solo si la migración ya
      * está aplicada) para que la regla de la revisión de evidencia la evalúe.
      */
+    /**
+     * La foto que no sirve como evidencia: muy oscura, o movida, borrosa o tapada (mismos mínimos que la revisión del
+     * servidor, configurables por tipo de orden en la regla «foto_calidad»). No aplica a la firma, ni con `forzar_foto`
+     * (la app la manda cuando el técnico decide dejarla así), ni con el interruptor apagado.
+     */
+    private function fotoNoSirve(UploadedFile $file, object $evType, int $tipoOrden, array $data): ?array
+    {
+        if (! empty($evType->es_firma) || ! empty($data['forzar_foto']) || ! EvidenciaFotoCalidad::rechazoActivo()) {
+            return null;
+        }
+        try {
+            $a = (new EvidenciaFotoCalidad())->analizarCentro((string) $file->getRealPath());
+            $p = app(EvidenciaRevisionService::class)->regla($tipoOrden, 'foto_calidad')['parametros'] + EvidenciaFotoCalidad::DEFECTOS;
+        } catch (\Throwable $e) {
+            return null; // si no se puede revisar, se guarda como antes
+        }
+        if (! $a) {
+            return null;
+        }
+        $motivo = $a['brillo'] < (float) $p['brillo_min'] ? 'oscura' : ($a['nitidez'] < (float) $p['nitidez_min'] ? 'borrosa' : null);
+        if (! $motivo) {
+            return null;
+        }
+        \Log::info('[FotoNoSirve] rechazada (' . $motivo . '): tipo de evidencia ' . $evType->id . ', brillo ' . $a['brillo'] . ', nitidez ' . $a['nitidez']);
+
+        return [
+            'success'     => false,
+            'message'     => $motivo === 'oscura'
+                ? 'La foto salió muy oscura y no sirve como evidencia. Prende la linterna o busca más luz y tómala otra vez.'
+                : 'La foto salió movida, borrosa o tapada y no sirve como evidencia. Detén el teléfono quieto, enfoca lo que pide la evidencia y tómala otra vez.',
+            'code'        => 'FOTO_NO_SIRVE',
+            'motivo'      => $motivo,
+            'status_code' => 422,
+        ];
+    }
+
+    /**
+     * Texto del sello de la foto de evidencia (dos renglones). La hora es la de la toma que manda el teléfono, en la zona
+     * del sistema; si no la manda o es sospechosa (más de 10 min adelante o más de 72 h atrás), la del servidor.
+     */
+    private function selloEvidencia(int $ordenId, int $userId, array $data, float $lat, float $lng): string
+    {
+        $hora = now();
+        $col = $this->horaCapturaColumnas($data);
+        if (isset($col['captured_at']) && empty($col['hora_dispositivo_sospechosa'])) {
+            $hora = $col['captured_at'];
+        }
+        $u = DB::table('users')->where('id', $userId)->first(['name', 'father_last_name']);
+        $tecnico = $u ? trim($u->name . ' ' . $u->father_last_name) : '';
+
+        return 'OT #' . $ordenId . ($tecnico !== '' ? ' · ' . $tecnico : '') . "\n"
+            . 'Meganet ISP · ' . $hora->format('d/m/Y H:i:s') . ' · ' . number_format($lat, 5, '.', '') . ', ' . number_format($lng, 5, '.', '');
+    }
+
     private function horaCapturaColumnas(array $data): array
     {
         $raw = $data['captured_at'] ?? null;

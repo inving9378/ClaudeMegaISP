@@ -634,9 +634,7 @@ class TalentoColaboradorController extends Controller
 
         $q = TalentoColaborador::with(['user', 'supervisor.user'])
             ->where('supervisor_id', $miPropioColaborador->id)
-            ->when($request->search, fn($q, $s) =>
-                $q->whereHas('user', fn($u) => $u->where('name', 'like', "%$s%")->orWhere('email', 'like', "%$s%"))
-            )
+            ->when($request->search, fn ($q, $s) => $this->buscarPorNombre($q, (string) $s))
             ->tap(fn($q) => $this->filtrarPorEstado($q, $request->status))
             ->when($request->type,   fn($q, $t) => $q->where('type', $t))
             ->when($request->department, fn($q, $d) => $q->where('department', $d))
@@ -659,9 +657,7 @@ class TalentoColaboradorController extends Controller
         $this->authorize('talento.view');
 
         $q = TalentoColaborador::with(['user', 'supervisor.user'])
-            ->when($request->search, fn($q, $s) =>
-                $q->whereHas('user', fn($u) => $u->where('name', 'like', "%$s%")->orWhere('email', 'like', "%$s%"))
-            )
+            ->when($request->search, fn ($q, $s) => $this->buscarPorNombre($q, (string) $s))
             ->tap(fn($q) => $this->filtrarPorEstado($q, $request->status))
             ->when($request->type,   fn($q, $t) => $q->where('type', $t))
             ->when($request->department, fn($q, $d) => $q->where('department', $d))
@@ -864,6 +860,19 @@ class TalentoColaboradorController extends Controller
      * Sin status (o "active") solo los activos — activo en Talento y con cuenta activa —; "inactive"
      * es el resto. Así todos los selectores de Talento muestran solo activos (2026-10-22).
      */
+    /**
+     * 30-nov-2026 (Irving: «no me sale en la lista»): por nombre completo, apellidos, usuario o correo. Antes solo por el
+     * nombre de pila y el correo, así que el apellido o el nombre completo no encontraban a nadie.
+     */
+    private function buscarPorNombre($query, string $texto): void
+    {
+        $like = '%' . str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], trim($texto)) . '%';
+        $query->whereHas('user', fn ($u) => $u
+            ->whereRaw("CONCAT_WS(' ', name, father_last_name, mother_last_name) LIKE ?", [$like])
+            ->orWhere('login_user', 'like', $like)
+            ->orWhere('email', 'like', $like));
+    }
+
     private function filtrarPorEstado($query, ?string $status): void
     {
         match ($status) {

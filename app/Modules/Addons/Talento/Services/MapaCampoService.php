@@ -55,6 +55,12 @@ class MapaCampoService
         if ($user->can(self::PERMISO_REVISAR) || $user->can(PermisosApp::MAPA)) {
             return true;
         }
+        // 30-nov-2026 (Irving: el mapa lo tenía solo planta externa y los demás encargados no): quien puede ver dónde
+        // va su gente (encargado con personal a cargo, o quien ve a todo el personal) tiene el mapa con «Mi gente»,
+        // sea de planta externa o no.
+        if (\App\Modules\Addons\Talento\Controllers\TalentoMobileUbicacionController::alcance($user) !== []) {
+            return true;
+        }
         $area = $this->area();
         if (! $area) {
             return Str::lower(Str::ascii(trim((string) $colaborador->department))) === Str::lower(self::AREA);

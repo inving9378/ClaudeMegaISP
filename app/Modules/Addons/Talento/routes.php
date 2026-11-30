@@ -511,6 +511,9 @@ Route::middleware(['web', 'auth', 'check_route_permission'])
             // 30-nov-2026 (Irving): potencia de la ONU al cerrar (encendida y límite en dBm).
             Route::get('/config/potencia-onu', [TalentoEvidenciaConfigController::class, 'potenciaOnu']);
             Route::put('/config/potencia-onu', [TalentoEvidenciaConfigController::class, 'guardarPotenciaOnu']);
+            // 30-nov-2026 (Irving): rechazar al subir las fotos oscuras, tapadas o movidas.
+            Route::get('/config/fotos-evidencia', [TalentoEvidenciaConfigController::class, 'fotosEvidencia']);
+            Route::put('/config/fotos-evidencia', [TalentoEvidenciaConfigController::class, 'guardarFotosEvidencia']);
 
             // ── Expediente RH: paquete de documentos por puesto = rol de Administración (Hijo D1) ──
             Route::get('/expediente/paquetes/puestos',      [TalentoPaqueteDocumentoController::class, 'puestos']);
