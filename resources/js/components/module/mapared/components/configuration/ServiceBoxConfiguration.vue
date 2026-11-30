@@ -194,17 +194,11 @@
             <q-page-container>
                 <q-page>
                     <div
-                        class="column marker-information q-pa-xl"
+                        class="marker-information"
                         style="margin-right: 0px"
                         v-show="tabCharoles === 'marker-information'"
                     >
-                        <div class="self-center" style="width: 500px">
-                            <box-service-component
-                                :in-dialog="false"
-                                :object="object"
-                                :has-edit="hasEdit"
-                            />
-                        </div>
+                        <caja-informacion-form :object="object" :has-edit="hasEdit" />
                     </div>
                     <div
                         v-if="tabCharoles === 'derivacion' && vacia"
@@ -450,7 +444,7 @@ import ClientToServiceBoxComponent from "../ClientToServiceBoxComponent.vue";
 import RouteComponent from "../devices/RouteComponent.vue";
 import SvgConnections from "../others/SvgConnections.vue";
 import FormJunction from "../devices/FormJunction.vue";
-import BoxServiceComponent from "../BoxServiceComponent.vue";
+import CajaInformacionForm from "./CajaInformacionForm.vue";
 import TroncalInput from "../others/TroncalInput.vue";
 import DropOut from "../devices/DropOut.vue";
 import EmpalmeConfigDialog from "./EmpalmeConfigDialog.vue";

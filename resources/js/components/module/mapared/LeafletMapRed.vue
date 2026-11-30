@@ -391,6 +391,7 @@
         @hide="
             () => {
                 dialogs.site_config = false;
+                pestanaInicialSite = null;
                 currentObject = null;
             }
         "
@@ -779,7 +780,7 @@ import { openElementSidePanel, registrarAlVolver, iniciarRecientes, sidePanelRec
 import { anchoOcupado } from "../../../composables/fichaPanelEstado";
 import { crearGestorLamparas } from "./helper/lamparas";
 import { montarRutasEncendidasMapa, elementosEncendidos, rutasListas, rutasCargando, puntosEncendidos, clientesEncendidos, hayRutasEncendidas } from "../../../composables/useRutasEncendidasMapa"; // #1947
-import { conjuntoPermitido, estaPermitida, sincronizarMarcas, nodosPorMarcar, filtrarCobertura, filtrarCortes, filtrarSectores, atenuarCable, cableSoloPorRuta, filtroDeClientes, clienteVisible, leerSoloDeRutas, guardarSoloDeRutas } from "./helper/permitidoMapa"; // #2048
+import { conjuntoPermitido, estaPermitida, sincronizarMarcas, nodosPorMarcar, filtrarCobertura, filtrarCortes, filtrarSectores, atenuarCable, cableSoloPorRuta, filtroDeClientes, filtroDeCajas, visiblePorRutas, recordarElegido, leerSoloDeRutas, guardarSoloDeRutas } from "./helper/permitidoMapa"; // #2048
 import { puntoDe, geometriaValida, dibujable } from "./helper/geometriaNodo"; // #2236
 import { lamparasPuerto, TOPE_LAMPARAS } from "./helper/lamparasEstado";
 import { AVISO_RUTA_LUZ, tramosDeRespuesta, colorNivel, COLOR_MARGEN, ROTULO_MARGEN, estiloMargen, potenciaPorId, leerModoColor, guardarModoColor } from "./helper/rutaLuz";
@@ -1033,13 +1034,19 @@ const capaVisiblePorEstado = (capaKey) => {
 // «Capas» filtra por tipo dentro de ese conjunto; nunca agrega algo que no esté en él.
 // #2152: con rutas encendidas, la capa Clientes muestra (por defecto) solo los clientes de esas rutas, estén
 // marcados en el árbol o no. El interruptor se recuerda por usuario.
+// #2312: el mismo interruptor limita NAPs y Mufas a las cajas de esas rutas.
 const idUsuario = document.querySelector('meta[name="user-id"]')?.content || null;
 const almacenLocal = (() => { try { return window.localStorage; } catch (e) { return null; } })();
-const soloClientesDeRuta = ref(leerSoloDeRutas(almacenLocal, idUsuario));
+const soloDeRutas = ref(leerSoloDeRutas(almacenLocal, idUsuario));
 const clientesFiltrados = computed(() =>
-    filtroDeClientes({ activo: soloClientesDeRuta.value, hayRutas: hayRutasEncendidas.value, clientes: clientesEncendidos.value })
+    filtroDeClientes({ activo: soloDeRutas.value, hayRutas: hayRutasEncendidas.value, clientes: clientesEncendidos.value })
 );
-const clienteElegido = ref(null);
+const cajasFiltradas = computed(() =>
+    filtroDeCajas({ activo: soloDeRutas.value, hayRutas: hayRutasEncendidas.value, elementos: elementosEncendidos.value })
+);
+const elegidos = ref(new Set()); // lo recién buscado, abierto o creado
+const pasaFiltroDeRutas = (layer) =>
+    visiblePorRutas(layer.properties, { clientes: clientesFiltrados.value, cajas: cajasFiltradas.value }, elegidos.value);
 const permitidos = computed(() => {
     const deRuta = capasEncendidas.clientes ? [...(clientesFiltrados.value ?? [])] : [];
     return conjuntoPermitido(tickedNodes.value, [...elementosEncendidos.value, ...deRuta]);
@@ -1059,8 +1066,9 @@ const quitarNoPermitidas = () => {
 // Lo que entra por enlace, buscador, recientes o edición se MARCA en el árbol (queda visible y se puede
 // desmarcar) en vez de dibujarse por fuera.
 const marcarEnArbol = (nodo) => {
-    if (nodo?.dialog === "client" && nodo.key !== clienteElegido.value) {
-        clienteElegido.value = nodo.key; // #2152: lo buscado se ve aunque no sea de una ruta
+    const recordados = recordarElegido(elegidos.value, nodo, hayRutasEncendidas.value);
+    if (recordados !== elegidos.value) {
+        elegidos.value = recordados; // #2152 · #2312: lo buscado se ve aunque no sea de una ruta
         aplicarVisibilidadCapas();
     }
     if (!nodo?.key || !tienePosicion(nodo) || permitida(nodo.key)) return;
@@ -1148,8 +1156,7 @@ const aplicarVisibilidadPorCapa = (layer) => {
         return; // fuera del alcance del panel (kmz/note/cupboard/building/pack/source/folder)
     }
     // #1808: apagada = fuera del mapa (sin marcador, zona de hover ni tooltip), no opacidad 0.
-    const filtrado = capaKey === "clientes" && !clienteVisible(layer.properties?.key, clientesFiltrados.value, clienteElegido.value);
-    reserva.aplicar(layer, capaVisiblePorEstado(capaKey) && !filtrado, map);
+    reserva.aplicar(layer, capaVisiblePorEstado(capaKey) && pasaFiltroDeRutas(layer), map);
 };
 
 const aplicarVisibilidadCapas = () => {
@@ -1162,6 +1169,7 @@ const aplicarVisibilidadCapas = () => {
 watch(capasEncendidas, () => {
     aplicarVisibilidadCapas();
 });
+watch(cajasFiltradas, () => aplicarVisibilidadCapas()); // #2312: cambian las rutas o el interruptor
 
 // #2152: dibuja los clientes de las rutas que aún no están en el mapa (no recarga nada de lo ya dibujado).
 const dibujarClientesDeRuta = () => {
@@ -1175,31 +1183,32 @@ const dibujarClientesDeRuta = () => {
 };
 watch([clientesFiltrados, () => capasEncendidas.clientes, () => allNodes.value.length], dibujarClientesDeRuta);
 
-// Interruptor «Solo de rutas encendidas», bajo la capa Clientes: solo aparece con rutas encendidas.
+// Interruptor «Solo de rutas encendidas» (NAPs, Mufas y Clientes), tras las capas: solo aparece con rutas encendidas.
 let filaSoloRutas = null;
 const pintarFilaSoloRutas = () => {
     if (!filaSoloRutas) return;
     filaSoloRutas.fila.style.display = hayRutasEncendidas.value ? "" : "none";
-    filaSoloRutas.conteo.textContent = `(${Object.keys(clientesEncendidos.value).length} en el mapa)`;
+    const n = Object.keys(clientesEncendidos.value).length;
+    filaSoloRutas.conteo.textContent = `NAPs, mufas y clientes (${n} ${n === 1 ? "cliente" : "clientes"} en el mapa)`;
 };
 watch([hayRutasEncendidas, clientesEncendidos], () => {
-    if (!hayRutasEncendidas.value) clienteElegido.value = null;
+    if (!hayRutasEncendidas.value) elegidos.value = new Set();
     pintarFilaSoloRutas();
 });
 const crearFilaSoloRutas = (body) => {
-    const fila = L.DomUtil.create("label", "capas-panel__row capas-panel__row--hija", body);
+    const fila = L.DomUtil.create("label", "capas-panel__row capas-panel__row--rutas", body);
     const chk = document.createElement("input");
     chk.type = "checkbox";
-    chk.checked = soloClientesDeRuta.value;
+    chk.checked = soloDeRutas.value;
     chk.addEventListener("change", () => {
-        clienteElegido.value = null;
-        soloClientesDeRuta.value = chk.checked;
+        elegidos.value = new Set();
+        soloDeRutas.value = chk.checked;
         guardarSoloDeRutas(almacenLocal, idUsuario, chk.checked);
         aplicarVisibilidadCapas();
     });
     fila.appendChild(chk);
     const texto = document.createElement("span");
-    texto.innerHTML = "Solo de rutas encendidas <small></small>";
+    texto.innerHTML = "Solo de rutas encendidas<small></small>";
     fila.appendChild(texto);
     filaSoloRutas = { fila, conteo: texto.querySelector("small") };
     pintarFilaSoloRutas();
@@ -1562,8 +1571,8 @@ const crearControlCapas = () => {
                     zoomMin ? ` <small>(zoom&nbsp;≥&nbsp;${zoomMin})</small>` : ""
                 }`;
                 row.appendChild(text);
-                if (capa.key === "clientes") crearFilaSoloRutas(body);
             });
+            crearFilaSoloRutas(body);
 
             // #1809: color de las cajas (NAP) y leyenda.
             const filaColor = L.DomUtil.create("label", "capas-panel__row", body);
@@ -3703,7 +3712,7 @@ const aplicarFiltroACapa = (layer) => {
     // MR-22 Fase 2 (#9990458): el toggle "naps" del panel de capas manda primero.
     const ocupacion = layer.properties.ocupacion;
     const sinPuertos = soloNapsConPuertosLibres.value && ocupacion && ocupacion.puertos_usados >= ocupacion.puertos_totales;
-    reserva.aplicar(layer, capaVisiblePorEstado("naps") && !sinPuertos, map);
+    reserva.aplicar(layer, capaVisiblePorEstado("naps") && !sinPuertos && pasaFiltroDeRutas(layer), map);
 };
 
 const toggleFiltroPuertosLibres = (activo) => {
@@ -4611,10 +4620,10 @@ body:has(#fullscreen-map) .footer .text-sm-end {
 .capas-panel__row small {
     color: #888;
 }
-.capas-panel__row--hija {
-    padding-left: 20px;
+.capas-panel__row--rutas small {
+    display: block;
 }
-.capas-panel__row--hija input {
+.capas-panel__row--rutas input {
     accent-color: #1e88e5;
 }
 

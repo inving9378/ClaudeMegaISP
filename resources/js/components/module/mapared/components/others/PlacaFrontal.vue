@@ -312,9 +312,10 @@ const destinoDe = (p) => {
 const tonoRuta = (id) => ({ "--mr-ruta-ambar": colorRuta(conectorDePuerto(id)) });
 const celda = (p, i, total, extra = {}, etiquetaFija = null) => {
     const usado = getConnectionByPort(p) !== null;
-    const conector = conectorDe(props.device.type, p.conector_tipo);
+    const conector = conectorDe(props.device.type, p.conector_tipo, p);
     // #1663: en un router/switch con disposición, el tipo del grupo (Cobre, SFP, SFP+, QSFP) dice el conector.
-    if (extra.tipoGrupo) conector.texto = extra.tipoGrupo.texto;
+    // #2263: un grupo de fibra (SFP) conserva su APC/UPC.
+    if (extra.tipoGrupo) conector.texto = conector.clase === "cobre" ? extra.tipoGrupo.texto : `${extra.tipoGrupo.texto} · ${conector.clase.toUpperCase()}`;
     const etiqueta = etiquetaFija ?? etiquetaPuerto(p.name, i, total);
     // #2158: hilo(s) conectados a este puerto; `usado` sigue siendo solo la conexión del lienzo viejo (jumpers).
     const hilos = hilosDePuerto(p.id);
@@ -767,7 +768,7 @@ onBeforeUnmount(() => observador?.disconnect());
     user-select: none;
 }
 .mr-puerto--apc { --c: #639922; }
-.mr-puerto--upc { --c: #378add; }
+.mr-puerto--upc { --c: #1e88e5; }
 .mr-puerto--cobre { --c: #888780; }
 /* Estrecho = LC (cuadrado = SC), como dice la leyenda. */
 /* #2079: puerto que no cabe entero a lo ancho: conserva su lugar (ancla de su cable) pero no se dibuja. */

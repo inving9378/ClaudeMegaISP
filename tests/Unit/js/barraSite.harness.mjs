@@ -152,5 +152,27 @@ await R.alternarRutaFija("odf-port-out-2");
 await R.alternarRutaFija("odf-port-out-1");
 await R.alternarTodasRutas();
 s.unaPorUna = [...R.rutasFijas.value].sort();
+// #2311 — la cuenta y «Apagar todas» abarcan las listas de otros sites y la del mapa.
+const todas = () => [R.todasLasRutas.value.length, R.tituloRutas.value];
+guardado["mapared-rutas-fijas:1:8"] = JSON.stringify(["hilo-5"]);
+guardado["mapared-rutas-fijas:1:mapa"] = JSON.stringify(["zona-9", "odf-port-out-1"]);
+guardado["mapared-rutas-fijas:2:mapa"] = JSON.stringify(["caja-1"]); // otro usuario: no cuenta ni se toca
+await R.iniciarRutasFijas(7);
+s.todasLasListas = todas();
+await R.alternarTodasRutas();
+s.todasApagadas = [...todas(), JSON.parse(guardado["mapared-rutas-fijas:1:8"]), JSON.parse(guardado["mapared-rutas-fijas:1:mapa"])];
+await R.alternarTodasRutas();
+s.todasDeVuelta = [...R.rutasFijas.value].sort();
+await R.alternarTodasRutas();
+guardado["mapared-rutas-fijas:1:mapa"] = JSON.stringify(["caja-6"]);
+await R.iniciarRutasFijas(7);
+const antesDeFuera = [R.todasLasRutas.value.length, R.rutasFijas.value.length === 0];
+await R.alternarTodasRutas();
+s.soloDeFuera = [antesDeFuera, [R.todasLasRutas.value.length, JSON.parse(guardado["mapared-rutas-fijas:1:mapa"])]];
+const sinNada = R.todasLasRutas.value.length;
+guardado["mapared-rutas-fijas:1:mapa"] = JSON.stringify(["caja-6"]);
+R.releerOtras();
+s.releida = [sinNada, R.todasLasRutas.value.length];
+if (guardado["mapared-rutas-fijas:2:mapa"] !== JSON.stringify(["caja-1"])) throw new Error("se tocó la lista de otro usuario");
 s.tope = H.recordarApagadas(Array.from({ length: 12 }, (_, i) => `p${i}`), ["nueva", "p0"]);
 console.log(JSON.stringify(s));

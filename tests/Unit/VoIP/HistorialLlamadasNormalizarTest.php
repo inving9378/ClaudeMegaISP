@@ -168,4 +168,24 @@ class HistorialLlamadasNormalizarTest extends TestCase
         $this->assertSame([], H::emparejarTickets($llamada, ['2026-11-10 10:01:00']));      // antes de colgar
         $this->assertSame([], H::emparejarTickets($llamada, []));
     }
+
+    public function test_la_llamada_dice_por_que_grupo_entro(): void
+    {
+        // 29-nov: los puntos de Talento solo cuentan las entrantes de grupo.
+        $l = H::normalizar([
+            $this->fila(['src' => '+525512345678', 'channel' => 'PJSIP/trunk_2-0000001a', 'dcontext' => 'inbound-trunk-2',
+                'lastapp' => 'Goto', 'disposition' => 'ANSWERED']),
+            $this->fila(['src' => '+525512345678', 'channel' => 'PJSIP/trunk_2-0000001a', 'dstchannel' => 'PJSIP/1001-0000001c',
+                'dcontext' => 'grupo-7', 'disposition' => 'ANSWERED', 'billsec' => 3]),
+        ]);
+        $this->assertSame(7, $l['grupo_id']);
+        $this->assertSame('contestada', $l['estado']);
+
+        $interna = H::normalizar([
+            $this->fila(['channel' => 'PJSIP/1001-0000001a', 'dstchannel' => 'PJSIP/1002-0000001b', 'dcontext' => 'from-internal',
+                'lastapp' => 'Dial', 'disposition' => 'ANSWERED', 'billsec' => 30]),
+        ]);
+        $this->assertNull($interna['grupo_id']);
+        $this->assertSame(3, H::grupoDe(null, [['dcontext' => 'inbound-trunk-1'], ['dcontext' => 'grupo-3']]));
+    }
 }

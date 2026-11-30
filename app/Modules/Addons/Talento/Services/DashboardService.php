@@ -512,7 +512,9 @@ class DashboardService
                 $end->toDateString()
             );
 
-            $totalUnits = (int) round($internalUnits + $externalPoints);
+            // Llamadas de grupo (29-nov): igual que countBillableUnits().
+            $totalUnits = (int) round($internalUnits + $externalPoints
+                + app(LlamadasAtendidasService::class)->deColaborador($colaboradorId, $w)['puntos']);
         }
 
         $periodDays = (int) round($filterStart->diffInHours($filterEnd) / 24); // 7 (legacy y nueva)
@@ -652,7 +654,8 @@ class DashboardService
                 : (int) TalentoWorkOrder::where('colaborador_id', $member->id)
                     ->validatedBillable()
                     ->whereBetween('validated_at', [$filterStart, $filterEnd])
-                    ->sum('points');
+                    ->sum('points')
+                    + (int) round(app(LlamadasAtendidasService::class)->deColaborador($member->id, $w)['puntos']);
 
             $quotaPct = $weeklyQuota > 0 ? round(($units / $weeklyQuota) * 100, 1) : null;
 

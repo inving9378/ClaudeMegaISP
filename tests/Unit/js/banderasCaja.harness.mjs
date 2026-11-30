@@ -117,6 +117,22 @@ const luz = {
 
 // #2176 — recordar lo desplegado por usuario y caja; basura o almacén roto no truenan.
 const memoria = new Map();
+// #2320 — cliente en un puerto de splitter: tarjeta, línea a su bandera, color por potencia y estado.
+const cliente = (id, portId, dbm) => ({ id, name: "Cliente", type: "client", parent_id: 7, ports: [{ id: portId, name: "1", model_type: P, client: { client_id: 1000 + id, estado: "Activo" }, potencia: dbm === null ? [] : { actual_dbm: dbm } }] });
+const conClientes = [...equipos, cliente(40, 900, -22.4), cliente(41, 901, null)];
+const aCliente = [
+    { id: 21, connection_type: "port-to-port", from_type: P, from_id: 501, to_type: P, to_id: 900, data: { loss_insertion_db: 0.05 } },
+    { id: 22, connection_type: "port-to-port", from_type: P, from_id: 901, to_type: P, to_id: 502 },
+];
+const tarjetasCli = S.tarjetasSplitter(conClientes, routes, aCliente, 7);
+const clientes = {
+    salidas: tarjetasCli[0].salidas.map((p) => [p.libre, p.cliente?.device.id ?? null, p.con]),
+    lineas: S.lineasSplitter(tarjetasCli, routes, aCliente, []).map((l) => [l.a.clave, l.b.clave, l.salida.extremo, l.salida.cliente.nivel, l.salida.hilo]),
+    sinClientes: S.tarjetasSplitter(equipos, routes, [], 7)[0].salidas.filter((p) => p.libre && !p.cliente).length,
+    niveles: [-18, -23.99, -24, -26.99, -27, -31, null, "", undefined].map((v) => S.nivelPotencia(v)),
+    franjas: ["Activo", "Bloqueado", "Inactivo", "Nuevo", "Cancelado", null].map((e) => S.franjaEstado(e)),
+};
+
 const caja = { getItem: (k) => memoria.get(k) ?? null, setItem: (k, v) => memoria.set(k, v), removeItem: (k) => memoria.delete(k) };
 const roto = { getItem: () => { throw new Error("no"); }, setItem: () => { throw new Error("no"); } };
 const k1 = B.claveAbiertas("5", 9);
@@ -157,6 +173,7 @@ console.log(JSON.stringify({
     luz,
     recuerdo,
     splitter,
+    clientes,
     calidades: [0, 0.1, 0.11, 0.3, 0.31, null, ""].map((v) => B.calidadEmpalme(v)),
     lineasCerradas: resumirLineas([]),
     lineasUnBuffer: resumirLineas(["10", "10|-1"]),

@@ -243,6 +243,10 @@ class CampanaController extends Controller
         if (! $soloDeudores && trim((string) ($data['notas'] ?? '')) === '') {
             throw ValidationException::withMessages(['notas' => 'Escribe la nota: es el mensaje que escucha el cliente.']);
         }
+        if (array_key_exists('notas', $data) && $data['notas'] !== null) {
+            $data['notas'] = CobranzaTtsService::normalizarVariables($data['notas']);
+            self::validarVariables($data['notas']);
+        }
         if (! $soloDeudores && CobranzaTtsService::tieneVariables($data['notas'] ?? '')) {
             throw ValidationException::withMessages(['notas' => self::SIN_VARIABLES]);
         }
@@ -288,6 +292,7 @@ class CampanaController extends Controller
             'fecha_fin'     => 'nullable|date',
         ] + $this->reglasVoz());
 
+        self::validarVariables($data['notas']);
         $fecha = CobranzaTtsService::fechaParaVoz($data['fecha_fin'] ?? null);
         $texto = $tts->textoDeEjemplo($data['notas'], (bool) ($data['solo_deudores'] ?? false), $fecha);
 
@@ -506,6 +511,17 @@ class CampanaController extends Controller
     }
 
     private const ESTADOS_CAMPANA = ['activa', 'pausada', 'borrador', 'completada'];
+
+    /** Algo entre llaves que no es variable se leería tal cual («Hola {Nombre}» decía «nombre»). */
+    private static function validarVariables(?string $nota): void
+    {
+        $desconocidas = CobranzaTtsService::variablesDesconocidas($nota);
+        if ($desconocidas !== []) {
+            throw ValidationException::withMessages([
+                'notas' => 'No conozco ' . implode(', ', $desconocidas) . ': se leería tal cual. Las variables son {nombre}, {saldo}, {fecha} y {numero_cliente}.',
+            ]);
+        }
+    }
 
     private const SIN_VARIABLES = 'Sin «Solo los que deben» el mensaje es el mismo para todos: quita {nombre}, {saldo}, {fecha} y {numero_cliente}.';
 

@@ -113,4 +113,18 @@ class VozCampanasTest extends TestCase
         $this->assertTrue(\App\Modules\Addons\CobranzaBlaster\Services\CobranzaTtsService::tieneVariables(\App\Modules\Addons\CobranzaBlaster\Services\CobranzaTtsService::PLANTILLA_COBRANZA));
         $this->assertFalse(\App\Modules\Addons\CobranzaBlaster\Services\CobranzaTtsService::tieneVariables('Mantenimiento el jueves {de 10 a 12}.'));
     }
+
+    public function test_variables_con_mayusculas_o_espacios_se_reconocen(): void
+    {
+        $this->assertSame('Hola {nombre}, debe {saldo}. Cliente {numero_cliente}.', CobranzaTtsService::normalizarVariables('Hola {Nombre}, debe { SALDO }. Cliente {Número Cliente}.'));
+        $this->assertTrue(CobranzaTtsService::tieneVariables('Hola {Nombre}'));
+        $this->assertSame([], CobranzaTtsService::variablesDesconocidas('Hola {Nombre}'));
+        $this->assertSame(['{saldo_total}'], CobranzaTtsService::variablesDesconocidas('Debe {saldo_total}'));
+        $this->assertSame(['{Cliente}'], CobranzaTtsService::variablesDesconocidas('Hola {Cliente}'));
+        // Texto entre llaves que no tiene forma de variable se lee bien: no es error.
+        $this->assertSame([], CobranzaTtsService::variablesDesconocidas('Mantenimiento el jueves {de 10 a 12}.'));
+
+        $texto = (new CobranzaTtsService())->textoCobranza('Hola {Nombre}, debe {SALDO}.', 'Ana', 10, null, '1');
+        $this->assertSame('Hola Ana, debe 10 pesos.', $texto);
+    }
 }

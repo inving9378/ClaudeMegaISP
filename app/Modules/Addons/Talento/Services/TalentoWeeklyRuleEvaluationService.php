@@ -13,6 +13,7 @@ use App\Modules\Addons\Talento\Support\PayWeek;
 use App\Services\CalculateBalanceSellerService;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Evalúa el desempeño semanal de un colaborador contra la(s) regla(s) que le
@@ -149,6 +150,7 @@ class TalentoWeeklyRuleEvaluationService
                 $unidad = match ($metricType) {
                     'tecnico' => 'puntos',
                     'mostrador' => 'pagos registrados',
+                    'llamadas' => 'llamadas contestadas',
                     default => 'ventas',
                 };
                 $avance[] = ['metrica' => $metricType, 'regla' => $rule->name, 'unidad' => $unidad,
@@ -184,6 +186,13 @@ class TalentoWeeklyRuleEvaluationService
 
         if ($rule->metric_type === 'calidad_senal') {
             return $this->evaluarCalidadSenal($colaborador, $week, $rule);
+        }
+
+        // Llamadas (29-nov): sin la central no se sabe cuántas contestó; se evalúa en la siguiente corrida
+        // en vez de dejarle un 0 que lo penalice.
+        if ($rule->metric_type === 'llamadas' && ! app(LlamadasAtendidasService::class)->deColaborador($colaborador->id, $this->ventanaDePago($week))['leido']) {
+            Log::warning("Reglas semanales: no se pudo leer la central; la regla de llamadas de #{$colaborador->id} se evalúa después.");
+            return null;
         }
 
         [$prospects, $sales] = $this->medirUnidades($rule->metric_type, $user, $colaborador, $week);
@@ -399,16 +408,26 @@ class TalentoWeeklyRuleEvaluationService
      * 'ventas' (ver más abajo): ninguna métrica de esta función respeta
      * todavía el corte fino de las 18:00, consistente entre las tres.
      */
+    /** La semana con los instantes del corte de pago (Sáb 18:00), aunque llegue solo con fechas. */
+    private function ventanaDePago(array $week): array
+    {
+        return isset($week['start_instant'], $week['end_instant'])
+            ? $week
+            : PayWeek::boundsFor(Carbon::parse($week['period_start'])->addDay());
+    }
+
     private function medirUnidades(string $metricType, User $user, TalentoColaborador $colaborador, array $week): array
     {
         if ($metricType === 'tecnico') {
             // Mismos instantes del corte que la liquidación; si llega una semana solo
             // con fechas, se rearma igual que lo hace el cálculo del pago.
-            $window = isset($week['start_instant'], $week['end_instant'])
-                ? $week
-                : PayWeek::boundsFor(Carbon::parse($week['period_start'])->addDay());
-            $puntos = app(LiquidationService::class)->countBillableUnits($colaborador->id, $window)['total'];
+            $puntos = app(LiquidationService::class)->countBillableUnits($colaborador->id, $this->ventanaDePago($week))['total'];
             return [0, (int) $puntos];
+        }
+
+        if ($metricType === 'llamadas') {
+            // Las mismas llamadas que suman puntos al pago (LlamadasAtendidasService), contadas una por una.
+            return [0, app(LlamadasAtendidasService::class)->deColaborador($colaborador->id, $this->ventanaDePago($week))['llamadas']];
         }
 
         if ($metricType === 'mostrador') {

@@ -28,7 +28,9 @@ class BlastCampanaJob implements ShouldQueue
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
     public int $timeout = 120;
-    public int $tries   = 1;
+
+    /** Una excepción y se da por fallido; esperar el turno (abajo) no cuenta como intento. */
+    public int $maxExceptions = 1;
 
     /**
      * Una llamada «marcando» sin noticias de Asterisk en este tiempo se perdió (el
@@ -49,12 +51,23 @@ class BlastCampanaJob implements ShouldQueue
      * Un solo pase del blaster a la vez, de cualquier campaña (25-nov, segunda revisión).
      * Dos pases juntos (el de la activación y el del cron, o dos campañas en los dos
      * workers) tomaban las mismas llamadas y le marcaban dos veces al mismo cliente, y
-     * se saltaban el tope de canales de la troncal. El que no consigue el turno se
-     * descarta: el cron vuelve a mandar uno en 5 minutos.
+     * se saltaban el tope de canales de la troncal.
+     *
+     * 29-nov: el que no consigue el turno espera 15 s y lo vuelve a intentar (hasta
+     * retryUntil). Antes se descartaba, y con dos campañas activas el cron las mandaba
+     * juntas a los dos workers: una se descartaba cada vez y casi no marcaba.
      */
     public function middleware(): array
     {
-        return [(new WithoutOverlapping('blaster'))->dontRelease()->expireAfter(300)];
+        // El candado vence poco después del tope del pase (120 s): si un worker muere a media pasada,
+        // los que esperan turno lo consiguen antes de su retryUntil.
+        return [(new WithoutOverlapping('blaster'))->releaseAfter(15)->expireAfter(180)];
+    }
+
+    /** Antes del siguiente envío del cron (cada 5 min): no se juntan pases de la misma campaña. */
+    public function retryUntil(): \DateTimeInterface
+    {
+        return now()->addMinutes(4);
     }
 
     public function handle(AmiConnectionService $ami, CobranzaTtsService $tts): void
@@ -81,7 +94,7 @@ class BlastCampanaJob implements ShouldQueue
             return;
         }
 
-        $this->recuperarSinNoticias($campana);
+        self::recuperarSinNoticias();
 
         // Canales simultáneos: los de la campaña o, si no se fijaron, el tope por omisión
         // (antes salían hasta 50 a la vez y la troncal rechazaba las que no cabían). Se
@@ -278,23 +291,31 @@ class BlastCampanaJob implements ShouldQueue
         return 'si';
     }
 
-    private function recuperarSinNoticias(CobranzaCampana $campana): void
+    /**
+     * Llamadas «marcando» sin noticias de Asterisk, de CUALQUIER campaña (29-nov: antes solo las
+     * de la campaña en turno; las de una campaña pausada o terminada se quedaban «marcando» para
+     * siempre y, como el tope de canales cuenta todas, las demás campañas dejaban de marcar).
+     */
+    public static function recuperarSinNoticias(): void
     {
-        $perdidas = CobranzaLlamada::where('campana_id', $campana->id)
-            ->where('estado', 'marcando')
+        $perdidas = CobranzaLlamada::where('estado', 'marcando')
             ->where('ultimo_intento_at', '<', now()->subMinutes(self::MINUTOS_SIN_NOTICIAS))
+            ->with('campana')
             ->get();
 
         foreach ($perdidas as $llamada) {
+            $campana = $llamada->campana;
             // Antes de volver a marcar, lo que dice el CDR de Asterisk: si se contestó (y el
             // listener no se enteró, p. ej. mientras se reiniciaba), queda contestada.
             $evento = self::eventoSegunCdr(self::disposicionesCdr((string) $llamada->ami_uniqueid));
+            // Una campaña que ya terminó no vuelve a marcar: su llamada queda en un estado final.
+            $sigueViva = $campana && $campana->estado !== 'completada';
             $cambio = ProcessCallResultJob::siguienteEstado(
-                $evento, 'marcando', (int) $llamada->intentos, (int) $campana->max_intentos
+                $evento, 'marcando', (int) $llamada->intentos, $sigueViva ? (int) $campana->max_intentos : (int) $llamada->intentos
             );
             $llamada->update([
                 'estado'             => $cambio['estado'],
-                'proximo_intento_at' => $cambio['reintentar'] ? now()->addMinutes($campana->minutos_entre_intentos) : null,
+                'proximo_intento_at' => $cambio['reintentar'] ? now()->addMinutes((int) ($campana->minutos_entre_intentos ?? 30)) : null,
             ]);
             CobranzaLlamadaEvento::create([
                 'llamada_id'  => $llamada->id,
@@ -305,8 +326,8 @@ class BlastCampanaJob implements ShouldQueue
         }
 
         if ($perdidas->isNotEmpty()) {
-            Log::warning("BlastCampanaJob: {$perdidas->count()} llamada(s) de la campaña #{$campana->id} sin noticias de Asterisk en "
-                . self::MINUTOS_SIN_NOTICIAS . ' min; se resolvieron con el CDR. ¿Está corriendo el servicio megaisp-campanas-ami?');
+            Log::warning("BlastCampanaJob: {$perdidas->count()} llamada(s) de las campañas #" . $perdidas->pluck('campana_id')->unique()->implode(', #')
+                . ' sin noticias de Asterisk en ' . self::MINUTOS_SIN_NOTICIAS . ' min; se resolvieron con el CDR. ¿Está corriendo el servicio megaisp-campanas-ami?');
         }
     }
 

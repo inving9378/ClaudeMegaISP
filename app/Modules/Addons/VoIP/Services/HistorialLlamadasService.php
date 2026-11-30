@@ -86,6 +86,18 @@ class HistorialLlamadasService
 
     // ── Normalización (pura: sin BD, probada en tests/Unit) ───────────────────
 
+    /** «grupo-3» → 3, de la fila dada o de la primera fila que pasó por un grupo; null si ninguna. */
+    public static function grupoDe(?array $fila, array $filas): ?int
+    {
+        foreach (array_merge($fila ? [$fila] : [], $filas) as $f) {
+            if (preg_match('/^grupo-(\d+)$/', (string) ($f['dcontext'] ?? ''), $m)) {
+                return (int) $m[1];
+            }
+        }
+
+        return null;
+    }
+
     /** PJSIP/1001-0000001a → 1001 ; PJSIP/web1003-… → web1003 ; Local/… → null */
     public static function endpointDe(?string $canal): ?string
     {
@@ -138,6 +150,7 @@ class HistorialLlamadasService
                 'timbro_a'           => [],
                 'grabacion'          => $conGrabacion['uniqueid'] ?? null,
                 'campana_llamada_id' => $campana,
+                'grupo_id'           => null,
             ];
         }
         $esTroncal = fn (?string $endpoint) => self::esTroncal($endpoint, $troncalCampanas);
@@ -247,6 +260,9 @@ class HistorialLlamadasService
             'timbro_a'    => array_map('strval', array_keys($timbro)),
             'grabacion'   => $conGrabacion['uniqueid'] ?? null,
             'campana_llamada_id' => null,
+            // Grupo de timbrado por el que entró (29-nov, para los puntos de Talento): el de la fila
+            // que contestó o, si no, el primero por el que pasó.
+            'grupo_id'    => self::grupoDe($contestada ?? null, $filas),
         ];
     }
 

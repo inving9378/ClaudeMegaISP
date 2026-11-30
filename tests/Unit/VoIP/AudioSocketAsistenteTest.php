@@ -219,4 +219,24 @@ class AudioSocketAsistenteTest extends TestCase
         $this->assertTrue($this->socket->colgado());
         $this->assertLessThan(1.0, microtime(true) - $t0, 'no termina de decir los 2 s');
     }
+
+    public function test_colgar_al_despedirse_manda_silencio_y_luego_el_aviso_de_error(): void
+    {
+        $t0 = microtime(true);
+        $this->socket->colgarLlamada();
+
+        $frames = $this->leerFramesDelServidor();
+        $this->assertGreaterThanOrEqual(0.35, microtime(true) - $t0, 'deja terminar la despedida');
+        $this->assertSame(0xff, end($frames)['tipo'], 'el aviso de error hace que Asterisk cuelgue en vez de seguir a la cola');
+        $this->assertCount(20, array_filter($frames, fn ($f) => $f['tipo'] === 0x10));
+    }
+
+    public function test_si_ya_colgaron_no_se_manda_nada(): void
+    {
+        fwrite($this->asterisk, $this->frame(0x00));
+        $this->socket->drenar();
+        $this->socket->colgarLlamada();
+
+        $this->assertSame([], $this->leerFramesDelServidor());
+    }
 }

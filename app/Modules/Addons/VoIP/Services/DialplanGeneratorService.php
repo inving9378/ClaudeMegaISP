@@ -259,6 +259,9 @@ class DialplanGeneratorService
             ...self::lineasGrabar(),
             " same = n,Playback(beep)  ; contestador — María (si le toca esta llamada) sigue justo después",
             ...($botHabilitado ? [
+                // Una sola vez por llamada (29-nov): con el respaldo «repetir» la llamada vuelve a s,1 y
+                // la asistente contestaba de nuevo justo después de decir «te comunico con una persona».
+                " same = n,GotoIf(\$[\"\${BOT_HECHO}\" = \"1\"]?sigue_bot)",
                 " same = n,TrySystem(nc -z -w1 {$botHost} {$botPort})  ; Fase 6 — pre-vuelo: sin esto, un AudioSocket() a un daemon caído cuelga el canal en vez de seguir a la cola (ver nota arriba)",
                 " same = n,GotoIf(\$[\"\${SYSTEMSTATUS}\" != \"SUCCESS\"]?sigue_bot)",
                 // AudioSocket solo manda el UUID: ahí va el número del que llama (27-nov) para que
@@ -268,6 +271,7 @@ class DialplanGeneratorService
                 " same = n,Set(BOT_NUM=ffffffffffffffff\${FILTER(0-9,\${CALLERID(num)})})",
                 " same = n,Set(BOT_NUM=\${BOT_NUM:-16})",
                 " same = n,Set(BOT_UUID=\${UUID():0:14}" . AudioSocketServer::MARCA_NUMERO . "-\${BOT_NUM:0:4}-\${BOT_NUM:4:12})",
+                " same = n,Set(BOT_HECHO=1)",
                 " same = n,AudioSocket(\${BOT_UUID},{$botHostPuerto})  ; el daemon decide en vivo si atiende (piloto/horario)",
                 " same = n(sigue_bot),NoOp(Fase 6 — fin del intento de bot)",
             ] : []),

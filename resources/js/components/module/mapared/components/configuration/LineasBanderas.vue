@@ -6,8 +6,9 @@
                 <!-- #2231: salida de splitter = contorno gris y encima el color de la cola o del hilo; mismas hormigas. -->
                 <template v-if="t.partes">
                     <g v-for="(p, i) in t.partes" :key="i" :data-parte="p.nombre">
-                        <path class="mr-lin__contorno" :d="p.d" />
-                        <path v-if="!t.luz" class="mr-lin__color" :style="{ stroke: p.color }" :d="p.d" />
+                        <path class="mr-lin__contorno" :class="{ 'mr-lin__contorno--cliente': p.nombre === 'cliente' }" :d="p.d" />
+                        <!-- #2320: la línea de un cliente lleva siempre las hormigas, del color de su potencia. -->
+                        <path v-if="!t.luz && p.nombre !== 'cliente'" class="mr-lin__color" :style="{ stroke: p.color }" :d="p.d" />
                         <path v-else class="mr-cable__hormigas mr-lin__hormigas" :style="{ stroke: p.color }" :d="p.d" />
                     </g>
                 </template>
@@ -57,6 +58,7 @@
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { colorPorNumero } from "../../../../../helpers/coloresFibra";
 import { fondoDibujo, salidaDeSplitter, trazo } from "../../helper/curvaBanderas";
+import { HEX_POTENCIA } from "../../helper/splitterBanderas";
 
 defineOptions({ name: "LineasBanderas" });
 
@@ -85,7 +87,7 @@ const medir = () => {
     const borde = (entrada, izq) => {
         const vistos = bordes[Number(izq)];
         if (!vistos.has(entrada)) {
-            const partes = entrada.matches(".mr-spl") ? [entrada] : [...entrada.querySelectorAll(".mr-ban__cable, .mr-ban__bandera")];
+            const partes = entrada.matches(".mr-spl, .mr-spl__lado") ? [entrada] : [...entrada.querySelectorAll(".mr-ban__cable, .mr-ban__bandera")];
             const xs = partes.map((e) => e.getBoundingClientRect()[izq ? "right" : "left"]);
             vistos.set(entrada, (izq ? Math.max(...xs) : Math.min(...xs)) - base.left);
         }
@@ -93,7 +95,7 @@ const medir = () => {
     };
     // #2174 — las tarjetas de splitter van al centro: ni el rombo ni su texto deben caer encima. Ya incluyen lo que
     // se movieron (#2231), porque se miden en pantalla.
-    const tarjetas = [...raiz.querySelectorAll(".mr-spl")].map((e) => {
+    const tarjetas = [...raiz.querySelectorAll(".mr-spl, .mr-spl__lado")].map((e) => {
         const r = e.getBoundingClientRect();
         return { x0: r.left - base.left, x1: r.right - base.left, y0: r.top - base.top, y1: r.bottom - base.top };
     });
@@ -114,7 +116,8 @@ const medir = () => {
         const el = anclas.get(clave);
         if (!el) return null;
         // Un puerto de splitter dice por qué lado sale (`data-sale`); en una entrada, el lado que mira al centro.
-        const entrada = el.closest(".mr-ban__entrada, .mr-spl");
+        // #2320: la bandera de un cliente cuelga del splitter pero es su propio borde (`.mr-spl__lado`).
+        const entrada = el.closest(".mr-ban__entrada, .mr-spl__lado, .mr-spl");
         const izq = el.dataset.sale ? el.dataset.sale === "der" : entrada.classList.contains("mr-ban__entrada--izq");
         const r = el.getBoundingClientRect();
         let y = r.top + Math.min(r.height / 2, 22);
@@ -138,6 +141,13 @@ const medir = () => {
         const hilo = l.salida.hilo ? colorPorNumero(l.salida.hilo).hex : cola;
         // De `a` a `b`: si el splitter es `b`, cada mitad se recorre al revés.
         const deAaB = (pts) => (desdeA ? pts : [...pts].reverse());
+        const db = l.calidad === "sin-dato" ? "—" : Number(l.uniones[0].data.loss_insertion_db).toFixed(2);
+        // #2320 — hacia un cliente: un solo trazo, del splitter a la bandera.
+        if (l.salida.cliente) {
+            const d = `${trazo(g.cola)}${trazo(g.hilo).replace(/^M[^C]+/, "")}`;
+            const partes = [{ nombre: "cliente", color: HEX_POTENCIA[l.salida.cliente.nivel], d }];
+            return { partes, rotulo: null, db, x: g.rombo[0], y: g.rombo[1], dirSalida: s.dir };
+        }
         const partes = [
             { nombre: "cola", puntos: deAaB(g.cola), color: cola },
             { nombre: "hilo", puntos: deAaB(g.hilo), color: hilo },
@@ -149,7 +159,6 @@ const medir = () => {
             rotulos.set(lugar, n + 1);
             rotulo = { x: h.fuera + h.dir * 6, y: h.y - 9 - n * 14, dir: h.dir, texto: `hilo ${l.salida.hilo}` };
         }
-        const db = l.calidad === "sin-dato" ? "—" : Number(l.uniones[0].data.loss_insertion_db).toFixed(2);
         return { partes, rotulo, db, x: g.rombo[0], y: g.rombo[1], dirSalida: s.dir };
     };
     trazos.value = props.lineas.flatMap((l) => {
@@ -218,6 +227,8 @@ watch(() => [props.lineas, props.movidos], () => nextTick(pedir));
 .mr-lin__svg .mr-lin__contorno { stroke: #8a959c; stroke-width: 6; }
 .mr-lin__svg .mr-lin__color { stroke-width: 4; }
 .mr-lin__svg .mr-lin__hormigas { stroke-width: 4px; }
+/* #2320: contorno claro detrás de la línea del cliente. */
+.mr-lin__svg .mr-lin__contorno--cliente { stroke: #cfd8dc; stroke-width: 8; }
 .mr-lin__db { position: absolute; z-index: 3; transform: translate(-50%, -50%); padding: 0 3px; font-size: 10px; line-height: 13px; white-space: nowrap; border-radius: 3px; background: #546e7a; color: #fff; }
 .mr-lin__db--lado { transform: translateY(-50%); }
 .mr-lin__db--lado[data-dir="-1"] { transform: translate(-100%, -50%); }

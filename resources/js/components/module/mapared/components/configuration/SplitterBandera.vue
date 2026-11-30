@@ -38,7 +38,7 @@
                 </button>
             </div>
             <div class="mr-spl__salidas" :style="{ gridTemplateRows: `repeat(${filas}, auto)` }">
-                <span v-for="p in splitter.salidas" :key="p.port.id" class="mr-spl__salida">
+                <span v-for="p in splitter.salidas" :key="p.port.id" class="mr-spl__salida" :class="{ 'mr-spl__salida--cliente': p.cliente }">
                     <!-- #2231: pérdida de la fusión de esta salida pegada a su número (el mismo dato que su rombo). -->
                     <button
                         v-if="p.fusion"
@@ -65,6 +65,9 @@
                     </button>
                     <span v-else class="mr-spl__db mr-spl__db--vacio" aria-hidden="true"></span>
                     <button type="button" v-bind="atributos(p, ladoSalida)" @pointerdown.stop.prevent="tomar($event, p)">{{ p.etiqueta }}</button>
+                    <!-- #2320: al lado de la salida, su cliente (la bandera la pone quien nos usa) o «Libre». -->
+                    <div v-if="p.cliente" class="mr-spl__lado" @pointerdown.stop><slot name="cliente" :salida="p" :lado="ladoEntrada" /></div>
+                    <div v-else-if="p.libre" class="mr-spl__lado mr-spl__lado--libre">Libre</div>
                 </span>
             </div>
         </div>
@@ -93,7 +96,15 @@ const emit = defineEmits(["punto", "editar", "eliminar", "mover", "soltar", "can
 // lugar para la cola y el rombo de cada lado. `MEDIO` = la mitad del ancho de la tarjeta (columna del centro).
 const MEDIO = 78;
 const ORILLA = MEDIO + COLA_SALIDA + 50;
-const estiloLugar = computed(() => ({ translate: `clamp(calc(${ORILLA}px - 50cqw), ${props.lugar.dx}px, calc(50cqw - ${ORILLA}px)) ${props.lugar.dy}px` }));
+// #2320: del lado de las salidas cuelgan las banderas de cliente (`ANCHO_LADO`, igual que en el CSS); la tarjeta queda
+// corrida la mitad de eso y de ese lado el tope es la orilla de las banderas.
+const ANCHO_LADO = 380;
+const estiloLugar = computed(() => {
+    const salidasDer = props.splitter.orientacion === "right";
+    const min = `${(salidasDer ? ORILLA : MEDIO) + ANCHO_LADO / 2}px - 50cqw`;
+    const max = `50cqw - ${(salidasDer ? MEDIO : ORILLA) + ANCHO_LADO / 2}px`;
+    return { translate: `clamp(calc(${min}), ${props.lugar.dx}px, calc(${max})) ${props.lugar.dy}px` };
+});
 let soltarEscuchas = null;
 const arrastrando = ref(false);
 // Lo que dentro de la cabecera es un botón: con él no empieza el arrastre.
@@ -113,6 +124,8 @@ const mover = (e) => {
     const x = Math.round(r.left - marco.left - tarjeta.offsetLeft);
     const y = props.lugar.dy;
     const lado = COLA_SALIDA + 50;
+    const salidasDer = props.splitter.orientacion === "right";
+    const [margenIzq, margenDer] = salidasDer ? [lado, ANCHO_LADO] : [ANCHO_LADO, lado];
     const entre = (v, min, max) => Math.round(Math.min(Math.max(v, min), max));
     // #2231: hacia abajo, hasta donde llegan las entradas de la caja o, si es más, una vez su propio alto.
     const fondoEntradas = Math.max(0, ...[...tarjeta.offsetParent.querySelectorAll(".mr-ban__entrada")].map((n) => n.getBoundingClientRect().bottom - marco.top));
@@ -120,7 +133,7 @@ const mover = (e) => {
     let ultimo = null;
     const alMover = (m) => {
         ultimo = {
-            dx: entre(x + m.clientX - e.clientX, x - (r.left - marco.left) + lado, x + (marco.right - r.right) - lado),
+            dx: entre(x + m.clientX - e.clientX, x - (r.left - marco.left) + margenIzq, x + (marco.right - r.right) - margenDer),
             dy: topeVertical(y + m.clientY - e.clientY, tarjeta.offsetTop, abajo),
         };
         emit("mover", ultimo);
@@ -157,8 +170,8 @@ onBeforeUnmount(() => soltarEscuchas?.());
 const AZUL = "#1e88e5";
 const ladoEntrada = computed(() => (props.splitter.orientacion === "right" ? "izq" : "der"));
 const ladoSalida = computed(() => (ladoEntrada.value === "izq" ? "der" : "izq"));
-// Hasta 16 salidas en una columna; con más, se reparten en columnas de 16.
-const filas = computed(() => Math.min(Math.max(props.splitter.salidas.length, 1), 16));
+// #2320: una sola columna de salidas: al lado de cada una va su cliente o «Libre».
+const filas = computed(() => Math.max(props.splitter.salidas.length, 1));
 
 const jalable = (p) => props.hasEdit && p.libre;
 const estilo = (p) => {
@@ -213,7 +226,12 @@ const tomar = (evento, p) => jalable(p) && emit("punto", { evento, puerto: p.por
 .mr-spl__salidas { display: grid; grid-auto-flow: column; gap: 4px; margin-left: auto; }
 .mr-spl--left .mr-spl__salidas { margin-left: 0; margin-right: auto; }
 /* #2231: cada salida = su pérdida (hacia dentro) + su número (hacia la orilla, de donde sale la línea). */
-.mr-spl__salida { display: flex; align-items: center; justify-content: flex-end; gap: 2px; }
+.mr-spl__salida { position: relative; display: flex; align-items: center; justify-content: flex-end; gap: 2px; min-height: 24px; }
+/* #2320: filas altas solo donde hay cliente; su bandera (76 px) queda centrada en la salida, sin tocar a las vecinas. */
+.mr-spl__salida--cliente { min-height: 80px; }
+.mr-spl__lado { position: absolute; top: 50%; left: calc(100% + 91px); width: 296px; transform: translateY(-50%); }
+.mr-spl--left .mr-spl__lado { left: auto; right: calc(100% + 91px); }
+.mr-spl__lado--libre { height: 22px; font-size: 11px; line-height: 20px; text-align: center; border: 1px dashed #90a4ae; border-radius: 4px; background: var(--ban-bg); color: var(--ban-sub); }
 .mr-spl--left .mr-spl__salida { flex-direction: row-reverse; }
 .mr-spl__db { flex: none; min-width: 44px; height: 16px; padding: 0 3px; border: 0; border-radius: 3px; font-size: 10px; line-height: 16px; white-space: nowrap; text-align: center; background: #546e7a; color: #fff; cursor: default; }
 .mr-spl__db:not(:disabled) { cursor: pointer; }

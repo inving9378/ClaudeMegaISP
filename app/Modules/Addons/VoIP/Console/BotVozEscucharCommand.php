@@ -265,7 +265,9 @@ class BotVozEscucharCommand extends Command
     {
         $esCliente = $cliente && ! empty($cliente['found']) && trim((string) $config->greeting_customer) !== '';
         $plantilla = $esCliente ? (string) $config->greeting_customer : (string) $config->greeting_lead;
-        $nombre = $esCliente ? trim((string) ($cliente['nombre_pila'] ?? '')) : '';
+        // Con un número adicional de la ficha (puede ser un familiar) no se saluda por nombre.
+        $porNombre = $esCliente && ($cliente['coincidencia'] ?? 'principal') === 'principal';
+        $nombre = $porNombre ? trim((string) ($cliente['nombre_pila'] ?? '')) : '';
 
         $texto = str_replace('[nombre]', $nombre, $plantilla);
         // «Hola , bienvenido» / «Hola  bienvenido» cuando no hay nombre.
@@ -308,7 +310,10 @@ class BotVozEscucharCommand extends Command
         }
         try {
             $clientes = app(IABotCustomerService::class);
-            $cliente = $clientes->identifyCustomer($numero);
+            $cliente = $clientes->identificarParaAsistente($numero);
+            if (! empty($cliente['ambiguo'])) {
+                $this->log("{$numero} está en {$cliente['fichas']} fichas de personas distintas: se atiende sin datos de ninguna.");
+            }
             if (empty($cliente['found'])) {
                 return null;
             }
@@ -375,6 +380,7 @@ class BotVozEscucharCommand extends Command
 
         $turno = 0;
         $silencios = 0;
+        $colgar = false;
         $inicio = time();
         // Sin voz no hay conversación: si ni el saludo sale, la llamada sigue directo a la cola.
         $transferido = ! $this->decir($socket, $tts, $saludo, $voz, $conversacion, true);
@@ -383,6 +389,9 @@ class BotVozEscucharCommand extends Command
         while (! $transferido && ! $socket->colgado() && $turno < $config->max_turns && (time() - $inicio) < $config->max_duration_seconds) {
             $wav = $socket->escucharTurno(self::SILENCIO_FIN_TURNO_MS, (int) $config->timeout_seconds);
             if ($socket->colgado()) {
+                if ($wav) {
+                    @unlink($wav);
+                }
                 break;
             }
 
@@ -440,7 +449,7 @@ class BotVozEscucharCommand extends Command
             $socket->detenerFondo($fondo);
             $msEspera = (int) round((microtime(true) - $finDelCliente) * 1000);
 
-            $this->log("{$uuid}: «{$texto}» → «{$respuesta['texto_hablado']}»" . ($respuesta['transferir'] ? ' [TRANSFERIR]' : '')
+            $this->log("{$uuid}: «{$texto}» → «{$respuesta['texto_hablado']}»" . ($respuesta['transferir'] ? ' [TRANSFERIR]' : '') . (($respuesta['colgar'] ?? false) ? ' [COLGAR]' : '')
                 . " — STT={$msStt}ms IA={$msLlm}ms voz={$msTts}ms, espera total={$msEspera}ms");
 
             if ($audio['success'] ?? false) {
@@ -458,12 +467,16 @@ class BotVozEscucharCommand extends Command
                 $transferido = true;
                 break;
             }
+            if ($respuesta['colgar'] ?? false) {
+                $colgar = true;
+                break;
+            }
 
             $turno++;
         }
 
         // Se acabaron los turnos o el tiempo, o dos silencios: se avisa antes de pasar a la cola.
-        if (! $socket->colgado() && ! $transferido) {
+        if (! $socket->colgado() && ! $transferido && ! $colgar) {
             $transferido = true;
         }
         if ($transferido && ! $socket->colgado() && ! $conversacion->escalated) {
@@ -474,18 +487,23 @@ class BotVozEscucharCommand extends Command
             $conversacion->transferred_at = now();
         }
 
-        $colgado = $socket->colgado();
+        $colgado = $socket->colgado() || $colgar;
         $conversacion->ended_at = now();
         $conversacion->duration = time() - $inicio;
         $conversacion->status   = $colgado ? 'completed' : 'transferred';
         $conversacion->save();
 
-        // Primero se suelta la llamada (sigue a la cola sin esperar) y la línea; luego el análisis.
-        $socket->cerrar();
+        // Primero se suelta la llamada (sigue a la cola sin esperar, o se cuelga si se despidió)
+        // y la línea; luego el análisis.
+        if ($colgar && ! $socket->colgado()) {
+            $socket->colgarLlamada();
+        } else {
+            $socket->cerrar();
+        }
         flock($linea, LOCK_UN);
         fclose($linea);
 
-        $this->log("{$uuid}: termina — {$conversacion->status}, {$turno} turnos, \${$conversacion->cost_usd}");
+        $this->log("{$uuid}: termina — {$conversacion->status}" . ($colgar ? ' (se despidió y colgó)' : '') . ", {$turno} turnos, $" . number_format((float) $conversacion->cost_usd, 6));
 
         try {
             $cerebro->analizar($conversacion);

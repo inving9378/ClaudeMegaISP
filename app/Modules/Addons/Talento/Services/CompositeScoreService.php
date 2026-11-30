@@ -107,8 +107,10 @@ class CompositeScoreService
                 ->sum('points');
 
             $external = (int) $this->projectSvc->pointsForColaboradorInPeriod($colId, $wStart, $wEnd);
+            $llamadas = app(LlamadasAtendidasService::class)
+                ->deColaborador($colId, ['start_instant' => $wStart, 'end_instant' => $wEnd])['puntos'];
 
-            $pcts[] = min(($internal + $external) / $weeklyQuota, 1.0);
+            $pcts[] = min(($internal + $external + $llamadas) / $weeklyQuota, 1.0);
         }
 
         return count($pcts) > 0 ? round((array_sum($pcts) / count($pcts)) * 100, 1) : 0.0;

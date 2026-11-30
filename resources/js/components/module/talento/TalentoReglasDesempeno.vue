@@ -29,6 +29,37 @@
         una regla propia en su ficha → Compensación.
       </p>
 
+      <!-- 29-nov-2026: las llamadas que contesta quien está en un grupo de timbrado suman puntos a su semana
+           (mismo conteo del pago) y se pueden poner como métrica «Llamadas» en una regla. -->
+      <div class="tc-card mb-3 tc-llamadas">
+        <div class="d-flex flex-wrap align-items-end gap-3">
+          <div class="flex-grow-1" style="min-width: 260px">
+            <div class="fw-semibold"><i class="fa fa-phone me-1" aria-hidden="true"></i>Llamadas de los grupos de timbrado</div>
+            <div class="small text-muted">
+              Cada llamada de un cliente que entra por un grupo y contesta alguien del grupo suma estos puntos a su
+              semana (cuentan para la cuota y la sobreproducción).
+              <span v-if="llamadas.cargado">Hoy hay {{ llamadas.contestan }} {{ llamadas.contestan === 1 ? 'persona' : 'personas' }} con extensión en un grupo.</span>
+            </div>
+          </div>
+          <div>
+            <label class="form-label small mb-1" for="tc-puntos-llamada">Puntos por llamada contestada</label>
+            <div class="d-flex gap-2">
+              <input id="tc-puntos-llamada" v-model="llamadas.puntos" type="number" min="0" max="100" step="0.5"
+                     class="form-control" style="width: 110px" :disabled="!llamadas.cargado || llamadas.guardando">
+              <button class="tc-btn tc-btn-primary" :disabled="!llamadas.cargado || llamadas.guardando || !llamadasCambiaron" @click="guardarLlamadas">
+                <i class="fa" :class="llamadas.guardando ? 'fa-spinner fa-spin' : 'fa-save'" aria-hidden="true"></i> Guardar
+              </button>
+            </div>
+          </div>
+        </div>
+        <div v-if="llamadas.error" class="small text-danger mt-2" role="alert">{{ llamadas.error }}</div>
+        <div v-else-if="llamadas.cambios.length" class="small text-muted mt-2">
+          Último cambio: {{ llamadas.cambios[0].puntos }} {{ Number(llamadas.cambios[0].puntos) === 1 ? 'punto' : 'puntos' }}
+          desde {{ formatDate(llamadas.cambios[0].desde) }}<span v-if="llamadas.cambios[0].por"> ({{ llamadas.cambios[0].por }})</span>.
+          Las llamadas de antes conservan lo que valían.
+        </div>
+      </div>
+
       <div v-if="loadingRules" class="text-center py-4"><i class="fa fa-spinner fa-spin"></i></div>
       <div v-else-if="rules.length === 0" class="text-center text-muted py-4">Sin reglas definidas todavía.</div>
       <div v-else class="table-responsive">
@@ -227,6 +258,7 @@
                   <option value="tecnico">Técnico — puntos de trabajos validados (lo mismo que cuenta el pago)</option>
                   <option value="mostrador">Mostrador — pagos capturados</option>
                   <option value="calidad_senal">Calidad de señal — instalaciones fuera de rango (dBm)</option>
+                  <option value="llamadas">Llamadas — llamadas de grupo contestadas</option>
                 </select>
                 <div class="form-text">
                   Decide qué cuenta el motor como "unidades" de esta regla. "Ventas" es el único modo
@@ -478,6 +510,8 @@ export default {
       pendingEvaluations: [], loadingPending: true, confirmingId: null, asistenciaPendientes: [],
 
       ruleModal: this.emptyRuleModal(),
+
+      llamadas: { cargado: false, puntos: 1, guardado: 1, contestan: 0, cambios: [], guardando: false, error: '' },
     };
   },
   computed: {
@@ -489,11 +523,15 @@ export default {
     pendingCount() {
       return this.pendingEvaluations.length + this.asistenciaPendientes.length;
     },
+    llamadasCambiaron() {
+      return this.llamadas.puntos !== '' && Number(this.llamadas.puntos) !== Number(this.llamadas.guardado);
+    },
   },
   async mounted() {
     await Promise.all([this.loadPuestos(), this.loadPenaltyTypes(), this.loadTiposOrden()]);
     this.loadRules();
     this.loadPending();
+    this.loadLlamadas();
   },
   methods: {
     emptyRuleModal() {
@@ -514,10 +552,34 @@ export default {
       return new Date(d).toLocaleDateString('es-MX');
     },
     metricLabel(metricType) {
-      return { ventas: 'Ventas', tecnico: 'Técnico', mostrador: 'Mostrador', calidad_senal: 'Calidad de señal' }[metricType] ?? 'Ventas';
+      return { ventas: 'Ventas', tecnico: 'Técnico', mostrador: 'Mostrador', calidad_senal: 'Calidad de señal', llamadas: 'Llamadas' }[metricType] ?? 'Ventas';
     },
     unitLabel(metricType) {
-      return { tecnico: 'puntos', mostrador: 'pagos capturados', ventas: 'ventas', calidad_senal: 'instalaciones fuera de rango' }[metricType] ?? 'unidades';
+      return { tecnico: 'puntos', mostrador: 'pagos capturados', ventas: 'ventas', calidad_senal: 'instalaciones fuera de rango', llamadas: 'llamadas contestadas' }[metricType] ?? 'unidades';
+    },
+    aplicarLlamadas(data) {
+      this.llamadas = { ...this.llamadas, cargado: true, puntos: data.puntos, guardado: data.puntos, contestan: data.contestan, cambios: data.cambios || [], error: '' };
+    },
+    async loadLlamadas() {
+      try {
+        const { data } = await axios.get('/talento/api/reglas-desempeno/llamadas');
+        this.aplicarLlamadas(data);
+      } catch (e) {
+        this.llamadas.error = 'No se pudo leer cuántos puntos vale una llamada.';
+      }
+    },
+    async guardarLlamadas() {
+      this.llamadas.guardando = true;
+      this.llamadas.error = '';
+      try {
+        const { data } = await axios.put('/talento/api/reglas-desempeno/llamadas', { puntos: Number(this.llamadas.puntos) });
+        this.aplicarLlamadas(data);
+      } catch (e) {
+        const errores = e.response?.data?.errors;
+        this.llamadas.error = (errores && Object.values(errores)[0]?.[0]) || e.response?.data?.message || 'No se pudo guardar.';
+      } finally {
+        this.llamadas.guardando = false;
+      }
     },
     vacioANull(v) { return v === '' || v === undefined ? null : v; },
     // Nombre del puesto como en la ficha (un rol que ya no es puesto se muestra tal cual).

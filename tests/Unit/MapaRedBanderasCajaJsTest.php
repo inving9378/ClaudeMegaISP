@@ -104,6 +104,17 @@ class MapaRedBanderasCajaJsTest extends TestCase
         $this->assertSame([[700, $hilo], [700, $hilo], [503, $hilo], [700, 503], [700, 503], 'error', 'error', 'error', 'error'], $s['planes']);
     }
 
+    public function test_cliente_en_un_puerto_del_splitter(): void
+    {
+        $c = $this->r()['clientes'];
+        $this->assertSame([[false, 40, 'Cliente 1040'], [false, 41, 'Cliente 1041'], [true, null, null], [true, null, null]], $c['salidas']);
+        // La línea va de la salida a la bandera (aunque la unión se guardara al revés) y toma el color de la potencia.
+        $this->assertSame([['p:501', 'c:900', 'a', 'verde', null], ['c:901', 'p:502', 'b', 'gris', null]], $c['lineas']);
+        $this->assertSame(4, $c['sinClientes']);
+        $this->assertSame(['verde', 'verde', 'ambar', 'ambar', 'rojo', 'rojo', 'gris', 'gris', 'gris'], $c['niveles']);
+        $this->assertSame(['verde', 'rojo', 'ambar', 'ambar', 'gris', 'ambar'], $c['franjas']);
+    }
+
     public function test_hormigas_solo_con_olt_y_en_el_sentido_de_la_luz(): void
     {
         $l = $this->r()['luz'];

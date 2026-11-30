@@ -1,17 +1,15 @@
 import { ref, computed, shallowRef } from "vue";
 import axios from "axios";
-import { alternarFija, cargarFijas, claveAlmacen, guardarFijas, motivoSinRuta, textoContador, claveUltimas, recordarApagadas, tituloBotonRutas, urlDeRuta, puertosEncendidos, refDeRuta, rutasDelPuerto, eventosDelPunto, AVISO_TOPE, TOPE_RUTAS_FIJAS } from "../components/module/mapared/helper/rutasFijas";
+import { alternarFija, cargarFijas, claveAlmacen, guardarFijas, motivoSinRuta, claveUltimas, recordarApagadas, tituloBotonRutas, urlDeRuta, puertosEncendidos, refDeRuta, rutasDelPuerto, eventosDelPunto, AVISO_TOPE, TOPE_RUTAS_FIJAS } from "../components/module/mapared/helper/rutasFijas";
 import { expandir, grafoDeSite } from "../components/module/mapared/helper/trazoSite";
 import { leerListasDelUsuario, quitarDeListas } from "../components/module/mapared/helper/rutasEncendidasMapa";
 
 // #1898 — estado compartido (Site): lo usan SvgConnections (dibuja) y la cabecera (contador y «Apagar todas»).
 export const rutasFijas = ref([]);
 export const avisoRutasFijas = ref(null);
-export const contadorRutasFijas = computed(() => textoContador(rutasFijas.value.length));
 let clave = null;
 // #2065 — las últimas rutas apagadas de este site, para volver a encenderlas desde la barra.
 export const ultimasApagadas = ref([]);
-export const tituloRutas = computed(() => tituloBotonRutas(rutasFijas.value.length, ultimasApagadas.value.length > 0));
 const recordar = (lista) => {
     ultimasApagadas.value = lista;
     if (clave) guardarFijas(almacen(), claveUltimas(clave), lista);
@@ -27,10 +25,12 @@ const usuario = () => document.querySelector('meta[name="user-id"]')?.content ||
 const otrasRutas = ref([]);
 const puertosPorRuta = ref({});
 const pidiendo = new Map();
-const releerOtras = () => {
+export const releerOtras = () => {
     otrasRutas.value = leerListasDelUsuario(almacen(), usuario()).filter((l) => l.clave !== clave).flatMap((l) => l.ids);
 };
-const todasLasRutas = computed(() => [...new Set([...rutasFijas.value, ...otrasRutas.value])]);
+export const todasLasRutas = computed(() => [...new Set([...rutasFijas.value, ...otrasRutas.value])]);
+// #2311 — la insignia y «Apagar todas» del site cuentan lo mismo que el mapa: todas las listas del usuario.
+export const tituloRutas = computed(() => tituloBotonRutas(todasLasRutas.value.length, ultimasApagadas.value.length > 0));
 // #2218 — trazo dentro del site abierto (latiguillos y caras del organizador) y tipo de conector de cada puerto.
 const trazoSite = shallowRef({ grafo: new Map(), conectores: new Map(), firma: "" });
 let tieneHilo = () => false; // lo da la pantalla del site (useHilosPuerto)
@@ -102,7 +102,7 @@ const cambiar = (puertoId) => {
 };
 /** Apaga una ruta guardada esté en la lista que esté (este site, otro o el mapa). */
 const apagarRuta = (id) => {
-    if (rutasFijas.value.includes(id)) recordarUna(id);
+    recordarUna(id);
     quitarDeListas(almacen(), usuario(), id);
     rutasFijas.value = rutasFijas.value.filter((x) => x !== id);
     releerOtras();
@@ -130,26 +130,29 @@ export const alternarRutaDePuerto = async (elementId) => {
     duenas.forEach(apagarRuta);
 };
 export const eventosPunto = (elementId) => eventosDelPunto(() => alternarRutaDePuerto(elementId));
+/** #2311 — apaga las de este site, las de otros sites y las del mapa. */
 export const apagarTodasRutas = () => {
-    const antes = rutasFijas.value;
+    releerOtras();
+    const antes = todasLasRutas.value;
     if (antes.length) recordar(recordarApagadas([], antes));
+    antes.forEach((id) => quitarDeListas(almacen(), usuario(), id));
     rutasFijas.value = [];
-    antes.forEach((id) => avisarMapa(id, false));
-    avisoRutasFijas.value = null;
     if (clave) guardarFijas(almacen(), clave, []);
     releerOtras();
+    avisoRutasFijas.value = null;
+    antes.forEach((id) => avisarMapa(id, false));
 };
-/** #2065 — enciende otra vez las últimas apagadas; sin nada guardado no hace nada. */
+/** #2065 — enciende otra vez las últimas apagadas (en la lista de este site); con alguna encendida no hace nada. */
 export const reencenderUltimas = () => {
-    if (rutasFijas.value.length || !ultimasApagadas.value.length) return Promise.resolve();
+    releerOtras();
+    if (todasLasRutas.value.length || !ultimasApagadas.value.length) return Promise.resolve();
     rutasFijas.value = [...ultimasApagadas.value];
     if (clave) guardarFijas(almacen(), clave, rutasFijas.value);
     avisoRutasFijas.value = null;
-    releerOtras();
     rutasFijas.value.forEach((id) => avisarMapa(id, true));
     return cargarTodas();
 };
-export const alternarTodasRutas = () => (rutasFijas.value.length ? apagarTodasRutas() : reencenderUltimas());
+export const alternarTodasRutas = () => (todasLasRutas.value.length ? apagarTodasRutas() : reencenderUltimas());
 // #1947 — apagar desde el panel del mapa: la lista visible del modal (si está abierta) y la guardada se mantienen iguales.
 export const quitarRutaFija = (id) => {
     if (rutasFijas.value.includes(id)) {

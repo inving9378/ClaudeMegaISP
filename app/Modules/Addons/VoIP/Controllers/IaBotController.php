@@ -219,6 +219,7 @@ class IaBotController extends Controller
             'saludo'     => $saludo,
             'respuesta'  => $r['texto_hablado'],
             'transferir' => $r['transferir'],
+            'colgar'     => $r['colgar'] ?? false,
             'costo_usd'  => round($r['costo_usd'], 5),
             'ms'         => $ms,
             'error'      => $r['error'] ?? null,
@@ -407,9 +408,9 @@ class IaBotController extends Controller
         if (trim((string) $numero) === '') {
             return null;
         }
-        $cliente = $clientes->identifyCustomer($numero);
+        $cliente = $clientes->identificarParaAsistente($numero);
         if (empty($cliente['found'])) {
-            return ['found' => false];
+            return ['found' => false, 'ambiguo' => ! empty($cliente['ambiguo'])];
         }
 
         return $cliente + $clientes->contextoParaBot((int) $cliente['id']);
@@ -422,7 +423,7 @@ class IaBotController extends Controller
             return null;
         }
         if (empty($cliente['found'])) {
-            return ['encontrado' => false];
+            return ['encontrado' => false, 'ambiguo' => ! empty($cliente['ambiguo'])];
         }
 
         return [

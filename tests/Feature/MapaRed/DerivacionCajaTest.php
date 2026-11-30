@@ -7,6 +7,7 @@ use App\Modules\Addons\MapaRed\Models\MapaRedDevicePort;
 use App\Modules\Addons\MapaRed\Models\MapaRedFiber;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\PermissionRegistrar;
 use Tests\TestCase;
@@ -196,6 +197,32 @@ class DerivacionCajaTest extends TestCase
         $this->assertCount(1, $conPuertos);
         $this->assertNotSame($dev, $conPuertos[0]['id']);
         $this->assertSame([], $nuevo['entradas']);
+    }
+
+    public function test_caja_de_empalme_trae_ficha_plan_y_ultima_potencia_sin_escribir(): void
+    {
+        $this->caja = $this->capa('junction_box', 'Empalme A');
+        $this->cajaOcupada(2);
+        $now = now();
+        $plan = DB::table('internets')->insertGetId(['title' => 'Plan Prueba 100', 'service_name' => 'Plan Prueba 100', 'price' => 0, 'tax_include' => 0, 'tax' => 0,
+            'download_speed' => 1, 'upload_speed' => 1, 'guaranteed_speed_limit' => 1, 'priority' => 1, 'aggregation' => 1, 'burst' => 0]);
+        Schema::disableForeignKeyConstraints();
+        DB::table('client_internet_services')->insert(['client_id' => 900001, 'internet_id' => $plan, 'pay_period' => 'x']);
+        Schema::enableForeignKeyConstraints();
+        $olt = DB::table('olts')->insertGetId(['name' => 'OLT PRUEBA', 'olt_hardware_version' => 'M', 'created_at' => $now, 'updated_at' => $now]);
+        DB::table('olt_onus')->insert(['olt_id' => $olt, 'sn' => 'PRUEBA2320', 'client_id' => 900001, 'signal_1490' => -22.4, 'last_synced_at' => $now, 'created_at' => $now, 'updated_at' => $now]);
+
+        $puertos = array_map(fn ($d) => $d['ports'][0], $this->de($this->config(), 'client'));
+
+        $this->assertSame(900001, $puertos[0]['client']['client_id']);
+        $this->assertSame('Plan Prueba 100', $puertos[0]['client']['plan']);
+        $this->assertSame(-22.4, $puertos[0]['potencia']['actual_dbm']);
+        $this->assertFalse($puertos[0]['potencia']['en_vivo']);
+        $this->assertNotNull($puertos[0]['potencia']['leida_at']);
+        $this->assertNull($puertos[1]['client']['plan']);
+        $this->assertNull($puertos[1]['potencia']['actual_dbm']);
+        // Es solo lectura: abrir la caja no captura la toma inicial.
+        $this->assertSame(0, DB::table('mapared_devices_ports')->whereNotNull('potencia_inicial_dbm')->whereIn('id', array_column($puertos, 'id'))->count());
     }
 
     public function test_caja_vacia(): void

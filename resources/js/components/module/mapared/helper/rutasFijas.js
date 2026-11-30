@@ -124,7 +124,7 @@ export const claveUltimas = (clave) => (clave ? clave.replace("mapared-rutas-fij
 /** Las recién apagadas van primero; nunca más del tope. */
 export const recordarApagadas = (ultimas, apagadas) => [...new Set([...(apagadas ?? []), ...(ultimas ?? [])])].slice(0, TOPE_RUTAS_FIJAS);
 export const tituloBotonRutas = (encendidas, hayUltimas) => {
-    if (encendidas) return `Apagar todas las rutas (${textoContador(encendidas)})`;
+    if (encendidas) return `Apagar todas las rutas, incluidas las de otros sites y del mapa (${textoContador(encendidas)})`;
     return hayUltimas ? "Volver a encender las últimas rutas" : "No hay rutas encendidas";
 };
 

@@ -25,6 +25,17 @@
             <path :d="f.d" class="mr-cable__trazo" :style="{ stroke: f.tono }" />
             <path :d="f.d" class="mr-cable__hormigas" />
         </g>
+        <!-- #2263: donde la ruta encendida junta APC con UPC, el trazo va a dos colores y con su marca. -->
+        <g v-for="m in (props.pasillos ? mezclas : [])" :key="'mezcla-' + m.clave" class="mr-cable mr-mezcla" data-mezcla pointer-events="none">
+            <path :d="m.d" class="mr-cable__contorno" />
+            <path :d="m.d" class="mr-cable__trazo" :stroke="colorRuta('apc')" />
+            <path :d="m.d" class="mr-cable__trazo mr-mezcla__upc" :stroke="colorRuta('upc')" />
+        </g>
+        <!-- Las marcas van después de todos los trazos: así ninguno las tacha. -->
+        <g v-for="m in (props.pasillos ? mezclas.filter((x) => x.medio) : [])" :key="'marca-' + m.clave" :transform="`translate(${m.medio.x} ${m.medio.y})`" pointer-events="none">
+            <rect x="-34" y="-9" width="68" height="18" rx="9" class="mr-mezcla__fondo" />
+            <text y="4" text-anchor="middle" class="mr-mezcla__texto">{{ TEXTO_MEZCLA }}</text>
+        </g>
         <g v-if="props.pasillos && capaSel?.pathPasillo" class="mr-cable mr-cable--sel" pointer-events="none">
             <path :d="capaSel.pathPasillo" class="mr-cable__contorno" />
             <path :d="capaSel.pathPasillo" class="mr-cable__trazo" stroke="#ffb300" />
@@ -108,7 +119,7 @@ import FormZone from "../devices/FormZone.vue";
 import { computed, ref, onMounted, onBeforeUnmount } from "vue";
 import { conexionesFijas } from "../../helper/rutasFijas";
 import { rutasFijas, avisoRutasFijas, puertoEncendido, conectorDePuerto } from "../../../../../composables/useRutasFijas";
-import { colorRuta, puertoDeElemento } from "../../helper/trazoSite";
+import { colorRuta, puertoDeElemento, hayMezcla, puntoMedio, TEXTO_MEZCLA } from "../../helper/trazoSite";
 import { savePortDevice } from "../../helper/devices-request";
 import {
     connections,
@@ -323,14 +334,23 @@ const conexionPorElemento = computed(() => {
     return m;
 });
 // #1898 — rutas fijas: el hover (arriba) sigue siendo vista previa temporal; esto es independiente de él.
-const fijas = computed(() => {
+const encendidas = computed(() => {
     const directas = new Set(conexionesFijas(connections.value, rutasFijas.value));
+    return connections.value.filter((c) => {
+        if (!c?.visible || !c.pathPasillo) return false;
+        return directas.has(c) || [c.from_element, c.to_element].map(puertoDeElemento).every((id) => id && puertoEncendido(id));
+    });
+});
+const mezclas = computed(() =>
+    encendidas.value
+        .filter((c) => hayMezcla(c, conectorDePuerto))
+        .map((c) => ({ clave: c._k, d: c.pathPasillo, medio: puntoMedio(puntosDePath(c.pathPasillo)) }))
+);
+const fijas = computed(() => {
     const grupos = new Map();
-    for (const c of connections.value) {
-        if (!c?.visible || !c.pathPasillo) continue;
-        const ids = [puertoDeElemento(c.from_element), puertoDeElemento(c.to_element)];
-        if (!directas.has(c) && !ids.every((id) => id && puertoEncendido(id))) continue;
-        const conector = ids.map(conectorDePuerto).find(Boolean) ?? "neutro";
+    for (const c of encendidas.value) {
+        if (hayMezcla(c, conectorDePuerto)) continue;
+        const conector = [c.from_element, c.to_element].map((el) => conectorDePuerto(puertoDeElemento(el))).find(Boolean) ?? "neutro";
         grupos.set(conector, (grupos.get(conector) ?? "") + c.pathPasillo);
     }
     return [...grupos].map(([conector, d]) => ({ conector, d, tono: colorRuta(conector) }));
@@ -466,6 +486,9 @@ const destroy = async (conn = currentConnection.value) => {
 :root { --mr-ruta-ambar: #ffb300; }
 .mr-cable--fija .mr-cable__hormigas { stroke: #3e2a00; }
 [data-layout-mode="dark"] .mr-cable--fija .mr-cable__hormigas { stroke: #fff; }
+.mr-mezcla__upc { stroke-dasharray: 8 8; }
+.mr-mezcla__fondo { fill: #ffb300; stroke: #3e2a00; stroke-width: 1px; }
+.mr-mezcla__texto { fill: #231a00; font: 700 10px system-ui, sans-serif; }
 .mr-ruta-aviso { position: fixed; z-index: 10060; left: 50%; bottom: 24px; transform: translateX(-50%); background: #263238; color: #fff; padding: 8px 14px; border-radius: 6px; font-size: 13px; cursor: pointer; }
 .puerto-hl {
     box-shadow: 0 0 0 3px #ffb300, 0 0 8px #ffb300 !important;

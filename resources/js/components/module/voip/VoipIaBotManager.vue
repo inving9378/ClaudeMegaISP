@@ -316,6 +316,7 @@
                         <span class="ia-turno-quien">{{ t.quien === 'asistente' ? 'Asistente' : 'Quien llama' }}</span>
                         <p class="ia-turno-texto">{{ t.texto }}</p>
                         <span v-if="t.transferir" class="ia-insignia ia-insignia--info"><i class="fa fa-user" aria-hidden="true"></i> Pasa la llamada a una persona</span>
+                        <span v-if="t.colgar" class="ia-insignia ia-insignia--info"><i class="fa fa-phone-slash" aria-hidden="true"></i> Se despide y cuelga</span>
                         <audio v-if="t.audio" :src="t.audio" controls preload="auto" class="ia-turno-audio"></audio>
                         <span v-if="t.meta" class="ia-turno-meta cp-num">{{ t.meta }}</span>
                     </li>
@@ -330,7 +331,7 @@
                 <form class="ia-chat-entrada" @submit.prevent="enviarPrueba">
                     <label for="ia-prueba-texto" class="ia-sr">Lo que dice quien llama</label>
                     <input id="ia-prueba-texto" ref="pruebaTexto" v-model="prueba.texto" class="cp-campo" maxlength="500" autocomplete="off"
-                           :placeholder="prueba.terminada ? 'La llamada pasó a una persona. Empieza de nuevo para otra prueba.' : 'Lo que dice quien llama…'"
+                           :placeholder="prueba.terminada ? (prueba.terminada === 'colgo' ? 'La asistente se despidió y colgó.' : 'La llamada pasó a una persona.') + ' Empieza de nuevo para otra prueba.' : 'Lo que dice quien llama…'"
                            :disabled="prueba.pensando || prueba.terminada">
                     <button type="submit" class="ia-boton ia-boton--primario" :disabled="!prueba.texto.trim() || prueba.pensando || prueba.terminada">
                         <i class="fa fa-paper-plane" aria-hidden="true"></i> Enviar
@@ -1148,12 +1149,13 @@ export default {
 
                 const audio = data.audio ? `data:audio/mpeg;base64,${data.audio}` : null;
                 this.prueba.turnos.push({
-                    quien: 'asistente', texto: data.respuesta, transferir: data.transferir, audio,
+                    quien: 'asistente', texto: data.respuesta, transferir: data.transferir, colgar: !!data.colgar, audio,
                     meta: `${(data.ms / 1000).toFixed(1)} s · ${this.dinero(data.costo_usd)}`,
                 });
                 if (data.error) this.prueba.error = `La IA respondió con un error: ${data.error}`;
                 else if (data.error_voz) this.prueba.error = `La respuesta salió, pero la voz falló: ${data.error_voz}`;
-                if (data.transferir) this.prueba.terminada = true;
+                if (data.transferir) this.prueba.terminada = 'transferida';
+                else if (data.colgar) this.prueba.terminada = 'colgo';
                 if (audio) this.$nextTick(() => this.tocarUltimo());
             } catch (e) {
                 this.prueba.turnos.pop();

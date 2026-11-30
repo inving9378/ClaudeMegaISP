@@ -41,6 +41,12 @@ class MapaRedTrazoSiteJsTest extends TestCase
         $this->assertSame(['#2e9e44', '#1e88e5', '#8a8f98', 'UPC', ''], $this->r()['colores']);
     }
 
+    public function test_marca_donde_se_juntan_apc_y_upc(): void
+    {
+        $this->assertSame([true, true, false, false], $this->r()['mezcla']);
+        $this->assertSame([['x' => 10, 'y' => 10], null], $this->r()['medio']);
+    }
+
     public function test_una_linea_por_hilo_del_buffer_elegido_y_una_por_cada_otro_buffer(): void
     {
         [$hilo, $grupo] = $this->r()['lineas'];

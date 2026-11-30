@@ -3,6 +3,7 @@
 // Sin imports de la app: se prueba tal cual con Node (tests/Unit/js/placaRack.harness.mjs). Solo importa su hermano
 // disposicionRack.js (#1663: el motor único de disposición de puertos y su gemelo PHP viven ahí).
 import { etiquetaRegla, normalizarDisposicion, posicionesPuertos } from "./disposicionRack.js";
+import { pulidoDePuerto } from "./tipoConector.js";
 
 /** Ancho : alto de 1U de un equipo de 19" (19 : 1.75 ≈ 10.9). */
 export const RELACION_U = 19 / 1.75;
@@ -24,7 +25,7 @@ export const MINIMO = { ancho: 36, alto: 30 };
 export const MINIMO_ODF_DENSO = { ancho: 30, alto: 26 };
 export const ODF_DENSO_DESDE = 73;
 
-export const COLOR_CONECTOR = { apc: "#639922", upc: "#378ADD", cobre: "#888780" };
+export const COLOR_CONECTOR = { apc: "#639922", upc: "#1E88E5", cobre: "#888780" };
 
 const TIPOS_FIBRA = ["organizer", "splitter"];
 
@@ -359,12 +360,15 @@ export const textoMarcadas = (t) => `${t.n} U libres${t.bloque?.etiqueta ? ` · 
 
 export const textoLibres = (t) => (t.n === 1 ? `U${t.desde} libre (1U)` : `U${t.desde} a U${t.hasta} libres (${t.n}U)`);
 
-/** Tipo de conector para color y leyenda: fibra (organizador, splitter) APC/UPC; el resto, cobre/SFP. */
-export const conectorDe = (tipoEquipo, conectorTipo) => {
-    if (!TIPOS_FIBRA.includes(tipoEquipo)) return { clase: "cobre", texto: "Cobre/SFP", forma: "sc" };
-    const [forma, pulido] = String(conectorTipo || "sc_apc").toLowerCase().split("_");
-    const clase = pulido === "upc" ? "upc" : "apc";
-    return { clase, texto: `${forma === "lc" ? "LC" : "SC"}/${clase.toUpperCase()}`, forma: forma === "lc" ? "lc" : "sc" };
+/**
+ * Tipo de conector para color y leyenda. Qué puerto lleva fibra y su pulido salen del punto único
+ * (helper/tipoConector.js: organizador, splitter, OLT y puertos SFP/PON); el resto, cobre/SFP.
+ */
+export const conectorDe = (tipoEquipo, conectorTipo, puerto = null) => {
+    const clase = pulidoDePuerto(tipoEquipo, { ...puerto, conector_tipo: conectorTipo });
+    if (!clase) return { clase: "cobre", texto: "Cobre/SFP", forma: "sc" };
+    const forma = String(conectorTipo || "sc_apc").toLowerCase().startsWith("lc") ? "lc" : "sc";
+    return { clase, texto: `${forma.toUpperCase()}/${clase.toUpperCase()}`, forma };
 };
 
 /** «Puerto 87 · Buffer 8 negro · fibra 3 verde · SC/APC · ocupado → ODF B · Puerto 13» (#1672: buffer y fibra antes del conector). */

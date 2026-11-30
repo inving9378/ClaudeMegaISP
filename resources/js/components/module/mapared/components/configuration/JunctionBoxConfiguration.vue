@@ -204,17 +204,11 @@
             <q-page-container>
                 <q-page>
                     <div
-                        class="column marker-information q-pa-xl"
+                        class="marker-information"
                         style="margin-right: 0px"
                         v-show="tabCharoles === 'marker-information'"
                     >
-                        <div class="self-center" style="width: 500px">
-                            <box-junction-component
-                                :in-dialog="false"
-                                :object="object"
-                                :has-edit="hasEdit"
-                            />
-                        </div>
+                        <caja-informacion-form :object="object" :has-edit="hasEdit" />
                     </div>
                     <charola-fusiones
                         v-if="vista === 'fusiones' && tabCharoles !== 'marker-information'"
@@ -361,7 +355,7 @@ import RouteComponent from "../devices/RouteComponent.vue";
 import SvgConnections from "../others/SvgConnections.vue";
 import FormJunction from "../devices/FormJunction.vue";
 import SplitterComponent from "../devices/SplitterComponent.vue";
-import BoxJunctionComponent from "../BoxJunctionComponent.vue";
+import CajaInformacionForm from "./CajaInformacionForm.vue";
 import FormSplitterComponent from "../devices/FormSplitterComponent.vue";
 import TroncalInput from "../others/TroncalInput.vue";
 import ClientToServiceBoxComponent from "../ClientToServiceBoxComponent.vue";

@@ -279,6 +279,26 @@ class AudioSocketServer
         return $this->vozCorta;
     }
 
+    /**
+     * Termina la llamada (29-nov, al despedirse). Un cierre normal o el aviso de colgar hacen
+     * que AudioSocket() regrese 0 y el plan de marcado siga a la cola; el aviso de error hace
+     * que regrese -1 y Asterisk cuelga el canal (probado en el Asterisk 22 de test con un canal
+     * Local). Antes del aviso, 0.4 s de silencio: así Asterisk termina de reproducir la
+     * despedida que tiene en su búfer. Si una versión de Asterisk siguiera al plan de marcado,
+     * la llamada iría a la cola, como antes.
+     */
+    public function colgarLlamada(): void
+    {
+        if (! $this->colgado && is_resource($this->conn)) {
+            $this->enviarPcm(str_repeat("\x00", self::BYTES_POR_FRAME * 20));
+            if (! $this->colgado) {
+                $this->escribirFrame(self::TIPO_ERROR, "\x01");
+                usleep(100_000);
+            }
+        }
+        $this->cerrar();
+    }
+
     public function cerrar(): void
     {
         if (is_resource($this->conn)) {

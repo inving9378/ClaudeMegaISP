@@ -118,6 +118,7 @@ class AsistenteVozTest extends TestCase
         $this->assertStringContainsString('tiene 17 pesos a favor', C::bloqueCliente(['found' => true, 'name' => 'A', 'saldo' => 17]));
         $this->assertStringContainsString('al corriente', C::bloqueCliente(['found' => true, 'name' => 'A', 'saldo' => 0]));
         $this->assertStringContainsString('no está registrado', C::bloqueCliente(null));
+        $this->assertStringContainsString('sin transferir todavía', C::bloqueCliente(null));
         $this->assertStringContainsString('no está registrado', C::bloqueCliente(['found' => false]));
     }
 
@@ -231,5 +232,86 @@ class AsistenteVozTest extends TestCase
         $m->invokeArgs($adaptador, [&$payload, $opciones]);
 
         return $payload;
+    }
+
+    // ── 29-nov: pruebas exhaustivas con la IA real ──────────────────────────
+
+    public function test_la_fecha_de_pago_ya_pasada_solo_se_dice_si_debe(): void
+    {
+        $alCorriente = C::bloqueCliente(['found' => true, 'name' => 'Ana', 'saldo' => 0, 'fecha_pago' => '2026-11-05', 'fecha_corte' => '2026-11-06']);
+        $this->assertStringNotContainsString('Fecha límite', $alCorriente);
+        $this->assertStringNotContainsString('Fecha de corte', $alCorriente);
+
+        $debe = C::bloqueCliente(['found' => true, 'name' => 'Ana', 'saldo' => -449, 'fecha_pago' => '2026-11-05']);
+        $this->assertStringContainsString('Fecha límite de pago: 5 de noviembre (ya venció).', $debe);
+
+        $futura = C::bloqueCliente(['found' => true, 'name' => 'Ana', 'saldo' => 0, 'fecha_pago' => '2026-12-05']);
+        $this->assertStringContainsString('Fecha límite de pago: 5 de diciembre.', $futura);
+        // Hoy todavía no ha pasado.
+        $this->assertStringContainsString('27 de noviembre.', C::bloqueCliente(['found' => true, 'name' => 'A', 'saldo' => 0, 'fecha_pago' => '2026-11-27']));
+    }
+
+    public function test_suspendido_sin_internet_es_por_la_suspension(): void
+    {
+        $this->assertStringContainsString('no le hagas pruebas del módem', C::bloqueCliente(['found' => true, 'name' => 'A', 'estado' => 'Bloqueado', 'saldo' => -10]));
+    }
+
+    public function test_con_un_numero_adicional_pregunta_el_nombre_antes_de_dar_datos(): void
+    {
+        $cliente = ['found' => true, 'name' => 'Juan Pérez', 'nombre_pila' => 'Juan', 'coincidencia' => 'secundario', 'saldo' => -100];
+        $b = C::bloqueCliente($cliente);
+        $this->assertStringContainsString('teléfono adicional', $b);
+        $this->assertStringContainsString('pregúntale su nombre', $b);
+        $this->assertStringNotContainsString('dile Juan', $b);
+
+        $config = new IaBotConfig(['greeting_customer' => 'Hola [nombre], bienvenido.', 'greeting_lead' => 'Hola.']);
+        $this->assertSame('Hola, bienvenido.', BotVozEscucharCommand::saludo($config, $cliente));
+        $this->assertSame('Hola Juan, bienvenido.', BotVozEscucharCommand::saludo($config, ['coincidencia' => 'principal'] + $cliente));
+    }
+
+    public function test_nombres_iguales_aunque_cambien_acentos_y_espacios(): void
+    {
+        $this->assertSame(IABotCustomerService::nombreParaComparar('José  Pérez  López'), IABotCustomerService::nombreParaComparar('JOSE PEREZ LOPEZ '));
+        $this->assertNotSame(IABotCustomerService::nombreParaComparar('Ana Ruiz'), IABotCustomerService::nombreParaComparar('Luis Ruiz'));
+    }
+
+    public function test_la_referencia_se_dicta_caracter_por_caracter(): void
+    {
+        $this->assertSame('M, E, G, guion, cero, cero, cero, cero, seis, ocho, uno, cero, guion, tres, ocho', C::referenciaHablada('MEG-00006810-38'));
+        $this->assertStringContainsString('díctala exactamente así', C::bloqueCliente(['found' => true, 'name' => 'A', 'saldo' => 0, 'referencia' => 'MEG-1-2']));
+    }
+
+    public function test_transferir_y_colgar_como_sea_que_los_escriba_el_modelo(): void
+    {
+        $m = C::marcadores('Te comunico con una persona. [Transferir]');
+        $this->assertTrue($m['transferir']);
+        $this->assertFalse($m['colgar']);
+        $this->assertSame('Te comunico con una persona.', $m['texto']);
+
+        $m = C::marcadores('Que tengas buen día. [ COLGAR ]');
+        $this->assertTrue($m['colgar']);
+        $this->assertSame('Que tengas buen día.', $m['texto']);
+
+        // Ninguna marca entre corchetes se dice en voz alta.
+        $this->assertSame('Listo.', C::marcadores('Listo. [FIN]')['texto']);
+        $this->assertSame('Hola', C::marcadores('Hola')['texto']);
+    }
+
+    public function test_las_reglas_piden_transferir_sin_preguntar_y_colgar_al_despedirse(): void
+    {
+        $this->assertStringContainsString('sin preguntas', C::REGLAS_LLAMADA);
+        $this->assertStringContainsString('[COLGAR]', C::REGLAS_LLAMADA);
+        $this->assertStringContainsString('No hagas cuentas', C::REGLAS_LLAMADA);
+        $this->assertStringContainsString('No puedes ver pagos', C::REGLAS_LLAMADA);
+        $this->assertStringContainsString('un asesor lo va a contactar', C::bloqueCliente(null));
+    }
+
+    public function test_la_asistente_contesta_una_sola_vez_por_llamada(): void
+    {
+        $src = file_get_contents(dirname(__DIR__, 3) . '/app/Modules/Addons/VoIP/Services/DialplanGeneratorService.php');
+        $guarda = strpos($src, '${BOT_HECHO}');
+        $this->assertNotFalse($guarda, 'el plan de marcado salta a la asistente si ya contestó');
+        $this->assertLessThan(strpos($src, ' same = n,TrySystem(nc'), $guarda);
+        $this->assertLessThan(strpos($src, ' same = n,AudioSocket('), strpos($src, 'Set(BOT_HECHO=1)'));
     }
 }

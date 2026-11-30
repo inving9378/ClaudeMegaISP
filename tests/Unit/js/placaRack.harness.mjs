@@ -150,6 +150,9 @@ const salida = {
         vacio: h.conectorDe("organizer", null),
         lcUpc: h.conectorDe("organizer", "lc_upc"),
         router: h.conectorDe("router", "sc_upc"),
+        olt: h.conectorDe("olt", null, { type: "out", name: "1" }),
+        oltConsola: h.conectorDe("olt", null, { type: "console", name: "1" }),
+        sfpUpc: h.conectorDe("switch", "lc_upc", { type: "in", name: "SFP1" }),
     },
     ancho: {
         solo: h.anchoRackObjetivo([{ x: 20 }], { pasillo: 80, minimo: 520 }),

@@ -32,6 +32,11 @@ class ConversacionBotService
     /** El propio system_prompt pide este marcador — no se inventa aquí. */
     public const MARCADOR_TRANSFERIR = '[TRANSFERIR]';
 
+    /** 29-nov: al despedirse, la asistente cuelga (antes se quedaba esperando y lo pasaba a la cola). */
+    public const MARCADOR_COLGAR = '[COLGAR]';
+
+    public const DESPEDIDA = 'Gracias por llamar a Meganet. Que tengas buen día.';
+
     /** Tope de la respuesta. Con modelos de razonamiento incluye lo que «piensa»: no bajarlo de más. */
     private const MAX_TOKENS = 700;
 
@@ -55,7 +60,14 @@ class ConversacionBotService
         . "- Haz una sola pregunta a la vez y espera la respuesta.\n"
         . "- Escribe las cantidades como «350 pesos» (sin centavos si son cero). Una referencia de pago díctala despacio, por partes.\n"
         . "- Si no entendiste, pide amablemente que lo repita. Nunca inventes datos, precios, fechas ni promesas.\n"
-        . "- Si la persona pide hablar con alguien, está molesta, necesita una visita técnica o no puedes resolverlo, despídete en una frase corta y termina tu respuesta con [TRANSFERIR].";
+        . "- No hagas cuentas: no calcules cuánto le quedaría por pagar, descuentos ni cobros futuros. Di solo los datos que tienes.\n"
+        . "- No puedes ver pagos, reportes, órdenes ni visitas. Si dice que ya pagó y no se refleja, o pregunta por un reporte o una visita, transfiere.\n"
+        . "- Si la persona está molesta, se queja de que nadie le resuelve o te insulta, discúlpate en una frase y transfiere; no le hagas pruebas.\n"
+        . "- Si pide hablar con alguien, necesita una visita técnica, quiere cancelar, cambiarse de domicilio o cambiar de plan, o no puedes resolverlo, transfiere.\n"
+        . "- Para transferir: despídete en una frase corta que diga que lo comunicas con una persona, sin preguntas, y termina tu respuesta con [TRANSFERIR]. Si solo ofreces transferir, pregunta sin [TRANSFERIR] y espera su respuesta.\n"
+        . "- Si te preguntan algo que no tiene que ver con Meganet, dilo en una frase y ofrece ayuda con su servicio.\n"
+        . "- Atiendes en español. Si te hablan en otro idioma, dile en ese idioma, en una frase, que lo comunicas con una persona, y transfiere.\n"
+        . "- Cuando la persona se despida o diga que es todo, despídete en una frase corta y termina tu respuesta con [COLGAR]. Un «gracias» a media plática no es despedida.";
 
     /**
      * Cuánto «piensa» el modelo, de más rápido a menos. 'none' contesta medio segundo antes
@@ -72,7 +84,7 @@ class ConversacionBotService
     /**
      * Un turno de la llamada: responde y lo deja en la conversación.
      *
-     * @return array{texto_hablado: string, transferir: bool, costo_usd: float}
+     * @return array{texto_hablado: string, transferir: bool, colgar: bool, costo_usd: float}
      */
     public function turno(IaBotConversation $conversacion, string $textoUsuario, ?array $cliente = null): array
     {
@@ -96,7 +108,7 @@ class ConversacionBotService
      * La respuesta, sin guardar nada (la pantalla de prueba la usa igual que la llamada).
      * El historial va en la forma {rol, contenido} de IAAdaptadorInterface.
      *
-     * @return array{texto_hablado: string, transferir: bool, costo_usd: float, modelo?: string, error?: string}
+     * @return array{texto_hablado: string, transferir: bool, colgar: bool, costo_usd: float, modelo?: string, error?: string}
      */
     public function responder(array $historial, string $textoUsuario, ?array $cliente = null, ?IaBotConfig $config = null): array
     {
@@ -110,35 +122,21 @@ class ConversacionBotService
             $historial = array_slice($historial, 1);
         }
         $instrucciones = $this->instrucciones($config, $cliente, $saludo);
-        $llaveEsfuerzo = 'megavoz.razonamiento.' . md5((string) ($this->modeloConversacion() ?? ''));
 
         try {
-            $resultado = null;
-            $nivel = (int) Cache::get($llaveEsfuerzo, 0);
-            while ($resultado === null) {
-                try {
-                    // Sin reintentos: en una llamada es mejor transferir que hacer esperar.
-                    $resultado = IA::enviar('voip.bot_voz', $textoUsuario, [], $instrucciones, $historial, [
-                        'reintentos'   => 0,
-                        'timeout'      => 20,
-                        'max_tokens'   => self::MAX_TOKENS,
-                        'temperatura'  => (float) $config->temperature,
-                        'razonamiento' => self::RAZONAMIENTO[$nivel] ?? null,
-                    ]);
-                } catch (IANoConfigurada $e) {
-                    throw $e;
-                } catch (\Throwable $e) {
-                    if ($nivel >= count(self::RAZONAMIENTO) - 1 || ! str_contains(mb_strtolower($e->getMessage()), 'reasoning')) {
-                        throw $e;
-                    }
-                    Cache::put($llaveEsfuerzo, ++$nivel, now()->addDays(7));
-                }
-            }
+            // Sin reintentos: en una llamada es mejor transferir que hacer esperar.
+            $resultado = $this->enviar($textoUsuario, $instrucciones, $historial, [
+                'reintentos'  => 0,
+                'timeout'     => 20,
+                'max_tokens'  => self::MAX_TOKENS,
+                'temperatura' => (float) $config->temperature,
+            ]);
         } catch (IANoConfigurada $e) {
             Log::error('ConversacionBotService: el bot de voz no tiene IA asignada — ' . $e->getMessage());
             return [
                 'texto_hablado' => 'Disculpa, en este momento no puedo continuar. Te comunico con una persona.',
                 'transferir'    => true,
+                'colgar'        => false,
                 'costo_usd'     => 0.0,
                 'error'         => $e->getMessage(),
             ];
@@ -147,26 +145,72 @@ class ConversacionBotService
             return [
                 'texto_hablado' => 'Disculpa, tuve un problema técnico. Te comunico con una persona.',
                 'transferir'    => true,
+                'colgar'        => false,
                 'costo_usd'     => 0.0,
                 'error'         => $e->getMessage(),
             ];
         }
 
         $textoCrudo = trim((string) ($resultado['texto'] ?? ''));
-        $transferir = str_contains($textoCrudo, self::MARCADOR_TRANSFERIR);
-        $textoHablado = self::limpiarParaVoz(str_replace(self::MARCADOR_TRANSFERIR, '', $textoCrudo));
+        $marcas = self::marcadores($textoCrudo);
+        $transferir = $marcas['transferir'];
+        $textoHablado = self::limpiarParaVoz($marcas['texto']);
 
         // Respuesta vacía (p. ej. el modelo gastó el tope pensando): mejor pedir que repita que callar.
+        // Si solo mandó [COLGAR], se despide con una frase fija.
         if ($textoHablado === '' && ! $transferir) {
-            $textoHablado = 'Perdón, ¿me lo puedes repetir?';
+            $textoHablado = $marcas['colgar'] ? self::DESPEDIDA : 'Perdón, ¿me lo puedes repetir?';
         }
 
         return [
             'texto_hablado' => $textoHablado,
             'transferir'    => $transferir,
+            // Si pide las dos cosas, gana transferir: mejor una persona que colgarle.
+            'colgar'        => $marcas['colgar'] && ! $transferir,
             'costo_usd'     => $this->costo($resultado),
             'modelo'        => (string) ($resultado['modelo'] ?? ''),
         ];
+    }
+
+    /**
+     * IA::enviar con el menor razonamiento que acepte el modelo: lo que rechace se recuerda en
+     * caché por modelo (cada llamada es un proceso nuevo y no debe volver a fallar). Lo usan la
+     * respuesta y el análisis al colgar (29-nov: el análisis mandaba siempre 'low' y con un
+     * modelo que no acepta razonamiento nunca se guardaban resumen, categoría ni lead).
+     */
+    private function enviar(string $texto, string $instrucciones, array $historial, array $opciones): array
+    {
+        $llave = 'megavoz.razonamiento.' . md5((string) ($this->modeloConversacion() ?? ''));
+        $nivel = (int) Cache::get($llave, 0);
+        while (true) {
+            try {
+                return IA::enviar('voip.bot_voz', $texto, [], $instrucciones, $historial, $opciones + [
+                    'razonamiento' => self::RAZONAMIENTO[$nivel] ?? null,
+                ]);
+            } catch (IANoConfigurada $e) {
+                throw $e;
+            } catch (\Throwable $e) {
+                if ($nivel >= count(self::RAZONAMIENTO) - 1 || ! str_contains(mb_strtolower($e->getMessage()), 'reasoning')) {
+                    throw $e;
+                }
+                Cache::put($llave, ++$nivel, now()->addDays(7));
+            }
+        }
+    }
+
+    /**
+     * [TRANSFERIR] y [COLGAR] como sea que los escriba el modelo («[Transferir]», «[ COLGAR ]»), y
+     * sin ninguna marca entre corchetes en lo que se dice en voz alta.
+     *
+     * @return array{texto: string, transferir: bool, colgar: bool}
+     */
+    public static function marcadores(string $texto): array
+    {
+        $transferir = (bool) preg_match('/\[\s*transferir\s*\]/iu', $texto);
+        $colgar = (bool) preg_match('/\[\s*colgar\s*\]/iu', $texto);
+        $limpio = preg_replace('/\[\s*[A-ZÁÉÍÓÚÑa-záéíóúñ_ ]{3,20}\s*\]/u', '', $texto);
+
+        return ['texto' => trim((string) $limpio), 'transferir' => $transferir, 'colgar' => $colgar];
     }
 
     /** Lo que recibe la IA como instrucciones: las de la pantalla + reglas + quién llama + base de conocimiento. */
@@ -201,20 +245,25 @@ class ConversacionBotService
     public static function bloqueCliente(?array $cliente): string
     {
         if (! $cliente || empty($cliente['found'])) {
-            return "QUIÉN LLAMA: un número que no está registrado (alguien interesado en contratar, o un cliente que llama de otro teléfono).\n"
-                . "- Si dice ser cliente: pídele su nombre completo y transfiérelo para que una persona lo atienda con sus datos.\n"
-                . '- Si le interesa contratar: pregúntale su nombre, su colonia o dirección y qué le interesa, de una pregunta a la vez.';
+            return "QUIÉN LLAMA: no sabes quién es: el número no está registrado o está en las fichas de varias personas (alguien interesado en contratar, o un cliente que llama de otro teléfono). "
+                . "No puedes ver datos de ninguna cuenta.\n"
+                . "- Si dice ser cliente o pregunta por su cuenta: primero pregúntale su nombre completo, sin transferir todavía; cuando te lo diga, transfiérelo para que una persona lo atienda con sus datos.\n"
+                . "- Si le interesa contratar: pregúntale su nombre, su colonia y qué le interesa, de una pregunta a la vez. La calle y el número son opcionales: pídelos una sola vez y, si no los da o pregunta otra cosa, no insistas. "
+                . "Tú no puedes confirmar cobertura ni precios: con esos datos (o si no los quiere dar), dile que un asesor lo va a contactar para confirmarle cobertura y precio, y pregúntale si prefiere que lo comuniques ahora con un asesor. Si se despide, dile en la despedida que un asesor lo va a contactar.";
         }
 
-        $lineas = ['QUIÉN LLAMA: un cliente de Meganet, identificado por su número de teléfono.'];
+        $secundario = ($cliente['coincidencia'] ?? 'principal') !== 'principal';
+        $lineas = [$secundario
+            ? 'QUIÉN LLAMA: el número está registrado como teléfono adicional de un cliente de Meganet; puede ser el titular o un familiar.'
+            : 'QUIÉN LLAMA: un cliente de Meganet, identificado por su número de teléfono.'];
         $pila = trim((string) ($cliente['nombre_pila'] ?? ''));
-        $lineas[] = '- Nombre: ' . ($cliente['name'] ?? 'sin nombre') . ($pila !== '' ? " (dile {$pila})" : '') . '.';
+        $lineas[] = '- Nombre: ' . ($cliente['name'] ?? 'sin nombre') . ($pila !== '' && ! $secundario ? " (dile {$pila})" : '') . '.';
 
         $estado = (string) ($cliente['estado'] ?? '');
         $lineas[] = '- Servicio: ' . match ($estado) {
             'Activo'    => 'activo.',
-            'Bloqueado' => 'suspendido (bloqueado), normalmente por falta de pago; se reactiva al pagar.',
-            'Inactivo'  => 'inactivo (dado de baja).',
+            'Bloqueado' => 'suspendido (bloqueado), normalmente por falta de pago; se reactiva al pagar. Si dice que no tiene internet, es por la suspensión: díselo y no le hagas pruebas del módem.',
+            'Inactivo'  => 'inactivo (dado de baja). Si quiere volver a contratar, transfiérelo con un asesor.',
             ''          => 'sin estado registrado.',
             default     => mb_strtolower($estado) . '.',
         };
@@ -225,26 +274,66 @@ class ConversacionBotService
         }
 
         $saldo = (float) ($cliente['saldo'] ?? 0);
+        $debe = $saldo < -0.009;
         $lineas[] = '- Saldo: ' . match (true) {
-            $saldo < -0.009 => 'debe ' . self::pesos(abs($saldo)) . '.',
-            $saldo > 0.009  => 'tiene ' . self::pesos($saldo) . ' a favor.',
-            default         => 'está al corriente (no debe nada).',
+            $debe          => 'debe ' . self::pesos(abs($saldo)) . '.',
+            $saldo > 0.009 => 'tiene ' . self::pesos($saldo) . ' a favor.',
+            default        => 'está al corriente (no debe nada).',
         };
 
-        if (! empty($cliente['fecha_pago'])) {
-            $lineas[] = '- Fecha límite de pago: ' . self::fechaHablada($cliente['fecha_pago']) . '.';
+        // La fecha de pago de la ficha es la del periodo: si ya pasó y no debe, no es una fecha
+        // límite (antes le decía a un cliente al corriente que «su fecha límite fue el 5»).
+        $pago = $cliente['fecha_pago'] ?? null;
+        $pagoPasado = $pago && self::yaPaso($pago);
+        if ($pago && (! $pagoPasado || $debe)) {
+            $lineas[] = '- Fecha límite de pago: ' . self::fechaHablada($pago) . ($pagoPasado ? ' (ya venció).' : '.');
         }
-        if (! empty($cliente['fecha_corte'])) {
+        if (! empty($cliente['fecha_corte']) && (! self::yaPaso($cliente['fecha_corte']) || $debe)) {
             $lineas[] = '- Fecha de corte: ' . self::fechaHablada($cliente['fecha_corte']) . '.';
         }
         if (! empty($cliente['referencia'])) {
-            $lineas[] = '- Referencia para pagar en banco o tienda: ' . $cliente['referencia'] . '.';
+            $lineas[] = '- Referencia para pagar en banco o tienda: ' . $cliente['referencia']
+                . '. Si la pide, díctala exactamente así, sin juntar números: «' . self::referenciaHablada((string) $cliente['referencia']) . '».';
         }
 
         $lineas[] = 'No le pidas datos que ya están aquí ni se los leas todos de golpe: úsalos para contestar lo que pregunte. '
             . 'Si dice que no es el titular, no le des el saldo ni datos de la cuenta.';
+        if ($secundario) {
+            $lineas[] = 'Antes de dar saldo, referencia, fechas o datos del servicio, pregúntale su nombre: solo si coincide con el del titular, continúa; si no, ofrécele comunicarlo con una persona.';
+        }
 
         return implode("\n", $lineas);
+    }
+
+    /**
+     * «MEG-00006810-38» → «M, E, G, guion, cero, cero, cero, cero, seis, ocho, uno, cero, guion,
+     * tres, ocho» (29-nov: la IA la dictaba «cero seis ocho diez, treinta y ocho» y un cero de
+     * menos hace inválida la referencia).
+     */
+    public static function referenciaHablada(string $referencia): string
+    {
+        $digitos = ['cero', 'uno', 'dos', 'tres', 'cuatro', 'cinco', 'seis', 'siete', 'ocho', 'nueve'];
+        $partes = [];
+        foreach (preg_split('//u', mb_strtoupper(trim($referencia)), -1, PREG_SPLIT_NO_EMPTY) as $c) {
+            $partes[] = match (true) {
+                ctype_digit($c) => $digitos[(int) $c],
+                $c === '-'      => 'guion',
+                $c === ' '      => null,
+                default         => $c,
+            };
+        }
+
+        return implode(', ', array_filter($partes));
+    }
+
+    /** ¿La fecha (Y-m-d) ya pasó? Hoy no cuenta como pasada. */
+    private static function yaPaso(string $fecha): bool
+    {
+        try {
+            return Carbon::parse($fecha)->endOfDay()->isPast();
+        } catch (\Throwable) {
+            return false;
+        }
     }
 
     /** «1234.5» → «1,234.50 pesos»; «350» → «350 pesos». */
@@ -296,18 +385,19 @@ class ConversacionBotService
             $turnos
         ));
 
+        $categorias = implode(', ', array_map(fn ($k, $v) => "{$k} = {$v}", array_keys(self::CATEGORIAS), self::CATEGORIAS));
         $system = "Analizas llamadas de atención de Meganet Telecomunicaciones (internet por fibra). Devuelve SOLO un objeto JSON, sin texto adicional:\n"
             . '{"resumen": "qué pidió y en qué quedó, máximo 25 palabras", "categoria": "' . implode('|', array_keys(self::CATEGORIAS)) . '", '
             . '"resuelto": true o false, "lead": {"interesado": true o false, "nombre": "", "direccion": "", "email": "", "servicio": "", "plan": ""}}' . "\n"
-            . 'En "lead" pon solo lo que la persona dijo; "interesado" es true únicamente si quiere contratar o cotizar un servicio.';
+            . 'En "lead" pon solo lo que la persona dijo; "interesado" es true únicamente si quiere contratar o cotizar un servicio. '
+            . "Categorías: {$categorias}.";
 
         try {
-            $r = IA::enviar('voip.bot_voz', $dialogo, [], $system, [], [
-                'reintentos'   => 1,
-                'timeout'      => 40,
-                'max_tokens'   => 900,
-                'temperatura'  => 0.0,
-                'razonamiento' => 'low',
+            $r = $this->enviar($dialogo, $system, [], [
+                'reintentos'  => 1,
+                'timeout'     => 40,
+                'max_tokens'  => 900,
+                'temperatura' => 0.0,
             ]);
         } catch (\Throwable $e) {
             Log::warning("ConversacionBotService: no se pudo analizar la conversación #{$conversacion->id} — {$e->getMessage()}");

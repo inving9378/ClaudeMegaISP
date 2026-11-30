@@ -35,4 +35,12 @@ console.log(JSON.stringify({
     desdeAtras: orden(t.expandir([21], g)), desdeOlt: orden(t.expandir([1], g)), suelto: orden(t.expandir([22], g)), hiloNoEsPuerto: orden(t.expandir([2], g)),
     colores: [t.colorRuta("apc"), t.colorRuta("upc"), t.colorRuta(null), t.textoConector("upc"), t.textoConector(null)],
     lineas,
+    // #2263: mezcla por puertos, por el latiguillo, sin mezcla y extremo de hilo (sin puerto).
+    mezcla: [
+        t.hayMezcla({ from_element: "olt-port-out-1", to_element: "organizer-port-in-11" }, (id) => (id === 11 ? "upc" : "apc")),
+        t.hayMezcla({ from_element: "olt-port-out-1", to_element: "organizer-port-in-11", conector_b: "SC/UPC" }, () => "apc"),
+        t.hayMezcla({ from_element: "olt-port-out-1", to_element: "organizer-port-in-11", conector_a: "SC/APC" }, () => "apc"),
+        t.hayMezcla({ from_element: "olt-port-out-1", to_element: "polyline-port-12-3" }, () => "upc"),
+    ],
+    medio: [t.puntoMedio([[0, 0, true], [10, 0, false], [10, 30, false]]), t.puntoMedio([])],
 }));

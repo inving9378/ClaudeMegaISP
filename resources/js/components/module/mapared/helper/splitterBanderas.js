@@ -5,6 +5,7 @@ import { indiceCables, textoEmpalme } from "./fusionesCaja.js";
 import { calidadEmpalme, claveBuffer, claveCable, UMBRALES_DB } from "./banderasCaja.js";
 
 export const anclaPuerto = (portId) => `p:${portId}`;
+export const anclaCliente = (portId) => `c:${portId}`;
 
 /** #2231 — cola blanca (splitter «blanco», el caso por defecto). */
 export const COLA_BLANCA = { numero: null, nombre: "blanco" };
@@ -25,6 +26,22 @@ export const dbDeFusion = (fusion, umbrales = UMBRALES_DB) => {
     const calidad = calidadEmpalme(db, umbrales);
     return { calidad, texto: calidad === "sin-dato" ? "— dB" : `${Number(db).toFixed(2)} dB` };
 };
+
+/** #2320 — color de la potencia óptica del cliente: mismos cortes que la caja de servicio (-24 y -27 dBm). */
+export const nivelPotencia = (dbm) => {
+    if (dbm === null || dbm === undefined || dbm === "" || !Number.isFinite(Number(dbm))) return "gris";
+    return Number(dbm) <= -27 ? "rojo" : Number(dbm) <= -24 ? "ambar" : "verde";
+};
+export const HEX_POTENCIA = { verde: "#2e7d32", ambar: "#f59f00", rojo: "#d32f2f", gris: "#78909c" };
+
+/** #2320 — franja de la bandera según el estado del servicio. */
+export const franjaEstado = (estado) => ({ Activo: "verde", Bloqueado: "rojo", Cancelado: "gris" })[estado] ?? "ambar";
+
+/** #2320 — puerto de cada cliente puesto en la caja → su equipo y su puerto. */
+const indiceClientes = (devices) =>
+    new Map((devices ?? []).filter((d) => d.type === "client" && d.ports?.[0]).map((d) => [d.ports[0].id, { device: d, port: d.ports[0] }]));
+
+const textoCliente = ({ port }) => `Cliente ${port.client?.client_id ?? "sin ficha"}`;
 
 /** Splitters de la charola que se ve (mismo criterio que «Equipos y puertos»). */
 export const splittersDeCharola = (devices, charolaId) =>
@@ -52,11 +69,12 @@ const indicePuertos = (devices) => {
 };
 
 /** El otro extremo de la conexión de un puerto: hilo, puerto de otro splitter u otro equipo. */
-const otroExtremo = (c, port, indice, puertos) => {
+const otroExtremo = (c, port, indice, puertos, clientes = new Map()) => {
     const otro = esDe(c, "from", port) ? "to" : "from";
     const hilo = indice.hilos.get(`${c[`${otro}_route_id`]}:${c[`${otro}_id`]}`);
     if (hilo && c[`${otro}_type`] !== port.model_type) return { hilo };
     if (c[`${otro}_type`] === port.model_type && puertos.has(c[`${otro}_id`])) return { puerto: puertos.get(c[`${otro}_id`]) };
+    if (c[`${otro}_type`] === port.model_type && clientes.has(c[`${otro}_id`])) return { cliente: clientes.get(c[`${otro}_id`]) };
     return {};
 };
 
@@ -69,10 +87,11 @@ const conexionDe = (connections, port) => (connections ?? []).find((c) => esDe(c
 export const tarjetasSplitter = (devices, routes, connections, charolaId, tipicas = {}) => {
     const indice = indiceCables(routes);
     const puertos = indicePuertos(devices);
+    const clientes = indiceClientes(devices);
     return splittersDeCharola(devices, charolaId).map((d) => {
         const vista = (port) => {
             const c = conexionDe(connections, port);
-            const o = c ? otroExtremo(c, port, indice, puertos) : null;
+            const o = c ? otroExtremo(c, port, indice, puertos, clientes) : null;
             return {
                 port,
                 clave: anclaPuerto(port.id),
@@ -82,13 +101,17 @@ export const tarjetasSplitter = (devices, routes, connections, charolaId, tipica
                 // #2231: la fusión del puerto (la de entrada se ve y se edita en la bandera IN).
                 fusion: c ? { id: c.id ?? null, data: c.data ?? null, conexion: c } : null,
                 hilo: o?.hilo ? { numero: Number(o.hilo.fibra.number), buffer: Number(o.hilo.fibra.buffer ?? o.hilo.buffer.numero) } : null,
+                // #2320: el cliente conectado a este puerto (su bandera va al lado).
+                cliente: o?.cliente ?? null,
                 con: !c
                     ? null
                     : o.hilo
                       ? `E${o.hilo.cable.current_input} · buffer ${o.hilo.buffer.nombre} · hilo ${o.hilo.fibra.number}`
                       : o.puerto
                         ? `${o.puerto.device.name} · ${o.puerto.etiqueta}`
-                        : "otro equipo",
+                        : o.cliente
+                          ? textoCliente(o.cliente)
+                          : "otro equipo",
             };
         };
         const lista = d.ports ?? [];
@@ -136,10 +159,13 @@ export const lineasSplitter = (tarjetas, routes, connections, abiertas = [], umb
     const enPantalla = new Map();
     tarjetas.forEach((t) => [t.entrada, ...t.salidas].forEach((p) => p && enPantalla.set(p.port.id, { ...p, sale: (p.port.type === "in") === (t.orientacion === "right") ? "izq" : "der" })));
     const modelo = enPantalla.values().next().value?.port.model_type;
+    // #2320: solo los clientes unidos a una salida que se ve tienen bandera (y ancla) en pantalla.
+    const clientes = new Map(tarjetas.flatMap((t) => t.salidas).filter((p) => p.cliente).map((p) => [p.cliente.port.id, p.cliente]));
     const extremo = (c, lado) => {
         if (c[`${lado}_type`] === modelo) {
             const p = enPantalla.get(c[`${lado}_id`]);
-            return p ? { clave: p.clave, nivel: "hilo" } : null;
+            if (p) return { clave: p.clave, nivel: "hilo" };
+            return clientes.has(c[`${lado}_id`]) ? { clave: anclaCliente(c[`${lado}_id`]), nivel: "hilo" } : null;
         }
         const h = indice.hilos.get(`${c[`${lado}_route_id`]}:${c[`${lado}_id`]}`);
         if (!h) return null;
@@ -163,6 +189,8 @@ export const lineasSplitter = (tarjetas, routes, connections, abiertas = [], umb
             const otro = lado === "from" ? "to" : "from";
             const h = c[`${otro}_type`] === modelo ? null : indice.hilos.get(`${c[`${otro}_route_id`]}:${c[`${otro}_id`]}`);
             salida = { extremo: lado === "from" ? "a" : "b", cola: enPantalla.get(c[`${lado}_id`]).cola, hilo: h ? Number(h.fibra.number) : null };
+            const cliente = c[`${otro}_type`] === modelo ? clientes.get(c[`${otro}_id`]) : null;
+            if (cliente) salida.cliente = { nivel: nivelPotencia(cliente.port.potencia?.actual_dbm) };
         }
         return [{
             clave: `p>${c.id}`,

@@ -24,6 +24,12 @@ async function apertura(pestanaInicial) {
         tabDevice: ref("marker-information"), lienzoMontado: ref(false), cargandoEstructura: ref(false),
         loadData: () => cargas++, setToLocalStorage: () => {}, currentNode: ref(null),
     };
+    // #2301: la ventana real de pestañas, para un usuario sin preferencia guardada.
+    const { recuerdoDePestana } = await import(`data:text/javascript,${encodeURIComponent(leer("helper/pestanaSite.js"))}`);
+    ctx.recuerdoPestana = recuerdoDePestana({
+        preferencias: { cargar: async () => ({}), guardar: async () => {} },
+        tab: ctx.tabDevice, siteAbierto: () => 1, alRestaurar: () => {},
+    });
     const nombres = Object.keys(ctx);
     const codigo = ["const onShowDialog = () => {", "const entrarAlLienzo = () => {"].map((n) => bloque(vue, n)).join("\n");
     const { onShowDialog, entrarAlLienzo } = new Function(...nombres, `let encuadreHecho, lienzoCargado;\n${codigo}\nreturn { onShowDialog, entrarAlLienzo };`)(...nombres.map((n) => ctx[n]));

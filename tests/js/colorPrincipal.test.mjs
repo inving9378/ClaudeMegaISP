@@ -84,7 +84,7 @@ const EXCEPCIONES = {
     'resources/js/components/module/mapared/helper/planoCaja.js': 'plano de caja',
     'resources/js/components/module/mapared/helper/rutaLuz.js': 'colores por nivel',
     'resources/js/components/module/mapared/helper/rutasEncendidasMapa.js': 'colores por ruta',
-    'resources/js/components/module/mapared/components/configuration/SiteInformacion.vue': 'selector de color del usuario',
+    'resources/js/components/module/mapared/components/formulario/muestras.js': 'selector de color del usuario',
     'app/Modules/Addons/Talento/migrations/2026_11_03_120000_add_color_to_talento_work_order_types.php': 'color por tipo de orden (dato)',
     // Series y categorías que necesitan distinguirse entre sí, o marcas de terceros.
     'app/Modules/Addons/PortalCliente/Support/AparienciaCatalogo.php': 'tema «Violeta» que elige el usuario',

@@ -2,18 +2,18 @@
     <q-btn
         round
         dense
-        :icon="object ? 'edit' : 'router'"
+        :icon="object ? 'edit' : undefined"
         :size="object ? '13px' : null"
         color="primary"
         @click="dialog = true"
         v-if="btn || object"
-        ><q-tooltip>
+        ><icono-splitter v-if="!object" hereda-color /><q-tooltip>
             {{ object ? "Editar" : "Agregar splitter" }}
         </q-tooltip></q-btn
     >
     <q-item clickable style="padding: 5px" @click="dialog = true" v-else>
         <q-item-section avatar>
-            <q-icon name="router" />
+            <icono-splitter />
         </q-item-section>
         <q-item-section style="margin-left: 5px"> Splitter </q-item-section>
     </q-item>
@@ -112,6 +112,7 @@
 
 <script setup>
 import { ref } from "vue";
+import IconoSplitter from "../../../../base/shared/IconoSplitter.vue";
 import { errorValidation, message } from "../../../../../helpers/toastMsg";
 import { rules } from "../../../../../helpers/validations";
 import { saveDevice } from "../../helper/devices-request";

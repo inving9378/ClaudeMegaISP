@@ -33,6 +33,11 @@ return [
             'colapsado' => ['required', 'boolean'],
         ],
 
+        // Mapa de red › «Configurar site» (#2301): última pestaña que dejó abierta el usuario.
+        'mapared_site' => [
+            'pestana' => ['required', 'string', 'in:marker-information,marker-config,material'],
+        ],
+
         // Vendedores › Listado de vendedores.
         'vendedores' => [
             'estado' => ['required', 'string', 'in:todos,activo,inactivo,bloqueado'],

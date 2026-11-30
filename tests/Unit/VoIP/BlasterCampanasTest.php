@@ -137,6 +137,13 @@ class BlasterCampanasTest extends TestCase
         $this->assertInstanceOf(\Illuminate\Queue\Middleware\WithoutOverlapping::class, $mw[0]);
         // La misma llave para cualquier campaña: la troncal es una sola.
         $this->assertSame($mw[0]->key, (new BlastCampanaJob(2))->middleware()[0]->key);
+        // 29-nov: el que no consigue el turno espera y vuelve a intentar (antes se descartaba y
+        // con dos campañas activas la segunda casi no marcaba), sin juntarse con el siguiente envío.
+        $this->assertSame(15, $mw[0]->releaseAfter);
+        $this->assertLessThan(240, $mw[0]->expiresAfter, 'el candado de un worker muerto vence antes del retryUntil');
+        $limite = (new BlastCampanaJob(1))->retryUntil();
+        $this->assertLessThan(now()->addMinutes(5)->getTimestamp(), $limite->getTimestamp());
+        $this->assertSame(1, (new BlastCampanaJob(1))->maxExceptions);
     }
 
     // ── Fechas de la campaña ───────────────────────────────────────────────────

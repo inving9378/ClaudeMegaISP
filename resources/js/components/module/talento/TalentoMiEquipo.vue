@@ -122,7 +122,7 @@ const ESTADOS_PEN = {
   upheld: { label: "Mantenida", clase: "is-info" },
 };
 const UNIDADES = {
-  tecnico: "Puntos validados", mostrador: "Pagos capturados", calidad_senal: "Instalaciones fuera de rango",
+  tecnico: "Puntos validados", mostrador: "Pagos capturados", calidad_senal: "Instalaciones fuera de rango", llamadas: "Llamadas contestadas",
 };
 
 export default {

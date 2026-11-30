@@ -59,6 +59,59 @@ class IABotCustomerService
     }
 
     /**
+     * Quién llama, para la asistente de voz (29-nov). Igual que identifyCustomer(), pero:
+     * - Si el número está en fichas vigentes (Activo/Bloqueado) de personas con nombres distintos
+     *   (un técnico o un familiar registrado en varias), no se sabe quién es: se atiende como
+     *   número no registrado, sin saludar por nombre ni dar datos de nadie. Las fichas de baja
+     *   solo cuentan si no hay ninguna vigente.
+     * - 'coincidencia' dice si el número es el teléfono principal de la ficha o uno adicional
+     *   (phone2/phone3, muchas veces de un familiar): con uno adicional la asistente pregunta el
+     *   nombre antes de dar saldo o referencia.
+     * El mini-teléfono sigue con identifyCustomer(): ahí lo ve una persona.
+     */
+    public function identificarParaAsistente(string $phoneRaw): array
+    {
+        $cliente = $this->identifyCustomer($phoneRaw);
+        if (empty($cliente['found'])) {
+            return $cliente;
+        }
+
+        $phone = substr(preg_replace('/\D/', '', $phoneRaw), -10);
+        $filas = DB::table('client_main_information as cmi')
+            ->join('clients as c', 'c.id', '=', 'cmi.client_id')
+            ->select('c.id', 'cmi.name', 'cmi.father_last_name', 'cmi.mother_last_name', 'cmi.phone', 'cmi.estado')
+            ->where(function ($q) use ($phone) {
+                $q->where(DB::raw("RIGHT(REGEXP_REPLACE(cmi.phone,  '[^0-9]',''), 10)"), $phone)
+                  ->orWhere(DB::raw("RIGHT(REGEXP_REPLACE(cmi.phone2, '[^0-9]',''), 10)"), $phone)
+                  ->orWhere(DB::raw("RIGHT(REGEXP_REPLACE(cmi.phone3, '[^0-9]',''), 10)"), $phone);
+            })
+            ->whereNull('c.deleted_at')
+            ->whereNull('cmi.deleted_at')
+            ->get();
+
+        // Una ficha de baja (número reasignado, ficha vieja) no hace dudar de quién es si hay una vigente.
+        $vigentes = $filas->filter(fn ($r) => in_array($r->estado, ['Activo', 'Bloqueado'], true));
+        $nombres = ($vigentes->isNotEmpty() ? $vigentes : $filas)
+            ->map(fn ($r) => self::nombreParaComparar("{$r->name} {$r->father_last_name} {$r->mother_last_name}"))->unique();
+        if ($nombres->count() > 1) {
+            return ['found' => false, 'type' => 'lead', 'phone' => $phone, 'ambiguo' => true, 'fichas' => $filas->count()];
+        }
+
+        $principal = $filas->contains(fn ($r) => (int) $r->id === (int) $cliente['id']
+            && substr(preg_replace('/\D/', '', (string) $r->phone), -10) === $phone);
+
+        return $cliente + ['coincidencia' => $principal ? 'principal' : 'secundario'];
+    }
+
+    /** «josé  PÉREZ » → «JOSE PEREZ»: para saber si dos fichas son de la misma persona. */
+    public static function nombreParaComparar(string $nombre): string
+    {
+        $n = mb_strtoupper(trim(preg_replace('/\s+/u', ' ', $nombre)));
+
+        return strtr($n, ['Á' => 'A', 'É' => 'E', 'Í' => 'I', 'Ó' => 'O', 'Ú' => 'U', 'Ü' => 'U']);
+    }
+
+    /**
      * Lo que la asistente sabe del cliente que llama, para no pedirle lo que el sistema ya
      * tiene. Solo lectura. El saldo es el de la ficha (`balances.amount`, el mismo que muestra
      * el mini-teléfono): negativo = debe, positivo = saldo a favor. La referencia MEG se calcula

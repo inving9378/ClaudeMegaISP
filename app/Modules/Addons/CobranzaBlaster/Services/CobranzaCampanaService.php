@@ -25,7 +25,7 @@ class CobranzaCampanaService
      *
      * @param  int[]  $clienteIds  los que se dejaron marcados
      * @param  int[]  $quitados    los que se quitaron a mano (solo para el registro)
-     * @return array{insertados: int, sin_telefono: int, ya_no_entran: int}
+     * @return array{insertados: int, sin_telefono: int, ya_no_entran: int, mismo_numero: int}
      */
     public function activar(CobranzaCampana $campana, array $filtros, bool $soloDeudores, int $diasVencimiento, array $clienteIds, array $quitados = []): array
     {
@@ -47,6 +47,24 @@ class CobranzaCampanaService
                 throw ValidationException::withMessages([
                     'clientes' => 'Ninguno de los clientes marcados entra ya con estos filtros (pudieron pagar o cambiar de estado). Revisa la lista otra vez.',
                 ]);
+            }
+
+            // Con un mensaje igual para todos, un número compartido por varias fichas (familia,
+            // negocio) recibe una sola llamada (29-nov: antes una por ficha, la segunda daba
+            // ocupado y se reintentaba). Con «solo los que deben» cada ficha tiene su saldo.
+            $repetidos = 0;
+            if (! $soloDeudores) {
+                $vistos = [];
+                $entran = array_filter($entran, function ($c) use (&$vistos, &$repetidos) {
+                    $numero = CobranzaLlamada::normalizarTelefono($c['telefono']) ?? $c['telefono'];
+                    if (isset($vistos[$numero])) {
+                        $repetidos++;
+                        return false;
+                    }
+                    $vistos[$numero] = true;
+
+                    return true;
+                });
             }
 
             foreach ($entran as $c) {
@@ -73,7 +91,8 @@ class CobranzaCampanaService
             return [
                 'insertados'   => count($entran),
                 'sin_telefono' => $vista['sin_telefono'],
-                'ya_no_entran' => count($marcados) - count($entran),
+                'ya_no_entran' => count($marcados) - count($entran) - $repetidos,
+                'mismo_numero' => $repetidos,
             ];
         });
 

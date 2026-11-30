@@ -165,7 +165,7 @@ if (!caja) { console.error('Falta el id de la caja'); process.exit(2); }
             // #2174 — splitter: alta desde la barra, IN a un hilo (toma su color), una salida a otro hilo y Deshacer.
             await entrada(2).locator('.mr-ban__tarjeta').click();
             await buffer(2, 1).locator('.mr-band__etiqueta').click();
-            await page.locator('.q-toolbar .q-btn', { hasText: 'call_split' }).click();
+            await page.locator('.q-toolbar .q-btn:has(.icono-splitter)').click();
             const alta = page.locator('.q-dialog .q-card').filter({ has: page.locator('h6', { hasText: /Adicionar\s+splitter/ }) });
             await alta.locator('input').first().fill('Splitter de prueba');
             await alta.locator('.q-field', { has: page.locator('input[role="combobox"], .q-field__native') }).nth(1).click();

@@ -2,6 +2,7 @@
 
 namespace App\Modules\Addons\MapaRed\Support;
 
+use App\Models\ClientInternetService;
 use App\Models\ClientMainInformation;
 use App\Modules\Addons\MapaRed\Models\MapaRedCutFiber;
 use App\Modules\Addons\MapaRed\Models\MapaRedDevice;
@@ -9,6 +10,7 @@ use App\Modules\Addons\MapaRed\Models\MapaRedDevicePort;
 use App\Modules\Addons\MapaRed\Models\MapaRedDevicePortConnection;
 use App\Modules\Addons\MapaRed\Models\MapaRedFiber;
 use App\Modules\Addons\MapaRed\Models\MapaRedLayerRoute;
+use App\Modules\Addons\MapaRed\Services\PotenciaCajaService;
 use Illuminate\Support\Collection;
 
 /**
@@ -45,6 +47,11 @@ trait LayerConfig
         // #2058 — en la caja de servicio cada puerto con cliente lleva su ficha mínima (tarjetas y tira de drops).
         if ($layer->dialog === 'service_box') {
             $this->ponerClientesEnPuertos($devices);
+        }
+        // #2320 — la caja de empalme dibuja al cliente en su puerto: misma ficha, más plan y última potencia guardada.
+        if ($layer->dialog === 'junction_box') {
+            $this->ponerClientesEnPuertos($devices);
+            $this->ponerPlanYPotenciaEnPuertos($devices);
         }
         $routes = $this->routesByLayer($layer);
         $conexiones = [];
@@ -102,6 +109,31 @@ trait LayerConfig
                 'address' => $c->address,
             ])]);
         $puertos->each(fn ($p) => $p->setRelation('client', $clientes->get($p->client_id)));
+    }
+
+    /**
+     * #2320 — a cada puerto con ficha le agrega `plan` (servicios de Internet del cliente) y `potencia` (última lectura
+     * guardada, sin consultar la OLT ni escribir). Consultas fijas, sin importar cuántos puertos sean.
+     */
+    public function ponerPlanYPotenciaEnPuertos(Collection $devices): void
+    {
+        $puertos = $devices->flatMap(fn ($d) => $d->ports->concat($d->relationLoaded('devices') ? $d->devices->flatMap->ports : []))
+            ->filter(fn ($p) => $p->client_id && $p->relationLoaded('client') && $p->client);
+        if ($puertos->isEmpty()) {
+            return;
+        }
+        $planes = ClientInternetService::query()
+            ->join('internets', 'internets.id', '=', 'client_internet_services.internet_id')
+            ->whereIn('client_internet_services.client_id', $puertos->map(fn ($p) => $p->client->get('client_id'))->filter()->unique()->values())
+            ->orderBy('client_internet_services.id')
+            ->toBase()->get(['client_internet_services.client_id', 'internets.title'])
+            ->groupBy('client_id')->map(fn ($s) => $s->pluck('title')->unique()->implode(', '));
+        $lecturas = app(PotenciaCajaService::class)->lecturasGuardadas($puertos);
+        $puertos->each(function ($p) use ($planes, $lecturas) {
+            // Copia por puerto: dos puertos del mismo cliente comparten la ficha.
+            $p->setRelation('client', collect($p->client)->put('plan', $planes->get($p->client->get('client_id'))));
+            $p->setRelation('potencia', collect($lecturas[$p->id] ?? []));
+        });
     }
 
     /**

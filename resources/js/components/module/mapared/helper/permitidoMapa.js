@@ -92,6 +92,32 @@ export const filtroDeClientes = ({ activo, hayRutas, clientes = {} }) => (activo
 /** `elegido`: el cliente que se acaba de buscar o abrir se ve aunque no sea de una ruta. */
 export const clienteVisible = (key, filtro, elegido = null) => filtro === null || filtro.has(key) || key === elegido;
 
+// #2312 — el mismo interruptor limita NAPs y Mufas a las cajas que tocan las rutas encendidas.
+export const DIALOGS_DE_CAJA = ["service_box", "junction_box"];
+
+/** Filtro de cajas: null = sin filtro; si no, las claves de los elementos de las rutas encendidas. */
+export const filtroDeCajas = ({ activo, hayRutas, elementos = [] }) => (activo && hayRutas ? new Set(elementos) : null);
+
+/**
+ * Filtro común de «Solo de rutas encendidas» para una capa dibujada ({ dialog, key }). Lo demás nunca se filtra.
+ * filtros: { clientes, cajas } · elegidos: lo recién buscado, abierto o creado, que se ve aunque no sea de una ruta.
+ */
+export const visiblePorRutas = (props, { clientes = null, cajas = null } = {}, elegidos = new Set()) => {
+    const filtro = props?.dialog === "client" ? clientes : DIALOGS_DE_CAJA.includes(props?.dialog) ? cajas : null;
+    return elegidos.has(props?.key) || clienteVisible(props?.key, filtro);
+};
+
+/**
+ * Nuevo conjunto de elegidos tras buscar, abrir o crear `nodo`. Sin rutas solo se guarda el último; con rutas las
+ * cajas se acumulan (al crear varias seguidas no desaparece la anterior) y de clientes queda solo el último.
+ */
+export const recordarElegido = (elegidos, nodo, hayRutas) => {
+    if (!nodo?.key || !(nodo.dialog === "client" || DIALOGS_DE_CAJA.includes(nodo.dialog))) return elegidos;
+    if (elegidos.has(nodo.key) && (hayRutas || elegidos.size === 1)) return elegidos;
+    const previos = hayRutas ? [...elegidos].filter((k) => !(nodo.dialog === "client" && k.startsWith("client-"))) : [];
+    return new Set([...previos, nodo.key]);
+};
+
 /** El interruptor «Solo de rutas encendidas» se recuerda por usuario; sin dato, activo. */
 export const claveSoloDeRutas = (usuarioId) => `mapared-solo-clientes-ruta:${usuarioId ?? "anon"}`;
 export const leerSoloDeRutas = (almacen, usuarioId) => {

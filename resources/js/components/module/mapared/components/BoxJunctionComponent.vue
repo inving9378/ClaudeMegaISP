@@ -107,56 +107,6 @@
             </q-card-actions>
         </q-card>
     </q-dialog>
-
-    <q-card v-else>
-        <q-card-section>
-            <q-form ref="form" greedy>
-                <div class="row">
-                    <div class="col-lg-6 col-xl-6 col-md-6 col-sm-12 col-xs-12">
-                        <label for="object-name">Nombre</label>
-                        <q-input
-                            v-model="currentObject.data.name"
-                            for="object-name"
-                            :rules="[(val) => !!val || 'Requerido']"
-                            outlined
-                            dense
-                        />
-
-                        <label for="object-description" class="q-mt-md"
-                            >Descripción</label
-                        ><q-input
-                            v-model="currentObject.data.description"
-                            type="textarea"
-                            for="object-description"
-                            :rows="14"
-                            outlined
-                            dense
-                        />
-                    </div>
-                    <div class="col-lg-6 col-xl-6 col-md-6 col-sm-12 col-xs-12">
-                        <awesome-marker-icon
-                            :color="currentObject.color"
-                            :icon-color="currentObject.icon_color"
-                            @change-color="(val) => (currentObject.color = val)"
-                            @change-icon-color="
-                                (val) => (currentObject.icon_color = val)
-                            "
-                        />
-                    </div>
-                </div>
-            </q-form>
-        </q-card-section>
-
-        <q-separator />
-
-        <q-card-actions
-            align="right"
-            style="margin: 0px !important"
-            v-if="hasEdit"
-        >
-            <q-btn no-caps color="primary" label="Guardar" @click="save" />
-        </q-card-actions>
-    </q-card>
 </template>
 
 <script setup>

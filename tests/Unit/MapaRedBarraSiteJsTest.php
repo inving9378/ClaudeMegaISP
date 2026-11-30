@@ -10,6 +10,8 @@ use PHPUnit\Framework\TestCase;
  */
 class MapaRedBarraSiteJsTest extends TestCase
 {
+    private const APAGAR = 'Apagar todas las rutas, incluidas las de otros sites y del mapa';
+
     private static ?array $r = null;
 
     private function r(): array
@@ -66,13 +68,21 @@ class MapaRedBarraSiteJsTest extends TestCase
         $r = $this->r();
         $this->assertSame([0, 'No hay rutas encendidas'], $r['rojoVacio']);
         $this->assertSame([0, 'No hay rutas encendidas'], $r['clicVacio']);
-        $this->assertSame([1, 'Apagar todas las rutas (1 ruta encendida)'], $r['una']);
-        $this->assertSame([2, 'Apagar todas las rutas (2 rutas encendidas)'], $r['dos']);
+        $this->assertSame([1, self::APAGAR . ' (1 ruta encendida)'], $r['una']);
+        $this->assertSame([2, self::APAGAR . ' (2 rutas encendidas)'], $r['dos']);
         $this->assertSame([0, 'Volver a encender las últimas rutas', false], $r['apagadas']);
         $this->assertSame([0, 'Volver a encender las últimas rutas', false], $r['reabrir']);
-        $this->assertSame([2, 'Apagar todas las rutas (2 rutas encendidas)', true, ['odf-port-out-1', 'odf-port-out-2']], $r['reencendidas']);
+        $this->assertSame([2, self::APAGAR . ' (2 rutas encendidas)', true, ['odf-port-out-1', 'odf-port-out-2']], $r['reencendidas']);
         // Apagadas una por una desde sus puertos: el botón reenciende las dos.
         $this->assertSame(['odf-port-out-1', 'odf-port-out-2'], $r['unaPorUna']);
+        // #2311 — dos de este site, una de otro y una del mapa: misma cifra y se apagan todas.
+        $this->assertSame([4, self::APAGAR . ' (4 rutas encendidas)'], $r['todasLasListas']);
+        $this->assertSame([0, 'Volver a encender las últimas rutas', [], []], $r['todasApagadas']);
+        $this->assertSame(['hilo-5', 'odf-port-out-1', 'odf-port-out-2', 'zona-9'], $r['todasDeVuelta']);
+        // Solo hay rutas fuera de este site: el botón las apaga, no reenciende.
+        $this->assertSame([[1, true], [0, []]], $r['soloDeFuera']);
+        // Lo que el mapa guarda con el site ya abierto entra a la cuenta al releer.
+        $this->assertSame([0, 1], $r['releida']);
         $this->assertCount(12, $r['tope']);
         $this->assertSame(['nueva', 'p0', 'p1'], array_slice($r['tope'], 0, 3));
     }
@@ -81,7 +91,7 @@ class MapaRedBarraSiteJsTest extends TestCase
     {
         $base = dirname(__DIR__, 2) . '/resources/js/components/module/mapared/components/';
         $vue = file_get_contents($base . 'configuration/SiteConfiguration.vue');
-        $this->assertStringContainsString('<icono-rutas :encendidas="rutasFijas.length > 0" />', $vue);
+        $this->assertStringContainsString('<icono-rutas :encendidas="todasLasRutas.length > 0" />', $vue);
         $this->assertStringContainsString(':aria-pressed="lineasVisibles ? \'true\' : \'false\'"', $vue);
         $this->assertStringNotContainsString('icon="fa fa-thumbtack" :title="`Apagar', $vue);
         $this->assertStringContainsString('mr-icono-rutas--off', file_get_contents($base . 'others/IconoRutas.vue'));

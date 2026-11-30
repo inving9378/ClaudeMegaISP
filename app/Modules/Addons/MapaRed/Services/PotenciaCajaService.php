@@ -6,6 +6,7 @@ use App\Models\ClientMainInformation;
 use App\Modules\Addons\GestionRed\Models\OltOnu;
 use App\Modules\Addons\MapaRed\Models\MapaRedDevicePort;
 use App\Services\OLTsService;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -39,12 +40,7 @@ class PotenciaCajaService
             })
             ->get();
 
-        $clientes = ClientMainInformation::whereIn('id', $puertos->pluck('client_id')->unique())
-            ->get(['id', 'client_id'])->keyBy('id');
-
-        // #2058 — la ONU de cada cliente en UNA consulta (la de lectura más reciente).
-        $onus = OltOnu::whereIn('client_id', $clientes->pluck('client_id')->filter()->unique()->values())
-            ->orderByDesc('last_synced_at')->get()->unique('client_id')->keyBy('client_id');
+        [$clientes, $onus] = $this->fichasYOnus($puertos);
 
         $consultas = 0;
         $filas = [];
@@ -60,21 +56,9 @@ class PotenciaCajaService
                 $onu = $onu->fresh() ?? $onu;
             }
 
-            $actual = $onu && $onu->signal_1490 !== null && is_numeric($onu->signal_1490)
-                ? round((float) $onu->signal_1490, 2) : null;
+            $inicial = $this->capturarInicial($puerto, $this->bajada($onu), $enVivoFila || !$enVivo);
 
-            $inicial = $this->capturarInicial($puerto, $actual, $enVivoFila || !$enVivo);
-
-            $filas[] = [
-                'port_id' => $puerto->id,
-                'client_id' => $puerto->client_id,
-                'tiene_onu' => $onu !== null,
-                'actual_dbm' => $actual,
-                'inicial_dbm' => $inicial,
-                'diferencia_db' => ($actual !== null && $inicial !== null) ? round($actual - $inicial, 2) : null,
-                'en_vivo' => $enVivoFila,
-                'leida_at' => $onu?->last_synced_at ? (string) $onu->last_synced_at : null,
-            ];
+            $filas[] = $this->fila($puerto, $onu, $inicial, $enVivoFila);
         }
 
         $lecturas = array_filter(array_column($filas, 'actual_dbm'), fn ($v) => $v !== null);
@@ -91,6 +75,60 @@ class PotenciaCajaService
             'sin_onu' => $contar(array_filter($filas, fn ($f) => !$f['tiene_onu'])),
             'total_clientes' => $contar($filas),
             'clientes' => $filas,
+        ];
+    }
+
+    /**
+     * #2320 — la última lectura GUARDADA de cada puerto con cliente, con la misma forma que `clientes` de `calcular`.
+     * Solo lee: no consulta la OLT ni captura la toma inicial.
+     *
+     * @return array<int,array<string,mixed>> por id de puerto
+     */
+    public function lecturasGuardadas(Collection $puertos): array
+    {
+        [$clientes, $onus] = $this->fichasYOnus($puertos);
+
+        return $puertos->mapWithKeys(function ($puerto) use ($clientes, $onus) {
+            $cmi = $clientes[$puerto->client_id] ?? null;
+            $onu = $cmi && $cmi->client_id ? $onus->get($cmi->client_id) : null;
+            $inicial = $puerto->potencia_inicial_dbm !== null ? (float) $puerto->potencia_inicial_dbm : null;
+
+            return [$puerto->id => $this->fila($puerto, $onu, $inicial, false)];
+        })->all();
+    }
+
+    /** @return array{0:Collection,1:Collection} fichas por id y ONUs por número de cliente */
+    private function fichasYOnus(Collection $puertos): array
+    {
+        $clientes = ClientMainInformation::whereIn('id', $puertos->pluck('client_id')->unique()->values())
+            ->get(['id', 'client_id'])->keyBy('id');
+
+        // #2058 — la ONU de cada cliente en UNA consulta (la de lectura más reciente).
+        $onus = OltOnu::whereIn('client_id', $clientes->pluck('client_id')->filter()->unique()->values())
+            ->orderByDesc('last_synced_at')->get()->unique('client_id')->keyBy('client_id');
+
+        return [$clientes, $onus];
+    }
+
+    private function bajada(?OltOnu $onu): ?float
+    {
+        return $onu && $onu->signal_1490 !== null && is_numeric($onu->signal_1490)
+            ? round((float) $onu->signal_1490, 2) : null;
+    }
+
+    private function fila(MapaRedDevicePort $puerto, ?OltOnu $onu, ?float $inicial, bool $enVivo): array
+    {
+        $actual = $this->bajada($onu);
+
+        return [
+            'port_id' => $puerto->id,
+            'client_id' => $puerto->client_id,
+            'tiene_onu' => $onu !== null,
+            'actual_dbm' => $actual,
+            'inicial_dbm' => $inicial,
+            'diferencia_db' => ($actual !== null && $inicial !== null) ? round($actual - $inicial, 2) : null,
+            'en_vivo' => $enVivo,
+            'leida_at' => $onu?->last_synced_at ? (string) $onu->last_synced_at : null,
         ];
     }
 

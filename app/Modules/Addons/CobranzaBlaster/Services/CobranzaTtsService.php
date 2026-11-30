@@ -4,6 +4,7 @@ namespace App\Modules\Addons\CobranzaBlaster\Services;
 
 use App\Modules\Addons\IA\Services\IA;
 use App\Modules\Addons\IA\Services\IANoConfigurada;
+use App\Modules\Addons\VoIP\Services\Voz\NormalizadorAudio;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -48,7 +49,30 @@ class CobranzaTtsService
 
     public static function tieneVariables(?string $texto): bool
     {
-        return str_replace(self::VARIABLES, '', (string) $texto) !== (string) $texto;
+        $texto = self::normalizarVariables($texto);
+
+        return str_replace(self::VARIABLES, '', $texto) !== $texto;
+    }
+
+    /** «{Nombre}», «{ SALDO }», «{Numero Cliente}» → la variable (29-nov: se leían en voz alta). */
+    public static function normalizarVariables(?string $texto): string
+    {
+        return (string) preg_replace_callback('/\{\s*([\p{L}_ ]{1,30}?)\s*\}/u', function ($m) {
+            $variable = '{' . mb_strtolower(str_replace(' ', '_', strtr($m[1], ['ú' => 'u', 'Ú' => 'u']))) . '}';
+
+            return in_array($variable, self::VARIABLES, true) ? $variable : $m[0];
+        }, (string) $texto);
+    }
+
+    /**
+     * Lo que tiene forma de variable ({monto}, {saldo_total}, {Cliente}) y no es una: se leería
+     * tal cual en la llamada. Un texto entre llaves («{de 10 a 12}») no cuenta: se lee bien.
+     */
+    public static function variablesDesconocidas(?string $texto): array
+    {
+        preg_match_all('/\{\s*[\p{L}_]{2,30}\s*\}/u', self::normalizarVariables($texto), $m);
+
+        return array_values(array_unique(array_diff($m[0], self::VARIABLES)));
     }
 
     public const PLANTILLA_COBRANZA = 'Estimado {nombre}, le habla Meganet Telecomunicaciones. '
@@ -61,10 +85,11 @@ class CobranzaTtsService
     public const EJEMPLO = ['nombre' => 'Juan Pérez', 'monto' => 350.0, 'numero_cliente' => '12345'];
 
     /**
-     * Sube cuando cambia cómo se procesa el audio (27-nov: volumen normalizado): así las
-     * campañas en curso vuelven a generar su audio en vez de reusar el de antes.
+     * Sube cuando cambia cómo se procesa el audio (27-nov: volumen normalizado; 29-nov:
+     * NormalizadorAudio): así las campañas en curso vuelven a generar su audio en vez de
+     * reusar el de antes.
      */
-    private const VERSION_AUDIO = 2;
+    private const VERSION_AUDIO = 3;
 
     protected string $audioBasePath;
     protected string $voice;
@@ -140,7 +165,7 @@ class CobranzaTtsService
      */
     public function textoCobranza(?string $nota, string $nombre, float $monto, ?string $fecha, string $numCliente): string
     {
-        $plantilla = trim((string) $nota) !== '' ? trim((string) $nota) : self::PLANTILLA_COBRANZA;
+        $plantilla = trim((string) $nota) !== '' ? self::normalizarVariables(trim((string) $nota)) : self::PLANTILLA_COBRANZA;
 
         $fecha = trim((string) $fecha);
         if ($fecha === '') {
@@ -342,14 +367,18 @@ class CobranzaTtsService
             return;
         }
 
-        // -af loudnorm (27-nov, igual que la voz de la asistente): el MP3 de OpenAI viene muy bajo
-        // y en una llamada (mu-law) lo bajo además suena con estática. Queda a -16 LUFS sin recortar.
-        exec('ffmpeg -y -hide_banner -loglevel error -i ' . escapeshellarg($mp3)
-            . ' -af loudnorm=I=-16:TP=-1.5:LRA=11 -ar 8000 -ac 1 -acodec pcm_s16le ' . escapeshellarg($wav) . ' 2>&1', $salida, $codigo);
-        if ($codigo !== 0) {
+        // Volumen parejo (NormalizadorAudio, igual que la voz de la asistente). 29-nov: el loudnorm
+        // de antes dejaba casi muda una nota corta («Gracias por su pago.» salía a -35 dB).
+        $proceso = NormalizadorAudio::procesoConvertir($mp3, $wav, NormalizadorAudio::ganancia(NormalizadorAudio::medir($mp3)), false, 'wav');
+        try {
+            $proceso->run();
+        } catch (\Throwable $e) {
+            Log::error('CobranzaTtsService: ffmpeg no terminó — ' . $e->getMessage());
+        }
+        if (! $proceso->isSuccessful() || ! is_file($wav) || filesize($wav) === 0) {
             @unlink($wav);
-            Log::error('CobranzaTtsService: ffmpeg no pudo convertir la voz a WAV (código ' . $codigo . ')', [
-                'salida' => implode("\n", array_slice($salida, -5)),
+            Log::error('CobranzaTtsService: ffmpeg no pudo convertir la voz a WAV (código ' . $proceso->getExitCode() . ')', [
+                'salida' => mb_substr($proceso->getErrorOutput(), -500),
             ]);
             return;
         }

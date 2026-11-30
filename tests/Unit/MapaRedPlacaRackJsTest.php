@@ -147,6 +147,10 @@ class MapaRedPlacaRackJsTest extends TestCase
         $this->assertSame(['clase' => 'apc', 'texto' => 'SC/APC', 'forma' => 'sc'], $c['vacio']);
         $this->assertSame(['clase' => 'upc', 'texto' => 'LC/UPC', 'forma' => 'lc'], $c['lcUpc']);
         $this->assertSame('cobre', $c['router']['clase']);
+        // #2263: OLT y puertos SFP salen del punto único del conector.
+        $this->assertSame('apc', $c['olt']['clase']);
+        $this->assertSame('cobre', $c['oltConsola']['clase']);
+        $this->assertSame(['clase' => 'upc', 'texto' => 'LC/UPC', 'forma' => 'lc'], $c['sfpUpc']);
     }
 
     public function test_olt_por_tarjetas(): void

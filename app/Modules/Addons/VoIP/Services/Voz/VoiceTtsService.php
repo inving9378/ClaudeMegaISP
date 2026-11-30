@@ -4,6 +4,7 @@ namespace App\Modules\Addons\VoIP\Services\Voz;
 
 use App\Modules\Addons\IA\Services\IA;
 use App\Modules\Addons\Marketing\Services\Tts\OpenAiTtsDriver;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Process\Process;
 
@@ -39,8 +40,14 @@ class VoiceTtsService
     public const VELOCIDAD_MIN     = 0.75;
     public const VELOCIDAD_MAX     = 1.25;
 
-    /** Sube cuando cambia cómo se procesa el audio: así los saludos ya guardados se rehacen. */
-    private const VERSION_CACHE = 2;
+    /**
+     * Sube cuando cambia cómo se procesa el audio: así los saludos ya guardados se rehacen.
+     * 3 (29-nov): volumen con NormalizadorAudio y sin los silencios de las orillas.
+     */
+    private const VERSION_CACHE = 3;
+
+    /** Pausa entre dos oraciones de una misma respuesta: 0.3 s a 8 kHz, 16 bits. */
+    private const PAUSA_ENTRE_FRASES = 4800;
 
     private OpenAiTtsDriver $driver;
 
@@ -152,26 +159,45 @@ class VoiceTtsService
             }
         }
 
-        // Las conversiones también en paralelo.
+        // La medición del volumen (solo mientras no haya una guardada para esta voz) y la
+        // conversión, también en paralelo.
+        $guardada = $this->gananciaGuardada($voz);
+        $ganancias = array_fill_keys(array_keys($items), $guardada);
+        if ($guardada === null) {
+            $medir = [];
+            foreach ($items as $i => [, $mp3]) {
+                $medir[$i] = NormalizadorAudio::procesoMedir($mp3);
+                $medir[$i]->start();
+            }
+            $lufs = [];
+            foreach ($medir as $i => $proceso) {
+                $lufs[$i] = self::esperar($proceso) ? NormalizadorAudio::lufsDe($proceso) : null;
+                $ganancias[$i] = NormalizadorAudio::ganancia($lufs[$i]);
+            }
+            $this->guardarGanancia($voz, $lufs);
+        }
         $procesos = [];
         foreach ($items as $i => [, $mp3]) {
-            $procesos[$i] = $this->procesoPcm($mp3, "{$base}_{$i}.pcm");
+            $procesos[$i] = NormalizadorAudio::procesoConvertir($mp3, "{$base}_{$i}.pcm", $ganancias[$i], true);
             $procesos[$i]->start();
         }
 
-        $pcm = '';
+        $partes = [];
         $ok = true;
         foreach ($procesos as $i => $proceso) {
-            $proceso->wait();
             $parte = "{$base}_{$i}.pcm";
-            $ok = $ok && $proceso->isSuccessful() && is_file($parte) && filesize($parte) > 0;
-            $pcm .= $ok ? (string) file_get_contents($parte) : '';
+            // Se espera a cada una aunque otra ya haya fallado: así ninguna sigue escribiendo su archivo.
+            $termino = self::esperar($proceso);
+            $ok = $ok && $termino && is_file($parte) && filesize($parte) > 0;
+            $partes[] = $ok ? (string) file_get_contents($parte) : '';
             @unlink($parte);
             @unlink($items[$i][1]);
         }
         if (! $ok) {
             return ['success' => false, 'error' => 'No se pudo convertir el audio a PCM'];
         }
+        // Sin los silencios de las orillas (venían ~0.5 s de cada lado), una pausa corta y pareja.
+        $pcm = implode(str_repeat("\x00", self::PAUSA_ENTRE_FRASES), $partes);
 
         file_put_contents("{$base}.pcm", $pcm);
 
@@ -301,21 +327,83 @@ class VoiceTtsService
 
     /**
      * MP3 → PCM crudo (sin cabecera) 8kHz/mono/16-bit signed LE, lo que AudioSocket manda
-     * directo como frames. -af loudnorm: el MP3 de OpenAI viene muy bajo (medido el 24-sep:
-     * ~27% del rango) y en una llamada mu-law lo bajo además suena con estática. loudnorm
-     * lo deja a -16 LUFS con techo de -1.5 dB, sin recortar.
+     * directo como frames, con el volumen parejo y sin los silencios de las orillas
+     * (NormalizadorAudio; 29-nov: el loudnorm de antes dejaba mudas las frases cortas).
      */
-    private function procesoPcm(string $mp3Path, string $pcmPath): Process
+    private function convertirPcm(string $mp3Path, string $pcmPath, array $voz): Process
     {
-        $proceso = new Process([
-            'ffmpeg', '-y', '-hide_banner', '-loglevel', 'error', '-i', $mp3Path,
-            '-af', 'loudnorm=I=-16:TP=-1.5:LRA=11',
-            '-ar', '8000', '-ac', '1', '-f', 's16le', '-acodec', 'pcm_s16le',
-            $pcmPath,
-        ]);
-        $proceso->setTimeout(15);
+        $ganancia = $this->gananciaGuardada($voz);
+        if ($ganancia === null) {
+            $lufs = NormalizadorAudio::medir($mp3Path);
+            $this->guardarGanancia($voz, [$lufs]);
+            $ganancia = NormalizadorAudio::ganancia($lufs);
+        }
+        $proceso = NormalizadorAudio::procesoConvertir($mp3Path, $pcmPath, $ganancia, true);
+        self::esperar($proceso, true);
 
         return $proceso;
+    }
+
+    /**
+     * La voz de OpenAI sale con un volumen muy estable para una misma voz, tono y modelo (medido
+     * el 29-nov: de -18.5 a -20 LUFS). Medirlo cuesta ~0.5 s por respuesta, así que se mide en
+     * las primeras respuestas y luego se usa el promedio.
+     */
+    private const MEDICIONES_PARA_GUARDAR = 5;
+
+    private function llaveGanancia(array $voz): string
+    {
+        return 'megavoz.ganancia.' . md5(implode('|', [self::VERSION_CACHE, $voz['voz'], $voz['velocidad'], $voz['tono'], self::modeloAsignado()]));
+    }
+
+    private function gananciaGuardada(array $voz): ?float
+    {
+        try {
+            $d = Cache::get($this->llaveGanancia($voz));
+        } catch (\Throwable) {
+            return null;
+        }
+
+        return is_array($d) && ($d['n'] ?? 0) >= self::MEDICIONES_PARA_GUARDAR ? NormalizadorAudio::ganancia((float) $d['lufs']) : null;
+    }
+
+    /** @param array<int, ?float> $mediciones sonoridad de cada audio (null = no se pudo medir) */
+    private function guardarGanancia(array $voz, array $mediciones): void
+    {
+        $mediciones = array_values(array_filter($mediciones, fn ($l) => $l !== null));
+        if ($mediciones === []) {
+            return;
+        }
+        try {
+            $llave = $this->llaveGanancia($voz);
+            $d = Cache::get($llave);
+            $n = is_array($d) ? (int) ($d['n'] ?? 0) : 0;
+            $suma = (is_array($d) ? (float) $d['lufs'] * $n : 0.0) + array_sum($mediciones);
+            $n += count($mediciones);
+            Cache::put($llave, ['lufs' => round($suma / $n, 2), 'n' => $n], now()->addDays(30));
+        } catch (\Throwable) {
+            // Sin caché se sigue midiendo cada vez: más lento, pero igual de bien.
+        }
+    }
+
+    /**
+     * Espera (o corre, con $arrancar) a ffmpeg sin dejar que una excepción tumbe la llamada:
+     * si tarda más de su tope, cuenta como falla y la llamada sigue con una persona.
+     */
+    private static function esperar(Process $proceso, bool $arrancar = false): bool
+    {
+        try {
+            $arrancar ? $proceso->run() : $proceso->wait();
+
+            return $proceso->isSuccessful();
+        } catch (\Throwable $e) {
+            Log::warning('VoiceTtsService: ffmpeg no terminó — ' . $e->getMessage());
+            if ($proceso->isRunning()) {
+                $proceso->stop(0);
+            }
+
+            return false;
+        }
     }
 
     private function carpeta(string $sub): string
@@ -339,8 +427,7 @@ class VoiceTtsService
 
         // Se escribe aparte y se renombra al final: quien lea la caché nunca ve un audio a medias.
         $parcial = $pcmPath . '.' . uniqid('', true) . '.part';
-        $proceso = $this->procesoPcm($mp3Path, $parcial);
-        $proceso->run();
+        $proceso = $this->convertirPcm($mp3Path, $parcial, $voz);
 
         @unlink($mp3Path);
 

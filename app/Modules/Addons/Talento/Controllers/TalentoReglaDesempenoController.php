@@ -9,9 +9,11 @@ use App\Modules\Addons\Talento\Models\TalentoColaborador;
 use App\Modules\Addons\Talento\Models\TalentoWeeklyRule;
 use App\Modules\Addons\Talento\Models\TalentoWeeklyRuleEvaluation;
 use App\Modules\Addons\Talento\Services\AsistenciaSemanaService;
+use App\Modules\Addons\Talento\Services\LlamadasAtendidasService;
 use App\Modules\Addons\Talento\Services\PenaltyService;
 use App\Modules\Addons\Talento\Support\Actor;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Spatie\Permission\Models\Role;
 
 /**
@@ -77,13 +79,54 @@ class TalentoReglaDesempenoController extends Controller
         return response()->json($rule->fresh('penaltyType'));
     }
 
+    // ── Llamadas de los grupos de timbrado (29-nov-2026) ───────────────────
+
+    /** Cuántos puntos vale hoy una llamada contestada, los últimos cambios y quiénes contestan. */
+    public function llamadasConfig(LlamadasAtendidasService $llamadas)
+    {
+        $this->authorize('talento.reglas_desempeno.view');
+
+        $historial = $llamadas->historialPuntos();
+        $quienes = DB::getSchemaBuilder()->hasTable('voip_grupo_extension')
+            ? DB::table('voip_grupo_extension as ge')->join('voip_extensiones as e', 'e.id', '=', 'ge.extension_id')
+                ->whereNotNull('e.user_id')->distinct()->count('e.user_id')
+            : 0;
+
+        return response()->json([
+            'puntos'      => $llamadas->puntosVigentes(),
+            'por_omision' => LlamadasAtendidasService::PUNTOS_DEFECTO,
+            'cambios'     => array_slice(array_reverse($historial), 0, 5),
+            'contestan'   => $quienes,
+        ]);
+    }
+
+    /** Desde ahora cada llamada vale lo que se guarde; las semanas de antes no cambian. */
+    public function guardarLlamadasConfig(Request $request, LlamadasAtendidasService $llamadas)
+    {
+        $this->authorize('talento.reglas_desempeno.manage');
+
+        $data = $request->validate([
+            'puntos' => 'required|numeric|min:0|max:' . LlamadasAtendidasService::PUNTOS_MAX,
+        ], [
+            'puntos.required' => 'Escribe cuántos puntos vale cada llamada.',
+            'puntos.numeric'  => 'Los puntos deben ser un número.',
+            'puntos.min'      => 'Los puntos no pueden ser negativos.',
+            'puntos.max'      => 'Una llamada puede valer hasta ' . (int) LlamadasAtendidasService::PUNTOS_MAX . ' puntos.',
+        ]);
+
+        $u = $request->user();
+        $llamadas->guardarPuntos((float) $data['puntos'], (string) ($u->login_user ?? $u->id));
+
+        return $this->llamadasConfig($llamadas);
+    }
+
     private function validateRule(Request $request, ?int $ignoreId = null): array
     {
         $data = $request->validate([
             'name'                      => 'required|string|max:150',
             'roles'                     => 'required|array|min:1',
             'roles.*'                   => 'string',
-            'metric_type'               => 'required|in:ventas,tecnico,mostrador,calidad_senal',
+            'metric_type'               => 'required|in:ventas,tecnico,mostrador,calidad_senal,llamadas',
             // 17-nov-2026: la regla también pone el sueldo de la semana de su puesto (ver ReglaDePagoService).
             'base_salary'               => 'nullable|numeric|min:0',
             // 18-nov-2026: asistencia y puntualidad (ver AsistenciaSemanaService).

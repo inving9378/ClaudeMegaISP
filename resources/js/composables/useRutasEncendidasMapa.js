@@ -1,7 +1,7 @@
 // #1947 — une el estado de rutas fijas (#1898, localStorage por usuario y site) con la capa del mapa principal.
 import { ref, watch } from "vue";
 import { darkMode } from "../hook/appConfig";
-import { rutasFijas, quitarRutaFija } from "./useRutasFijas";
+import { rutasFijas, quitarRutaFija, releerOtras } from "./useRutasFijas";
 import store from "../store";
 import { crearCapaRutasEncendidas, leerListasDelUsuario, quitarDeListas, PREFIJO_CLAVE, PERMISO_SIN_UBICACION } from "../components/module/mapared/helper/rutasEncendidasMapa";
 
@@ -50,7 +50,7 @@ export function montarRutasEncendidasMapa(L, map, { axios, aviso, oscuro }) {
         const id = ev.detail?.id;
         if (!id) return;
         capa.encender(String(id), { centrarAlTerminar: true });
-        if (capa.tiene(String(id))) guardarEnListaMapa(String(id));
+        if (capa.tiene(String(id))) { guardarEnListaMapa(String(id)); releerOtras(); } // #2311: la insignia del site la cuenta
     };
     window.addEventListener("mapared:ruta-encender", alEncender);
     const detenerOscuro = watch(darkMode, () => capa.repintarPanel());

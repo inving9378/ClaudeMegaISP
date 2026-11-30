@@ -124,7 +124,7 @@
                     </q-card-section>
                 </q-card>
                 <q-dialog v-model="editando">
-                    <q-card style="min-width: 320px">
+                    <q-card class="mr-editar-puerto" style="min-width: 320px">
                         <q-card-section class="text-subtitle2">Editar puerto {{ seleccionado ? etiquetaDe(seleccionado) : "" }}</q-card-section>
                         <q-card-section class="q-gutter-sm">
                             <q-select dense outlined v-model="formPuerto.conector_tipo" :options="CONECTORES" emit-value map-options label="Tipo de conector (APC o UPC)" hint="Sin elegir, un puerto de fibra se lee APC" clearable />
@@ -545,6 +545,14 @@ onMounted(async () => {
 .mr-acerca--rack .mr-acerca__tip { position: sticky; display: inline-block; bottom: 4px; left: 8px; }
 .mr-acerca--rack .mr-acerca__lado { width: auto; overflow: visible; border-left: 0; padding: 8px; background: transparent; }
 .mr-acerca__material { font-size: 12px; padding: 2px 0; }
+/* #2263: en oscuro las etiquetas de «Editar puerto» no se leían. */
+:global([data-layout-mode="dark"] .mr-editar-puerto) { background: var(--bg-surface); color: var(--text-primary); }
+:global([data-layout-mode="dark"] .mr-editar-puerto .q-field__label),
+:global([data-layout-mode="dark"] .mr-editar-puerto .q-field__bottom),
+:global([data-layout-mode="dark"] .mr-editar-puerto .q-field__marginal) { color: var(--text-secondary); }
+:global([data-layout-mode="dark"] .mr-editar-puerto .q-field__native),
+:global([data-layout-mode="dark"] .mr-editar-puerto .q-field__input) { color: var(--text-primary); }
+:global([data-layout-mode="dark"] .mr-editar-puerto .q-field--outlined .q-field__control::before) { border-color: var(--border-default); }
 :global([data-layout-mode="dark"] .mr-acerca--rack) { background: var(--bg-surface); color: var(--text-primary); }
 :global([data-layout-mode="dark"] .mr-acerca--rack .q-card) { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
 :global([data-layout-mode="dark"] .mr-acerca--rack .mr-acerca__conex.resaltada) { background: rgba(255, 255, 255, 0.08); }

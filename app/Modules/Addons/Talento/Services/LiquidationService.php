@@ -96,7 +96,12 @@ class LiquidationService
 
         // Unidades facturables — PUNTO ÚNICO DE VERDAD (mismas fuentes que el desglose del portal:
         // OTs + órdenes de Talento de campo o internas + puntos de proyecto externo). Ver countBillableUnits().
-        $totalUnits = $this->countBillableUnits($colaboradorId, $window)['total'];
+        $unidades   = $this->countBillableUnits($colaboradorId, $window);
+        $totalUnits = $unidades['total'];
+        // Sin la central no se sabe cuántas llamadas contestó: mejor no calcular que pagarle de menos.
+        if (! $unidades['llamadas_leidas'] && app(LlamadasAtendidasService::class)->atiendeLlamadas($colaboradorId)) {
+            throw new \RuntimeException('No se pudo leer la central telefónica para contar las llamadas que contestó esta semana; vuelve a calcular en un momento.');
+        }
 
         // Attendance impact on base pay (Fase 3)
         // Count calendar working days in period (Mon-Sat default if shift not configured)
@@ -447,11 +452,18 @@ class LiquidationService
             $window['period_end']
         );
 
+        // Fuente 4 (29-nov): llamadas de clientes que entraron por un grupo de timbrado y contestó
+        // (LlamadasAtendidasService; puntos por llamada configurables en Reglas de desempeño).
+        $llamadas = app(LlamadasAtendidasService::class)->deColaborador($colaboradorId, $window);
+
         return [
-            'wo'       => $woUnits,
-            'task'     => $taskUnits,
-            'external' => $externalPoints,
-            'total'    => (int) round($woUnits + $taskUnits + $externalPoints),
+            'wo'              => $woUnits,
+            'task'            => $taskUnits,
+            'external'        => $externalPoints,
+            'llamadas'        => $llamadas['puntos'],
+            'llamadas_n'      => $llamadas['llamadas'],
+            'llamadas_leidas' => $llamadas['leido'],
+            'total'           => (int) round($woUnits + $taskUnits + $externalPoints + $llamadas['puntos']),
         ];
     }
 
@@ -489,6 +501,8 @@ class LiquidationService
             'units_wo'       => $u['wo'],        // desglose de fuentes (mismas que la liquidación)
             'units_task'     => $u['task'],
             'units_external' => $u['external'],
+            'units_llamadas' => $u['llamadas'],
+            'llamadas_contestadas' => $u['llamadas_n'],
             'quota'          => $quota,
             'base_salary'    => round($baseSalary, 2),
             'value_per_unit' => $valuePerUnit,

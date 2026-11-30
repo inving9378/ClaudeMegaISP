@@ -101,6 +101,8 @@ class CajaEmpalmesApiTest extends TestCase
                 $this->assertSame(201, $r->status(), $r->getContent());
             }
         }
+        // #2087: ya no hay potencia supuesta; sin OLT ni medición las potencia_* van null, así que se captura la medida.
+        DB::table('mapared_layers')->where('id', $this->caja)->update(['potencia_instalacion_dbm' => 5.0]);
         $c = $this->getJson($this->url('/completa'))->assertOk()->json();
         $this->assertCount(2, $c['entradas']);
         $this->assertCount(9, $c['empalmes']);
@@ -118,7 +120,8 @@ class CajaEmpalmesApiTest extends TestCase
         }
         $this->assertSame(48 - 9, $libres, 'los demás hilos pasan de largo, sin captura');
         $this->assertArrayHasKey('calculos', $c);
-        // #2015: el cálculo (#2012) ya está conectado: 19 hilos de paso de largo y -5.6 dBm en los 8 puertos del splitter.
+        // #2015: el cálculo (#2012) ya está conectado: 19 hilos de paso de largo y, con 5 dBm medidos en la caja,
+        // -5.6 dBm en los 8 puertos del splitter (5 - 10.5 splitter - 0.1 fusión).
         $this->assertSame(19, $c['calculos']['hilos_creados_automaticamente']);
         $this->assertCount(8, $c['calculos']['splitters'][0]['puertos']);
         foreach ($c['calculos']['splitters'][0]['puertos'] as $pt) {

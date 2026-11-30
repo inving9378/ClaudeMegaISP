@@ -2671,10 +2671,12 @@ return [
         '/talento/reglas-desempeno',
         '/talento/api/reglas-desempeno',
         '/talento/api/reglas-desempeno/puestos',
+        '/talento/api/reglas-desempeno/llamadas',   // 29-nov-2026: puntos por llamada (el controller distingue ver/guardar)
     ],
     'talento.reglas_desempeno.manage' => [
         '/talento/api/reglas-desempeno',
         '/talento/api/reglas-desempeno/{id}',
+        '/talento/api/reglas-desempeno/llamadas',
     ],
     'talento.colaboradores.create' => [
         '/talento/api/colaboradores',

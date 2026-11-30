@@ -67,8 +67,8 @@
                             <template #loading><q-spinner size="18px" class="q-mr-sm" />Cargando conexiones…</template>
                         </q-btn>
                         <q-btn class="mr-btn34 mr-btn-rutas" unelevated :title="tituloRutas" :aria-label="tituloRutas" @click="alternarTodasRutas">
-                            <icono-rutas :encendidas="rutasFijas.length > 0" />
-                            <q-badge v-if="rutasFijas.length" class="mr-contador" floating color="grey-10" :label="rutasFijas.length" />
+                            <icono-rutas :encendidas="todasLasRutas.length > 0" />
+                            <q-badge v-if="todasLasRutas.length" class="mr-contador" floating color="grey-10" :label="todasLasRutas.length" />
                         </q-btn>
                         <q-btn v-if="hasEdit" class="mr-btn34" unelevated color="grey-7" icon="undo" :title="deshacerRestante ? `Deshacer (${deshacerRestante} s)` : 'Deshacer'" aria-label="Deshacer" :disable="!deshacerRestante" @click="deshacerMovimiento" />
                     </span>
@@ -127,7 +127,7 @@
                                     <div v-if="!racks.length" class="text-caption text-grey-7 q-pa-sm">Este site aún no tiene racks.</div>
                                     <div class="mr-leyenda q-mt-sm">
                                         <div><span class="mr-leyenda__c" style="border-color:#639922"></span> APC (verde)</div>
-                                        <div><span class="mr-leyenda__c" style="border-color:#378add"></span> UPC (azul)</div>
+                                        <div><span class="mr-leyenda__c" style="border-color:#1e88e5"></span> UPC (azul)</div>
                                         <div><span class="mr-leyenda__c" style="border-color:#888780"></span> Cobre/SFP (gris)</div>
                                         <div class="text-caption text-grey-7">Cuadrado: SC · Estrecho: LC</div>
                                     </div>
@@ -606,7 +606,7 @@
                             <!-- #1414 — leyenda de conectores -->
                             <div class="mr-leyenda-lienzo">
                                 <span class="mr-leyenda__c" style="border-color:#639922"></span> APC
-                                <span class="mr-leyenda__c q-ml-sm" style="border-color:#378add"></span> UPC
+                                <span class="mr-leyenda__c q-ml-sm" style="border-color:#1e88e5"></span> UPC
                                 <span class="mr-leyenda__c q-ml-sm" style="border-color:#888780"></span> Cobre/SFP
                                 <span class="q-ml-sm text-grey-7">Relleno: ocupado</span>
                                 <span class="q-ml-sm text-grey-7">Cuadrado: SC · Estrecho: LC</span>
@@ -812,7 +812,7 @@ import RouteComponent from "../devices/RouteComponent.vue";
 import SvgConnections from "../others/SvgConnections.vue";
 import IconoRutas from "../others/IconoRutas.vue";
 import { almacenNavegador, crearCacheConexiones, esEscritura, mostrarConCache } from "../../helper/cacheConexiones";
-import { rutasFijas, tituloRutas, alternarTodasRutas, iniciarRutasFijas, alternarRutaFija, alternarRutaDePuerto, puertoEncendido, conectorDePuerto, publicarTrazoSite } from "../../../../../composables/useRutasFijas";
+import { rutasFijas, todasLasRutas, tituloRutas, alternarTodasRutas, iniciarRutasFijas, alternarRutaFija, alternarRutaDePuerto, puertoEncendido, conectorDePuerto, publicarTrazoSite } from "../../../../../composables/useRutasFijas";
 import { textoConector } from "../../helper/trazoSite";
 import EquipoAcercamiento from "./EquipoAcercamiento.vue";
 import PlacaFrontal from "../others/PlacaFrontal.vue";
@@ -909,6 +909,8 @@ import {
     setToLocalStorage,
 } from "../../../../../composables/useLocalStorage";
 import { currentNode } from "../../../../../composables/useNodeMap";
+import { usePreferenciasVista } from "../../../../../composables/usePreferenciasVista";
+import { recuerdoDePestana } from "../../helper/pestanaSite";
 
 defineOptions({
     name: "SiteConfiguration",
@@ -921,7 +923,7 @@ const props = defineProps({
     },
     object: Object,
     hasEdit: Boolean,
-    // #1938: pestaña con la que abre el enlace directo (solo "marker-config"); null = Información.
+    // #1938: pestaña con la que abre el enlace directo (solo "marker-config"); null = la última del usuario.
     pestanaInicial: { type: String, default: null },
 });
 
@@ -933,6 +935,13 @@ const workspace = ref(null);
 const menuOptionsRack = ref(null);
 
 const tabDevice = ref("marker-information");
+// #2301: «Configurar site» abre en la última pestaña que dejó el usuario (sin preferencia, Información).
+const recuerdoPestana = recuerdoDePestana({
+    preferencias: usePreferenciasVista("mapared_site"),
+    tab: tabDevice,
+    siteAbierto: () => (dialog.value ? props.object?.id : null),
+    alRestaurar: () => onTabChange(), // igual que al elegirla a mano
+});
 
 
 const showJunction = ref(false);
@@ -961,11 +970,11 @@ const panelListo = ref(false);
 const onShowDialog = () => {
     encuadreHecho = false; // #2035: el encuadre automático es una vez por apertura
     lienzoCargado = false;
-    // #1338 (pedido de Irving): abrir un site siempre aterriza en la pestaña Información.
-    tabDevice.value = props.pestanaInicial === "marker-config" ? "marker-config" : "marker-information";
     setToLocalStorage("dialog-config", "site_config");
     setToLocalStorage("layer-config", JSON.stringify(props.object));
     currentNode.value = props.object;
+    // #2301 (reemplaza a #1338): arranca en Información y pasa a la guardada cuando llega.
+    recuerdoPestana.abrir(props.pestanaInicial === "marker-config" ? "marker-config" : null);
     // #2050: abrir en «Información» no pide nada del lienzo.
     if (tabDevice.value === "marker-config") entrarAlLienzo();
 };
@@ -981,7 +990,9 @@ const entrarAlLienzo = () => {
 
 // #2035: cubre la pestaña, el botón «Siguiente» de Información y cualquier otro cambio a «Dispositivos».
 watch(tabDevice, (t) => {
-    if (t !== "marker-config" || !dialog.value) return;
+    if (!dialog.value) return;
+    recuerdoPestana.cambio(t); // #2301
+    if (t !== "marker-config") return;
     entrarAlLienzo();
     encuadreInicial();
 });

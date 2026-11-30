@@ -110,6 +110,10 @@
                     <template #acciones>
                         <span class="mr-ban__acciones"><change-connections-state :ports="s.puertos" size="6px" /></span>
                     </template>
+                    <!-- #2320: la misma bandera de cliente de la caja de servicio, con sus mismos botones. -->
+                    <template #cliente="{ salida, lado }">
+                        <client-component :device="salida.cliente.device" :potencia="salida.cliente.port.potencia" :has-edit="hasEdit" :bandera="lado" @update="(d) => emit('update', d)" />
+                    </template>
                 </splitter-bandera>
             </div>
         </div>
@@ -130,6 +134,7 @@ import LineasBanderas from "./LineasBanderas.vue";
 import BanderaCable from "../BanderaCable.vue";
 import MenuRoute from "../others/MenuRoute.vue";
 import SplitterBandera from "./SplitterBandera.vue";
+import ClientComponent from "../devices/ClientComponent.vue";
 import { hilosASplitter, lineasSplitter, tarjetasSplitter } from "../../helper/splitterBanderas";
 import { colorPorNumero } from "../../../../../helpers/coloresFibra";
 import { UMBRALES_DB, alternarCable, banderas, conLuz, elegirBuffer, lineas } from "../../helper/banderasCaja";
@@ -253,14 +258,21 @@ const escribirLugar = async (id, { dx, dy }) => {
     if (!r.ok) message(r.message, "error");
     return r.ok;
 };
+/** #2313 — la vista se desplaza lo justo para ver completo el splitter; si ya se ve, `nearest` no mueve nada. */
+const verCompleto = async (id) => {
+    // El lienzo crece un cuadro después (LineasBanderas mide y avisa su alto) y Vue lo pinta en el siguiente.
+    await nextTick();
+    await new Promise((listo) => requestAnimationFrame(() => requestAnimationFrame(listo)));
+    const sinAnimar = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    lienzo.value?.querySelector(`[data-splitter="${id}"]`)?.scrollIntoView({ block: "nearest", behavior: sinAnimar ? "instant" : "smooth" });
+};
 const guardarLugar = async (id, lugar) => {
     const equipo = devices.value.find((d) => d.id === id);
     const antes = { dx: equipo?.banderas_dx ?? null, dy: equipo?.banderas_dy ?? null };
+    // Al soltar, sin esperar la respuesta del guardado.
+    verCompleto(id);
     if (await escribirLugar(id, lugar)) {
         acciones.value.avisar("Splitter movido.", null, async () => (await escribirLugar(id, antes)) && acciones.value.avisar("Splitter de regreso."));
-        // Que quede completo a la vista, con sus puertos de abajo.
-        await nextTick();
-        lienzo.value?.querySelector(`[data-splitter="${id}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
     }
 };
 
@@ -354,8 +366,11 @@ const distancia = (c) => `Distancia total: ${c.distance ?? "—"} m · calculada
 .mr-ban__columna { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding-top: 10px; grid-row: 1; }
 .mr-ban__columna--izq { grid-column: 1; }
 .mr-ban__columna--der { grid-column: -2; }
-/* #2231: 156 px = bloque izquierdo (relación, típica, IN) + dB y número de cada puerto (SplitterBandera usa la mitad, MEDIO). */
-.mr-ban__columnas--splitter { grid-template-columns: minmax(0, 1fr) 156px minmax(0, 1fr); gap: clamp(60px, 5vw, 130px); }
+/* #2231: 156 px = bloque izquierdo (relación, típica, IN) + dB y número de cada puerto (SplitterBandera usa la mitad, MEDIO).
+   #2320: a eso se suman 380 px para las banderas de cliente (ANCHO_LADO en SplitterBandera). */
+.mr-ban__columnas--splitter { grid-template-columns: minmax(128px, 1fr) 536px minmax(128px, 1fr); gap: clamp(24px, 3vw, 110px); }
+.mr-ban__splitters > .mr-spl { width: 156px; align-self: flex-start; margin-right: 380px; }
+.mr-ban__splitters > .mr-spl--left { align-self: flex-end; margin-right: 0; margin-left: 380px; }
 .mr-ban__columnas--splitter .mr-ban__cable { flex-basis: 160px; }
 .mr-ban__splitters { grid-column: 2; grid-row: 1; display: flex; flex-direction: column; gap: 14px; min-width: 0; padding-top: 10px; }
 .mr-ban__entrada { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }

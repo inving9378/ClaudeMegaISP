@@ -81,8 +81,9 @@
                   Valor por unidad {{ money(desglose.value_per_unit) }}
                   <span v-if="desglose.over_units > 0"> · {{ desglose.over_units }} unidades sobre la cuota</span>
                 </div>
-                <div v-if="desglose.units_task || desglose.units_external" class="tc-l mt-1">
-                  Incluye {{ desglose.units_wo }} de órdenes, {{ desglose.units_task }} de campo y {{ desglose.units_external }} de proyectos.
+                <div v-if="desglose.units_task || desglose.units_external || desglose.units_llamadas" class="tc-l mt-1">
+                  Incluye {{ desglose.units_wo }} de órdenes, {{ desglose.units_task }} de campo, {{ desglose.units_external }} de proyectos
+                  y {{ desglose.units_llamadas || 0 }} de llamadas ({{ desglose.llamadas_contestadas || 0 }} {{ desglose.llamadas_contestadas === 1 ? 'contestada' : 'contestadas' }}).
                 </div>
               </div>
             </div>

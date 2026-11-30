@@ -416,6 +416,9 @@ Route::middleware(['web', 'auth', 'check_route_permission'])
 
             // ── Reglas de desempeño semanal (piso/techo por combinación de roles) ──
             Route::get('/reglas-desempeno',                  [TalentoReglaDesempenoController::class, 'rulesIndex']);
+            // 29-nov-2026: puntos por llamada de los grupos de timbrado (antes de /{id}: si no, «llamadas» sería un id).
+            Route::get('/reglas-desempeno/llamadas',         [TalentoReglaDesempenoController::class, 'llamadasConfig']);
+            Route::put('/reglas-desempeno/llamadas',         [TalentoReglaDesempenoController::class, 'guardarLlamadasConfig']);
             Route::get('/reglas-desempeno/puestos',          [TalentoReglaDesempenoController::class, 'puestos']);
             Route::get('/reglas-desempeno/asistencia-pendientes', [TalentoReglaDesempenoController::class, 'asistenciaPendientes']);
             Route::post('/reglas-desempeno/asistencia/{id}/confirmar', [TalentoReglaDesempenoController::class, 'confirmarDescuentoAsistencia']);
