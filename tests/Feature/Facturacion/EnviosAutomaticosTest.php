@@ -38,8 +38,10 @@ class EnviosAutomaticosTest extends TestCase
         BillingConfig::current()->forceFill(['envio_pausado' => true, 'envio_lote_por_hora' => null, 'envio_lote_hasta' => null,
             'reactivacion_nivel' => 'cerrado', 'reactivacion_limite_corrida' => null, 'reactivacion_limite_diario' => null])->save();
         $this->envios = app(EnviosAutomaticos::class);
-        $this->clienteId = (int) DB::table('clients')->min('id');
-        $this->assertGreaterThan(0, $this->clienteId, 'La BD de pruebas necesita al menos un cliente.');
+        // Cliente propio: la BD de pruebas puede no tener ninguno, y el envío usa el correo de su ficha (#2359).
+        $usuario = (int) DB::table('users')->value('id');
+        $this->clienteId = DB::table('clients')->insertGetId(['created_by' => $usuario, 'updated_by' => $usuario, 'created_at' => now(), 'updated_at' => now()]);
+        DB::table('client_main_information')->insert(['client_id' => $this->clienteId, 'name' => 'CLIENTE SINTÉTICO ENVÍOS', 'email' => 'nadie@example.test', 'created_at' => now(), 'updated_at' => now()]);
     }
 
     /** La carpeta queda sin permiso de escritura, como cuando la creó otro usuario del servidor. */

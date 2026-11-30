@@ -18,6 +18,7 @@ use App\Services\ClientService\ContractClientService;
 use App\Modules\Core\Configuracion\Services\EmailConfigService;
 use App\Services\Finance\Invoice\AvailablePeriodsService;
 use App\Services\Finance\Invoice\InvoiceService;
+use App\Services\Finance\Billing\CorreoCliente;
 use App\Services\Finance\Billing\PrefacturaDataProvider;
 use App\Services\Finance\Billing\PrefacturaPdfService;
 use App\Services\LogService;
@@ -148,6 +149,22 @@ class InvoiceController extends CrudModalController
             }
             $pagada = $documento === Invoice::DOC_FACTURA;
 
+            // Item #2358: el correo se valida ANTES de generar y encolar. Sin correo tronaba con un 500
+            // (EmailDto no acepta null) y uno mal escrito decía «enviado» y fallaba después en la cola.
+            $destino = trim((string) ($model->client?->client_main_information?->email ?? ''));
+            if ($destino === '') {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'No se envió: el cliente no tiene correo en su ficha. Captúralo en su información y vuelve a intentar.',
+                ], 422);
+            }
+            if (CorreoCliente::valido($destino) === null) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'No se envió: el correo del cliente («' . e($destino) . '») no es válido. Corrígelo en su ficha y vuelve a intentar.',
+                ], 422);
+            }
+
             // Item #480: se manda la Prefactura (plantilla + provider) en PDF adjunto. Pendiente:
             // si la plantilla no se puede llenar, se cae al Blade FacturaProforma de antes (log).
             // Items #498/#505 (decisión de Irving): PAGADA → FACTURA; si la plantilla falla NO hay
@@ -194,10 +211,11 @@ class InvoiceController extends CrudModalController
             $email = new EmailDto();
             $email->subject = $asunto;
             $email->html = $html;
-            $email->recipient_email =  $model->client->client_main_information->email;
-            $email->client_id = $model->client_id;
+            $email->recipient_email = $destino;
+            $email->client_id = (string) $model->client_id;
             if ($config) {
-                $email->cc_email = $config->email_bcc;
+                // «Correo electrónico CCO» de Configuración: copia oculta (#2358; antes salía como CC visible).
+                $email->email_bcc = implode(',', $this->copiasOcultas((string) ($config->email_bcc ?? '')));
             }
 
             $emailService = new EmailConfigService();
@@ -219,10 +237,11 @@ class InvoiceController extends CrudModalController
 
             return response()->json([
                 'success' => true,
-                'message' => 'Los la factura se ha enviado con exito.',
+                'message' => ($pagada ? 'La factura pagada' : ($prefactura['status'] === 'ok' ? 'La prefactura' : 'La factura proforma'))
+                    . ' se envió a ' . e($destino) . '. Sale en unos minutos con la cola de correo.',
                 'model' => $model
             ], 200);
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             Log::error('Error al enviar factura: ' . $e->getMessage());
             return response()->json([
                 'success' => false,
@@ -382,6 +401,30 @@ class InvoiceController extends CrudModalController
      * «Tu prefactura noviembre-diciembre 2026 — Meganet» (item #486). Con el periodo en el asunto,
      * Gmail no junta en un solo hilo los correos de meses distintos.
      */
+    /**
+     * Las copias ocultas de Configuración, una por una (separadas por coma o punto y coma): una mal escrita
+     * se omite y queda en el log, en vez de tumbar en la cola el correo del cliente (#2358).
+     *
+     * @return string[]
+     */
+    private function copiasOcultas(string $valor): array
+    {
+        $validas = [];
+        foreach (preg_split('/[,;]/', $valor) as $copia) {
+            $copia = trim($copia);
+            if ($copia === '') {
+                continue;
+            }
+            if (CorreoCliente::valido($copia) !== null) {
+                $validas[] = $copia;
+            } else {
+                Log::warning("[Enviar factura] Copia oculta (CCO) de Configuración mal escrita, se omite: «{$copia}»");
+            }
+        }
+
+        return $validas;
+    }
+
     private function asuntoCorreoFactura(string $prefijo, Invoice $invoice, string $sufijo = ''): string
     {
         return PrefacturaPdfService::asuntoCorreo($prefijo, [$invoice], $sufijo);

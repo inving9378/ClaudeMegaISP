@@ -9,6 +9,7 @@ use App\Models\Payment;
 use App\Modules\Core\Configuracion\Services\EmailConfigService;
 use App\Notifications\StandardNotification;
 use App\Services\Finance\Billing\BillingDocumentService;
+use App\Services\Finance\Billing\CorreoCliente;
 use App\Services\Finance\Billing\EvidenciaDocumentoService;
 use App\Services\LogService;
 use Illuminate\Http\JsonResponse;
@@ -59,7 +60,12 @@ class TicketCajaController extends Controller
         $pago = $this->pago($id);
         $correo = $this->correo($pago);
         if (! $correo) {
-            return response()->json(['message' => 'El cliente no tiene correo en su ficha: el ticket solo se puede imprimir.'], 422);
+            $capturado = trim((string) ($pago->client?->client_main_information?->email ?? ''));
+
+            return response()->json(['message' => $capturado === ''
+                ? 'El cliente no tiene correo en su ficha: el ticket solo se puede imprimir.'
+                // Sin e(): TicketCaja.vue lo muestra con {{ }}, que ya escapa.
+                : "El correo del cliente («{$capturado}») no es válido: corrígelo en su ficha para poder enviarle el ticket."], 422);
         }
 
         $ticket = $this->documentos->ticketPdf($pago);
@@ -93,7 +99,8 @@ class TicketCajaController extends Controller
             ->withProperties(['folio' => $ticket['folio'], 'destinatario' => $correo, 'evidencia_id' => $evidencia?->id])
             ->log('Ticket de caja reenviado a mano');
 
-        return response()->json(['message' => "Ticket {$ticket['folio']} enviado a {$correo}. Sale en unos minutos con la cola de correo."]);
+        // e(): TicketCaja.vue muestra este aviso con toastr, que pinta HTML.
+        return response()->json(['message' => "Ticket {$ticket['folio']} enviado a " . e($correo) . '. Sale en unos minutos con la cola de correo.']);
     }
 
     /** Solo pagos registrados (no borrados) de un cliente. */
@@ -107,9 +114,7 @@ class TicketCajaController extends Controller
 
     private function correo(Payment $pago): ?string
     {
-        $correo = trim((string) ($pago->client?->client_main_information?->email ?? ''));
-
-        return filter_var($correo, FILTER_VALIDATE_EMAIL) ? $correo : null;
+        return CorreoCliente::valido($pago->client?->client_main_information?->email);
     }
 
     private function puede(string $permiso): bool

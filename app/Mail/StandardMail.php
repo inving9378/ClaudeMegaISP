@@ -33,10 +33,12 @@ class StandardMail extends Mailable
         }
 
         if (!empty($this->emailProps['cc'])) {
-            $ccRecipients = is_array($this->emailProps['cc'])
-                ? $this->emailProps['cc']
-                : array_map('trim', explode(',', $this->emailProps['cc']));
-            $mail->cc($ccRecipients);
+            $mail->cc($this->listaDeCorreos($this->emailProps['cc']));
+        }
+
+        // Copia oculta (#2358): el «Correo electrónico CCO» de Configuración no debe verlo el cliente.
+        if (!empty($this->emailProps['bcc'])) {
+            $mail->bcc($this->listaDeCorreos($this->emailProps['bcc']));
         }
 
         // Adjuntos opcionales (item #480: la Prefactura en PDF del botón «Enviar»). Viajan en
@@ -59,5 +61,13 @@ class StandardMail extends Mailable
         }
 
         return $mail;
+    }
+
+    /** «a@x.com, b@y.com» o arreglo → arreglo sin vacíos (una coma de sobra rompía el envío). */
+    private function listaDeCorreos($valor): array
+    {
+        $lista = is_array($valor) ? $valor : explode(',', (string) $valor);
+
+        return array_values(array_filter(array_map('trim', $lista), fn ($c) => $c !== ''));
     }
 }

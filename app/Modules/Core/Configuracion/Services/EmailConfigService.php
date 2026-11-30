@@ -49,6 +49,9 @@ class EmailConfigService
         if ($email->cc_email) {
             $props['cc'] = $email->cc_email;
         }
+        if (!empty($email->email_bcc)) {
+            $props['bcc'] = $email->email_bcc;
+        }
         return $props;
     }
 }

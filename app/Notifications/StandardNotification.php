@@ -44,6 +44,40 @@ class StandardNotification extends Notification implements ShouldQueue
         return $mail->build()->mailer($mailer);
     }
 
+    /**
+     * La cola agotó los intentos del correo (#2358): la evidencia del PDF (FAC-05) queda «fallido» en vez
+     * de quedarse para siempre en «encolado», y si era una factura queda en la bitácora de la ficha que NO
+     * salió (al encolar ya se había marcado enviada).
+     */
+    public function failed(\Throwable $e): void
+    {
+        if (! in_array('mail', (array) $this->via, true)) {
+            return;
+        }
+        $error = mb_substr($e->getMessage(), 0, 300);
+        $ids = (array) ($this->emailProps['evidencias'] ?? []);
+        if ($ids) {
+            app(\App\Services\Finance\Billing\EvidenciaDocumentoService::class)->marcarFallido($ids, $e->getMessage());
+        }
+        \Illuminate\Support\Facades\Log::error('[correo] No salió tras los reintentos: ' . $error, [
+            'asunto' => $this->emailProps['subject'] ?? $this->emailProps['title'] ?? null,
+        ]);
+
+        if ($this->model instanceof \App\Models\Invoice) {
+            $factura = $this->model;
+            try {
+                activity('facturacion-envios')->performedOn($factura)
+                    ->withProperties(['invoice_id' => $factura->id, 'destinatario' => $this->emailProps['to'] ?? null, 'error' => $error])
+                    ->tap(function ($actividad) use ($factura) {
+                        $actividad->client_id = $factura->client_id;
+                    })
+                    ->log("No salió el correo de la factura {$factura->number}: el servidor de correo lo rechazó tras los reintentos");
+            } catch (\Throwable $x) {
+                \Illuminate\Support\Facades\Log::warning('[correo] No se pudo anotar en la bitácora de la ficha: ' . $x->getMessage());
+            }
+        }
+    }
+
     public function toDatabase($notifiable)
     {
         return [

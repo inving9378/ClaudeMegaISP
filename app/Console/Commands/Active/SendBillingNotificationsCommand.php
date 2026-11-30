@@ -9,6 +9,7 @@ use App\Models\BillingConfig;
 use App\Models\BillingNotification;
 use App\Modules\Addons\Payments\Models\ClientPaymentReference;
 use App\Models\BillingDocumentoEvidencia;
+use App\Services\Finance\Billing\CorreoCliente;
 use App\Services\Finance\Billing\DocumentoNotificacionResolver;
 use App\Services\Finance\Billing\EvidenciaDocumentoService;
 use App\Services\Finance\Billing\ReactivacionEnvios;
@@ -123,7 +124,8 @@ class SendBillingNotificationsCommand extends Command
                 $decision = $resolver->resolver($notif, ! $dryRun);
 
                 if ($dryRun) {
-                    $this->line("  [DRY-RUN] id={$notif->id} type={$notif->document_type} email={$notif->email} → {$decision['accion']}: {$decision['motivo']}");
+                    $correo = CorreoCliente::valido(CorreoCliente::capturado($notif)) ?? 'sin correo válido';
+                    $this->line("  [DRY-RUN] id={$notif->id} type={$notif->document_type} email={$correo} → {$decision['accion']}: {$decision['motivo']}");
 
                     return null;
                 }
@@ -161,7 +163,18 @@ class SendBillingNotificationsCommand extends Command
     /** Envía UNA notificación ya revalidada; devuelve 'enviada' o 'error'. */
     private function enviar(BillingNotification $notif, ?array $documento): string
     {
-        if (empty($notif->email)) {
+        // #2359: sale al correo VIGENTE de la ficha, no al que se copió al crear la notificación (si lo
+        // corrigieron mientras esperaba, iba al viejo). La notificación guarda lo que tenía la ficha al
+        // enviar, también si estaba vacío o mal escrito, para que la cola muestre lo mismo que pasó.
+        $capturado = CorreoCliente::capturado($notif);
+        $correo = CorreoCliente::valido($capturado);
+        $guardar = $capturado !== '' ? $capturado : null;
+        if ($guardar !== $notif->email) {
+            $notif->update(['email' => $guardar]);
+        }
+
+        if ($correo === null) {
+            $sinCorreo = CorreoCliente::motivoSinCorreo($capturado);
             if (app(ReactivacionEnvios::class)->permiteWhatsApp()) {
                 $phone = $this->resolveWhatsAppFallbackPhone($notif);
 
@@ -183,14 +196,14 @@ class SendBillingNotificationsCommand extends Command
                     }
                 }
 
-                $notif->markError('Sin correo ni teléfono registrado (sin canal de notificación)');
-                Log::warning("[billing:send] notif#{$notif->id} sin email ni teléfono (respaldo WhatsApp activo, sin canal).");
+                $notif->markError("{$sinCorreo}; sin teléfono registrado (sin canal de notificación)");
+                Log::warning("[billing:send] notif#{$notif->id} sin correo válido ni teléfono (respaldo WhatsApp activo, sin canal).");
 
                 return 'error';
             }
 
-            $notif->markError('Sin dirección de correo');
-            Log::warning("[billing:send] notif#{$notif->id} sin email.");
+            $notif->markError($sinCorreo);
+            Log::warning("[billing:send] notif#{$notif->id} sin correo válido.");
 
             return 'error';
         }
@@ -319,7 +332,7 @@ class SendBillingNotificationsCommand extends Command
             $lineas[] = "Tu referencia de pago: {$reference}.";
         }
 
-        $lineas[] = 'No te llegó por correo porque no tenemos uno registrado en tu ficha. Consulta el detalle con nuestro equipo de cobranza.';
+        $lineas[] = 'No te llegó por correo porque no tenemos uno válido registrado en tu ficha. Consulta el detalle con nuestro equipo de cobranza.';
 
         return implode(' ', $lineas);
     }

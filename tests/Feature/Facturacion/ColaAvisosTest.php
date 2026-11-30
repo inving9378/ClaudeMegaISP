@@ -36,8 +36,18 @@ class ColaAvisosTest extends TestCase
         DB::table('billing_notifications')->delete();
         BillingConfig::current()->forceFill(['envio_pausado' => true, 'envio_lote_por_hora' => null, 'envio_lote_hasta' => null])->save();
         $this->cola = app(ColaAvisos::class);
-        $this->clienteId = (int) DB::table('clients')->min('id');
-        $this->assertGreaterThan(0, $this->clienteId, 'La BD de pruebas necesita al menos un cliente.');
+        // Cliente propio: la BD de pruebas puede no tener ninguno, y el canal depende del correo de la ficha (#2359).
+        $this->clienteId = $this->cliente('nadie@example.test', 'CLIENTE SINTÉTICO COLA');
+    }
+
+    /** Cliente sintético dentro de la transacción. */
+    private function cliente(?string $correo, string $nombre): int
+    {
+        $usuario = (int) DB::table('users')->value('id');
+        $id = DB::table('clients')->insertGetId(['created_by' => $usuario, 'updated_by' => $usuario, 'created_at' => now(), 'updated_at' => now()]);
+        DB::table('client_main_information')->insert(['client_id' => $id, 'name' => $nombre, 'email' => $correo, 'created_at' => now(), 'updated_at' => now()]);
+
+        return $id;
     }
 
     protected function tearDown(): void
@@ -90,7 +100,7 @@ class ColaAvisosTest extends TestCase
             $this->aviso('recibo', 72 + $i);
         }
         $ticket = $this->aviso('ticket', 3);
-        $sinCorreo = $this->aviso('prefactura', 5, 'en_espera', ['email' => null]);
+        $sinCorreo = $this->aviso('prefactura', 5, 'en_espera', ['email' => null, 'client_id' => $this->cliente(null, 'OTRO SINTÉTICO SIN CORREO')]);
         $factura = DB::table('invoices')->whereNotNull('total')->first(['id', 'total']);
         $conFactura = $this->aviso('prefactura', 1, 'cancelado', ['invoice_id' => $factura?->id]);
 
@@ -109,11 +119,11 @@ class ColaAvisosTest extends TestCase
         $hoy = now()->format('Y-m-d');
         $deHoy = collect([3, 5, 1])->filter(fn ($h) => now()->subHours($h)->format('Y-m-d') === $hoy)->count();
         $this->assertSame($deHoy, $this->cola->listar(['desde' => $hoy, 'hasta' => $hoy])['total'], 'Los recibos tienen 72 h o más.');
-        $this->assertSame(55, $this->cola->listar(['cliente' => (string) $this->clienteId])['total']);
+        $this->assertSame(54, $this->cola->listar(['cliente' => (string) $this->clienteId])['total'], 'El aviso sin correo es de otro cliente.');
         $this->assertSame(0, $this->cola->listar(['cliente' => '999999999'])['total']);
         $nombre = DB::table('client_main_information')->where('client_id', $this->clienteId)->value('name');
         if ($nombre) {
-            $this->assertSame(55, $this->cola->listar(['cliente' => mb_substr($nombre, 0, 4)])['total']);
+            $this->assertSame(54, $this->cola->listar(['cliente' => mb_substr($nombre, 0, 4)])['total']);
         }
         if ($factura) {
             $fila = $this->cola->listar(['estado' => 'cancelado'])['filas'][0];
@@ -161,6 +171,30 @@ class ColaAvisosTest extends TestCase
 
         Artisan::call('billing:cancelar-colas', ['--revertir' => $r['archivo_para_revertir'], '--ejecutar' => true]);
         $this->assertSame(['cancelado', 'error', 'cancelado', 'enviado'], array_values($this->estados($ids)));
+    }
+
+    public function test_el_canal_y_el_conteo_usan_el_correo_vigente_de_la_ficha(): void
+    {
+        // Guardado vacío pero la ficha ya tiene correo: sale por correo (#2359).
+        $capturadoDespues = $this->aviso('prefactura', 3, 'en_espera', ['email' => null]);
+        // Guardado bueno pero la ficha hoy lo tiene mal escrito: ya no sale por correo.
+        $fichaMal = $this->aviso('prefactura', 3, 'en_espera', ['client_id' => $this->cliente('sin-arroba.com', 'SINTÉTICO CORREO MAL')]);
+
+        // Cliente dado de baja: como en el envío, no hay ficha y vale el correo guardado.
+        $deBaja = $this->cliente('sin-arroba.com', 'SINTÉTICO DE BAJA');
+        DB::table('clients')->where('id', $deBaja)->update(['deleted_at' => now()]);
+        $guardado = $this->aviso('prefactura', 3, 'en_espera', ['client_id' => $deBaja, 'email' => 'guardado@example.test']);
+
+        $filas = collect($this->cola->listar(['estado' => 'en_espera'])['filas'])->keyBy('id');
+        $this->assertSame('correo', $filas[$capturadoDespues]['canal']);
+        $this->assertNotSame('correo', $filas[$fichaMal]['canal']);
+        $this->assertSame('correo', $filas[$guardado]['canal']);
+        $this->assertSame(2, $this->cola->conteo('cancelar', ['ids' => [$capturadoDespues, $fichaMal, $guardado]])['con_correo']);
+        $this->assertSame(
+            \App\Services\Finance\Billing\CorreoCliente::capturado(\App\Models\BillingNotification::find($guardado)),
+            'guardado@example.test',
+            'el envío usa el mismo correo que muestra la cola'
+        );
     }
 
     public function test_todos_los_del_filtro_y_conteo_vigente(): void

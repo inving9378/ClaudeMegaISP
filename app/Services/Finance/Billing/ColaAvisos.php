@@ -63,6 +63,7 @@ class ColaAvisos
                 ->selectRaw("TRIM(CONCAT_WS(' ', name, father_last_name, mother_last_name))")->limit(1), 'cliente')
             ->selectSub(fn ($q) => $q->from('client_main_information')->whereColumn('client_main_information.client_id', 'billing_notifications.client_id')
                 ->selectRaw("COALESCE(NULLIF(phone, ''), NULLIF(phone2, ''), NULLIF(phone3, '')) IS NOT NULL")->limit(1), 'tiene_telefono')
+            ->selectSub($this->correoFicha(), 'correo_ficha')
             ->selectSub(fn ($q) => $q->from('invoices')->whereColumn('invoices.id', 'billing_notifications.invoice_id')->select('total')->limit(1), 'monto_factura')
             ->selectSub(fn ($q) => $q->from('payments')->whereColumn('payments.id', 'billing_notifications.payment_id')->select('amount')->limit(1), 'monto_pago')
             ->orderByDesc('created_at')->orderByDesc('id')
@@ -97,7 +98,14 @@ class ColaAvisos
         $objetivo = $this->objetivo($accion, $seleccion);
         $porTipo = (clone $objetivo)->toBase()->selectRaw('document_type, count(*) as n')->groupBy('document_type')->pluck('n', 'document_type');
         $total = (int) $porTipo->sum();
-        $conCorreo = (clone $objetivo)->where('send_by_email', true)->whereNotNull('email')->where('email', '!=', '')->count();
+        // Mismo criterio que el envío (#2359): el correo de la ficha al enviar, bien escrito. SQL descarta los
+        // vacíos; PHP valida solo los que traen algo.
+        $conCorreo = 0;
+        $filas = (clone $objetivo)->where('send_by_email', true)->toBase()->select(['email'])->selectSub($this->correoFicha(), 'correo_ficha')
+            ->havingRaw("COALESCE(correo_ficha, email, '') <> ''");
+        foreach ($filas->cursor() as $r) {
+            $conCorreo += $this->correoVigente($r) !== null ? 1 : 0;
+        }
         $tipos = [];
         foreach (EnviosAutomaticos::TIPOS as $tipo => $nombre) {
             $tipos[] = ['tipo' => $tipo, 'nombre' => $nombre, 'n' => (int) ($porTipo[$tipo] ?? 0)];
@@ -237,11 +245,31 @@ class ColaAvisos
         if ($r->document_type === BillingNotification::TYPE_TICKET) {
             return 'caja';
         }
-        if ($r->send_by_email && trim((string) $r->email) !== '') {
+        if ($r->send_by_email && $this->correoVigente($r) !== null) {
             return 'correo';
         }
 
         return $whatsapp && $r->tiene_telefono ? 'whatsapp' : 'ninguno';
+    }
+
+    /**
+     * Correo de la ficha del cliente para la fila: '' si hay ficha sin correo, NULL si no hay ficha o el
+     * cliente o su ficha están dados de baja (entonces vale el guardado en la notificación, igual que
+     * `$notif->client?->client_main_information` en SendBillingNotificationsCommand, que excluye los borrados).
+     */
+    private function correoFicha(): \Closure
+    {
+        return fn ($q) => $q->from('client_main_information')
+            ->whereColumn('client_main_information.client_id', 'billing_notifications.client_id')
+            ->whereNull('client_main_information.deleted_at')
+            ->whereExists(fn ($c) => $c->from('clients')->whereColumn('clients.id', 'billing_notifications.client_id')->whereNull('clients.deleted_at'))
+            ->selectRaw("COALESCE(client_main_information.email, '')")->limit(1);
+    }
+
+    /** @param object{email: ?string, correo_ficha: ?string} $r */
+    private function correoVigente(object $r): ?string
+    {
+        return CorreoCliente::valido($r->correo_ficha !== null ? $r->correo_ficha : $r->email);
     }
 
     private function numero($v): ?float
