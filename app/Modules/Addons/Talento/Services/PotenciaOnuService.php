@@ -21,12 +21,18 @@ use Illuminate\Support\Facades\Schema;
  *    cierra «sin verificar» y espera la validación del supervisor.
  * La potencia leída y los intentos solo los ven el supervisor y el administrador (revisión de la app y detalle web).
  * Cada intento queda en talento_orden_potencia_onu.
+ *
+ * 2-dic-2026 (David): también la subida, lo que la OLT recibe de la ONU (1310 nm), con su propio límite (por defecto
+ * -28 dBm; la subida sale 3 a 4 dB más baja que la bajada). Igual que la bajada: peor que su límite, no se cierra. Si
+ * SmartOLT no da la subida, se decide solo con la bajada.
  */
 class PotenciaOnuService
 {
     public const CLAVE_ACTIVA = 'talento_potencia_onu_activa';
     public const CLAVE_LIMITE = 'talento_potencia_onu_limite_dbm';
     public const LIMITE_DEFECTO = -26.7;
+    public const CLAVE_LIMITE_SUBIDA = 'talento_potencia_onu_limite_subida_dbm';
+    public const LIMITE_SUBIDA_DEFECTO = -28.0;
     /** Desde aquí la ONU recibe de más; misma frontera que la lectura escrita (talento_dbm_thresholds). */
     public const SOBREPOTENCIA_DBM = -8.0;
 
@@ -41,22 +47,27 @@ class PotenciaOnuService
 
     private const TABLA = 'talento_orden_potencia_onu';
 
-    /** @return array{activa:bool, limite_dbm:float} */
+    /** @return array{activa:bool, limite_dbm:float, limite_subida_dbm:float} */
     public function config(): array
     {
-        $valores = DB::table('settings')->whereIn('key', [self::CLAVE_ACTIVA, self::CLAVE_LIMITE])->pluck('value', 'key');
+        $valores = DB::table('settings')->whereIn('key', [self::CLAVE_ACTIVA, self::CLAVE_LIMITE, self::CLAVE_LIMITE_SUBIDA])->pluck('value', 'key');
         $limite = $valores[self::CLAVE_LIMITE] ?? null;
+        $subida = $valores[self::CLAVE_LIMITE_SUBIDA] ?? null;
 
         return [
             'activa' => ($valores[self::CLAVE_ACTIVA] ?? '1') !== '0',
             'limite_dbm' => is_numeric($limite) ? round((float) $limite, 2) : self::LIMITE_DEFECTO,
+            'limite_subida_dbm' => is_numeric($subida) ? round((float) $subida, 2) : self::LIMITE_SUBIDA_DEFECTO,
         ];
     }
 
-    public function guardarConfig(bool $activa, float $limite): array
+    public function guardarConfig(bool $activa, float $limite, ?float $limiteSubida = null): array
     {
         DB::table('settings')->updateOrInsert(['key' => self::CLAVE_ACTIVA], ['value' => $activa ? '1' : '0', 'updated_at' => now()]);
         DB::table('settings')->updateOrInsert(['key' => self::CLAVE_LIMITE], ['value' => (string) round($limite, 2), 'updated_at' => now()]);
+        if ($limiteSubida !== null) {
+            DB::table('settings')->updateOrInsert(['key' => self::CLAVE_LIMITE_SUBIDA], ['value' => (string) round($limiteSubida, 2), 'updated_at' => now()]);
+        }
 
         return $this->config();
     }
@@ -103,14 +114,17 @@ class PotenciaOnuService
             if (! Schema::hasTable(self::TABLA) || ! $this->config()['activa'] || ! $this->aplica($tipoId)) {
                 return null;
             }
-            $limite = $this->config()['limite_dbm'];
+            $config = $this->config();
+            $limite = $config['limite_dbm'];
+            $limiteSubida = $config['limite_subida_dbm'];
             [$onu, $motivo] = $this->onuDe($oltOnuId, $clientId, $serviceId);
-            $r = $onu ? $this->leer($onu, $limite) : ['resultado' => self::SIN_VERIFICAR, 'dbm' => null, 'motivo' => $motivo];
+            $r = $onu ? $this->leer($onu, $limite, $limiteSubida) : ['resultado' => self::SIN_VERIFICAR, 'dbm' => null, 'motivo' => $motivo];
         } catch (\Throwable $e) {
             // Nunca frena el trabajo de campo por un error propio: queda sin verificar para el supervisor.
             Log::warning('[PotenciaOnu] error al revisar la orden ' . $origen . '#' . $ordenId . ': ' . $e->getMessage());
             $onu = null;
             $limite = $limite ?? null;
+            $limiteSubida = $limiteSubida ?? null;
             $r = ['resultado' => self::SIN_VERIFICAR, 'dbm' => null, 'motivo' => 'No se pudo revisar la potencia (error del sistema).'];
         }
 
@@ -122,7 +136,9 @@ class PotenciaOnuService
                 'origen' => $origen, 'orden_id' => $ordenId, 'user_id' => $userId, 'olt_onu_id' => $onu?->id,
                 'dbm' => $r['dbm'], 'limite_dbm' => $limite, 'resultado' => $r['resultado'],
                 'motivo' => $r['motivo'] ? mb_substr($r['motivo'], 0, 255) : null, 'created_at' => now(),
-            ] + ($caja && Schema::hasColumn(self::TABLA, 'caja_layer_id') ? [
+            ] + (Schema::hasColumn(self::TABLA, 'dbm_subida') ? [
+                'dbm_subida' => $r['dbm_subida'] ?? null, 'limite_subida_dbm' => $limiteSubida,
+            ] : []) + ($caja && Schema::hasColumn(self::TABLA, 'caja_layer_id') ? [
                 'caja_layer_id' => $caja['layer_id'], 'caja_ref_dbm' => $caja['ref_dbm'],
                 'caja_fuente' => $caja['fuente'], 'caja_dif_db' => $caja['dif_db'],
             ] : []));
@@ -223,8 +239,8 @@ class PotenciaOnuService
             : 'El cliente tiene varias ONU y la orden no dice cuál.'];
     }
 
-    /** @return array{resultado:string, dbm:?float, motivo:?string} */
-    private function leer(OltOnu $onu, float $limite): array
+    /** @return array{resultado:string, dbm:?float, dbm_subida?:?float, motivo:?string} */
+    private function leer(OltOnu $onu, float $limite, float $limiteSubida): array
     {
         if (! $onu->unique_external_id) {
             return ['resultado' => self::SIN_VERIFICAR, 'dbm' => null, 'motivo' => 'La ONU no está ligada a SmartOLT.'];
@@ -253,9 +269,15 @@ class PotenciaOnuService
             return ['resultado' => self::SIN_VERIFICAR, 'dbm' => null, 'motivo' => 'La ONU no dio lectura (puede estar apagada o sin señal).'];
         }
 
-        $fuera = $dbm < $limite || $dbm >= self::SOBREPOTENCIA_DBM;
+        // La subida: «onu_signal_1310» o el segundo número de «-21.9 dBm / -26.9 dBm».
+        $subida = $this->numero($resp['onu_signal_1310'] ?? null) ?? $this->numero($resp['onu_signal_value'] ?? null, 1);
 
-        return ['resultado' => $fuera ? self::FUERA : self::OK, 'dbm' => $dbm, 'motivo' => null];
+        $bajadaFuera = $dbm < $limite || $dbm >= self::SOBREPOTENCIA_DBM;
+        $subidaFuera = $subida !== null && ($subida < $limiteSubida || $subida >= self::SOBREPOTENCIA_DBM);
+        $motivo = $bajadaFuera && $subidaFuera ? 'La bajada y la subida están fuera de lo permitido.'
+            : ($bajadaFuera ? 'La bajada está fuera de lo permitido.' : ($subidaFuera ? 'La subida está fuera de lo permitido.' : null));
+
+        return ['resultado' => $bajadaFuera || $subidaFuera ? self::FUERA : self::OK, 'dbm' => $dbm, 'dbm_subida' => $subida, 'motivo' => $motivo];
     }
 
     /** Las mismas credenciales que usa el cliente de SmartOLT: las de la BD o, si no, las del .env. */
@@ -272,16 +294,16 @@ class PotenciaOnuService
         return (string) config('services.smartolt.domain') !== '' && (string) config('services.smartolt.token') !== '';
     }
 
-    /** «-21.55 dBm», «-21.55» o «-21.55 dBm / -19.3 dBm» (toma el primero). Una potencia positiva no es válida. */
-    private function numero($valor): ?float
+    /** «-21.55 dBm», «-21.55» o «-21.55 dBm / -19.3 dBm» (el número `$cual`, el primero por defecto). Una potencia positiva no es válida. */
+    private function numero($valor, int $cual = 0): ?float
     {
         if ($valor === null || $valor === '' || $valor === '-') {
             return null;
         }
-        if (! preg_match('/-?\d+(?:\.\d+)?/', (string) $valor, $m)) {
+        if (! preg_match_all('/-?\d+(?:\.\d+)?/', (string) $valor, $m) || ! isset($m[0][$cual])) {
             return null;
         }
-        $n = (float) $m[0];
+        $n = (float) $m[0][$cual];
 
         return $n < 0 ? round($n, 2) : null;
     }
@@ -305,6 +327,9 @@ class PotenciaOnuService
             'resultado' => $ultima->resultado,
             'dbm' => $ultima->dbm !== null ? (float) $ultima->dbm : null,
             'limite_dbm' => $ultima->limite_dbm !== null ? (float) $ultima->limite_dbm : null,
+            // 2-dic-2026: la subida (lo que la OLT recibe de la ONU) y su límite.
+            'dbm_subida' => isset($ultima->dbm_subida) ? (float) $ultima->dbm_subida : null,
+            'limite_subida_dbm' => isset($ultima->limite_subida_dbm) ? (float) $ultima->limite_subida_dbm : null,
             'motivo' => $ultima->motivo,
             'leida_at' => (string) $ultima->created_at,
             'intentos' => $filas->count(),

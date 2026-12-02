@@ -643,6 +643,9 @@
                   <div v-if="detail.order.potencia_onu.resultado === 'sin_verificar'">
                     {{ detail.order.potencia_onu.motivo || 'No se pudo leer la ONU.' }} Revísala antes de validar.
                   </div>
+                  <div v-else-if="detail.order.potencia_onu.resultado === 'fuera' && detail.order.potencia_onu.motivo">
+                    {{ detail.order.potencia_onu.motivo }}
+                  </div>
                   <!-- 30-nov-2026: contra lo que su caja del Mapa de Red debería entregar. -->
                   <div v-if="detail.order.potencia_onu.caja" :class="{ 'fw-semibold': Math.abs(detail.order.potencia_onu.caja.dif_db) > detail.order.potencia_onu.caja.tolerancia_db }">
                     Su caja: {{ dbm(detail.order.potencia_onu.caja.ref_dbm) }}
@@ -650,7 +653,7 @@
                     · diferencia {{ detail.order.potencia_onu.caja.dif_db }} dB
                   </div>
                   <div class="text-muted">
-                    Límite {{ dbm(detail.order.potencia_onu.limite_dbm) }} · leída {{ formatDatetime(detail.order.potencia_onu.leida_at) }}
+                    Límite {{ dbm(detail.order.potencia_onu.limite_dbm) }}<template v-if="detail.order.potencia_onu.limite_subida_dbm != null">, subida {{ dbm(detail.order.potencia_onu.limite_subida_dbm) }}</template> · leída {{ formatDatetime(detail.order.potencia_onu.leida_at) }}
                     <template v-if="detail.order.potencia_onu.intentos > 1">
                       · {{ detail.order.potencia_onu.intentos }} intentos de cerrar<template v-if="detail.order.potencia_onu.intentos_fuera">, {{ detail.order.potencia_onu.intentos_fuera }} fuera de lo permitido</template>
                     </template>
@@ -1418,8 +1421,10 @@ export default {
       return v === null || v === undefined ? '—' : `${Number(v).toFixed(2)} dBm`;
     },
     textoPotencia(p) {
-      if (p.resultado === 'ok') return `${this.dbm(p.dbm)}, dentro de lo permitido`;
-      if (p.resultado === 'fuera') return `${this.dbm(p.dbm)}, fuera de lo permitido (el técnico todavía no la cierra)`;
+      // 2-dic-2026: bajada (lo que recibe la ONU) y, si SmartOLT la dio, subida (lo que recibe la OLT).
+      const lectura = p.dbm_subida != null ? `bajada ${this.dbm(p.dbm)} · subida ${this.dbm(p.dbm_subida)}` : this.dbm(p.dbm);
+      if (p.resultado === 'ok') return `${lectura}, dentro de lo permitido`;
+      if (p.resultado === 'fuera') return `${lectura}, fuera de lo permitido (el técnico todavía no la cierra)`;
       return 'sin verificar';
     },
     clasePotencia(p) {

@@ -6,8 +6,8 @@
         <h5 class="tc-h1 mb-0">Potencia de la ONU al cerrar</h5>
         <small class="text-muted">
           En los tipos de orden que piden «Lectura dBm» (los marcados abajo), el sistema le pregunta a SmartOLT
-          cuánto recibe la ONU del cliente. Si recibe menos que el límite, o más de -8 dBm, el técnico no puede
-          cerrar: solo ve «fuera de lo permitido», sin números. Si no se puede leer la ONU, la orden se cierra
+          cuánto recibe la ONU del cliente (bajada) y cuánto recibe la OLT de la ONU (subida). Si alguna está por
+          debajo de su límite, o arriba de -8 dBm, el técnico no puede cerrar: solo ve «fuera de lo permitido», sin números. Si no se puede leer la ONU, la orden se cierra
           «sin verificar» y espera al supervisor.
         </small>
       </div>
@@ -17,8 +17,13 @@
           <label class="form-check-label" for="potencia-onu-activa">Revisar la potencia al cerrar</label>
         </div>
         <div>
-          <label class="form-label small mb-1" for="potencia-onu-limite">Lo menos que puede recibir la ONU (dBm)</label>
+          <label class="form-label small mb-1" for="potencia-onu-limite">Bajada: lo menos que puede recibir la ONU (dBm)</label>
           <input id="potencia-onu-limite" v-model.number="potencia.limite_dbm" class="form-control form-control-sm"
+                 type="number" step="0.1" min="-40" max="-8" style="width: 9rem" :disabled="potencia.cargando || !potencia.activa">
+        </div>
+        <div>
+          <label class="form-label small mb-1" for="potencia-onu-limite-subida">Subida: lo menos que puede recibir la OLT (dBm)</label>
+          <input id="potencia-onu-limite-subida" v-model.number="potencia.limite_subida_dbm" class="form-control form-control-sm"
                  type="number" step="0.1" min="-40" max="-8" style="width: 9rem" :disabled="potencia.cargando || !potencia.activa">
         </div>
         <button class="tc-btn tc-btn-primary" :disabled="potencia.cargando || potencia.guardando" @click="guardarPotencia">
@@ -163,7 +168,7 @@ export default {
       // Set of "otId-evId" strings que están marcados como obligatorios
       requiredSet:  new Set(),
 
-      potencia: { activa: true, limite_dbm: -26.7, cargando: true, guardando: false, guardado: false, error: null },
+      potencia: { activa: true, limite_dbm: -26.7, limite_subida_dbm: -28, cargando: true, guardando: false, guardado: false, error: null },
       fotos: { rechazar: true, cargando: true, guardando: false, guardado: false, error: null },
     };
   },
@@ -180,6 +185,7 @@ export default {
         const { data } = await axios.get('/talento/api/config/potencia-onu');
         this.potencia.activa = !!data.activa;
         this.potencia.limite_dbm = data.limite_dbm;
+        this.potencia.limite_subida_dbm = data.limite_subida_dbm;
       } catch (e) {
         this.potencia.error = e?.response?.data?.message ?? 'No se pudo leer la configuración de la potencia.';
       } finally {
@@ -223,15 +229,17 @@ export default {
         const { data } = await axios.put('/talento/api/config/potencia-onu', {
           activa: this.potencia.activa,
           limite_dbm: this.potencia.limite_dbm,
+          limite_subida_dbm: this.potencia.limite_subida_dbm,
         });
         this.potencia.activa = !!data.activa;
         this.potencia.limite_dbm = data.limite_dbm;
+        this.potencia.limite_subida_dbm = data.limite_subida_dbm;
         this.potencia.guardado = true;
         setTimeout(() => { this.potencia.guardado = false; }, 2500);
       } catch (e) {
         const errores = e?.response?.data?.errors;
-        this.potencia.error = errores?.limite_dbm
-          ? 'El límite va de -40 a -8 dBm.'
+        this.potencia.error = errores?.limite_dbm || errores?.limite_subida_dbm
+          ? 'Los límites van de -40 a -8 dBm.'
           : (e?.response?.data?.message ?? 'No se pudo guardar.');
       } finally {
         this.potencia.guardando = false;

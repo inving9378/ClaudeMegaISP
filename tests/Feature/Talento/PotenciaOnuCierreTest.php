@@ -142,9 +142,10 @@ class PotenciaOnuCierreTest extends TestCase
         });
     }
 
-    private function lectura(string $dbm): array
+    /** $dbm = bajada (lo que recibe la ONU, 1490 nm); $subida = lo que recibe la OLT (1310 nm). */
+    private function lectura(string $dbm, string $subida = '-24.10'): array
     {
-        return ['success' => true, 'status' => true, 'onu_signal' => 'Very good', 'onu_signal_1310' => '-24.10 dBm', 'onu_signal_1490' => $dbm . ' dBm'];
+        return ['success' => true, 'status' => true, 'onu_signal' => 'Very good', 'onu_signal_1310' => $subida . ' dBm', 'onu_signal_1490' => $dbm . ' dBm'];
     }
 
     private function como(int $userId): static
@@ -216,6 +217,44 @@ class PotenciaOnuCierreTest extends TestCase
         $this->cerrar()->assertStatus(422)->assertJson(['code' => 'POTENCIA_ONU_FUERA']);
     }
 
+    /** 2-dic-2026 (David): la subida también, con su propio límite (-28 por defecto). */
+    public function test_la_subida_peor_que_su_limite_tampoco_cierra(): void
+    {
+        // Bajada buena, subida peor que -28: no cierra y al técnico no le dice números.
+        $this->smartolt($this->lectura('-25.20', '-28.40'));
+        $r = $this->cerrar()->assertStatus(422)->assertJson(['code' => 'POTENCIA_ONU_FUERA']);
+        $this->assertDoesNotMatchRegularExpression('/\d/', $r->json('message'));
+        $this->assertStringNotContainsString('28', $r->getContent());
+
+        // Vuelve a ponchar: -25.2 / -27.6 (el ejemplo de la OLT) ya cierra.
+        $this->smartolt($this->lectura('-25.20', '-27.60'));
+        $this->cerrar()->assertOk();
+        $this->assertSame(['fuera', 'ok'], $this->intentos());
+
+        $primero = DB::table('talento_orden_potencia_onu')->where('origen', 'task')->where('orden_id', $this->orden)->orderBy('id')->first();
+        $this->assertSame(['-28.40', '-28.00', 'La subida está fuera de lo permitido.'], [(string) $primero->dbm_subida, (string) $primero->limite_subida_dbm, $primero->motivo]);
+
+        // El supervisor ve las dos lecturas y los dos límites.
+        $ot = $this->como($this->supervisorId)->getJson("/talento/api/revision/ordenes/{$this->orden}")->assertOk()->json('ot');
+        $this->assertEquals([-25.2, -27.6, -26.7, -28.0], [
+            $ot['potencia_onu']['dbm'], $ot['potencia_onu']['dbm_subida'], $ot['potencia_onu']['limite_dbm'], $ot['potencia_onu']['limite_subida_dbm'],
+        ]);
+    }
+
+    public function test_sin_la_subida_decide_la_bajada_y_la_toma_del_par_si_no_viene_sola(): void
+    {
+        // SmartOLT sin «onu_signal_1310»: la subida sale del segundo número del par.
+        $this->smartolt(['success' => true, 'status' => true, 'onu_signal' => 'Warning', 'onu_signal_1490' => '-',
+            'onu_signal_value' => '-25.20 dBm / -29.10 dBm']);
+        $this->cerrar()->assertStatus(422);
+        $this->assertEquals(-29.1, app(PotenciaOnuService::class)->resumen('task', $this->orden)['dbm_subida']);
+
+        // Sin subida en ningún lado: decide solo la bajada.
+        $this->smartolt(['success' => true, 'status' => true, 'onu_signal' => 'Very good', 'onu_signal_1310' => '-', 'onu_signal_1490' => '-25.20 dBm']);
+        $this->cerrar()->assertOk();
+        $this->assertNull(app(PotenciaOnuService::class)->resumen('task', $this->orden)['dbm_subida']);
+    }
+
     public function test_si_smartolt_no_contesta_cierra_sin_verificar_y_no_se_valida_sola(): void
     {
         config(['unificacion.interruptores.validacion_separada' => false]); // así antes se validaba al terminarla
@@ -273,11 +312,12 @@ class PotenciaOnuCierreTest extends TestCase
     {
         $admin = $this->usuario(['talento.config.evidencias']);
         $this->como($admin)->putJson('/talento/api/config/potencia-onu', ['activa' => true, 'limite_dbm' => -5])->assertStatus(422);
-        $this->como($admin)->putJson('/talento/api/config/potencia-onu', ['activa' => true, 'limite_dbm' => -28])
-            ->assertOk()->assertJson(['activa' => true, 'limite_dbm' => -28]);
+        $this->como($admin)->putJson('/talento/api/config/potencia-onu', ['activa' => true, 'limite_dbm' => -28, 'limite_subida_dbm' => -4])->assertStatus(422);
+        $this->como($admin)->putJson('/talento/api/config/potencia-onu', ['activa' => true, 'limite_dbm' => -28, 'limite_subida_dbm' => -29.5])
+            ->assertOk()->assertJson(['activa' => true, 'limite_dbm' => -28, 'limite_subida_dbm' => -29.5]);
 
-        $this->smartolt($this->lectura('-27.50'));
-        $this->cerrar()->assertOk(); // con -28 ya entra
+        $this->smartolt($this->lectura('-27.50', '-29.00'));
+        $this->cerrar()->assertOk(); // con -28 y -29.5 ya entra
 
         $otra = $this->orden($this->tipoOrden, null);
         $this->como($admin)->putJson('/talento/api/config/potencia-onu', ['activa' => false, 'limite_dbm' => -28])->assertOk();

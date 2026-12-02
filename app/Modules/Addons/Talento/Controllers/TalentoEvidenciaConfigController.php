@@ -68,9 +68,14 @@ class TalentoEvidenciaConfigController extends Controller
         $data = $request->validate([
             'activa'     => 'required|boolean',
             'limite_dbm' => 'required|numeric|between:-40,-8',
+            // 2-dic-2026: la subida (lo que la OLT recibe de la ONU), con su propio límite.
+            'limite_subida_dbm' => 'nullable|numeric|between:-40,-8',
         ]);
 
-        return response()->json(app(PotenciaOnuService::class)->guardarConfig((bool) $data['activa'], (float) $data['limite_dbm']));
+        return response()->json(app(PotenciaOnuService::class)->guardarConfig(
+            (bool) $data['activa'], (float) $data['limite_dbm'],
+            isset($data['limite_subida_dbm']) ? (float) $data['limite_subida_dbm'] : null,
+        ));
     }
 
     // ── API: rechazar al subir las fotos oscuras, tapadas o movidas (30-nov-2026, Irving) ──────
