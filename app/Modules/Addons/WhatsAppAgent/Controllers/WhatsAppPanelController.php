@@ -238,7 +238,8 @@ class WhatsAppPanelController extends Controller
      */
     public function technicians(): JsonResponse
     {
-        $techs = User::role('TECNICO')
+        // 30-nov-2026: los tres roles de técnico (también planta interna y planta externa) y solo los activos.
+        $techs = User::technicalRole()->activo()
             ->select('id', 'name', 'email')
             ->orderBy('name')
             ->get();

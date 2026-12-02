@@ -289,6 +289,15 @@ class OrdenPendienteService
                 }
             }
 
+            // ── Tiempo estimado (2-dic-2026, jefe de planta externa) ──
+            if (array_key_exists('estimado_minutos', $data) && \Illuminate\Support\Facades\Schema::hasColumn('tasks', 'estimado_minutos')) {
+                $nuevo = $data['estimado_minutos'] !== null ? (int) $data['estimado_minutos'] : null;
+                if ($nuevo !== ($task->estimado_minutos !== null ? (int) $task->estimado_minutos : null)) {
+                    $updates['estimado_minutos'] = $nuevo;
+                    $cambios['tiempo estimado'] = [$task->estimado_minutos, $nuevo];
+                }
+            }
+
             // ── Datos de la plantilla (#1200, regla d) ──
             $valoresFinal = null;
             if ($datosOrden && array_key_exists('datos', $data)) {

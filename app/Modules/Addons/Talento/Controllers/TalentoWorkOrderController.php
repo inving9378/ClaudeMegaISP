@@ -35,6 +35,7 @@ use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
 use App\Modules\Addons\Talento\Services\CalificacionTrabajoService;
@@ -378,10 +379,33 @@ class TalentoWorkOrderController extends Controller
             'priority'        => 'nullable|in:Alta,Media,Baja',
             'hallazgo_ids'    => 'nullable|array|max:50',
             'hallazgo_ids.*'  => 'integer',
+            // 2-dic-2026 (jefe de planta externa): cuánto estima que tardan, en minutos (hasta 60 días de trabajo).
+            'estimado_minutos' => 'nullable|integer|min:5|max:86400',
+            // 2-dic-2026: la orden sale de la ruta dibujada de esta carpeta (un tendido o tramo de fibra).
+            'ruta_carpeta_id'  => 'nullable|integer',
         ], [
             'scheduled_at.required' => 'Elige el día de la orden.',
             'scheduled_at.date'     => 'El día de la orden no es una fecha válida.',
+            'estimado_minutos.min'  => 'El tiempo estimado es de al menos 5 minutos.',
+            'estimado_minutos.max'  => 'El tiempo estimado no puede pasar de 60 días.',
         ]);
+
+        // 2-dic-2026 (jefe de planta externa): «que la ruta se genere como orden de trabajo». Lleva lo que mide la ruta y
+        // sale en su inicio; quien la recibe ve la ruta en su mapa. Una orden abierta por ruta.
+        $rutaCarpeta = null;
+        if (! empty($data['ruta_carpeta_id'])) {
+            abort_unless(auth()->user()->can('talento.recorridos.manage'), 403, 'No tienes permiso para crear órdenes de las carpetas.');
+            $rutaCarpeta = \App\Modules\Addons\Talento\Models\TalentoRecorrido::find($data['ruta_carpeta_id']);
+            if (! $rutaCarpeta || count($rutaCarpeta->ruta_trazada ?? []) < 2) {
+                return $this->rechazo(['ruta_carpeta_id' => 'Esa carpeta no tiene una ruta dibujada.']);
+            }
+            if ($rutaCarpeta->ruta_tarea_id && Task::whereKey($rutaCarpeta->ruta_tarea_id)->whereIn('status', ['ToDo', 'InProgress'])->exists()) {
+                return $this->rechazo(['ruta_carpeta_id' => "Esta ruta ya tiene la orden #{$rutaCarpeta->ruta_tarea_id} abierta."]);
+            }
+            $m = (int) $rutaCarpeta->ruta_trazada_m;
+            $medida = $m >= 1000 ? rtrim(rtrim(number_format($m / 1000, 2, '.', ''), '0'), '.') . ' km' : "{$m} m";
+            $data['notes'] = trim("Ruta a seguir: {$medida} de la carpeta «{$rutaCarpeta->titulo}».\n" . ($data['notes'] ?? ''));
+        }
 
         $pines = collect();
         if (! empty($data['hallazgo_ids'])) {
@@ -545,8 +569,11 @@ class TalentoWorkOrderController extends Controller
         $titulo = '[' . $type->name . '] ' . (! empty($data['notes']) ? mb_substr($data['notes'], 0, 60) : 'Nueva orden');
         $descripcion = $data['notes'] ?? null;
         $prioridad = 'Media';
+        // 2-dic-2026: el estimado que se escribió; si no, el de la plantilla (antes se guardaba y nadie lo usaba).
+        $estimado = $data['estimado_minutos'] ?? null;
         if ($conPlantilla) {
             [$plantilla, $esquema, $valores, $checklist] = $conPlantilla;
+            $estimado ??= $plantilla->estimated_minutes ?: null;
             $titulo = EsquemaCamposOrden::titulo($type->name, $plantilla->title, $esquema, $valores, $pines->first()?->categoria?->nombre);
             // La app y el portal solo muestran tasks.description: ahí van los datos en renglones
             // "Etiqueta: valor", las instrucciones, los materiales y las notas del usuario.
@@ -557,10 +584,18 @@ class TalentoWorkOrderController extends Controller
         // La orden que sale de un pin queda en el lugar del pin (la app la pinta ahí).
         $pin = $pines->first(fn ($h) => $h->lat !== null);
         $geo = $pin ? "{$pin->lat},{$pin->lng}" : null;
+        // La de una ruta queda en su inicio.
+        if (! $geo && $rutaCarpeta) {
+            $geo = implode(',', array_slice($rutaCarpeta->ruta_trazada[0], 0, 2));
+        }
 
         // Tarea, asignación, datos y checklist en una sola transacción: o queda todo o nada.
-        $task = DB::transaction(function () use ($tipo, $data, $type, $projectId, $clientInfoId, $ticketId, $scheduled, $titulo, $descripcion, $prioridad, $conPlantilla, $colaborador, $auxiliares, $asignacion, $garantia, $pines, $geo) {
-            $task = Task::create(array_filter(['garantia_de_tarea_id' => $garantia['campos']['garantia_de_tarea_id'], 'geo_data' => $geo]) + [
+        $task = DB::transaction(function () use ($tipo, $data, $type, $projectId, $clientInfoId, $ticketId, $scheduled, $titulo, $descripcion, $prioridad, $conPlantilla, $colaborador, $auxiliares, $asignacion, $garantia, $pines, $geo, $estimado, $rutaCarpeta) {
+            $task = Task::create(array_filter([
+                'garantia_de_tarea_id' => $garantia['campos']['garantia_de_tarea_id'], 'geo_data' => $geo,
+                // Sin la columna (antes de migrar) no se manda.
+                'estimado_minutos' => $estimado && Schema::hasColumn('tasks', 'estimado_minutos') ? (int) $estimado : null,
+            ]) + [
                 'tipo'                       => $tipo,
                 'talento_type_id'            => $data['type_id'],
                 'points'                     => $garantia['campos']['points'],
@@ -578,6 +613,10 @@ class TalentoWorkOrderController extends Controller
                 'title'                      => $titulo,
                 'priority'                   => $prioridad,
             ]);
+
+            if ($rutaCarpeta) {
+                $rutaCarpeta->update(['ruta_tarea_id' => $task->id]);
+            }
 
             // Asignar al técnico y, con órdenes en equipo (#1325), a sus auxiliares (task_user + participantes).
             // #1200 Fase E3: con la copia de quiénes eran (equipo de origen y quién asignó).
@@ -781,6 +820,8 @@ class TalentoWorkOrderController extends Controller
             // #1325: auxiliares (reemplazan a los de antes); sin la llave se conservan.
             'auxiliares'     => 'sometimes|array',
             'auxiliares.*'   => 'integer',
+            // 2-dic-2026: tiempo estimado en minutos (null lo quita).
+            'estimado_minutos' => 'sometimes|nullable|integer|min:5|max:86400',
         ], [
             'colaborador_id.required' => 'Selecciona un colaborador.',
             'type_id.required'        => 'Selecciona un tipo de orden.',

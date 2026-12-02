@@ -1260,7 +1260,9 @@ return [
     ],
 
 
-    'inventory_store_view_inventory_store' => ['/inventory/inventory_store', '/inventory/inventory_store/table'],
+    // 2-dic-2026: scope-status no estaba en el mapa y le daba 403 a todo el que no es súper administrador (la lista
+    // de almacenes salía vacía).
+    'inventory_store_view_inventory_store' => ['/inventory/inventory_store', '/inventory/inventory_store/table', '/inventory/inventory_store/scope-status'],
     'inventory_store_add_inventory_store' => ['/inventory/inventory_store/add'],
     'inventory_store_edit_inventory_store' => ['/inventory/inventory_store/editar/{id}', '/inventory_store/update/{id}'],
     'inventory_store_delete_inventory_store' => ['/inventory/inventory_store/destroy/{id}'],

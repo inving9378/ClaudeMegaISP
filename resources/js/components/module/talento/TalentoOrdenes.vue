@@ -7,8 +7,10 @@
         <div class="d-flex flex-wrap align-items-center gap-2">
           <!-- Item #1158: la misma lista vista como agenda (mes/semana/día), con colores por tipo. -->
           <div class="ord-vista" role="group" aria-label="Ver como">
-            <button type="button" :class="{ activo: !vistaAgenda }" @click="ponerVista(false)"><i class="fa fa-list me-1"></i>Lista</button>
-            <button type="button" :class="{ activo: vistaAgenda }" @click="ponerVista(true)"><i class="fa fa-calendar-alt me-1"></i>Agenda</button>
+            <button type="button" :class="{ activo: !vistaAgenda && !vistaTiempos }" @click="ponerVista(false)"><i class="fa fa-list me-1"></i>Lista</button>
+            <button type="button" :class="{ activo: vistaAgenda && !vistaTiempos }" @click="ponerVista(true)"><i class="fa fa-calendar-alt me-1"></i>Agenda</button>
+            <!-- 2-dic-2026 (jefe de planta externa): el día de cada persona — órdenes, trayectos y otros. -->
+            <button v-if="puedeVerTiempos" type="button" :class="{ activo: vistaTiempos }" @click="vistaTiempos = true"><i class="fa fa-stopwatch me-1"></i>Tiempos</button>
           </div>
           <!-- #1326: órdenes que el técnico no pudo completar y esperan al supervisor. -->
           <button v-if="conIncidencia > 0 && !vistaAgenda" type="button" class="tc-btn tc-btn-bad" @click="verIncidencias">
@@ -29,7 +31,8 @@
       </div>
 
       <div class="p-3">
-        <TalentoAgenda v-if="vistaAgenda" ref="agenda" :colaborador-id="colaboradorId"
+        <TiemposCampo v-if="vistaTiempos" />
+        <TalentoAgenda v-else-if="vistaAgenda" ref="agenda" :colaborador-id="colaboradorId"
                        :puede-gestionar="puedeCrear" :puede-editar-colores="puedeEditarColores"
                        @ver="viewOrder" @mover="abrirReprogramarAgenda" />
         <template v-else>
@@ -482,6 +485,18 @@
                 </select>
                 <div class="form-text">Es el color con el que la ve el técnico en su calendario y en el mapa.</div>
               </div>
+              <!-- 2-dic-2026 (jefe de planta externa): cuánto estima que tardan; contra eso se mide lo que tardan. -->
+              <div class="col-md-6">
+                <label class="form-label" for="no_estimado">Tiempo estimado</label>
+                <div class="d-flex gap-2">
+                  <select id="no_estimado" v-model="createModal.estimado" class="form-select tc-select" :disabled="!!createModal.estimadoOtro">
+                    <option :value="null">Sin estimar</option>
+                    <option v-for="e in ESTIMADOS" :key="e.valor" :value="e.valor">{{ e.texto }}</option>
+                  </select>
+                  <input v-model="createModal.estimadoOtro" type="number" min="0.1" step="0.5" class="form-control" style="max-width: 9rem" placeholder="Otro (horas)" aria-label="Otro tiempo estimado en horas">
+                </div>
+                <div class="form-text">Un día es una jornada de 8 h. Si tardan más, al cerrarla escriben por qué.</div>
+              </div>
               <div class="col-12">
                 <label class="form-label">Notas</label>
                 <textarea v-model="createModal.notes" class="form-control" rows="2"></textarea>
@@ -573,6 +588,52 @@
                   <div class="mt-1">{{ ayudaCorreccion(detail.order.correccion) }}</div>
                 </div>
               </div>
+              <!-- 30-nov-2026 (Irving): los avisos de la evidencia van al supervisor; aquí los autoriza o descarta. -->
+              <div class="col-12" v-if="detail.order.avisos_evidencia && detail.order.avisos_evidencia.abiertos.length && !detail.order.eliminada">
+                <div class="alert py-2 small mb-0" :class="detail.order.avisos_evidencia.semaforo === 'rojo' ? 'alert-danger' : 'alert-warning'">
+                  <div class="fw-semibold mb-1">
+                    <i class="fa fa-exclamation-triangle me-1"></i>Avisos de la evidencia ({{ detail.order.avisos_evidencia.abiertos.length }})
+                  </div>
+                  <div v-for="a in detail.order.avisos_evidencia.abiertos" :key="a.id" class="d-flex align-items-start gap-2 py-1 border-top">
+                    <span class="ord-aviso-punto mt-1" :class="a.semaforo === 'rojo' ? 'rojo' : 'ambar'"></span>
+                    <div class="flex-grow-1"><strong>{{ a.titulo }}:</strong> {{ a.mensaje }}</div>
+                    <button type="button" class="tc-btn tc-btn-ok" :disabled="avisoGuardando === a.id" @click="resolverAviso(a, 'autorizada')">Autorizar</button>
+                    <button type="button" class="tc-btn" :disabled="avisoGuardando === a.id" @click="resolverAviso(a, 'descartada')">Descartar</button>
+                  </div>
+                  <div v-if="avisoError" class="text-danger mt-1">{{ avisoError }}</div>
+                </div>
+              </div>
+              <!-- 2-dic-2026 (jefe de planta externa): estimado contra lo que tardaron y por qué tardaron más. -->
+              <div class="col-12" v-if="detail.order.tiempo && (detail.order.tiempo.estimado_min !== null || detail.order.tiempo.real_min !== null)">
+                <div class="border rounded p-2 small" :class="tiempoExcedido(detail.order.tiempo) ? 'border-danger' : ''">
+                  <strong><i class="fa fa-stopwatch me-1"></i>Tiempo:</strong>
+                  estimado {{ duracionTexto(detail.order.tiempo.estimado_min) }}
+                  <template v-if="detail.order.tiempo.real_min !== null">
+                    · {{ detail.order.status === 'completed' || detail.order.status === 'validated' ? 'tardó' : 'lleva' }}
+                    <strong :class="tiempoExcedido(detail.order.tiempo) ? 'text-danger' : ''">{{ duracionTexto(detail.order.tiempo.real_min) }}</strong>
+                    <template v-if="tiempoExcedido(detail.order.tiempo)"> ({{ duracionTexto(detail.order.tiempo.real_min - detail.order.tiempo.estimado_min) }} más)</template>
+                  </template>
+                  <span v-if="detail.order.tiempo.pausada" class="text-muted"> · en pausa</span>
+                  <div v-if="detail.order.tiempo.motivo_excedido" class="mt-1"><strong>Por qué tardó más:</strong> {{ detail.order.tiempo.motivo_excedido }}</div>
+                </div>
+              </div>
+              <!-- 30-nov-2026: la velocidad medida en el MikroTik del cliente desde la app. -->
+              <div class="col-12" v-if="detail.order.velocidad && !detail.order.eliminada">
+                <div class="alert alert-light border py-2 small mb-0">
+                  <div class="fw-semibold"><i class="fa fa-tachometer-alt me-1"></i>Velocidad medida en el MikroTik</div>
+                  <div v-for="f in ['bajada', 'subida']" :key="f">
+                    <template v-if="detail.order.velocidad[f]">
+                      {{ f === 'bajada' ? 'Bajada' : 'Subida' }}:
+                      <template v-if="detail.order.velocidad[f].mbps !== null">
+                        <strong>{{ detail.order.velocidad[f].mbps }} Mbps</strong>
+                        <template v-if="detail.order.velocidad[f].plan_mbps"> de {{ detail.order.velocidad[f].plan_mbps }} ({{ detail.order.velocidad[f].porcentaje }} %)</template>
+                      </template>
+                      <template v-else>{{ detail.order.velocidad[f].motivo || 'sin medir' }}</template>
+                    </template>
+                  </div>
+                  <div class="text-muted">Medida {{ formatDatetime(detail.order.velocidad.medida_at) }} · aviso si queda debajo del {{ detail.order.velocidad.umbral }} %</div>
+                </div>
+              </div>
               <!-- 30-nov-2026 (Irving): lo que leyó la ONU al cerrarla. El técnico no lo ve en su app. -->
               <div class="col-12" v-if="detail.order.potencia_onu && !detail.order.eliminada">
                 <div class="alert py-2 small mb-0" :class="clasePotencia(detail.order.potencia_onu)">
@@ -581,6 +642,12 @@
                   </div>
                   <div v-if="detail.order.potencia_onu.resultado === 'sin_verificar'">
                     {{ detail.order.potencia_onu.motivo || 'No se pudo leer la ONU.' }} Revísala antes de validar.
+                  </div>
+                  <!-- 30-nov-2026: contra lo que su caja del Mapa de Red debería entregar. -->
+                  <div v-if="detail.order.potencia_onu.caja" :class="{ 'fw-semibold': Math.abs(detail.order.potencia_onu.caja.dif_db) > detail.order.potencia_onu.caja.tolerancia_db }">
+                    Su caja: {{ dbm(detail.order.potencia_onu.caja.ref_dbm) }}
+                    ({{ detail.order.potencia_onu.caja.fuente === 'esperada' ? 'esperada en el Mapa de Red' : 'lo que reciben sus vecinos' }})
+                    · diferencia {{ detail.order.potencia_onu.caja.dif_db }} dB
                   </div>
                   <div class="text-muted">
                     Límite {{ dbm(detail.order.potencia_onu.limite_dbm) }} · leída {{ formatDatetime(detail.order.potencia_onu.leida_at) }}
@@ -898,6 +965,7 @@ import FechaHoraOrden from "./FechaHoraOrden.vue";
 import CargaCalendario from "./CargaCalendario.vue";
 import ReprogramarOrden from "./ReprogramarOrden.vue";
 import TalentoAgenda from "./TalentoAgenda.vue";
+import TiemposCampo from "./TiemposCampo.vue";
 import { fechaAgenda } from "./fechaAgenda.js";
 import CamposPlantilla from "./campos/CamposPlantilla.vue";
 import OrdenDocumentacion from "./ordenes/OrdenDocumentacion.vue";
@@ -908,6 +976,24 @@ import {
 const VISTA_KEY = "talento.ordenes.vista";
 
 // Mismos colores que el calendario (app y web): Alta rojo, Media naranja, Baja azul.
+// 2-dic-2026 (jefe de planta externa): tiempos estimados de la lista; un día = jornada de 8 h.
+const MINUTOS_DIA = 8 * 60;
+const ESTIMADOS = [
+  { valor: 30, texto: "30 min" }, { valor: 60, texto: "1 h" }, { valor: 90, texto: "1 h 30 min" }, { valor: 120, texto: "2 h" },
+  { valor: 180, texto: "3 h" }, { valor: 240, texto: "4 h" }, { valor: 480, texto: "1 día" }, { valor: 960, texto: "2 días" },
+  { valor: 1440, texto: "3 días" }, { valor: 2400, texto: "5 días" },
+];
+function duracionTexto(min) {
+  if (min === null || min === undefined) return "—";
+  const m = Math.max(0, Math.round(Number(min)));
+  const dias = Math.floor(m / MINUTOS_DIA), h = Math.floor((m % MINUTOS_DIA) / 60), r = m % 60;
+  const partes = [];
+  if (dias) partes.push(`${dias} ${dias === 1 ? "día" : "días"}`);
+  if (h) partes.push(`${h} h`);
+  if (r || !partes.length) partes.push(`${r} min`);
+  return partes.join(" ");
+}
+
 const PRIORIDADES = [
   { valor: "Alta", texto: "Alta (urgente)" },
   { valor: "Media", texto: "Media" },
@@ -931,7 +1017,7 @@ const COLUMNAS = [
 
 export default {
   name: 'TalentoOrdenes',
-  components: { FechaHoraOrden, CargaCalendario, ReprogramarOrden, TalentoAgenda, CamposPlantilla, OrdenDocumentacion },
+  components: { FechaHoraOrden, CargaCalendario, ReprogramarOrden, TalentoAgenda, CamposPlantilla, OrdenDocumentacion, TiemposCampo },
   props: {
     // Si viene, filtra la lista a este colaborador únicamente (uso: pestaña
     // "Órdenes de trabajo" de la ficha de un colaborador) — sin esto, se
@@ -958,7 +1044,7 @@ export default {
     const ordenGuardado = {};
     if (COLUMNAS.some((c) => c.sortable && c.name === url.sortBy)) ordenGuardado.sortBy = url.sortBy;
     if (url.descending === "0") ordenGuardado.descending = false;
-    return { darkMode, PRIORIDADES, tablaUrl, ordenGuardado };
+    return { darkMode, PRIORIDADES, ESTIMADOS, tablaUrl, ordenGuardado };
   },
   data() {
     return {
@@ -969,6 +1055,7 @@ export default {
       // órdenes" — el rol de supervisor de campo pendiente de sumarse a ese
       // permiso, ver bitácora).
       permisosOrdenes: {},
+      vistaTiempos: false,
       orders: [],
       types: [],
       // #1326: órdenes con incidencia sin atender (lo manda la lista) y el botón «Regresar al técnico».
@@ -1019,6 +1106,8 @@ export default {
       presentes: [],
       presentesCargados: false,
       todosCol: [],
+      avisoGuardando: null,
+      avisoError: '',
       listaColAbierta: false,
       colCloseTimeout: null,
       // #1325: órdenes en equipo (lo dice GET /talento/api/ordenes/asignacion) y el buscador de auxiliares.
@@ -1182,6 +1271,11 @@ export default {
       const m = this.createModal;
       return m.show && m.type_id && m.client_id ? { type_id: m.type_id, client_id: m.client_id, excluir: m.editId || undefined } : null;
     },
+    // 2-dic-2026: los tiempos del personal los ve el jefe (revisa las carpetas) y quien administra órdenes.
+    puedeVerTiempos() {
+      const p = new Permission(this.permisosOrdenes);
+      return !this.colaboradorId && (p.canDo('talento.recorridos.manage') || p.canDo('talento.work_orders.manage'));
+    },
     puedeCrear() {
       // David (29-sep): mismo criterio de staff que el backend
       // (esStaffOrdenes en TalentoWorkOrderController) — talento.employees
@@ -1223,6 +1317,7 @@ export default {
       const p = this.plantillaSel;
       if (!p || this.createModal.editId) return;
       if (!this.createModal.pin && p.priority) this.createModal.prioridad = p.priority;
+      if (p.estimated_minutes && !this.createModal.estimadoOtro) this.createModal.estimado = Number(p.estimated_minutes);
       const pin = this.createModal.pin;
       if (pin && pin.lat !== null) {
         for (const c of this.camposCreacion) {
@@ -1299,6 +1394,25 @@ export default {
     this.abrirDesdePin();
   },
   methods: {
+    // 30-nov-2026: el supervisor autoriza o descarta un aviso de la evidencia (queda en la bitácora de la orden).
+    async resolverAviso(a, estado) {
+      const motivo = window.prompt(estado === 'autorizada' ? `¿Por qué autorizas «${a.titulo}»?` : `¿Por qué descartas «${a.titulo}»?`);
+      if (motivo === null) return;
+      if (!motivo.trim()) { this.avisoError = 'Escribe el motivo.'; return; }
+      this.avisoGuardando = a.id;
+      this.avisoError = '';
+      try {
+        await axios.post(`/talento/api/evidencia-alertas/${a.id}/resolver`, { estado, motivo: motivo.trim() });
+        const { data } = await axios.get(`/talento/api/ordenes/${this.detail.ref}`);
+        this.detail.order = data;
+      } catch (e) {
+        this.avisoError = e?.response?.status === 403
+          ? 'No tienes permiso para esto: pídeselo a quien administra los roles.'
+          : (e?.response?.data?.message ?? 'No se pudo guardar.');
+      } finally {
+        this.avisoGuardando = null;
+      }
+    },
     // 30-nov-2026: potencia leída de la ONU al cerrar la orden.
     dbm(v) {
       return v === null || v === undefined ? '—' : `${Number(v).toFixed(2)} dBm`;
@@ -1389,6 +1503,7 @@ export default {
         editId: null, client_id: null, client_name: '', client_dir: null, vinculos: [], original: null, tipoOriginal: null, puntosActuales: null, desdeDetalle: false,
         template_id: null, datos: {}, cliente_ref: null, conPlantilla: false, area: null, auxiliares: [],
         modo: null, equipo_id: null, personas: [], prioridad: 'Media', pin: null,
+        estimado: null, estimadoOtro: '',
       };
       this.auxSearch = '';
       this.auxSuggestions = [];
@@ -1672,6 +1787,9 @@ export default {
         crm_lead_id:    this.createModal.crm_lead_id || null,
         priority:       this.createModal.prioridad || null,
       };
+      const estimado = this.estimadoMinutos();
+      if (estimado === false) { this.createModal.error = 'Revisa el tiempo estimado: escribe las horas, p. ej. 1.5.'; return; }
+      if (estimado) payload.estimado_minutos = estimado;
       if (this.createModal.pin) payload.hallazgo_ids = [this.createModal.pin.hallazgo_id];
       if (this.equipo.activo && this.createModal.auxiliares.length) payload.auxiliares = this.createModal.auxiliares.map(a => a.id);
       // #1200 Fase E3: con equipo, los integrantes los pone el servidor; con personas, van como auxiliares.
@@ -1777,6 +1895,7 @@ export default {
     },
     fechaAgenda,
     ponerVista(agenda) {
+      this.vistaTiempos = false;
       this.vistaAgenda = agenda;
       try { localStorage.setItem(VISTA_KEY, agenda ? "agenda" : "lista"); } catch (e) { /* sin almacenamiento */ }
       if (!agenda) this.load();
@@ -1913,6 +2032,7 @@ export default {
         conPlantilla,
         auxiliares: (d.auxiliares || []).filter(a => a.colaborador_id).map(a => ({ id: a.colaborador_id, nombre: a.nombre })),
         saving: false, error: '', choque: null,
+        ...this.estimadoAlEditar(d.tiempo?.estimado_min),
       };
       this.auxSearch = '';
       this.auxSuggestions = [];
@@ -1930,6 +2050,23 @@ export default {
       this.prospSuggestions = { propios: [], generales: [] };
       this.prospListOpen = false;
     },
+    // 2-dic-2026: minutos del tiempo estimado (null = sin estimar; false = lo escrito no es válido).
+    estimadoMinutos() {
+      const otro = String(this.createModal.estimadoOtro ?? '').trim().replace(',', '.');
+      if (otro) {
+        const h = Number(otro);
+        return h > 0 && h <= 1440 ? Math.round(h * 60) : false;
+      }
+      return this.createModal.estimado ?? null;
+    },
+    estimadoAlEditar(min) {
+      if (min == null) return { estimado: null, estimadoOtro: '' };
+      return ESTIMADOS.some(e => e.valor === min) ? { estimado: min, estimadoOtro: '' } : { estimado: null, estimadoOtro: String(+(min / 60).toFixed(2)) };
+    },
+    duracionTexto,
+    tiempoExcedido(t) {
+      return !!t && t.estimado_min !== null && t.real_min !== null && t.real_min > t.estimado_min;
+    },
     async guardarEdicion() {
       const m = this.createModal;
       const payload = {
@@ -1940,6 +2077,9 @@ export default {
         crm_lead_id:    m.crm_lead_id || null,
         client_id:      m.client_id || null,
       };
+      const estimado = this.estimadoMinutos();
+      if (estimado === false) { m.error = 'Revisa el tiempo estimado: escribe las horas, p. ej. 1.5.'; return; }
+      payload.estimado_minutos = estimado;
       // #1325: con órdenes en equipo se mandan siempre (vacío = quitar a todos los auxiliares).
       if (this.equipo.activo) payload.auxiliares = (m.auxiliares || []).map(a => a.id);
       // #1200: planta externa manda el cliente de referencia (sin prospecto) y, con plantilla,
@@ -2274,4 +2414,7 @@ export default {
   background: var(--tc-bg2, #f8fafc);
   color: var(--tc-muted, #6b7280);
 }
+.ord-aviso-punto { display: inline-block; width: 10px; height: 10px; border-radius: 50%; flex: 0 0 10px; }
+.ord-aviso-punto.rojo { background: #dc3545; }
+.ord-aviso-punto.ambar { background: #f0ad4e; }
 </style>

@@ -159,14 +159,17 @@ class MapaCampoService
     public function ordenesDe(User $user): array
     {
         // Quien revisa las carpetas ve todas las órdenes de planta externa (las suyas y las de su gente).
-        $todas = $user->can(self::PERMISO_REVISAR);
-        $tipos = $todas ? TalentoWorkOrderType::where('area', TalentoWorkOrderType::AREA_PLANTA_EXTERNA)->pluck('id')->all() : [];
+        $revisa = $user->can(self::PERMISO_REVISAR);
+        // 2-dic-2026 (jefe de planta externa): también quien es del área; cualquiera de ellos las puede hacer.
+        $delArea = \App\Modules\Addons\Talento\Support\PlantaExterna::esDelArea(\App\Modules\Addons\Talento\Support\Actor::for($user)->talento());
+        $todas = $revisa || $delArea;
+        $tipos = $todas ? \App\Modules\Addons\Talento\Support\PlantaExterna::tipos() : [];
 
         $tareas = Task::query()
             ->where(fn ($q) => $q->whereHas('users', fn ($u) => $u->where('users.id', $user->id))
                 ->when($tipos, fn ($q) => $q->orWhereIn('talento_type_id', $tipos)))
             // La que el técnico canceló sale de su mapa mientras el supervisor la atiende; quien revisa sí la ve.
-            ->when(! $todas, fn ($q) => app(IncidenciasOrdenService::class)->scopeSinAbierta($q))
+            ->when(! $revisa, fn ($q) => app(IncidenciasOrdenService::class)->scopeSinAbierta($q))
             ->where(fn ($q) => $q->whereNull('archived')->orWhere('archived', false))
             // 26-nov-2026 (pedido del jefe de planta externa): la que ya se validó sale del mapa; antes seguía 7 días.
             ->whereNull('validated_at')
@@ -175,10 +178,12 @@ class MapaCampoService
                     ->orWhere(fn ($q) => $q->where('status', 'Done')->where('finish_at', '>=', now()->subDays(self::DIAS_TERMINADAS)));
             })
             ->with(['users:id,name,father_last_name'])
-            ->get(['id', 'title', 'priority', 'status', 'start_date', 'start_time', 'caja_id', 'client_main_information_id', 'geo_data']);
+            ->get(['id', 'title', 'priority', 'status', 'start_date', 'start_time', 'caja_id', 'client_main_information_id', 'geo_data', 'talento_type_id',
+                ...(Schema::hasColumn('tasks', 'estimado_minutos') ? ['estimado_minutos'] : [])]);
 
         $ubicaciones = $this->ubicaciones($tareas);
         $carpetas = $this->carpetasDe($tareas->pluck('id')->all());
+        $deRuta = $this->rutasDe($tareas->pluck('id')->all());
         $ordenes = [];
         foreach ($tareas as $t) {
             if (! isset($ubicaciones[$t->id])) {
@@ -196,9 +201,15 @@ class MapaCampoService
                 'lng'       => $lng,
                 // La app abre el detalle solo de las suyas; de las demás muestra a quién se asignó.
                 'mia'       => $t->users->contains('id', $user->id),
+                // 2-dic-2026: la puede abrir y hacer aunque no sea suya (es del área); la app abre su detalle.
+                'puede_trabajar' => $t->users->contains('id', $user->id) || ($delArea && in_array((int) $t->talento_type_id, $tipos, true)),
                 'asignados' => $t->users->map(fn ($u) => trim($u->name . ' ' . $u->father_last_name))->values()->all(),
+                // 2-dic-2026: el tiempo que el jefe estimó (minutos).
+                'estimado_min' => $t->estimado_minutos !== null ? (int) $t->estimado_minutos : null,
                 // 26-nov-2026: la carpeta del pin del que salió; la app la esconde con su carpeta.
                 'carpeta_id' => $carpetas[$t->id] ?? null,
+                // 2-dic-2026: salió de la ruta dibujada (no tiene pin que la pinte: la app la muestra siempre).
+                'de_ruta'    => isset($deRuta[$t->id]),
             ];
         }
 
@@ -216,9 +227,22 @@ class MapaCampoService
             return [];
         }
 
-        return DB::table('talento_hallazgo_ordenes as ho')->join('talento_hallazgos as h', 'h.id', '=', 'ho.hallazgo_id')
+        $dePines = DB::table('talento_hallazgo_ordenes as ho')->join('talento_hallazgos as h', 'h.id', '=', 'ho.hallazgo_id')
             ->whereIn('ho.tarea_id', $tareaIds)->orderByDesc('ho.id')
             ->pluck('h.recorrido_id', 'ho.tarea_id')->map(fn ($id) => (int) $id)->all();
+
+        return $dePines + $this->rutasDe($tareaIds);
+    }
+
+    /** @return array<int, int> id de la tarea → carpeta de cuya ruta dibujada salió (2-dic-2026) */
+    private function rutasDe(array $tareaIds): array
+    {
+        if (! $tareaIds || ! Schema::hasColumn('talento_recorridos', 'ruta_tarea_id')) {
+            return [];
+        }
+
+        return DB::table('talento_recorridos')->whereIn('ruta_tarea_id', $tareaIds)->whereNull('deleted_at')
+            ->pluck('id', 'ruta_tarea_id')->map(fn ($id) => (int) $id)->all();
     }
 
     /**

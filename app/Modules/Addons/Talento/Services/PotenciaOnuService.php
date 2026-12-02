@@ -86,16 +86,18 @@ class PotenciaOnuService
             ? DB::table('client_main_information')->where('id', $task->client_main_information_id)->value('client_id')
             : null;
 
-        return $this->alCerrar('task', $task->id, $task->talento_type_id, $task->olt_onu_id, $clientId ? (int) $clientId : null, $task->client_service_id, $userId);
+        return $this->alCerrar('task', $task->id, $task->talento_type_id, $task->olt_onu_id, $clientId ? (int) $clientId : null, $task->client_service_id, $userId, $task->client_main_information_id ? (int) $task->client_main_information_id : null);
     }
 
     /** Al cerrar una orden de la tabla vieja (talento_work_orders). */
     public function alCerrarOt(TalentoWorkOrder $wo, ?int $userId): ?array
     {
-        return $this->alCerrar('work_order', $wo->id, $wo->type_id, $wo->olt_onu_id, $wo->client_id, null, $userId);
+        $fichaId = $wo->client_id ? DB::table('client_main_information')->where('client_id', $wo->client_id)->value('id') : null;
+
+        return $this->alCerrar('work_order', $wo->id, $wo->type_id, $wo->olt_onu_id, $wo->client_id, null, $userId, $fichaId ? (int) $fichaId : null);
     }
 
-    private function alCerrar(string $origen, int $ordenId, ?int $tipoId, ?int $oltOnuId, ?int $clientId, ?int $serviceId, ?int $userId): ?array
+    private function alCerrar(string $origen, int $ordenId, ?int $tipoId, ?int $oltOnuId, ?int $clientId, ?int $serviceId, ?int $userId, ?int $fichaId = null): ?array
     {
         try {
             if (! Schema::hasTable(self::TABLA) || ! $this->config()['activa'] || ! $this->aplica($tipoId)) {
@@ -112,17 +114,88 @@ class PotenciaOnuService
             $r = ['resultado' => self::SIN_VERIFICAR, 'dbm' => null, 'motivo' => 'No se pudo revisar la potencia (error del sistema).'];
         }
 
+        // 30-nov-2026 (David): con lectura, se compara contra lo que su caja del Mapa de Red debería entregar.
+        $caja = $r['dbm'] !== null ? $this->contraCaja($fichaId, $onu?->id, (float) $r['dbm']) : null;
+
         try {
             DB::table(self::TABLA)->insert([
                 'origen' => $origen, 'orden_id' => $ordenId, 'user_id' => $userId, 'olt_onu_id' => $onu?->id,
                 'dbm' => $r['dbm'], 'limite_dbm' => $limite, 'resultado' => $r['resultado'],
                 'motivo' => $r['motivo'] ? mb_substr($r['motivo'], 0, 255) : null, 'created_at' => now(),
-            ]);
+            ] + ($caja && Schema::hasColumn(self::TABLA, 'caja_layer_id') ? [
+                'caja_layer_id' => $caja['layer_id'], 'caja_ref_dbm' => $caja['ref_dbm'],
+                'caja_fuente' => $caja['fuente'], 'caja_dif_db' => $caja['dif_db'],
+            ] : []));
         } catch (\Throwable $e) {
             Log::warning('[PotenciaOnu] no se guardó el intento de ' . $origen . '#' . $ordenId . ': ' . $e->getMessage());
         }
 
+        if ($caja && abs($caja['dif_db']) > ReferenciaCajaService::TOLERANCIA_DB) {
+            $this->avisoCaja($origen, $ordenId, (float) $r['dbm'], $caja, $userId);
+        }
+
+        // 30-nov-2026: sin verificar queda también como aviso para el supervisor (uno por orden).
+        if ($r['resultado'] === self::SIN_VERIFICAR) {
+            try {
+                app(EvidenciaRevisionService::class)->abrirAlerta($origen, $ordenId, [
+                    'regla' => 'potencia_onu', 'semaforo' => 'amarillo', 'media_id' => null,
+                    'mensaje' => 'No se pudo leer la potencia de la ONU al cerrar: ' . ($r['motivo'] ?? 'sin detalle') . ' Revísala antes de validar.',
+                    'resultado' => ['motivo' => $r['motivo']],
+                ], $userId);
+            } catch (\Throwable $e) {
+                Log::warning('[PotenciaOnu] no se abrió el aviso de ' . $origen . '#' . $ordenId . ': ' . $e->getMessage());
+            }
+        }
+
         return $r;
+    }
+
+    /**
+     * Cuánto se aleja la lectura de lo que su caja debería entregar. dif_db positivo = recibe de menos (se pierde en
+     * la acometida o los conectores); negativo = recibe de más. null sin caja o sin referencia.
+     * @return array{layer_id:int, ref_dbm:float, fuente:string, dif_db:float, clientes?:int}|null
+     */
+    private function contraCaja(?int $fichaId, ?int $onuId, float $dbm): ?array
+    {
+        try {
+            $ref = app(ReferenciaCajaService::class)->para($fichaId, $onuId);
+        } catch (\Throwable $e) {
+            Log::info('[PotenciaOnu] sin referencia de caja: ' . $e->getMessage());
+
+            return null;
+        }
+        if (! $ref) {
+            return null;
+        }
+        $dif = $dbm < $ref['min_dbm'] ? $ref['min_dbm'] - $dbm : ($dbm > $ref['max_dbm'] ? $ref['max_dbm'] - $dbm : 0.0);
+
+        return ['layer_id' => $ref['layer_id'], 'ref_dbm' => $dbm < $ref['min_dbm'] ? $ref['min_dbm'] : $ref['max_dbm'],
+            'fuente' => $ref['fuente'], 'dif_db' => round($dif, 2)] + (isset($ref['clientes']) ? ['clientes' => $ref['clientes']] : []);
+    }
+
+    /** Aviso al supervisor (uno por orden, con el mensaje al día): la ONU se aleja de lo que da su caja. */
+    private function avisoCaja(string $origen, int $ordenId, float $dbm, array $caja, ?int $userId): void
+    {
+        $de = $caja['fuente'] === 'esperada'
+            ? 'su caja debería entregar ' . $caja['ref_dbm'] . ' dBm (potencia esperada en el Mapa de Red)'
+            : 'los demás clientes de su caja reciben ' . $caja['ref_dbm'] . ' dBm' . (isset($caja['clientes']) ? ' (mediana de ' . $caja['clientes'] . ')' : '');
+        $mensaje = $caja['dif_db'] > 0
+            ? 'La ONU recibe ' . $dbm . ' dBm y ' . $de . ': pierde ' . $caja['dif_db'] . ' dB de más en la acometida o los conectores.'
+            : 'La ONU recibe ' . $dbm . ' dBm, más de lo que ' . $de . ': revisa que el cliente esté en esa caja en el Mapa de Red.';
+        try {
+            $abierta = DB::table('talento_evidencia_alertas')->where('origen', $origen)->where('orden_id', $ordenId)
+                ->where('regla', 'potencia_caja')->where('estado', 'abierta')->value('id');
+            if ($abierta) {
+                DB::table('talento_evidencia_alertas')->where('id', $abierta)->update(['mensaje' => $mensaje, 'resultado' => json_encode($caja), 'updated_at' => now()]);
+
+                return;
+            }
+            app(EvidenciaRevisionService::class)->abrirAlerta($origen, $ordenId, [
+                'regla' => 'potencia_caja', 'semaforo' => 'amarillo', 'media_id' => null, 'mensaje' => $mensaje, 'resultado' => $caja,
+            ], $userId);
+        } catch (\Throwable $e) {
+            Log::warning('[PotenciaOnu] no se abrió el aviso de caja de ' . $origen . '#' . $ordenId . ': ' . $e->getMessage());
+        }
     }
 
     /**
@@ -236,6 +309,13 @@ class PotenciaOnuService
             'leida_at' => (string) $ultima->created_at,
             'intentos' => $filas->count(),
             'intentos_fuera' => $filas->where('resultado', self::FUERA)->count(),
+            // 30-nov-2026: contra su caja del Mapa de Red (null si no tiene caja o referencia).
+            'caja' => isset($ultima->caja_fuente) && $ultima->caja_fuente ? [
+                'ref_dbm' => (float) $ultima->caja_ref_dbm,
+                'fuente' => $ultima->caja_fuente,
+                'dif_db' => (float) $ultima->caja_dif_db,
+                'tolerancia_db' => ReferenciaCajaService::TOLERANCIA_DB,
+            ] : null,
         ];
     }
 

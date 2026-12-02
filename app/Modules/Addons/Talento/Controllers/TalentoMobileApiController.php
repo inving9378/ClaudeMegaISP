@@ -299,6 +299,7 @@ class TalentoMobileApiController extends Controller
             DB::table('talento_attendances')->where('id', $res['attendance']->id)
                 ->update(['check_out_location_source' => $request->input('location_source', 'gps')]);
             $salida = $this->horaSinSenal($request, $res['attendance']->id, 'check_out');
+            $this->alTerminarDia($colaborador, $salida, $request);
             return response()->json(['check_out_at' => $salida->toISOString()]);
         }
 
@@ -319,8 +320,23 @@ class TalentoMobileApiController extends Controller
         if (! $updated) {
             return response()->json(['message' => 'Sin check-in activo para cerrar.'], 422);
         }
+        $this->alTerminarDia($colaborador, $salida, $request);
 
         return response()->json(['check_out_at' => $salida->toISOString()]);
+    }
+
+    /**
+     * 2-dic-2026 (jefe de planta externa): al terminar su día se detiene lo que tuviera corriendo, para que una orden
+     * de varios días no cuente la noche. Al día siguiente la continúa.
+     */
+    private function alTerminarDia(TalentoColaborador $colaborador, \Carbon\Carbon $salida, ?Request $request = null): void
+    {
+        if ($colaborador->user_id) {
+            app(\App\Modules\Addons\Talento\Services\TiemposOrdenService::class)->detenerDe((int) $colaborador->user_id, 'dia', $salida);
+            // Y el trayecto que trajera (el último del día).
+            app(\App\Modules\Addons\Talento\Services\TrayectosService::class)->terminarAbierto((int) $colaborador->user_id, $salida, 'dia', null,
+                is_numeric($request?->lat) ? (float) $request->lat : null, is_numeric($request?->lng) ? (float) $request->lng : null);
+        }
     }
 
     /**
@@ -431,13 +447,26 @@ class TalentoMobileApiController extends Controller
             // revisión en la app (RevisionOrdenesAppService): quien gestiona órdenes, todas; un supervisor, las de su gente.
             $deSuGente = app(RevisionOrdenesAppService::class)->detalle($request->user(), $id);
             if ($deSuGente) {
-                return response()->json(['ot' => array_merge($deSuGente, ['solo_ver' => true])]);
+                return response()->json(['ot' => array_merge($deSuGente, ['solo_ver' => true, 'puede_reasignar' => $this->puedeReasignar($request, $id)])]);
             }
 
             return response()->json(['message' => 'OT no encontrada.'], 404);
         }
 
-        return response()->json(['ot' => $detail]);
+        return response()->json(['ot' => $detail + ['puede_reasignar' => $this->puedeReasignar($request, $id)]]);
+    }
+
+    /** 2-dic-2026: ¿la app le ofrece «Cambiar a quién está asignada»? La regla completa está en reasignarEnApp. */
+    private function puedeReasignar(Request $request, int $id): bool
+    {
+        $user = $request->user();
+        $task = \App\Models\Task::whereNotNull('talento_type_id')->find($id, ['id', 'talento_type_id', 'status']);
+        if (! $task || ! in_array($task->status, ['ToDo', 'InProgress'], true)) {
+            return false;
+        }
+
+        return $user->can('talento.work_orders.manage')
+            || ($user->can(\App\Modules\Addons\Talento\Services\MapaCampoService::PERMISO_REVISAR) && \App\Modules\Addons\Talento\Support\PlantaExterna::esOrden($task));
     }
 
     /**
@@ -763,10 +792,75 @@ class TalentoMobileApiController extends Controller
         return response()->json(['status' => $result['status'], 'started_at' => $result['started_at']]);
     }
 
+    /** POST /talento/api/ots/{id}/pausar — 2-dic-2026: deja de contar su tiempo en la orden (sigue en curso). */
+    public function pausarOT(Request $request, int $id)
+    {
+        $colaborador = $this->resolveColaborador($request);
+        if (! $colaborador) return $this->noColaborador();
+        $result = $this->unified->pausar($id, $colaborador->id);
+
+        return $result['success']
+            ? response()->json(['ok' => true, 'tiempo' => $result['tiempo']])
+            : response()->json(['message' => $result['message']], $result['status_code']);
+    }
+
+    /** POST /talento/api/ots/{id}/continuar — 2-dic-2026: vuelve a contar su tiempo en la orden. */
+    public function continuarOT(Request $request, int $id)
+    {
+        $colaborador = $this->resolveColaborador($request);
+        if (! $colaborador) return $this->noColaborador();
+        $result = $this->unified->continuar($id, $colaborador->id);
+
+        return $result['success']
+            ? response()->json(['ok' => true, 'tiempo' => $result['tiempo']])
+            : response()->json(['message' => $result['message']], $result['status_code']);
+    }
+
+    /**
+     * POST /talento/api/ots/{id}/reasignar {colaborador_id} — 2-dic-2026 (jefe de planta externa): cambiar a quién
+     * está asignada una orden abierta desde la app. Quién puede y a quién: OrdenTrabajoUnifiedService::reasignarEnApp.
+     */
+    public function reasignarOT(Request $request, int $id)
+    {
+        $colaborador = $this->resolveColaborador($request);
+        if (! $colaborador) return $this->noColaborador();
+        $data = $request->validate(['colaborador_id' => 'required|integer'], ['colaborador_id.required' => 'Elige a quién pasarla.']);
+
+        $result = $this->unified->reasignarEnApp($id, (int) $data['colaborador_id'], $request->user());
+        if (! $result['success']) {
+            return response()->json(['message' => $result['message']], $result['status_code']);
+        }
+
+        return response()->json(['ok' => true, 'asignada_a' => $result['asignada_a']]);
+    }
+
+    /**
+     * 30-nov-2026 (David e Irving): mide la bajada o la subida del cliente de la orden en su MikroTik mientras la app
+     * genera tráfico por su WiFi. Tarda unos 8 segundos. Solo quien tiene asignada la orden.
+     */
+    public function medirVelocidad(Request $request, int $id)
+    {
+        $request->validate(['fase' => 'required|in:bajada,subida']);
+        $colaborador = $this->resolveColaborador($request);
+        if (! $colaborador) return $this->noColaborador();
+
+        $task = \App\Models\Task::whereKey($id)
+            ->whereHas('users', fn ($q) => $q->where('users.id', $request->user()->id))
+            ->first();
+        if (! $task) {
+            return response()->json(['message' => 'OT no encontrada.'], 404);
+        }
+        $r = app(\App\Modules\Addons\Talento\Services\VelocidadClienteService::class)->medir($task, $request->fase, (int) $request->user()->id);
+
+        return response()->json(collect($r)->except(['success', 'status_code'])->all(), $r['status_code'] ?? 200);
+    }
+
     public function completarOT(Request $request, int $id)
     {
         $request->validate([
-            'nota_tecnico' => 'nullable|string|max:1000',
+            'nota_tecnico'    => 'nullable|string|max:1000',
+            // 2-dic-2026: por qué tardó más de lo estimado (si se pasó, es obligatorio).
+            'motivo_excedido' => 'nullable|string|max:2000',
         ]);
 
         $colaborador = $this->resolveColaborador($request);
@@ -777,7 +871,7 @@ class TalentoMobileApiController extends Controller
         $result = $this->unified->completar(
             $id,
             $colaborador->id,
-            $request->only(['nota_tecnico'])
+            $request->only(['nota_tecnico', 'motivo_excedido'])
         );
 
         if (! $result['success']) {

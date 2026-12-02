@@ -102,11 +102,22 @@
                                 <option value="">
                                     {{ (loadingOptions || loadingUsers) ? 'Cargando...' : 'Seleccionar técnico...' }}
                                 </option>
-                                <option
-                                    v-for="u in users"
-                                    :key="u.id"
-                                    :value="u.id"
-                                >{{ u.name || u.text }}</option>
+                                <!-- 30-nov-2026: primero los de los equipos del proyecto; abajo los demás, para asignar a cualquiera. -->
+                                <template v-if="usersFuera.length">
+                                    <optgroup label="Del equipo del proyecto">
+                                        <option v-for="u in usersEquipo" :key="u.id" :value="u.id">{{ u.name || u.text }}</option>
+                                    </optgroup>
+                                    <optgroup label="Otras personas">
+                                        <option v-for="u in usersFuera" :key="u.id" :value="u.id">{{ u.name || u.text }}</option>
+                                    </optgroup>
+                                </template>
+                                <template v-else>
+                                    <option
+                                        v-for="u in users"
+                                        :key="u.id"
+                                        :value="u.id"
+                                    >{{ u.name || u.text }}</option>
+                                </template>
                             </select>
                             <small
                                 v-if="!loadingUsers && users.length === 0 && form.project_id"
@@ -231,6 +242,9 @@ export default {
         const modalEl = ref(null);
         const projects = ref([]);
         const users = ref([]);
+        // 30-nov-2026: con proyecto elegido llegan todos; `en_equipo` dice quién es de sus equipos.
+        const usersEquipo = computed(() => users.value.filter((u) => u.en_equipo !== false));
+        const usersFuera = computed(() => users.value.filter((u) => u.en_equipo === false));
         const saving = ref(false);
         const loadingOptions = ref(true);
         const loadingUsers = ref(false);
@@ -452,6 +466,8 @@ export default {
         }
 
         return {
+            usersEquipo,
+            usersFuera,
             opcionesHora,
             horaOcupada,
             modalEl,

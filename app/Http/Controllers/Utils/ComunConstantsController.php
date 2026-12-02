@@ -294,6 +294,12 @@ class ComunConstantsController
     const SUPER_ADMINISTRADOR_CUSTOM_ROLE = 'Super Administrador';
     const SUPER_ADMIN_ROLE = 'super-administrator';
     const TECHNICAL_ROLE = 'TECNICO';
+    /**
+     * 30-nov-2026 (Irving: «no me sale en la lista la opción de técnico»): desde el 17-nov hay dos roles más de técnico
+     * (planta interna y planta externa, para su regla de pago por puesto). Toda lista de «técnicos» los incluye; con
+     * solo TECNICO, quien ya tenía su rol nuevo desaparecía de las listas para asignarle trabajo.
+     */
+    const TECHNICAL_ROLES = ['TECNICO', 'TECNICO_INSTALADOR', 'TECNICO_PLANTA'];
     const DEVELOPER_ROLE = 'DESARROLLADOR';
     const PARTNER_ROLE = 'Socio';
 

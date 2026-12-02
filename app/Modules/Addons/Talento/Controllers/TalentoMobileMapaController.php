@@ -54,7 +54,13 @@ class TalentoMobileMapaController extends Controller
     /** GET /talento/api/carpetas */
     public function carpetas(Request $request)
     {
-        return response()->json(['carpetas' => $this->carpetas->lista($this->colaborador($request))]);
+        $colaborador = $this->colaborador($request);
+
+        return response()->json([
+            'carpetas' => $this->carpetas->lista($colaborador),
+            // 2-dic-2026 (jefe de planta externa): las de su jefe y las de sus órdenes, sin poder cambiarlas.
+            'del_area' => $this->carpetas->delArea($colaborador),
+        ]);
     }
 
     /**

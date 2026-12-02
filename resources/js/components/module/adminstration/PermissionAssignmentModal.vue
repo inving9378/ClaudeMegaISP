@@ -28,11 +28,23 @@
                 demás: los permisos de esa pestaña se quedan como están.
             </div>
 
+            <!-- 2-dic-2026 (Irving): tres secciones: el sistema web, el portal del colaborador y la app de campo. -->
+            <div class="btn-group w-100 mb-3 perm-secciones" role="group" aria-label="Sección de permisos">
+                <button type="button" class="btn" :class="seccion === 'web' ? 'btn-primary' : 'btn-outline-primary'" @click="seccion = 'web'">
+                    <i class="fas fa-desktop me-1"></i>Sistema web <span class="badge bg-light text-dark ms-1">{{ panelCount }}</span>
+                </button>
+                <button type="button" class="btn" :class="seccion === 'portal' ? 'btn-primary' : 'btn-outline-primary'" @click="seccion = 'portal'">
+                    <i class="fas fa-users me-1"></i>Portal del colaborador <span class="badge bg-light text-dark ms-1">{{ portalCount }}</span>
+                </button>
+                <button type="button" class="btn" :class="seccion === 'app' ? 'btn-primary' : 'btn-outline-primary'" @click="seccion = 'app'">
+                    <i class="fas fa-mobile-alt me-1"></i>App de campo (APK) <span class="badge bg-light text-dark ms-1">{{ appCount }}</span>
+                </button>
+            </div>
             <div class="row g-3 perm-two-col">
-                <!-- ===================== COLUMNA: PANEL ADMINISTRADOR ===================== -->
-                <div class="col-12 col-lg-8 perm-col">
+                <!-- ===================== SECCIÓN: SISTEMA WEB ===================== -->
+                <div v-show="seccion === 'web'" class="col-12 perm-col">
                     <h5 class="perm-col-title">
-                        <i class="fas fa-desktop me-2"></i>Panel administrador
+                        <i class="fas fa-desktop me-2"></i>Sistema web, por módulo
                     </h5>
                     <div class="row p-2">
                         <div class="col-md-3">
@@ -44,7 +56,7 @@
                                 data-spa-skip
                             >
                                 <a
-                                    v-for="tab in tabs"
+                                    v-for="tab in tabsWeb"
                                     :key="tab.ref"
                                     :class="[
                                         'nav-link mb-2',
@@ -64,7 +76,7 @@
                                 id="v-pills-tabContent"
                             >
                                 <div
-                                    v-for="tab in tabs"
+                                    v-for="tab in tabsWeb"
                                     :key="tab.ref"
                                     :class="[
                                         'tab-pane fade',
@@ -204,13 +216,13 @@
                     </div>
                 </div>
 
-                <!-- ===================== COLUMNA: PORTAL COLABORADOR ===================== -->
-                <div class="col-12 col-lg-4 perm-col perm-col-portal">
+                <!-- ===================== SECCIÓN: PORTAL DEL COLABORADOR ===================== -->
+                <div v-show="seccion === 'portal'" class="col-12 perm-col">
                     <h5 class="perm-col-title">
-                        <i class="fas fa-users me-2"></i>Portal colaborador
+                        <i class="fas fa-users me-2"></i>Portal del colaborador
                     </h5>
                     <p class="text-muted small mb-2">
-                        Permisos de la app/portal del colaborador (Talento).
+                        Lo que cada persona ve de sí misma en «Mi espacio» (su ficha, asistencia, documentos, pagos…).
                     </p>
                     <div
                         v-if="!portalGroups.length"
@@ -245,15 +257,44 @@
                             >
                                 {{ perm.label }}
                             </label>
+                            <div v-if="perm.description" class="small text-muted perm-description">
+                                {{ perm.description }}
+                            </div>
                         </div>
+                    </div>
+                </div>
+                <!-- ===================== SECCIÓN: APP DE CAMPO (APK) ===================== -->
+                <div v-show="seccion === 'app'" class="col-12 perm-col">
+                    <h5 class="perm-col-title">
+                        <i class="fas fa-mobile-alt me-2"></i>App de campo (APK)
+                    </h5>
+                    <p class="text-muted small mb-2">
+                        Qué puede hacer en la app de campo. Lo que ya le da su puesto (técnico, planta externa) no hace
+                        falta marcarlo aquí: esto solo suma.
+                    </p>
+                    <div
+                        class="form-check form-switch form-switch-md mx-2 mb-3"
+                        v-for="perm in (fieldsJson.app || [])"
+                        :key="`app-${perm.field}`"
+                    >
+                        <input
+                            class="form-check-input"
+                            type="checkbox"
+                            :id="`app-${perm.field}`"
+                            v-model="perm.value"
+                        />
+                        <label class="form-check-label" :for="`app-${perm.field}`">
+                            {{ perm.label }}
+                        </label>
                     </div>
                 </div>
             </div>
         </template>
         <template #footer>
             <div class="me-auto small text-muted perm-counter">
-                <strong>{{ panelCount }}</strong> admin ·
-                <strong>{{ portalCount }}</strong> colaborador
+                <strong>{{ panelCount }}</strong> web ·
+                <strong>{{ portalCount }}</strong> portal ·
+                <strong>{{ appCount }}</strong> app
             </div>
             <button
                 class="btn btn-primary"
@@ -287,7 +328,9 @@ import {
     fieldsJson as importedFieldsJson,
     accordions,
     extraModuleTabs,
-    buildUncategorizedTab,
+    buildModuleTabs,
+    MODULOS_NUEVOS,
+    moduloDePermiso,
 } from "./rol/helper/constants.js";
 import {
     getPermissionsCatalog,
@@ -354,6 +397,10 @@ const tabs = ref([
 ]);
 
 const fieldsJson = ref(importedFieldsJson);
+
+// 2-dic-2026: sección visible (web | portal | app) y las pestañas de la web (la de la app va en su sección).
+const seccion = ref("web");
+const tabsWeb = computed(() => tabs.value.filter((t) => t.ref !== "app"));
 const permissions = ref([]);
 const allPromotions = ref([]);
 const avaiablesPromotions = ref([]);
@@ -404,7 +451,8 @@ const portalGroups = computed(() => {
             const prefix = f.field.includes(".")
                 ? f.field.split(".")[0]
                 : f.field.split("_")[0];
-            (groups[prefix] = groups[prefix] || []).push(f);
+            const titulo = moduloDePermiso(f.field);
+            (groups[titulo] = groups[titulo] || []).push(f);
         });
     }
     return Object.keys(groups)
@@ -416,6 +464,7 @@ const portalGroups = computed(() => {
 const countChecked = (ctx) => {
     let n = 0;
     for (const tab in fieldsJson.value) {
+        if (ctx === "panel" && tab === "app") continue; // la app tiene su sección
         fieldsJson.value[tab].forEach((f) => {
             if (f.value && contextOf(f.field) === ctx) n++;
         });
@@ -424,6 +473,7 @@ const countChecked = (ctx) => {
 };
 const panelCount = computed(() => countChecked("panel"));
 const portalCount = computed(() => countChecked("portal"));
+const appCount = computed(() => (fieldsJson.value.app || []).filter((f) => f.value).length);
 
 // 2026-11-02: los permisos se vuelven a pedir cada vez que se abre la ventana (antes solo al
 // cambiar de rol, y reabrir el mismo mostraba lo de la vez anterior). Hasta tenerlos no se
@@ -500,18 +550,27 @@ const loadCatalog = async () => {
     if (failed) return;
     contextByName.value = contexts || {};
     scopeableByName.value = scopeable || {};
-    const { fields, accordions: accs } = buildUncategorizedTab(catalog, descriptions);
-    if (fields.length) {
-        fieldsJson.value.otros = fields;
-        accordions.value.otros = accs;
-        if (!tabs.value.some((t) => t.ref === "otros")) {
-            tabs.value.push({
-                ref: "otros",
-                active: false,
-                title: "Otros / Sin categorizar",
-            });
+    // 2-dic-2026: los permisos no curados van a su módulo (pestaña existente o nueva); «Otros», solo lo que no tiene.
+    const porModulo = buildModuleTabs(catalog, descriptions, contexts);
+    const nuevas = [];
+    for (const [ref, { fields, accordions: accs }] of Object.entries(porModulo)) {
+        const existente = ref !== "otros" && !MODULOS_NUEVOS[ref] && fieldsJson.value[ref];
+        if (existente) {
+            // Se suman sin repetir (el catálogo se vuelve a cargar al abrir otra vez la ventana).
+            const ya = new Set(fieldsJson.value[ref].map((f) => f.field));
+            fieldsJson.value[ref].push(...fields.filter((f) => !ya.has(f.field)));
+            const acc = accordions.value[ref] || (accordions.value[ref] = []);
+            accs.forEach((a) => { if (!acc.some((x) => x.filter === a.filter)) acc.push(a); });
+            continue;
+        }
+        fieldsJson.value[ref] = fields;
+        accordions.value[ref] = accs;
+        if (!tabs.value.some((t) => t.ref === ref)) {
+            nuevas.push({ ref, active: false, title: ref === "otros" ? "Otros / Sin categorizar" : MODULOS_NUEVOS[ref] || ref });
         }
     }
+    nuevas.sort((a, b) => (a.ref === "otros") - (b.ref === "otros") || a.title.localeCompare(b.title, "es"));
+    tabs.value.push(...nuevas);
     if (permissions.value.length) applyPermissions();
     applyScopes();
 };

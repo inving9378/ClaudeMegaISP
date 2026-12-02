@@ -87,6 +87,8 @@ class TalentoMobilePinesController extends Controller
                     'id'        => $p->id,
                     'nombre'    => $p->name,
                     'prioridad' => $p->priority,
+                    // 2-dic-2026: el tiempo estimado de la plantilla, que la app propone al crear la orden.
+                    'estimado_min' => $p->estimated_minutes,
                     'campos'    => collect(EsquemaCamposOrden::normalizarEsquema($p->fields ?? [])['fields'])
                         ->where('when', EsquemaCamposOrden::MOMENTO_CREACION)->values(),
                 ])->values(),

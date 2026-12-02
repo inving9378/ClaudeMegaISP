@@ -202,7 +202,7 @@ class User extends Authenticatable
 
     public function isTechnical()
     {
-        return in_array('TECNICO', $this->getRoleNames()->toArray());
+        return array_intersect(ComunConstantsController::TECHNICAL_ROLES, $this->getRoleNames()->toArray()) !== [];
     }
 
     public function isCounter()
@@ -349,10 +349,11 @@ class User extends Authenticatable
         });
     }
 
+    /** Los tres roles de técnico (TECNICO, planta interna y planta externa). */
     public function scopeTechnicalRole($query)
     {
         return $query->whereHas('roles', function ($query) {
-            $query->where('name', ComunConstantsController::TECHNICAL_ROLE);
+            $query->whereIn('name', ComunConstantsController::TECHNICAL_ROLES);
         });
     }
 

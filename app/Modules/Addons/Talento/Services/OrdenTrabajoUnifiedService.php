@@ -15,6 +15,7 @@ use App\Modules\Addons\Talento\Support\EsquemaCamposOrden;
 use App\Modules\Addons\Talento\Support\OrdenEquipo;
 use App\Modules\Addons\Talento\Support\OrdenReferencia;
 use App\Modules\Addons\Talento\Support\PayWeek;
+use App\Modules\Addons\Talento\Support\PlantaExterna;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -100,18 +101,106 @@ class OrdenTrabajoUnifiedService
     /**
      * Resuelve un Task tipo=campo asignado al colaborador dado.
      * Incluye el filtro whereNotNull('talento_type_id') para excluir tareas de soporte.
+     *
+     * 2-dic-2026 (jefe de planta externa): con $delArea, una orden de planta externa también la resuelve cualquiera
+     * del área aunque no se le haya asignado (Support/PlantaExterna). Reprogramar y cancelar siguen siendo solo de
+     * quien la tiene asignada.
      */
-    private function resolveTask(int $taskId, int $colaboradorId): ?Task
+    private function resolveTask(int $taskId, int $colaboradorId, bool $delArea = true): ?Task
     {
         $userId = $this->getUserId($colaboradorId);
         if (! $userId) {
             return null;
         }
 
-        return Task::where('id', $taskId)
+        $task = Task::where('id', $taskId)
             ->whereNotNull('talento_type_id')
             ->whereHas('users', fn($q) => $q->where('users.id', $userId))
             ->first();
+        if ($task || ! $delArea) {
+            return $task;
+        }
+
+        $ajena = Task::where('id', $taskId)->whereNotNull('talento_type_id')->first();
+
+        return $ajena && PlantaExterna::puedeTrabajar($ajena, TalentoColaborador::find($colaboradorId)) ? $ajena : null;
+    }
+
+    /**
+     * 2-dic-2026 (jefe de planta externa): quien trabaja una orden del área que no tenía asignada queda en ella.
+     * Si nadie la había empezado ($tomar), la toma: pasa a ser el responsable en lugar de quien estaba (los auxiliares
+     * se quedan). Si ya estaba en curso, se suma como auxiliar. Así la orden le sale en su app y en su historial, y en
+     * el pago cuenta como cualquier orden en equipo. Queda en activity_log quién la tomó o se sumó.
+     */
+    private function sumarAlEquipo(Task $task, int $colaboradorId, bool $tomar): void
+    {
+        $userId = $this->getUserId($colaboradorId);
+        if (! $userId || $task->users()->where('users.id', $userId)->exists()) {
+            return;
+        }
+        $antes = $task->users()->get(['users.id', 'users.name', 'users.father_last_name'])
+            ->map(fn ($u) => trim($u->name . ' ' . $u->father_last_name))->implode(', ');
+        $auxiliares = OrdenEquipo::auxiliaresUserIds($task);
+
+        if ($tomar) {
+            OrdenEquipo::asignar($task, $userId, $auxiliares);
+            $accion = 'tomó';
+        } elseif (! OrdenEquipo::activo()) {
+            $task->users()->syncWithoutDetaching([$userId]);
+            $accion = 'se sumó a';
+        } elseif (count($auxiliares) < OrdenEquipo::MAX_AUXILIARES) {
+            OrdenEquipo::asignar($task, (int) (OrdenEquipo::responsableUserId($task) ?? $userId), [...$auxiliares, $userId]);
+            $accion = 'se sumó a';
+        } else {
+            // Equipo lleno: puede trabajarla igual, pero no se agrega (queda anotado).
+            $accion = 'trabajó sin entrar al equipo (lleno) de';
+        }
+        $task->unsetRelation('users');
+
+        activity('talento')->performedOn($task)->causedBy(User::find($userId))
+            ->withProperties(['colaborador_id' => $colaboradorId, 'antes' => $antes, 'tomo' => $tomar])
+            ->log("Planta externa: {$accion} la orden #{$task->id}" . ($antes !== '' ? " (asignada a {$antes})" : ''));
+    }
+
+    /**
+     * 2-dic-2026 (jefe de planta externa): desde la app, quien revisa las carpetas (en órdenes de planta externa) o
+     * administra órdenes cambia a quién está asignada una orden abierta. Los auxiliares se quedan; si el nuevo
+     * responsable era auxiliar, deja de serlo.
+     */
+    public function reasignarEnApp(int $id, int $colaboradorDestinoId, User $por): array
+    {
+        $task = Task::whereNotNull('talento_type_id')->find($id);
+        if (! $task) {
+            return ['success' => false, 'message' => 'OT no encontrada.', 'status_code' => 404];
+        }
+        $administra = $por->can('talento.work_orders.manage');
+        if (! $administra && ! ($por->can(MapaCampoService::PERMISO_REVISAR) && PlantaExterna::esOrden($task))) {
+            return ['success' => false, 'message' => 'No puedes cambiar a quién está asignada esta orden.', 'status_code' => 403];
+        }
+        if (! in_array($task->status, ['ToDo', 'InProgress'], true)) {
+            return ['success' => false, 'message' => 'La orden ya se terminó; ya no se cambia a quién está asignada.', 'status_code' => 422];
+        }
+        $destino = TalentoColaborador::activos()->whereNotNull('user_id')->find($colaboradorDestinoId);
+        if (! $destino) {
+            return ['success' => false, 'message' => 'Esa persona ya no está activa o no tiene usuario.', 'status_code' => 422];
+        }
+        $mio = \App\Modules\Addons\Talento\Support\Actor::for($por)->talento();
+        if (! $administra && ! PlantaExterna::esDelArea($destino) && (int) $destino->supervisor_id !== (int) $mio?->id) {
+            return ['success' => false, 'message' => 'Solo puedes pasarla a alguien de planta externa o de tu equipo.', 'status_code' => 422];
+        }
+
+        $nombres = fn () => $task->users()->get(['users.id', 'users.name', 'users.father_last_name'])
+            ->map(fn ($u) => trim($u->name . ' ' . $u->father_last_name))->values()->all();
+        $antes = $nombres();
+        $auxiliares = array_values(array_diff(OrdenEquipo::auxiliaresUserIds($task), [(int) $destino->user_id]));
+        OrdenEquipo::asignar($task, (int) $destino->user_id, $auxiliares);
+        $this->transicionar('task', $task->id, 'order.reassigned', null, null, $por->id, null, ['assigned_by'], ['colaborador_id' => $destino->id]);
+        $ahora = $nombres();
+        activity('talento')->performedOn($task)->causedBy($por)
+            ->withProperties(['antes' => $antes, 'ahora' => $ahora, 'desde' => 'app'])
+            ->log("Cambió a quién está asignada la orden #{$task->id}: " . (implode(', ', $antes) ?: 'nadie') . ' → ' . implode(', ', $ahora));
+
+        return ['success' => true, 'asignada_a' => $ahora];
     }
 
     // ── Snapshots de cliente ──────────────────────────────────────────────────
@@ -561,7 +650,7 @@ class OrdenTrabajoUnifiedService
      */
     public function reprogramarPropia(int $id, int $colaboradorId, string $fecha, string $motivo, ?int $actorId): array
     {
-        $task = $this->resolveTask($id, $colaboradorId);
+        $task = $this->resolveTask($id, $colaboradorId, false);
         if (! $task) {
             return ['ok' => false, 'mensaje' => 'Orden no encontrada.', 'codigo' => 404];
         }
@@ -905,7 +994,16 @@ class OrdenTrabajoUnifiedService
         $task = $this->resolveTask($id, $colaboradorId);
         if ($task) {
             $task->load('talentoType');
-            return $this->conAlertasEvidencia($this->detailFromTask($task, $this->getUserId($colaboradorId)), 'task', $task->id);
+            $userId = $this->getUserId($colaboradorId);
+            $detalle = $this->detailFromTask($task, $userId);
+            // 2-dic-2026: orden del área que no es suya; la app avisa que al iniciarla la toma (o se suma si ya va).
+            $ajena = ! $task->users->contains('id', $userId);
+            $detalle['ajena'] = $ajena;
+            $detalle['asignada_a'] = $ajena ? $task->users->map(fn ($u) => trim($u->name . ' ' . $u->father_last_name))->values()->all() : [];
+            // 2-dic-2026: tiempo estimado, lo que lleva y si le corre el reloj (pausar / continuar).
+            $detalle['tiempo'] = app(TiemposOrdenService::class)->resumen($task, $userId);
+
+            return $this->conAlertasEvidencia($detalle, 'task', $task->id);
         }
 
         return null;
@@ -983,6 +1081,40 @@ class OrdenTrabajoUnifiedService
     // ── API pública WRITE (Capa 4.3) ─────────────────────────────────────────
 
     /**
+     * 2-dic-2026 (jefe de planta externa): pausar su tiempo en una orden en curso (sigue en curso; solo deja de contar
+     * lo que tarda). Para una orden de varios días o para atender otra cosa.
+     */
+    public function pausar(int $id, int $colaboradorId): array
+    {
+        $task = $this->resolveTask($id, $colaboradorId);
+        if (! $task) {
+            return ['success' => false, 'message' => 'OT no encontrada.', 'status_code' => 404];
+        }
+        if ($task->status !== 'InProgress') {
+            return ['success' => false, 'message' => 'Solo se pausa una orden en curso.', 'status_code' => 422];
+        }
+        app(TiemposOrdenService::class)->pausar($task, (int) $this->getUserId($colaboradorId), 'pausa', \App\Modules\Addons\Talento\Support\HechoEn::de(request()));
+
+        return ['success' => true, 'tiempo' => app(TiemposOrdenService::class)->resumen($task->fresh(), $this->getUserId($colaboradorId))];
+    }
+
+    /** Volver a correr su tiempo en una orden en curso (la pausó, terminó su día o entra a ayudar). */
+    public function continuar(int $id, int $colaboradorId): array
+    {
+        $task = $this->resolveTask($id, $colaboradorId);
+        if (! $task) {
+            return ['success' => false, 'message' => 'OT no encontrada.', 'status_code' => 404];
+        }
+        if ($task->status !== 'InProgress') {
+            return ['success' => false, 'message' => 'Solo se continúa una orden en curso.', 'status_code' => 422];
+        }
+        $this->sumarAlEquipo($task, $colaboradorId, false);
+        app(TiemposOrdenService::class)->abrir($task, (int) $this->getUserId($colaboradorId), \App\Modules\Addons\Talento\Support\HechoEn::de(request()));
+
+        return ['success' => true, 'tiempo' => app(TiemposOrdenService::class)->resumen($task->fresh(), $this->getUserId($colaboradorId))];
+    }
+
+    /**
      * 4.3a — Iniciar una OT: pending → in_progress.
      */
     public function iniciar(int $id, int $colaboradorId): array
@@ -1010,7 +1142,10 @@ class OrdenTrabajoUnifiedService
             if (app(IncidenciasOrdenService::class)->abierta($task->id)) {
                 return ['success' => false, 'message' => 'Esta orden está con tu supervisor por la incidencia que reportaste. Espera a que la regrese o la reprograme.', 'status_code' => 422];
             }
+            $this->sumarAlEquipo($task, $colaboradorId, true);
             $task->update(['status' => 'InProgress']);
+            // 2-dic-2026: desde aquí corre su tiempo (contra lo estimado).
+            app(TiemposOrdenService::class)->abrir($task, (int) $this->getUserId($colaboradorId), \App\Modules\Addons\Talento\Support\HechoEn::de(request()));
             $this->transicionar('task', $task->id, 'order.started', 'pending', 'in_progress', auth()->id());
             return ['success' => true, 'status' => 'in_progress', 'started_at' => null];
         }
@@ -1076,7 +1211,7 @@ class OrdenTrabajoUnifiedService
             return ['success' => true, 'incident_id' => $incidentId, 'status' => 'incidencia'];
         }
 
-        $task = $this->resolveTask($id, $colaboradorId);
+        $task = $this->resolveTask($id, $colaboradorId, false);
         if ($task) {
             $mappedStatus = self::TASK_STATUS_MAP[$task->status] ?? $task->status;
             if (! in_array($mappedStatus, ['pending', 'in_progress'])) {
@@ -1099,6 +1234,7 @@ class OrdenTrabajoUnifiedService
             // supervisor la pueda editar, reasignar o eliminar con las mismas reglas de #1225.
             if ($task->status === 'InProgress') {
                 $task->update(['status' => 'ToDo']);
+                app(TiemposOrdenService::class)->detenerOrden($task, 'incidencia');
             }
             $this->transicionar('task', $task->id, 'order.incident', $mappedStatus, 'pending', $userId, $data['motivo'] ?? null);
             if ($tecnico = User::find($userId)) {
@@ -1127,6 +1263,9 @@ class OrdenTrabajoUnifiedService
             $task = $this->resolveTask($id, $colaboradorId);
             if (! $task) {
                 return ['success' => false, 'message' => 'OT no encontrada.', 'status_code' => 404];
+            }
+            if (in_array($task->status, ['ToDo', 'InProgress'], true)) {
+                $this->sumarAlEquipo($task, $colaboradorId, $task->status === 'ToDo');
             }
             $isTask = true;
         }
@@ -1254,6 +1393,7 @@ class OrdenTrabajoUnifiedService
         if ($isTask) {
             if ($task->status === 'ToDo') {
                 $task->update(['status' => 'InProgress']);
+                app(TiemposOrdenService::class)->abrir($task, $userId, \App\Modules\Addons\Talento\Support\HechoEn::de(request()));
             }
         } else {
             if ($wo->status === 'pending') {
@@ -1446,6 +1586,9 @@ class OrdenTrabajoUnifiedService
 
         $task = $this->resolveTask($id, $colaboradorId);
         if ($task) {
+            if ($task->status === 'InProgress') {
+                $this->sumarAlEquipo($task, $colaboradorId, false);
+            }
             if ($task->status !== 'InProgress') {
                 $mapped = self::TASK_STATUS_MAP[$task->status] ?? $task->status;
                 return ['success' => false, 'message' => "Solo se puede completar una OT en curso (estado actual: '{$mapped}').", 'status_code' => 422];
@@ -1467,6 +1610,24 @@ class OrdenTrabajoUnifiedService
 
             $dbm = $this->verificarGateDbm($task->talento_type_id, 'tarea_id', $task->id);
             if (isset($dbm['error'])) return $dbm['error'];
+
+            // 2-dic-2026 (jefe de planta externa): si tardó más de lo estimado, dice por qué antes de cerrarla (aunque
+            // sea un minuto). Va antes de leer la ONU para no leerla dos veces cuando falta el motivo.
+            $tiempos = app(TiemposOrdenService::class);
+            $cierreAt = \App\Modules\Addons\Talento\Support\HechoEn::de(request()) ?? now();
+            $minutosReales = $tiempos->minutosReales($task, $cierreAt);
+            $excedido = $tiempos->excedido($task, $minutosReales);
+            $motivoExcedido = trim((string) ($data['motivo_excedido'] ?? '')) ?: trim((string) $task->motivo_excedido);
+            if ($excedido && mb_strlen($motivoExcedido) < 5) {
+                return [
+                    'success'      => false,
+                    'message'      => 'Tardaste más de lo estimado. Escribe por qué para cerrarla.',
+                    'code'         => 'MOTIVO_EXCEDIDO',
+                    'estimado_min' => (int) $task->estimado_minutos,
+                    'real_min'     => $minutosReales,
+                    'status_code'  => 422,
+                ];
+            }
 
             $this->revisarEvidencia('task', $task->id, 'cierre', auth()->id());
             $bloqueo = $this->bloqueoCierreEvidencia('task', $task->id);
@@ -1492,7 +1653,12 @@ class OrdenTrabajoUnifiedService
             if (Schema::hasColumn('tasks', 'completed_by')) {
                 $updates['completed_by'] = auth()->id();
             }
+            if (TiemposOrdenService::disponible()) {
+                $updates['minutos_reales'] = $minutosReales;
+                $updates['motivo_excedido'] = $excedido ? mb_substr($motivoExcedido, 0, 2000) : null;
+            }
             $task->update($updates);
+            $tiempos->detenerOrden($task, 'cierre', $cierreAt);
             $task->refresh();
             $this->transicionar('task', $task->id, 'order.completed', 'in_progress', 'completed', auth()->id(), null, ['completed_by']);
             // #1202 punto 4: sin la revisión del supervisor la orden queda validada al terminarla.
@@ -2026,6 +2192,7 @@ class OrdenTrabajoUnifiedService
             $res = $ot->toArray() + [
                 'cliente' => $this->clienteResumen($ot->client_id),
                 'potencia_onu' => app(PotenciaOnuService::class)->resumen('work_order', $ot->id),
+                'avisos_evidencia' => app(EvidenciaRevisionService::class)->avisos('work_order', $ot->id),
             ];
             if (app(OrderParticipantsService::class)->activo()) {
                 $res['participantes'] = app(OrderParticipantsService::class)->listar('work_order', $ot->id);
@@ -2050,6 +2217,11 @@ class OrdenTrabajoUnifiedService
             $item += $this->datosDePlantilla($task->id);
             // 30-nov-2026: lo que leyó la ONU al cerrarla (solo supervisor y administrador; el técnico no lo ve).
             $item['potencia_onu'] = app(PotenciaOnuService::class)->resumen('task', $task->id);
+            // 30-nov-2026: los avisos de la evidencia sin resolver, para el supervisor.
+            $item['avisos_evidencia'] = app(EvidenciaRevisionService::class)->avisos('task', $task->id);
+            $item['velocidad'] = app(VelocidadClienteService::class)->resumen('task', $task->id);
+            // 2-dic-2026 (jefe de planta externa): estimado contra real y por qué tardó más.
+            $item['tiempo'] = app(TiemposOrdenService::class)->resumen($task, null);
             if (app(OrderParticipantsService::class)->activo()) {
                 $item['participantes'] = app(OrderParticipantsService::class)->listar('task', $task->id);
             }

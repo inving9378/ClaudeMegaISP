@@ -15,17 +15,29 @@ class InventoryStoreDatatableHelper extends HelperModuleDatatable
         parent::__construct(InventoryStore::class, 'InventoryStore');
     }
 
+    /**
+     * 2-dic-2026 (Irving: «Mostrador tiene acceso a inventarios pero tampoco pueden verlos»): solo quien no puede ver
+     * los almacenes (ni es administrador) se queda con los suyos. Mostrador y su supervisor ven todos. Para limitar un
+     * rol a sus almacenes está el alcance «propios» por rol (#865, OwnScopeFilter en InventoryStore).
+     */
+    private function soloLosSuyos(): bool
+    {
+        $u = auth()->user();
+
+        return $u && ! $u->isAdmin() && ! $u->isSuperAdmin() && ! $u->can('inventory_store_view_inventory_store');
+    }
+
     public function count($filters = null)
     {
         if (!empty($filters)) {
             $query = $this->model::filters($this->columns, null, $filters);
-            if (!auth()->user()->isAdmin() && !auth()->user()->isSuperAdmin()) {
+            if ($this->soloLosSuyos()) {
                 $query->where('user_id', auth()->user()->id);
             }
             return $query->count();
         }
         $query = $this->model::select('*');
-        if (!auth()->user()->isAdmin() && !auth()->user()->isSuperAdmin()) {
+        if ($this->soloLosSuyos()) {
             $query->where('user_id', auth()->user()->id);
         }
         return $query->count();
@@ -39,7 +51,7 @@ class InventoryStoreDatatableHelper extends HelperModuleDatatable
                 ->limit($limit)
                 ->orderBy($order, $dir);
 
-            if (!auth()->user()->isAdmin() && !auth()->user()->isSuperAdmin()) {
+            if ($this->soloLosSuyos()) {
                 $query->where('user_id', auth()->user()->id);
             }
             return $query->get();
@@ -49,7 +61,7 @@ class InventoryStoreDatatableHelper extends HelperModuleDatatable
             ->limit($limit)
             ->orderBy($order, $dir);
 
-        if (!auth()->user()->isAdmin() && !auth()->user()->isSuperAdmin()) {
+        if ($this->soloLosSuyos()) {
             $query->where('user_id', auth()->user()->id);
         }
         return $query->get();
@@ -63,7 +75,7 @@ class InventoryStoreDatatableHelper extends HelperModuleDatatable
             ->limit($limit)
             ->orderBy($order, $dir);
 
-        if (!auth()->user()->isAdmin() && !auth()->user()->isSuperAdmin()) {
+        if ($this->soloLosSuyos()) {
             $query->where('user_id', auth()->user()->id);
         }
 
@@ -73,7 +85,7 @@ class InventoryStoreDatatableHelper extends HelperModuleDatatable
     public function filtering_query($search)
     {
         $query = $this->model::filters($this->columns, $search);
-        if (!auth()->user()->isAdmin() && !auth()->user()->isSuperAdmin()) {
+        if ($this->soloLosSuyos()) {
             $query->where('user_id', auth()->user()->id);
         }
         return $query->count();

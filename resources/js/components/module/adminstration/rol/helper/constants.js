@@ -2895,3 +2895,154 @@ export const buildUncategorizedTab = (catalogNames, descriptionsByName) => {
 
     return { fields, accordions: accs };
 };
+
+// ===================================================================
+// 2-dic-2026 (Irving): cada permiso en su módulo, como el menú lateral, en vez de la pestaña «Otros».
+// Los permisos que no están curados arriba se reparten por su prefijo: a un módulo que ya tiene pestaña o a uno
+// nuevo (Talento, Mapa de Red, VoIP…). «Otros» queda solo para un prefijo que no tenga módulo conocido.
+// ===================================================================
+
+import { ETIQUETAS_PERMISOS, TITULOS_GRUPO } from "./etiquetasPermisos.js";
+
+/** Etiqueta en español de un permiso no curado; sin etiqueta, su nombre técnico legible. */
+export const etiquetaPermiso = (name) => ETIQUETAS_PERMISOS[name] || prettyPermissionLabel(name);
+
+// Dentro de un grupo, el permiso de «ver» va primero: es el que se muestra como principal y los demás debajo.
+const esDeVer = (name) => /(^|[._])(view|ver)([._]|$)/.test(name);
+
+export const MODULOS_NUEVOS = {
+    talento: "Talento",
+    mapa_red: "Mapa de Red",
+    voip: "VoIP",
+    crm_empresarial: "CRM empresarial",
+    doc_corporativa: "Documentación corporativa",
+    documentos: "Documentos y firmas",
+    supervision: "Supervisión de equipos",
+    portal_cliente: "Portal cliente",
+    monitoreo: "Monitoreo",
+    empresa: "Empresa",
+    inversiones: "Inversiones",
+};
+
+// prefijo del permiso => pestaña (las que ya existen o las de MODULOS_NUEVOS)
+export const MODULO_DE_PREFIJO = {
+    talento: "talento", fotos: "talento", portal: "talento",
+    mapa_red: "mapa_red", mapa: "mapa_red", mapared: "mapa_red", nomenclature: "mapa_red",
+    voip: "voip",
+    "crm-empresarial": "crm_empresarial",
+    "documentacion-corporativa": "doc_corporativa",
+    documentos: "documentos", plantillas: "documentos", templates: "documentos", "firma-electronica": "documentos",
+    supervision: "supervision",
+    "portal-cliente": "portal_cliente",
+    monitoring: "monitoreo", metricas: "monitoreo",
+    empresa: "empresa", company: "empresa",
+    inversiones: "inversiones",
+    marketing: "marketing",
+    roadmap: "roadmap", torre: "roadmap", circuito: "roadmap", "centro-proyecto": "roadmap",
+    releases: "releases", updates: "releases",
+    ventas: "seller", seller: "seller", selleritems: "seller", panel: "seller",
+    embajadores: "embajadores",
+    facturacion: "finance", billing: "finance", invoice: "finance", domiciliacion: "finance", finance: "finance", finanzas: "finance",
+    pagos: "payments", payments: "payments", conciliacion: "payments", reconciliation: "payments",
+    fleet: "fleet",
+    client: "client", clientes: "client", service: "client", pppoe: "client", consumo_internet: "client", contratables: "client",
+    family: "megafamilia",
+    crm: "crm", dashboard: "dashboard",
+    inventory: "inventory", supplier: "inventory",
+    scheduling: "scheduling", task: "scheduling", tareas: "scheduling", templatetask: "scheduling",
+    inbox: "message", whatsapp: "whatsapp", "ia-chat-consultar-todo": "asistente_flotante",
+    olt: "olts", "gestion-red": "olts", mikrotik: "network", ipv6: "network",
+    configuracion: "configuration", config: "configuration", module: "configuration", admin: "configuration",
+    sistema: "configuration", test: "configuration", smart: "configuration",
+    additional: "configuration", location: "partners",
+    administracion: "administration", auditoria: "administration", logs_terceros: "administration", labels: "administration",
+    translation: "administration", demo: "administration", manual: "administration", documentation: "administration",
+};
+
+// Áreas de Talento (segundo tramo del nombre, «talento.<área>.…») => grupo en su pestaña.
+const AREAS_TALENTO = {
+    "Órdenes de trabajo": ["work_orders", "ordenes", "validar_orden", "work_order_templates", "field_flow", "activity_types", "tareas"],
+    "Pago y compensación": ["compensation", "liquidation", "liquidacion", "settlement", "ledger", "funds", "loans", "prestamos",
+        "health_bonus", "finiquito", "comisiones", "reglas_desempeno", "escalafon"],
+    "Asistencia y ubicación": ["attendance", "work_sites", "location", "devices"],
+    "Documentos y expediente": ["documentos", "expediente", "signatures", "credentials"],
+    "Evidencias y calidad": ["evidencia_reglas", "evidencia_alertas", "evidencia_cierre", "evidencia_documento", "evidencia_ia",
+        "media", "quality", "ia_validation", "bypass_bloqueo_firma", "excepcion_administrativa", "warranty"],
+    "Planta externa": ["recorridos", "routes"],
+    "Penalizaciones": ["penalties"],
+    "Academia": ["academy"],
+    "Proyectos": ["projects", "project_reports"],
+    "Encuestas": ["survey", "encuestas"],
+    "Cajas, custodia y ventas": ["caja", "caja-vendedor", "custody", "selleritems", "ventas", "embajadores", "activations"],
+    "Colaboradores y equipos": ["employees", "colaboradores", "teams"],
+};
+const grupoTalento = (name) => {
+    const area = name.split(".")[1] || "";
+    for (const [titulo, areas] of Object.entries(AREAS_TALENTO)) {
+        if (areas.includes(area)) return titulo;
+    }
+    return "General";
+};
+
+const prefijoDe = (name) => (name.includes(".") ? name.split(".")[0] : name.split("_")[0]);
+
+/**
+ * Reparte por módulo los permisos del catálogo que no están curados en fieldsJson.
+ * @param {string[]} catalogNames  nombres de permisos desde el backend
+ * @param {Object.<string,string>} [descriptionsByName]
+ * @param {Object.<string,string>} [contexts]  nombre => panel|portal (los de portal no hacen grupo en la web)
+ * @returns {Object.<string,{fields: object[], accordions: object[]}>}  por pestaña; «otros» para lo que no tiene módulo
+ */
+export const buildModuleTabs = (catalogNames, descriptionsByName, contexts) => {
+    const covered = new Set();
+    for (const key in fieldsJson) {
+        if (key === "otros" || MODULOS_NUEVOS[key]) continue;
+        fieldsJson[key].forEach((f) => covered.add(f.field));
+    }
+
+    // pestaña => grupo => [nombres]
+    const porTab = {};
+    (catalogNames || []).forEach((name) => {
+        if (covered.has(name)) return;
+        const prefijo = prefijoDe(name);
+        const tab = MODULO_DE_PREFIJO[prefijo] || "otros";
+        const grupo = tab === "talento" && name.startsWith("talento.")
+            ? grupoTalento(name)
+            : TITULOS_GRUPO[prefijo] || prettyPermissionLabel(prefijo);
+        ((porTab[tab] = porTab[tab] || {})[grupo] = porTab[tab][grupo] || []).push(name);
+    });
+
+    const out = {};
+    for (const tab of Object.keys(porTab)) {
+        const fields = [];
+        const accs = [];
+        Object.keys(porTab[tab]).sort((a, b) => a.localeCompare(b, "es")).forEach((grupo) => {
+            const nombres = [...porTab[tab][grupo]].sort((a, b) => esDeVer(b) - esDeVer(a));
+            const anchor = nombres[0];
+            if (nombres.some((n) => (contexts || {})[n] !== "portal")) {
+                accs.push({ title: grupo, filter: anchor });
+            }
+            nombres.forEach((name, i) => {
+                const label = etiquetaPermiso(name);
+                const desc = descriptionsByName?.[name] || "";
+                fields.push({
+                    field: name,
+                    label,
+                    // Si la descripción dice lo mismo que la etiqueta, no se repite debajo.
+                    description: desc && desc.trim().toLowerCase() !== label.toLowerCase() ? desc : "",
+                    value: false,
+                    ...(i === 0 ? {} : { depend: anchor }),
+                });
+            });
+        });
+        out[tab] = { fields, accordions: accs };
+    }
+
+    return out;
+};
+
+/** Título del grupo de un permiso del portal (por su módulo). */
+export const moduloDePermiso = (name) => {
+    const tab = MODULO_DE_PREFIJO[prefijoDe(name)];
+    return MODULOS_NUEVOS[tab] || extraModuleTabs.find((t) => t.ref === tab)?.title || TITULOS_GRUPO[prefijoDe(name)] || prettyPermissionLabel(prefijoDe(name));
+};

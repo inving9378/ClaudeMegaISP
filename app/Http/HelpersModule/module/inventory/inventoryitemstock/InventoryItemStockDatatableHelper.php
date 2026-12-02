@@ -23,41 +23,48 @@ class InventoryItemStockDatatableHelper extends HelperModuleDatatable
     public function count($filters = null)
     {
         if (!empty($filters)) {
-            $query = $this->model::filters($this->columns, null, $filters);            
-            return $query->count();
+            return $this->conAlcance($this->model::filters($this->columns, null, $filters))->count();
         }
-        $query = $this->model::select('*');
+
+        return $this->conAlcance($this->model::select('*'))->count();
+    }
+
+    /**
+     * Qué existencias ve quien consulta. 2-dic-2026 (Irving: «Mostrador tiene acceso a inventarios pero tampoco
+     * pueden verlos»): quien puede ver los almacenes (Mostrador, su supervisor, administración) ve todas; los demás,
+     * lo que tienen a su nombre y el almacén del que son responsables. Antes ese filtro solo estaba en el conteo y no
+     * en las filas: con el conteo en 0 la tabla salía vacía.
+     */
+    private function conAlcance($query)
+    {
         $user = auth()->user();
-
-        if (!($user->isAdmin() || $user->isSuperAdmin())) {
-
-            $query->where(function ($q) use ($user) {
-
-                // Caso 1: pertenece al usuario
-                $q->where('modelable_type', User::class)
-                    ->where('modelable_id', $user->id);
-
-                // Caso 2: usuario responsable de un almacén
-                $almacen = $this->authUserEsResponsableDeAlmacenDevuelveAlmacen();
-
-                if ($almacen) {
-                    $q->orWhere(function ($q2) use ($almacen) {
-                        $q2->where('modelable_type', InventoryStore::class)
-                            ->where('modelable_id', $almacen->id);
-                    });
-                }
-            });
+        if (! $user || $user->isAdmin() || $user->isSuperAdmin() || $user->can('inventory_store_view_inventory_store')) {
+            return $query;
         }
-        return $query->count();
+
+        return $query->where(function ($q) use ($user) {
+            // Lo que pertenece al usuario
+            $q->where('modelable_type', User::class)
+                ->where('modelable_id', $user->id);
+
+            // El almacén del que es responsable
+            $almacen = $this->authUserEsResponsableDeAlmacenDevuelveAlmacen();
+            if ($almacen) {
+                $q->orWhere(function ($q2) use ($almacen) {
+                    $q2->where('modelable_type', InventoryStore::class)
+                        ->where('modelable_id', $almacen->id);
+                });
+            }
+        });
     }
 
 
     public function ordering_query($start, $limit, $order, $dir, $filters = null)
     {
         // 1. Base query (con o sin filtros)
-        $query = $filters
+        $query = $this->conAlcance($filters
             ? $this->model::filters($this->columns, null, $filters)
-            : $this->model::query();
+            : $this->model::query());
 
         $query->offset($start)
             ->limit($limit)
@@ -67,7 +74,7 @@ class InventoryItemStockDatatableHelper extends HelperModuleDatatable
 
     public function searching_query($start, $limit, $order, $dir, $search, $filters = null)
     {
-        $query = $this->model::filters($this->columns, $search, $filters)
+        $query = $this->conAlcance($this->model::filters($this->columns, $search, $filters))
             ->select('*')
             ->offset($start)
             ->limit($limit)
@@ -78,9 +85,7 @@ class InventoryItemStockDatatableHelper extends HelperModuleDatatable
 
     public function filtering_query($search)
     {
-        $query = $this->model::filters($this->columns, $search);
-
-        return $query->count();
+        return $this->conAlcance($this->model::filters($this->columns, $search))->count();
     }
 
 

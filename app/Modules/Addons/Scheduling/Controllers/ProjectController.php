@@ -116,17 +116,24 @@ class ProjectController extends Controller
      * Si el proyecto no tiene equipos configurados → fallback todos notClientRole.
      * Usado por CrearTareaModal para filtrar "Asignar a".
      */
+    /**
+     * Quién puede recibir una tarea del proyecto: todo el personal activo, primero los de sus equipos
+     * (`en_equipo`). 30-nov-2026 (Irving: «no le pude asignar trabajo… no me sale en la lista»): antes solo salían
+     * los de los equipos del proyecto, y a quien no estaba en ellos no se le podía asignar nada.
+     */
     public function usersForProject(Project $project)
     {
         $teamIds = $project->teams()->pluck('teams.id');
+        $delEquipo = $teamIds->isEmpty()
+            ? collect()
+            : User::query()->whereHas('teams', fn ($q) => $q->whereIn('teams.id', $teamIds))->pluck('id')->flip();
 
-        $query = User::query()->notClientRole()->activo()->select('id', 'name')->orderBy('name');
+        $usuarios = User::query()->notClientRole()->activo()->select('id', 'name')->orderBy('name')->get()
+            ->map(fn ($u) => ['id' => $u->id, 'name' => $u->name, 'en_equipo' => $teamIds->isEmpty() || $delEquipo->has($u->id)])
+            ->sortBy(fn ($u) => ($u['en_equipo'] ? '0' : '1') . mb_strtolower((string) $u['name']))
+            ->values();
 
-        if ($teamIds->isNotEmpty()) {
-            $query->whereHas('teams', fn ($q) => $q->whereIn('teams.id', $teamIds));
-        }
-
-        return response()->json($query->get());
+        return response()->json($usuarios);
     }
 
     /**

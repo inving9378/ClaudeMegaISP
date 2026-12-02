@@ -50,10 +50,15 @@ class RevisionOrdenesAppService
             ->orderBy('finish_at')->orderBy('id')
             ->paginate($porPagina, ['*'], 'page', $pagina);
         $resumenes = $this->unified->resumenesDeTareas($p->getCollection());
-        $potencias = app(PotenciaOnuService::class)->resultadosDe('task', $p->getCollection()->pluck('id')->all());
+        $ids = $p->getCollection()->pluck('id')->all();
+        $potencias = app(PotenciaOnuService::class)->resultadosDe('task', $ids);
+        $avisos = app(EvidenciaRevisionService::class)->resumenAvisos('task', $ids);
 
         return [
-            'data' => $p->getCollection()->map(fn (Task $t) => $this->item($t, $resumenes[$t->id], $potencias[$t->id] ?? null))->values()->all(),
+            'data' => $p->getCollection()->map(fn (Task $t) => $this->item($t, $resumenes[$t->id], $potencias[$t->id] ?? null) + [
+                // 30-nov-2026: avisos de la evidencia sin resolver (cuántos y el peor color); null si no tiene.
+                'avisos' => $avisos[$t->id] ?? null,
+            ])->values()->all(),
             'total' => $p->total(),
             'current_page' => $p->currentPage(),
             'last_page' => $p->lastPage(),
@@ -80,6 +85,10 @@ class RevisionOrdenesAppService
             'pide_calificacion' => $porValidar && app(CalificacionTrabajoService::class)->pide($task),
             // 30-nov-2026 (Irving): lo que leyó la ONU al cerrarla. Solo aquí (supervisor y administrador); el técnico no lo ve.
             'potencia_onu' => app(PotenciaOnuService::class)->resumen('task', $task->id),
+            // 30-nov-2026 (Irving): los avisos de la evidencia (foto oscura, repetida, lejos del cliente, velocidad…).
+            'avisos_evidencia' => app(EvidenciaRevisionService::class)->avisos('task', $task->id),
+            // 30-nov-2026: la velocidad que se midió en el MikroTik del cliente.
+            'velocidad' => app(VelocidadClienteService::class)->resumen('task', $task->id),
         ]);
     }
 

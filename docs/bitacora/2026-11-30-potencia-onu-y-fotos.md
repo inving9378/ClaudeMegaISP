@@ -215,3 +215,132 @@ Mensaje de Irving que pasó David.
   `EvidenciaFirmaAppTest` (4/4), `EvidenciaFotoAppTest` (3/3) y `EvidenciaEliminarAppTest` (4/4), que fallaban
   también en main, ya pasan.
 - `CorreccionEvidenciasTest` sigue 2/7, igual que en main.
+
+## 2026-11-30 10:45 — Avisos de la evidencia para el supervisor y velocidad medida en el MikroTik (app 1.51)
+
+**Pedido de David:** «haz la parte de los avisos al supervisor, y la medición de velocidad… mira las conf de MikroTik,
+que es de donde se leen todos los datos».
+
+**Avisos al supervisor.** El revisor de evidencias (#1710–#1713) ya abría avisos al subir cada foto y al cerrar, pero
+ninguna pantalla los enseñaba.
+- **Servidor:**
+  - `EvidenciaRevisionService::avisos()` da los abiertos, el rojo primero, con un título en palabras, y cuántos ya se
+    resolvieron;
+  - `resumenAvisos()` da, para la lista, cuántos tiene cada orden y el peor color;
+  - van en el detalle de la revisión de la app (también «Solo para ver»), en «Por validar» y en el detalle web.
+- **Avisos externos:** `REGLAS_EXTERNAS` (`velocidad` y `potencia_onu`) los abren otros servicios, y la revisión
+  de fotos ya no los da por corregidos. La potencia «sin verificar» ahora también abre un aviso ámbar.
+- **Web:** el detalle de la orden lista los avisos con «Autorizar» y «Descartar». Piden el motivo, usan el endpoint de
+  #1713 y quedan en la bitácora de la orden.
+- **App 1.51:** tarjeta «Avisos de la evidencia» en Revisar y «Solo para ver», y la marca «N avisos» en Por validar.
+  Solo se leen ahí; se resuelven en la web.
+
+**Velocidad desde el MikroTik.** Lo que se encontró, leyendo en solo lectura desde dev:
+- El router principal (ADMIN2) autentica PPPoE por RADIUS. Sus 5,754 usuarios están en el perfil «default», sin
+  límite propio, y no hay una cola por cliente: sus 9 colas son de dedicados y de administración. O sea, la
+  velocidad del plan no se lee de ahí.
+- La base RADIUS no se puede leer desde dev: falla el método de autenticación de MySQL.
+- Lo que sí da el router es el tráfico real de cada cliente: su sesión PPPoE crea la interfaz
+  `<pppoe-usuario>`, y `/interface/monitor-traffic once` da los bits por segundo. Se probó con clientes en
+  línea, en solo lectura.
+
+Cómo funciona:
+- **Servidor:** `VelocidadClienteService` con el lector `MikrotikLectorTrafico`, que se puede simular.
+  - En la orden, «Medir velocidad» manda `POST /talento/api/ots/{id}/velocidad` (`fase` = bajada o subida).
+  - El servidor revisa que el PPPoE esté en línea y lee 8 segundos, una vez por segundo. Guarda el pico y el
+    promedio contra la velocidad del plan (`internets`, kbps) en la tabla nueva `talento_orden_velocidad`,
+    migración `2026_11_30_140000`.
+  - Si la bajada o la subida quedan por debajo del umbral (`settings` `talento_velocidad_umbral_pct`, 70 % por
+    defecto), abre o actualiza el aviso «Velocidad medida». Una medición buena lo da por corregido.
+  - El supervisor y el administrador ven la medición en la revisión y en el detalle web.
+- **App 1.51:** sección «Velocidad del cliente» en el cierre, solo en órdenes con cliente.
+  - Pide estar en WiFi.
+  - Genera tráfico de bajada y luego de subida contra el servidor público de pruebas de Cloudflare (sin datos del
+    cliente), mientras el servidor lee el router.
+  - Al técnico le muestra el resultado, por ejemplo «Bajada 98 Mbps de 100 (98 %)».
+
+**Lo que pidió verificar David:**
+- **«Medir la intensidad desde el MikroTik»:** no se puede. La potencia óptica (dBm) solo la ven la ONU y la OLT; el
+  MikroTik ve tráfico y sesión.
+- **Lo de Irving en el Mapa de Red:**
+  - La potencia esperada de cada caja, calculada desde la OLT y la ruta, está terminada (#2087, #2141). Pero en dev
+    ninguna de 150 cajas revisadas tiene completa la ruta hasta la OLT, así que todavía no da números.
+  - La lectura directa de la OLT sin SmartOLT no está: el rediseño de OLTs (#2074) va en la etapa 2 de 5, en una rama
+    sin mezclar, todavía con SmartOLT. El conector nativo quedó «para después».
+
+**Pruebas:**
+- `AvisosSupervisorYVelocidadTest` 5/5 (nueva), con el MikroTik simulado:
+  - avisos con el rojo primero y en la lista;
+  - la revisión de fotos no cierra los avisos de velocidad ni de potencia;
+  - la medición contra el plan y lo que ve el supervisor;
+  - el aviso por debajo del umbral y su corrección;
+  - sin conexión, y quien no tiene la orden.
+- Sin cambios: `RevisionSupervisorAppTest` 6/6, `PotenciaOnuCierreTest` 9/9, `EvidenciaRevisionTest` 7/7,
+  `EvidenciaBloqueoCierreTest` 3/3, `ContratoApiTalentoMobileTest` 5/5, `FotoNoSirveAlSubirTest` 3/3,
+  `DatosCierrePlantillaTest` 3/3 y `EvidenciaFotoAppTest` 3/3.
+- **App:** vista previa con react-native-web a 360 px, en claro y oscuro, de las tres tarjetas, sin errores. eslint
+  sin errores. TalentoEquipo master `dce1e61`, versión 1.51 (151).
+- **Falta:** compilar el APK. La sesión no puede, por la regla de CLAUDE.md; lo compila David.
+
+## 2026-11-30 10:59 — La potencia de la ONU contra su caja del Mapa de Red
+
+David: «no importa que las cajas no den en dev, toma el valor de ahí, al final la app debe estar contra producción».
+- **`ReferenciaCajaService`:** la caja del cliente es la de su puerto en el Mapa de Red
+  (`mapared_devices_ports.client_id` = `client_main_information.id`; en dev, 1,643 de 1,645 puertos). La referencia
+  es:
+  1. la potencia esperada de sus salidas, desde la OLT y la ruta (`PotenciaEsperadaCajaService`, #1696/#2087);
+  2. si la caja no la tiene, la mediana de la última lectura de los demás clientes de la caja (al menos 2).
+  Sin caja o sin referencia, no se compara.
+- **Al cerrar** (`PotenciaOnuService`), con lectura de la ONU:
+  - se guarda la diferencia en las columnas nuevas `caja_*` de `talento_orden_potencia_onu` (migración
+    `2026_11_30_150000`);
+  - si se aleja más de 3 dB (`PotenciaEsperadaCajaService::DESVIACION_ALERTA_DB`, la misma tolerancia del Mapa de
+    Red), se abre el aviso «Potencia contra su caja» para el supervisor. Solo avisa: el límite fijo de -26.7 sigue
+    siendo lo que frena el cierre.
+- **El supervisor lo ve:** «Su caja: −21.50 dBm (esperada en el Mapa de Red) · diferencia 4.4 dB», en la tarjeta de
+  potencia de la app (1.51) y en el detalle web.
+- **Pruebas:**
+  - `PotenciaContraCajaTest` 3/3 (nueva): contra la esperada avisa, contra los vecinos no avisa dentro de la
+    tolerancia, y sin caja no compara.
+  - Sin cambios: `PotenciaOnuCierreTest` 9/9, `AvisosSupervisorYVelocidadTest` 5/5, `EvidenciaRevisionTest` 7/7 y
+    `RevisionSupervisorAppTest` 6/6.
+- **En dev** las cajas todavía no tienen la ruta completa hasta la OLT: ahí se usará la referencia de los vecinos.
+  En producción, la esperada, en cuanto el Mapa de Red tenga la ruta.
+
+## 2026-11-30 11:19 — App 1.51 compilada y registrada en dev
+
+- Compilada a pedido de David (TalentoEquipo master `55565a8`, 2 min 54 s).
+- `public/downloads/meganetV151.apk`: 56,836,966 bytes, MD5 bb05100a…, versionCode 151, la misma firma (0fd4997e…).
+- Trae en el JS «Medir velocidad», el servidor de pruebas, «Avisos de la evidencia», «Velocidad medida en el MikroTik»,
+  «Su caja:» y la revisión de la foto.
+- Registro: migración `2026_11_30_160000_registra_app_talento_151_para_descarga`.
+
+## 2026-11-30 11:22 — Las listas de técnicos y la de Agendamiento ya no dejan fuera a nadie
+
+David: «eso debe haber sido por los cambios que se hicieron en Talento, verifica y si es así corrige». Lo que se
+encontró:
+- **Sí viene de Talento:** el 17-nov (a62a11fe8) se crearon los roles «Técnico de planta interna»
+  (`TECNICO_INSTALADOR`) y «Técnico de planta externa» (`TECNICO_PLANTA`). La idea era que a cada técnico se le
+  pusiera el suyo para su regla de pago por puesto.
+- **Las listas afectadas buscaban solo el rol `TECNICO`** (`User::scopeTechnicalRole`, `isTechnical()`, el panel
+  de WhatsApp y el soporte de MegaFamilia). Quien ya tiene su rol nuevo desaparece de:
+  - el campo «Tecnico» del formulario de prospectos del CRM (`field_modules` 141, scope `technicalRole`);
+  - el técnico de la instalación en la caja de vendedores (`BoxController`) y en la de Talento;
+  - «agendar instalación» del panel de WhatsApp.
+- **No viene de Talento, existe desde junio:** en Agendamiento → «Crear tarea» («Asignado a», «Seleccionar
+  técnico…»), al elegir el proyecto solo salen los de sus equipos de Administración. En dev, que es copia del 10-nov,
+  ese técnico solo está en «Planta Interna»: no sale en TENDIDO, DEPURACION, Garantías ni Habilitación de caja.
+- No se pudo ver en producción qué rol tiene hoy ni qué pantalla usó Irving. Desde dev no se lee producción.
+
+**Arreglo:**
+- `ComunConstantsController::TECHNICAL_ROLES` = los tres roles. `scopeTechnicalRole` e `isTechnical()` los usan, y
+  también el panel de WhatsApp (que además pide usuario activo) y el soporte de MegaFamilia.
+- **Agendamiento:** `usersForProject` devuelve a todo el personal activo, con `en_equipo`, los del equipo primero.
+  «Crear tarea» los muestra en dos grupos, «Del equipo del proyecto» y «Otras personas». Así se le puede asignar a
+  técnicos y a los demás roles.
+
+**Pruebas:**
+- `TecnicosConRolesNuevosTest` 2/2 (nueva).
+- `AgendaMediasHorasTest` 6/6, `NombreAsignadoCalendarioTest` 4/4 y `AccesoTareasPorIdTest` 7/7.
+- `ReprogramacionOrdenesTest` (1 falla) y `PermisosEscrituraTareasB3cTest` (3 fallas) fallan igual en main sin el
+  cambio.

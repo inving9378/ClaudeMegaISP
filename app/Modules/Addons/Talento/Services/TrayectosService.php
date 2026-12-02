@@ -1,0 +1,180 @@
+<?php
+
+namespace App\Modules\Addons\Talento\Services;
+
+use App\Models\Task;
+use App\Modules\Addons\Talento\Models\TalentoColaborador;
+use App\Modules\Addons\Talento\Models\TalentoOrdenTiempo;
+use App\Modules\Addons\Talento\Models\TalentoTrayecto;
+use App\Modules\Addons\Talento\Support\PlantaExterna;
+use Carbon\Carbon;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+
+/**
+ * 2-dic-2026 (jefe de planta externa): «medir los tiempos de trayecto de un punto a otro» y, al final del día, cuánto
+ * fue de órdenes, cuánto de trayectos y cuánto quedó sin justificar.
+ *
+ * El trayecto empieza al tocar «Comenzar trayecto» (al cerrar una orden o desde «Hoy») y termina solo al iniciar (o
+ * continuar) la siguiente orden, o al terminar el día. Mientras corre, no corre el reloj de ninguna orden.
+ */
+class TrayectosService
+{
+    public static function disponible(): bool
+    {
+        return Schema::hasTable('talento_trayectos');
+    }
+
+    public function iniciar(TalentoColaborador $colaborador, ?int $desdeTareaId = null, ?float $lat = null, ?float $lng = null, ?Carbon $at = null): ?TalentoTrayecto
+    {
+        if (! self::disponible() || ! $colaborador->user_id) {
+            return null;
+        }
+        $at ??= now();
+        $userId = (int) $colaborador->user_id;
+        $this->terminarAbierto($userId, $at, 'manual');
+        app(TiemposOrdenService::class)->detenerDe($userId, 'trayecto', $at);
+        // Sin decir de qué orden sale, la última que cerró hoy.
+        $desdeTareaId ??= Task::where('completed_by', $userId)->where('status', 'Done')
+            ->where('finish_at', '>=', $at->copy()->startOfDay())->orderByDesc('finish_at')->value('id');
+
+        return TalentoTrayecto::create([
+            'user_id' => $userId, 'colaborador_id' => $colaborador->id, 'desde_tarea_id' => $desdeTareaId,
+            'inicio_at' => $at, 'inicio_lat' => $lat, 'inicio_lng' => $lng,
+        ]);
+    }
+
+    /** Termina el trayecto que esta persona tenga abierto (al iniciar una orden, al terminar el día o a mano). */
+    public function terminarAbierto(int $userId, ?Carbon $at = null, string $motivo = 'orden', ?Task $hasta = null, ?float $lat = null, ?float $lng = null): void
+    {
+        if (! self::disponible()) {
+            return;
+        }
+        $at ??= now();
+        if ($hasta && $lat === null && $hasta->geo_data && preg_match('/^\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)/', (string) $hasta->geo_data, $m)) {
+            [$lat, $lng] = [(float) $m[1], (float) $m[2]];
+        }
+        foreach (TalentoTrayecto::where('user_id', $userId)->whereNull('fin_at')->get() as $t) {
+            $t->update([
+                'fin_at' => $at->greaterThan($t->inicio_at) ? $at : $t->inicio_at, 'fin_motivo' => $motivo,
+                'hasta_tarea_id' => $hasta?->id, 'fin_lat' => $lat, 'fin_lng' => $lng,
+            ]);
+        }
+    }
+
+    /** @return array{id:int, inicio_at:string, desde_tarea_id:?int}|null */
+    public function actual(int $userId): ?array
+    {
+        if (! self::disponible()) {
+            return null;
+        }
+        $t = TalentoTrayecto::where('user_id', $userId)->whereNull('fin_at')->latest('inicio_at')->first();
+
+        return $t ? ['id' => $t->id, 'inicio_at' => $t->inicio_at->toIso8601String(), 'desde_tarea_id' => $t->desde_tarea_id] : null;
+    }
+
+    /**
+     * Resumen del día de cada persona de planta externa (y de quien haya trabajado órdenes o trayectos ese día).
+     *
+     * @return array<int, array>
+     */
+    public function productividad(Carbon $dia, ?int $colaboradorId = null): array
+    {
+        $ini = $dia->copy()->startOfDay();
+        $fin = $dia->copy()->endOfDay();
+        $hasta = $fin->greaterThan(now()) ? now() : $fin;
+
+        $ids = $colaboradorId ? [$colaboradorId] : PlantaExterna::colaboradorIds();
+        if (! $colaboradorId) {
+            $conActividad = collect();
+            if (TiemposOrdenService::disponible()) {
+                $conActividad = $conActividad->merge(TalentoOrdenTiempo::where('inicio_at', '<=', $fin)
+                    ->where(fn ($q) => $q->whereNull('fin_at')->orWhere('fin_at', '>=', $ini))->pluck('user_id'));
+            }
+            if (self::disponible()) {
+                $conActividad = $conActividad->merge(TalentoTrayecto::whereBetween('inicio_at', [$ini, $fin])->pluck('user_id'));
+            }
+            $ids = array_values(array_unique(array_merge($ids,
+                TalentoColaborador::whereIn('user_id', $conActividad->unique())->pluck('id')->map(fn ($v) => (int) $v)->all())));
+        }
+
+        return TalentoColaborador::whereIn('id', $ids)->whereNotNull('user_id')->with('user')->get()
+            ->map(fn (TalentoColaborador $c) => $this->delDia($c, $ini, $fin, $hasta))
+            ->filter(fn ($r) => $r['jornada_min'] > 0 || $r['ordenes_min'] > 0 || $r['trayectos_min'] > 0)
+            ->sortBy('nombre')->values()->all();
+    }
+
+    private function delDia(TalentoColaborador $c, Carbon $ini, Carbon $fin, Carbon $hasta): array
+    {
+        $userId = (int) $c->user_id;
+        // El tramo dentro del día (lo abierto, hasta ahora).
+        $recortar = function (Carbon $a, ?Carbon $b) use ($ini, $hasta) {
+            $b ??= $hasta;
+
+            return [$a->greaterThan($ini) ? $a : $ini, $b->lessThan($hasta) ? $b : $hasta];
+        };
+
+        // Jornada: de «Iniciar mi día» a «Terminar mi día» (abierta, hasta ahora).
+        $jornadas = DB::table('talento_attendances')->where('colaborador_id', $c->id)
+            ->where('check_in_at', '<=', $fin)->where(fn ($q) => $q->whereNull('check_out_at')->orWhere('check_out_at', '>=', $ini))
+            ->orderBy('check_in_at')->get(['check_in_at', 'check_out_at']);
+        $intervalosJornada = $jornadas->map(fn ($j) => $recortar(Carbon::parse($j->check_in_at), $j->check_out_at ? Carbon::parse($j->check_out_at) : null));
+
+        $tramos = TiemposOrdenService::disponible()
+            ? TalentoOrdenTiempo::where('user_id', $userId)->where('inicio_at', '<=', $fin)
+                ->where(fn ($q) => $q->whereNull('fin_at')->orWhere('fin_at', '>=', $ini))->get()
+            : collect();
+        $trayectos = self::disponible()
+            ? TalentoTrayecto::where('user_id', $userId)->where('inicio_at', '<=', $fin)
+                ->where(fn ($q) => $q->whereNull('fin_at')->orWhere('fin_at', '>=', $ini))->orderBy('inicio_at')->get()
+            : collect();
+
+        $jornadaMin = TiemposOrdenService::minutosUnion($intervalosJornada);
+        $ordenesMin = TiemposOrdenService::minutosUnion($tramos->map(fn ($t) => $recortar($t->inicio_at, $t->fin_at)));
+        $trayectosMin = TiemposOrdenService::minutosUnion($trayectos->map(fn ($t) => $recortar($t->inicio_at, $t->fin_at)));
+
+        $tareas = Task::whereIn('id', $tramos->pluck('tarea_id')->merge($trayectos->pluck('desde_tarea_id'))->merge($trayectos->pluck('hasta_tarea_id'))->filter()->unique())
+            ->get(['id', 'title', 'status', 'estimado_minutos', 'minutos_reales', 'motivo_excedido'])->keyBy('id');
+        $tiempos = app(TiemposOrdenService::class);
+
+        return [
+            'colaborador_id' => $c->id,
+            'nombre'         => EquiposService::nombreDe($c),
+            'inicio_dia'     => $jornadas->first()?->check_in_at,
+            'fin_dia'        => $jornadas->last()?->check_out_at,
+            'jornada_min'    => $jornadaMin,
+            'ordenes_min'    => $ordenesMin,
+            'trayectos_min'  => $trayectosMin,
+            'otros_min'      => max(0, $jornadaMin - $ordenesMin - $trayectosMin),
+            'ordenes'        => $tramos->groupBy('tarea_id')->map(function ($deLaOrden, $tareaId) use ($tareas, $tiempos, $recortar) {
+                $t = $tareas->get($tareaId);
+                $real = $t ? ($t->minutos_reales ?? $tiempos->minutosReales($t)) : null;
+
+                return [
+                    'id'              => (int) $tareaId,
+                    'titulo'          => $t?->title,
+                    'estado'          => $t?->status,
+                    'suyo_hoy_min'    => TiemposOrdenService::minutosUnion($deLaOrden->map(fn ($x) => $recortar($x->inicio_at, $x->fin_at))),
+                    'estimado_min'    => $t?->estimado_minutos !== null ? (int) $t->estimado_minutos : null,
+                    'real_min'        => $real,
+                    'excedido'        => $t ? $tiempos->excedido($t, $real) : false,
+                    'motivo_excedido' => $t?->motivo_excedido,
+                ];
+            })->values()->all(),
+            'trayectos'      => $trayectos->map(fn (TalentoTrayecto $t) => [
+                'inicio_at' => $t->inicio_at->toIso8601String(),
+                'fin_at'    => $t->fin_at?->toIso8601String(),
+                'minutos'   => TiemposOrdenService::minutosUnion(collect([$recortar($t->inicio_at, $t->fin_at)])),
+                'motivo'    => $t->fin_motivo,
+                'desde'     => $t->desde_tarea_id ? ['id' => $t->desde_tarea_id, 'titulo' => $tareas->get($t->desde_tarea_id)?->title] : null,
+                'hasta'     => $t->hasta_tarea_id ? ['id' => $t->hasta_tarea_id, 'titulo' => $tareas->get($t->hasta_tarea_id)?->title] : null,
+                'inicio'    => $t->inicio_lat !== null ? [(float) $t->inicio_lat, (float) $t->inicio_lng] : null,
+                'fin'       => $t->fin_lat !== null ? [(float) $t->fin_lat, (float) $t->fin_lng] : null,
+                'metros'    => $t->inicio_lat !== null && $t->fin_lat !== null
+                    ? (int) round(\App\Modules\Addons\Talento\Support\TrazaRecorrido::distancia([[(float) $t->inicio_lat, (float) $t->inicio_lng], [(float) $t->fin_lat, (float) $t->fin_lng]]))
+                    : null,
+            ])->values()->all(),
+        ];
+    }
+}

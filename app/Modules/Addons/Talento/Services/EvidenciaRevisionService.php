@@ -19,6 +19,29 @@ use Illuminate\Support\Facades\Schema;
 class EvidenciaRevisionService
 {
     // R1 (#1710) + R2 (#1711) + R3 (#1712).
+    /**
+     * 30-nov-2026: avisos que abren otros servicios (la velocidad medida en el MikroTik y la potencia de la ONU sin
+     * verificar). La revisión de las fotos no los ve, así que no los da por corregidos.
+     */
+    public const REGLAS_EXTERNAS = ['velocidad', 'potencia_onu', 'potencia_caja'];
+
+    /** Cómo se llama cada aviso para el supervisor. */
+    private const TITULOS = [
+        'evidencia_completa' => 'Falta evidencia',
+        'ubicacion'          => 'Foto lejos del cliente',
+        'origen_galeria'     => 'Foto de la galería',
+        'potencia'           => 'Lectura de potencia escrita',
+        'foto_calidad'       => 'Foto de mala calidad',
+        'foto_repetida'      => 'Foto repetida',
+        'ia_foto_correcta'   => 'La foto no corresponde (IA)',
+        'ia_direccion'       => 'Dirección distinta (IA)',
+        'ia_titular'         => 'Titular distinto (IA)',
+        'ia_fachada'         => 'Fachada (IA)',
+        'velocidad'          => 'Velocidad medida',
+        'potencia_onu'       => 'Potencia de la ONU',
+        'potencia_caja'      => 'Potencia contra su caja',
+    ];
+
     public const REGLAS = ['evidencia_completa', 'ubicacion', 'origen_galeria', 'potencia', 'foto_calidad', 'foto_repetida', 'ia_foto_correcta', 'ia_direccion', 'ia_titular', 'ia_fachada', 'bloqueo_cierre'];
 
     private const DEFECTOS = [
@@ -108,6 +131,50 @@ class EvidenciaRevisionService
         $avisos = array_values(array_map($fmt, array_filter($abiertas, fn ($a) => $a['semaforo'] !== 'rojo')));
 
         return ['bloquea' => $rojas !== [], 'semaforo' => $e['semaforo'], 'rojas' => $rojas, 'avisos' => $avisos];
+    }
+
+    /**
+     * 30-nov-2026 (Irving: los avisos van al supervisor): lo que ve el supervisor en su revisión (app y web). Solo los
+     * abiertos, el rojo primero, con un título en palabras; y cuántos ya se resolvieron.
+     * @return array{semaforo:string, abiertos:array<int,array>, resueltos:int}
+     */
+    public function avisos(string $origen, int $ordenId): array
+    {
+        $e = $this->estado($origen, $ordenId);
+        $abiertos = array_values(array_filter($e['alertas'], fn ($a) => $a['estado'] === 'abierta'));
+        usort($abiertos, fn ($a, $b) => ($a['semaforo'] === 'rojo' ? 0 : 1) <=> ($b['semaforo'] === 'rojo' ? 0 : 1));
+
+        return [
+            'semaforo' => $e['semaforo'],
+            'abiertos' => array_map(fn ($a) => [
+                'id' => (int) $a['id'],
+                'regla' => $a['regla'],
+                'titulo' => self::TITULOS[$a['regla']] ?? 'Aviso',
+                'mensaje' => $a['mensaje'],
+                'semaforo' => $a['semaforo'],
+                'media_id' => $a['media_id'] !== null ? (int) $a['media_id'] : null,
+                'detectada_at' => $a['detectada_at'],
+            ], $abiertos),
+            'resueltos' => count($e['alertas']) - count($abiertos),
+        ];
+    }
+
+    /**
+     * Para la lista de la revisión: cuántos avisos abiertos tiene cada orden y el peor color. Las que no tienen no
+     * salen. @return array<int, array{n:int, semaforo:string}>
+     */
+    public function resumenAvisos(string $origen, array $ordenIds): array
+    {
+        if (! $ordenIds || ! Schema::hasTable('talento_evidencia_alertas')) {
+            return [];
+        }
+
+        return DB::table('talento_evidencia_alertas')->where('origen', $origen)->whereIn('orden_id', $ordenIds)
+            ->where('estado', 'abierta')
+            ->selectRaw("orden_id, COUNT(*) as n, MAX(semaforo = 'rojo') as rojo")
+            ->groupBy('orden_id')->get()
+            ->mapWithKeys(fn ($r) => [(int) $r->orden_id => ['n' => (int) $r->n, 'semaforo' => $r->rojo ? 'rojo' : 'amarillo']])
+            ->all();
     }
 
     /** Alertas de la orden (más recientes primero) y su semáforo, para la pantalla. */
@@ -444,8 +511,8 @@ class EvidenciaRevisionService
             if (isset($vistas[$k])) {
                 continue;
             }
-            // Las alertas de IA (#1712) las maneja EvidenciaIaService, no se cierran aquí.
-            if (str_starts_with($a->regla, 'ia_')) {
+            // Las alertas de IA (#1712) las maneja EvidenciaIaService, no se cierran aquí; las externas, tampoco.
+            if (str_starts_with($a->regla, 'ia_') || in_array($a->regla, self::REGLAS_EXTERNAS, true)) {
                 continue;
             }
             // «evidencia_completa» solo se re-evalúa al cerrar; en una subida no se toca.

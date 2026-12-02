@@ -229,7 +229,8 @@ class SoporteController extends Controller
     public function technicians(): JsonResponse
     {
         $techs = User::query()
-            ->whereHas('roles', fn ($q) => $q->whereIn('name', ['TECNICO', 'tecnico', 'Tecnico']))
+            // 30-nov-2026: también los técnicos de planta interna y externa.
+            ->whereHas('roles', fn ($q) => $q->whereIn('name', [...\App\Http\Controllers\Utils\ComunConstantsController::TECHNICAL_ROLES, 'tecnico', 'Tecnico']))
             ->orderBy('name')
             ->get(['id', 'name', 'email']);
         return response()->json(['technicians' => $techs]);

@@ -1,0 +1,179 @@
+<?php
+
+namespace Tests\Feature\Talento;
+
+use App\Models\Task;
+use App\Models\User;
+use App\Modules\Addons\Talento\Models\TalentoArea;
+use App\Modules\Addons\Talento\Models\TalentoColaborador;
+use App\Modules\Addons\Talento\Models\TalentoWorkOrderType;
+use App\Modules\Addons\Talento\Services\AvisoOrdenColaborador;
+use Carbon\Carbon;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Foundation\Testing\TestCase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Laravel\Sanctum\Sanctum;
+use Spatie\Permission\PermissionRegistrar;
+use Tests\CreatesApplication;
+
+/**
+ * 2-dic-2026, pedido del jefe de planta externa: el trayecto de un punto a otro empieza con «Comenzar trayecto» y
+ * termina solo al iniciar la siguiente orden o al terminar el día; el resumen del día dice cuánto fue de órdenes, de
+ * trayectos y de otras cosas. Datos sintéticos, reloj simulado.
+ */
+class TrayectosPlantaExternaTest extends TestCase
+{
+    use CreatesApplication, DatabaseTransactions;
+
+    private TalentoWorkOrderType $tipo;
+
+    private TalentoColaborador $tecnico;
+
+    private TalentoColaborador $apoyo;
+
+    private int $plantilla;
+
+    private int $categoria;
+
+    private User $jefe;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->assertStringEndsWith('_test', DB::connection()->getDatabaseName(), 'Solo sobre una BD de pruebas');
+        config([
+            'unificacion.interruptores.participantes_d8' => true,
+            'unificacion.interruptores.ordenes_equipo'   => true,
+        ]);
+        $this->app->instance(AvisoOrdenColaborador::class, new class extends AvisoOrdenColaborador {
+            public function __construct() {}
+
+            public function asignada(Task $task, User $usuario, string $tipoNombre, ?Carbon $inicio, string $contexto = 'al crear orden'): void {}
+        });
+        Carbon::setTestNow(Carbon::parse('2026-12-02 07:30:00'));
+        $area = TalentoArea::activas()->get()->first(fn ($a) => Str::lower(Str::ascii($a->nombre)) === 'planta externa')
+            ?? TalentoArea::query()->forceCreate(['nombre' => 'Planta externa', 'active' => true]);
+        $this->tipo = TalentoWorkOrderType::create([
+            'name' => 'Tipo sintético ' . Str::random(6), 'category' => 'campo', 'area' => TalentoWorkOrderType::AREA_PLANTA_EXTERNA,
+            'talento_area_id' => $area->id, 'familia' => 'Familia sintética ' . Str::random(6),
+            'project_id' => DB::table('projects')->whereNull('deleted_at')->value('id'),
+            'points' => 0, 'is_billable' => false, 'requires_validation' => true, 'active' => true,
+        ]);
+        $this->plantilla = DB::table('talento_work_order_templates')->insertGetId([
+            'type_id' => $this->tipo->id, 'name' => 'Plantilla sintética', 'title' => $this->tipo->name, 'priority' => 'Media', 'active' => true,
+            'sort_order' => 1, 'fields' => '[]', 'estimated_minutes' => 45, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $this->categoria = DB::table('talento_hallazgo_categorias')->insertGetId([
+            'nombre' => 'Corte sintético', 'grupo' => $this->tipo->familia, 'severidad_sugerida' => 'alta', 'activo' => true, 'orden' => 999,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $this->tecnico = $this->colaborador('Tecnico', ['department' => 'Planta externa']);
+        $this->apoyo = $this->colaborador('Apoyo', ['department' => 'Planta externa']);
+        $this->jefe = User::find($this->colaborador('Jefe', ['department' => 'Planta externa'])->user_id);
+        $this->jefe->givePermissionTo(['talento.work_orders.view', 'talento.work_orders.manage', 'talento.recorridos.manage']);
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
+    }
+
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+        parent::tearDown();
+    }
+
+    private function colaborador(string $nombre, array $datos = []): TalentoColaborador
+    {
+        $userId = DB::table('users')->insertGetId([
+            'name' => $nombre, 'father_last_name' => 'Sintético', 'email' => Str::random(10) . '@example.test',
+            'login_user' => 'sint_' . Str::random(8), 'password' => 'x', 'estado' => 'activo',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        return TalentoColaborador::query()->forceCreate(array_merge(['user_id' => $userId, 'type' => 'interno', 'status' => 'active'], $datos));
+    }
+
+    /** @return array{0:int,1:int} [carpeta, orden] del jefe, asignada a Tecnico */
+    private function orden(?int $estimado, array $extra = []): array
+    {
+        Sanctum::actingAs($this->jefe);
+        $carpeta = (int) $this->postJson('/talento/api/carpetas', ['titulo' => 'Troncal sintética'])->assertCreated()->json('carpeta.id');
+        $pin = (int) $this->postJson("/talento/api/carpetas/{$carpeta}/pines", [
+            'lat' => 19.7305, 'lng' => -99.0900, 'categoria_id' => $this->categoria, 'descripcion' => 'Fibra cortada en el poste',
+        ])->assertCreated()->json('pin_id');
+        $orden = (int) $this->postJson('/talento/api/pines/ordenes', array_filter([
+            'type_id' => $this->tipo->id, 'template_id' => $this->plantilla, 'colaborador_id' => $this->tecnico->id,
+            'scheduled_at' => now()->toDateString(), 'priority' => 'Media', 'hallazgo_ids' => [$pin], 'estimado_minutos' => $estimado,
+        ]) + $extra)->assertCreated()->json('id');
+
+        return [$carpeta, $orden];
+    }
+
+    private function como(TalentoColaborador $c): void
+    {
+        Sanctum::actingAs(User::find($c->user_id));
+    }
+
+    private function avanzar(int $minutos): void
+    {
+        Carbon::setTestNow(now()->addMinutes($minutos));
+    }
+
+    private function a(string $hora): void
+    {
+        Carbon::setTestNow(Carbon::parse("2026-12-02 {$hora}:00"));
+    }
+
+    public function test_un_dia_con_ordenes_y_trayectos_y_su_resumen(): void
+    {
+        [, $a] = $this->orden(120);
+        [, $b] = $this->orden(60);
+
+        $this->como($this->tecnico);
+        DB::table('talento_attendances')->insert([
+            'colaborador_id' => $this->tecnico->id, 'check_in_at' => '2026-12-02 08:00:00', 'status' => 'open', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $this->a('08:30');
+        $this->postJson("/talento/api/ots/{$a}/iniciar")->assertOk();
+        $this->a('10:00');
+        $this->postJson("/talento/api/ots/{$a}/completar")->assertOk();
+        $this->postJson('/talento/api/trayectos/iniciar', ['lat' => 19.7405, 'lng' => -99.0900])->assertCreated()
+            ->assertJsonPath('trayecto.desde_tarea_id', $a);
+
+        // Llega a la siguiente: al iniciarla termina el trayecto, en el lugar de la orden.
+        $this->a('10:40');
+        $this->postJson("/talento/api/ots/{$b}/iniciar")->assertOk();
+        $this->assertNull($this->getJson('/talento/api/trayectos/actual')->json('trayecto'));
+        $this->a('12:00');
+        $this->postJson("/talento/api/ots/{$b}/completar", ['motivo_excedido' => 'Había que cambiar todo el herraje'])->assertOk();
+        $this->postJson('/talento/api/trayectos/iniciar')->assertCreated();
+        $this->a('12:30');
+        $this->postJson('/talento/api/asistencia/checkout', ['lat' => 19.73, 'lng' => -99.09])->assertOk();
+
+        $this->actingAs($this->jefe);
+        $dia = collect($this->getJson('/talento/api/recorridos/productividad?fecha=2026-12-02')->assertOk()->json('personas'))
+            ->firstWhere('colaborador_id', $this->tecnico->id);
+        $this->assertSame([270, 170, 70, 30], [$dia['jornada_min'], $dia['ordenes_min'], $dia['trayectos_min'], $dia['otros_min']]);
+
+        [$t1, $t2] = $dia['trayectos'];
+        $this->assertSame([$a, $b, 40, 'orden'], [$t1['desde']['id'], $t1['hasta']['id'], $t1['minutos'], $t1['motivo']]);
+        $this->assertGreaterThan(1000, $t1['metros'], 'De donde empezó el trayecto a la orden siguiente');
+        $this->assertSame([$b, null, 30, 'dia'], [$t2['desde']['id'], $t2['hasta'], $t2['minutos'], $t2['motivo']]);
+
+        $ordenB = collect($dia['ordenes'])->firstWhere('id', $b);
+        $this->assertSame([60, 80, true, 'Había que cambiar todo el herraje'], [$ordenB['estimado_min'], $ordenB['real_min'], $ordenB['excedido'], $ordenB['motivo_excedido']]);
+    }
+
+    public function test_el_trayecto_pausa_la_orden_que_iba_y_solo_el_jefe_ve_el_resumen(): void
+    {
+        [, $a] = $this->orden(120);
+        $this->como($this->tecnico);
+        $this->postJson("/talento/api/ots/{$a}/iniciar")->assertOk();
+        $this->a('08:00');
+        $this->postJson('/talento/api/trayectos/iniciar')->assertCreated();
+        $this->assertSame('trayecto', DB::table('talento_orden_tiempos')->where('tarea_id', $a)->value('fin_motivo'));
+        $this->assertTrue($this->getJson("/talento/api/ots/{$a}")->json('ot.tiempo.pausada'));
+
+        $this->actingAs(User::find($this->tecnico->user_id));
+        $this->getJson('/talento/api/recorridos/productividad')->assertForbidden();
+    }
+}

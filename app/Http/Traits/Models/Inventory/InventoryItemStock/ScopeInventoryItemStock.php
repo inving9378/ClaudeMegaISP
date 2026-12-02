@@ -65,8 +65,9 @@ trait ScopeInventoryItemStock
         });
 
         // 3. SEGURIDAD (RESTRICCIÓN DE ACCESO)
+        // 2-dic-2026: quien puede ver los almacenes (Mostrador, su supervisor) ve todas las existencias.
         $user = auth()->user();
-        if (!$user->isAdmin() && !$user->isSuperAdmin()) {
+        if (!$user->isAdmin() && !$user->isSuperAdmin() && !$user->can('inventory_store_view_inventory_store')) {
             $almacen = $this->authUserEsResponsableDeAlmacenDevuelveAlmacen();
 
             $query->where(function ($q) use ($user, $almacen) {

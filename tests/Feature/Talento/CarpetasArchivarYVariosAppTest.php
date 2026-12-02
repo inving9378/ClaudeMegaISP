@@ -152,10 +152,13 @@ class CarpetasArchivarYVariosAppTest extends TestCase
         $this->assertSame(['Isaac Sintético', []], [$ot['tecnico'], $ot['auxiliares']]);
         $this->assertNull($ot['cerro']);
 
-        // Quien la tiene asignada la ve para trabajarla; otra persona sin permisos no la ve.
+        // Quien la tiene asignada la ve para trabajarla. 2-dic-2026 (jefe de planta externa): otra persona del área
+        // también la abre para trabajarla (le avisa que no es suya); alguien de otra área sin permisos, no.
         Sanctum::actingAs(User::find($this->tecnico->user_id));
         $this->assertArrayNotHasKey('solo_ver', $this->getJson("/talento/api/ots/{$taskId}")->assertOk()->json('ot'));
         Sanctum::actingAs(User::find($this->colaborador('Otro', ['department' => 'Planta externa'])->user_id));
+        $this->assertTrue($this->getJson("/talento/api/ots/{$taskId}")->assertOk()->json('ot.ajena'));
+        Sanctum::actingAs(User::find($this->colaborador('Otro', ['department' => 'Instalaciones'])->user_id));
         $this->getJson("/talento/api/ots/{$taskId}")->assertNotFound();
     }
 

@@ -337,6 +337,8 @@ Route::middleware(['web', 'auth', 'check_route_permission'])
             Route::get('/recorridos/colaboradores',     [TalentoRecorridoController::class, 'colaboradores']);
             // 19-nov-2026: del pin de una carpeta enviada sale una orden («Nueva orden» ya llenada) o se descarta.
             Route::get('/recorridos/pin/{hid}/para-orden', [TalentoRecorridoController::class, 'paraOrden'])->whereNumber('hid');
+            // 2-dic-2026 (jefe de planta externa): el día de cada persona (órdenes, trayectos, estimado contra real).
+            Route::get('/recorridos/productividad',     [\App\Modules\Addons\Talento\Controllers\TalentoTrayectosController::class, 'productividad']);
             Route::get('/recorridos/{id}',              [TalentoRecorridoController::class, 'show']);
             Route::put('/recorridos/{id}',              [TalentoRecorridoController::class, 'update']);
             Route::delete('/recorridos/{id}',           [TalentoRecorridoController::class, 'destroy']);
@@ -646,6 +648,10 @@ Route::middleware(['auth:sanctum', 'talento.cuenta_activa', 'talento.idempotente
         Route::get('/asistencia/hoy',        [TalentoMobileApiController::class, 'asistenciaHoy']);
         Route::post('/asistencia/checkin',   [TalentoMobileApiController::class, 'checkin']);
         Route::post('/asistencia/checkout',  [TalentoMobileApiController::class, 'checkout']);
+        // 2-dic-2026 (jefe de planta externa): trayectos de un punto a otro.
+        Route::post('/trayectos/iniciar',    [\App\Modules\Addons\Talento\Controllers\TalentoTrayectosController::class, 'iniciar']);
+        Route::post('/trayectos/terminar',   [\App\Modules\Addons\Talento\Controllers\TalentoTrayectosController::class, 'terminar']);
+        Route::get('/trayectos/actual',      [\App\Modules\Addons\Talento\Controllers\TalentoTrayectosController::class, 'actual']);
         // 28-nov-2026: la ubicación del día (desde «Iniciar mi día» hasta «Terminar mi día») y dónde va la gente.
         Route::post('/asistencia/ubicacion', [TalentoMobileUbicacionController::class, 'guardar'])->middleware('throttle:30,1');
         Route::get('/equipo/ubicaciones',    [TalentoMobileUbicacionController::class, 'equipo']);
@@ -665,6 +671,8 @@ Route::middleware(['auth:sanctum', 'talento.cuenta_activa', 'talento.idempotente
         Route::get('/ots/{id}',                       [TalentoMobileApiController::class, 'otShow']);
         Route::get('/ots/{id}/tipos-evidencia',       [TalentoMobileApiController::class, 'tiposEvidencia']);
         Route::post('/ots/{id}/evidencia',            [TalentoMobileApiController::class, 'otEvidencia']);
+        // 30-nov-2026: velocidad del cliente medida en su MikroTik mientras la app genera tráfico (bajada o subida).
+        Route::post('/ots/{id}/velocidad',            [TalentoMobileApiController::class, 'medirVelocidad']);
         // 11-nov-2026 (#1347): quitar una foto que salió mal mientras la orden sigue abierta.
         Route::delete('/ots/{id}/evidencia/{mediaId}', [TalentoMobileApiController::class, 'eliminarEvidencia'])
             ->whereNumber(['id', 'mediaId']);
@@ -674,6 +682,11 @@ Route::middleware(['auth:sanctum', 'talento.cuenta_activa', 'talento.idempotente
         Route::put('/ots/{id}/datos-cierre',          [TalentoMobileApiController::class, 'guardarDatosCierre'])->whereNumber('id');
         Route::post('/ots/{id}/iniciar',              [TalentoMobileApiController::class, 'iniciarOT']);
         Route::post('/ots/{id}/completar',            [TalentoMobileApiController::class, 'completarOT']);
+        // 2-dic-2026 (jefe de planta externa): cambiar a quién está asignada una orden desde la app.
+        Route::post('/ots/{id}/reasignar',            [TalentoMobileApiController::class, 'reasignarOT']);
+        // 2-dic-2026: pausar y continuar el tiempo de una orden en curso (contra lo estimado).
+        Route::post('/ots/{id}/pausar',               [TalentoMobileApiController::class, 'pausarOT']);
+        Route::post('/ots/{id}/continuar',            [TalentoMobileApiController::class, 'continuarOT']);
         Route::post('/ots/{id}/incidencia',           [TalentoMobileApiController::class, 'reportarIncidencia']);
         Route::post('/ots/{id}/reprogramar',          [TalentoMobileApiController::class, 'reprogramarOT']);
         Route::put('/ots/{id}/nota',                  [TalentoMobileApiController::class, 'guardarNota']);

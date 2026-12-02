@@ -8,12 +8,14 @@ use App\Modules\Addons\Talento\Models\TalentoColaborador;
 use App\Modules\Addons\Talento\Models\TalentoHallazgo;
 use App\Modules\Addons\Talento\Models\TalentoHallazgoCategoria;
 use App\Modules\Addons\Talento\Models\TalentoRecorrido;
+use App\Modules\Addons\Talento\Support\PlantaExterna;
 use App\Modules\Addons\Talento\Support\TrazaRecorrido;
 use Carbon\Carbon;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Carpetas de pines desde la app (19-nov-2026, plática con el encargado de planta externa): el técnico
@@ -31,6 +33,9 @@ class CarpetasCampoService
 
     /** Las archivadas que se listan, de la más reciente a la más vieja. */
     private const MAX_ARCHIVADAS = 100;
+
+    /** Carpetas de otros que se le muestran a quien es del área (2-dic-2026). */
+    private const MAX_DEL_AREA = 60;
 
     /** Puntos de una ruta dibujada: de sobra para un tramo largo tocado punto por punto. */
     public const MAX_PUNTOS_RUTA = 500;
@@ -53,6 +58,42 @@ class CarpetasCampoService
             ->orderByDesc('id')
             ->get()
             ->map(fn (TalentoRecorrido $c) => $this->resumen($c))
+            ->all();
+    }
+
+    /**
+     * 2-dic-2026 (jefe de planta externa: «no pueden ver mis carpetas»): las carpetas de otros que esta persona ve
+     * sin poder cambiarlas. Quien es del área ve las de quien revisa las carpetas en el área (el jefe y el supervisor
+     * del área); cualquiera ve además las carpetas de donde salieron órdenes que tiene asignadas. Sin las
+     * archivadas, lo más nuevo primero.
+     */
+    public function delArea(TalentoColaborador $yo): array
+    {
+        $duenos = [];
+        if (PlantaExterna::esDelArea($yo)) {
+            $area = PlantaExterna::area();
+            $duenos = TalentoColaborador::whereIn('id', PlantaExterna::colaboradorIds())->where('id', '!=', $yo->id)
+                ->whereNotNull('user_id')->with('user')->get()
+                ->filter(fn (TalentoColaborador $c) => (int) $c->id === (int) $area?->supervisor_colaborador_id
+                    || ($c->user && $c->user->can(MapaCampoService::PERMISO_REVISAR)))
+                ->pluck('id')->all();
+        }
+        $misTareas = DB::table('task_user')->where('user_id', $yo->user_id)->pluck('task_id');
+
+        return TalentoRecorrido::where('fuente', 'app')
+            ->whereNull('archivada_at')
+            ->where('colaborador_id', '!=', $yo->id)
+            ->where(fn ($q) => $q->whereIn('colaborador_id', $duenos ?: [0])
+                ->orWhereHas('hallazgos.ordenes', fn ($o) => $o->whereIn('tarea_id', $misTareas))
+                ->when(Schema::hasColumn('talento_recorridos', 'ruta_tarea_id'), fn ($q) => $q->orWhereIn('ruta_tarea_id', $misTareas)))
+            ->with(['hallazgos.categoria', 'hallazgos.ordenes', 'colaborador.user'])
+            ->orderByDesc('id')
+            ->limit(self::MAX_DEL_AREA)
+            ->get()
+            ->map(fn (TalentoRecorrido $c) => $this->resumen($c) + [
+                'de'       => $c->colaborador ? EquiposService::nombreDe($c->colaborador) : null,
+                'solo_ver' => true,
+            ])
             ->all();
     }
 
@@ -215,7 +256,8 @@ class CarpetasCampoService
             ->selectRaw('hallazgo_id, COUNT(*) n')->groupBy('hallazgo_id')->pluck('n', 'hallazgo_id');
         $tareaIds = $carpeta->hallazgos->flatMap->ordenes->pluck('tarea_id')->unique()->values();
         $tareas = DB::table('tasks')->whereIn('id', $tareaIds)
-            ->get(['id', 'status', 'priority', 'validated_at', 'deleted_at', 'completed_by'])->keyBy('id');
+            ->get(['id', 'status', 'priority', 'validated_at', 'deleted_at', 'completed_by',
+                ...(Schema::hasColumn('tasks', 'estimado_minutos') ? ['estimado_minutos'] : [])])->keyBy('id');
         // 27-nov-2026: a quién se asignó cada orden y quién la cerró, con nombre.
         $asignados = DB::table('task_user')->whereIn('task_id', $tareaIds)->get(['task_id', 'user_id'])->groupBy('task_id')
             ->map(fn ($filas) => $filas->pluck('user_id')->all());
@@ -238,6 +280,8 @@ class CarpetasCampoService
             // 26-nov-2026: la ruta que el jefe dibujó para su gente y lo que mide.
             'ruta_trazada'   => $carpeta->ruta_trazada ?? [],
             'ruta_trazada_m' => (int) $carpeta->ruta_trazada_m,
+            // 2-dic-2026: la orden que salió de esa ruta (null = todavía no).
+            'ruta_orden'     => $this->rutaOrden($carpeta),
             'pines'      => $carpeta->hallazgos->sortBy('orden')->values()->map(fn (TalentoHallazgo $h) => [
                 'id'          => $h->id,
                 'lat'         => $h->lat,
@@ -264,6 +308,22 @@ class CarpetasCampoService
      * @param  Collection<int, string>  $nombres  id de usuario → nombre
      * @return array{estado: string, prioridad: ?string, validada: bool, asignados: list<string>, cerro: list<string>}|null
      */
+    /** La orden de la ruta dibujada de la carpeta, como la de un pin (estado, a quién, estimado), con su id. */
+    private function rutaOrden(TalentoRecorrido $carpeta): ?array
+    {
+        if (! $carpeta->ruta_tarea_id) {
+            return null;
+        }
+        $t = DB::table('tasks')->where('id', $carpeta->ruta_tarea_id)
+            ->get(['id', 'status', 'priority', 'validated_at', 'deleted_at', 'completed_by', 'estimado_minutos'])->keyBy('id');
+        $asignados = DB::table('task_user')->where('task_id', $carpeta->ruta_tarea_id)->pluck('user_id');
+        $nombres = DB::table('users')->whereIn('id', $asignados->merge($t->pluck('completed_by'))->filter()->unique()->values())
+            ->get(['id', 'name', 'father_last_name'])->mapWithKeys(fn ($u) => [$u->id => trim($u->name . ' ' . $u->father_last_name)]);
+        $estado = $this->estadoOrden($t, collect([$carpeta->ruta_tarea_id => $asignados->all()]), $nombres);
+
+        return $estado ? ['id' => (int) $carpeta->ruta_tarea_id] + $estado : null;
+    }
+
     private function estadoOrden(Collection $tareas, Collection $asignados, Collection $nombres): ?array
     {
         if ($tareas->isEmpty()) {
@@ -286,6 +346,8 @@ class CarpetasCampoService
             'validada'  => $vivas->every(fn ($t) => $t->validated_at !== null),
             'asignados' => $nombresDe($vivas->flatMap(fn ($t) => $asignados->get($t->id, []))),
             'cerro'     => $nombresDe($hechas->pluck('completed_by')),
+            // 2-dic-2026 (jefe de planta externa): al tocar el pin se ve el tiempo estimado (el mayor si son varias).
+            'estimado_min' => $vivas->pluck('estimado_minutos')->filter()->max(),
         ];
     }
 }

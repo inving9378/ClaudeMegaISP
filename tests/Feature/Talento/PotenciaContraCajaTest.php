@@ -1,0 +1,250 @@
+<?php
+
+namespace Tests\Feature\Talento;
+
+use App\Models\User;
+use App\Modules\Addons\Talento\Services\OrdenTrabajoUnifiedService;
+use App\Modules\Addons\Talento\Services\PotenciaOnuService;
+use App\Modules\Addons\Talento\Support\OrdenReferencia;
+use App\Modules\Addons\MapaRed\Services\PotenciaEsperadaCajaService;
+use App\Services\OLTsService;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Foundation\Testing\TestCase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Laravel\Sanctum\Sanctum;
+use Spatie\Permission\Models\Permission;
+use Spatie\Permission\PermissionRegistrar;
+use Tests\CreatesApplication;
+
+/**
+ * 30-nov-2026 (David: «toma el valor de ahí»): al cerrar, la potencia de la ONU se compara contra su caja del Mapa de
+ * Red: la esperada (desde la OLT y la ruta) o, si la caja no la tiene, lo que reciben los demás clientes de esa caja.
+ * Más de 3 dB de diferencia = aviso al supervisor. Datos sintéticos; correr SOLO por nombre (megaisp_test).
+ */
+class PotenciaContraCajaTest extends TestCase
+{
+    use CreatesApplication, DatabaseTransactions;
+
+    private int $supervisorId;
+    private int $tecnicoId;
+    private int $tipoOrden;
+    private int $tipoLectura;
+    private int $clienteId;
+    private int $onuId;
+    private int $orden;
+    private int $llamadas = 0;
+    private int $oltId;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Storage::fake('local');
+        Notification::fake();
+        foreach (['talento.work_orders.validate', 'talento.work_orders.manage', 'talento.config.evidencias'] as $p) {
+            Permission::firstOrCreate(['name' => $p, 'guard_name' => 'web']);
+        }
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
+        config(['unificacion.interruptores.validacion_separada' => true]);
+        config(['services.smartolt.domain' => 'sintetico', 'services.smartolt.token' => 'sintetico']); // SmartOLT va simulado
+        DB::table('settings')->whereIn('key', [PotenciaOnuService::CLAVE_ACTIVA, PotenciaOnuService::CLAVE_LIMITE])->delete();
+
+        $this->tipoLectura = DB::table('talento_evidence_types')->insertGetId([
+            'name' => 'Lectura sintética ' . Str::random(6), 'es_firma' => false, 'permite_varias' => false,
+            'requiere_justificacion' => false, 'es_lectura_dbm' => true, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $this->tipoOrden = $this->tipo(true);
+
+        $this->supervisorId = $this->usuario(['talento.work_orders.validate']);
+        $colSupervisor = $this->colaborador($this->supervisorId);
+        $this->tecnicoId = $this->usuario();
+        $this->colaborador($this->tecnicoId, $colSupervisor);
+
+        $this->oltId = DB::table('olts')->insertGetId(['name' => 'OLT sintética ' . Str::random(6), 'created_at' => now(), 'updated_at' => now()]);
+        $this->clienteId = 990000 + random_int(1, 9999);
+        $this->onuId = $this->onu($this->clienteId);
+        $this->orden = $this->orden($this->tipoOrden, $this->clienteId);
+    }
+
+    private function tipo(bool $pidePotencia): int
+    {
+        $id = DB::table('talento_work_order_types')->insertGetId([
+            'name' => 'Orden sintética ' . Str::random(6), 'category' => 'campo', 'points' => 5,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        if ($pidePotencia) {
+            DB::table('talento_ot_type_evidence_requirements')->insert([
+                'ot_type_id' => $id, 'evidence_type_id' => $this->tipoLectura, 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        }
+
+        return $id;
+    }
+
+    private function usuario(array $permisos = []): int
+    {
+        $id = DB::table('users')->insertGetId([
+            'name' => 'Sintético', 'father_last_name' => Str::random(6), 'email' => Str::random(10) . '@example.test',
+            'login_user' => 'sint_' . Str::random(8), 'password' => 'x', 'estado' => 'activo',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $permisos && User::find($id)->givePermissionTo($permisos);
+
+        return $id;
+    }
+
+    private function colaborador(int $userId, ?int $supervisorId = null): int
+    {
+        return DB::table('talento_colaboradores')->insertGetId([
+            'user_id' => $userId, 'type' => 'interno', 'status' => 'active', 'supervisor_id' => $supervisorId,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+    }
+
+    private function onu(int $clienteId): int
+    {
+        return DB::table('olt_onus')->insertGetId([
+            'sn' => 'SINT' . Str::upper(Str::random(8)), 'olt_id' => $this->oltId, 'client_id' => $clienteId,
+            'unique_external_id' => 'sint-' . Str::random(10), 'created_at' => now(), 'updated_at' => now(),
+        ]);
+    }
+
+    /** En curso, del técnico, con la foto de la lectura ya subida (la lectura escrita, dentro de rango). */
+    private function orden(int $tipo, ?int $clienteId): int
+    {
+        $infoId = $clienteId ? DB::table('client_main_information')->insertGetId([
+            'client_id' => $clienteId, 'name' => 'Cliente sintético', 'created_at' => now(), 'updated_at' => now(),
+        ]) : null;
+        $id = DB::table('tasks')->insertGetId([
+            'title' => 'Orden de prueba', 'status' => 'InProgress', 'tipo' => 'campo', 'talento_type_id' => $tipo,
+            'points' => 5, 'start_date' => now()->toDateString(), 'client_main_information_id' => $infoId,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        DB::table('task_user')->insert(['task_id' => $id, 'user_id' => $this->tecnicoId]);
+        DB::table('talento_work_order_media')->insert([
+            'tarea_id' => $id, 'evidence_type_id' => $this->tipoLectura, 'type' => 'completion',
+            'file_path' => 'sintetico/lectura.jpg', 'potencia_dbm' => -20.0, 'created_at' => now(),
+        ]);
+
+        return $id;
+    }
+
+    /** SmartOLT simulado: lo que contesta al pedir la potencia de la ONU. */
+    private function smartolt(?array $respuesta): void
+    {
+        $this->mock(OLTsService::class, function ($m) use ($respuesta) {
+            $m->shouldReceive('getSignalByExternalId')->andReturnUsing(function () use ($respuesta) {
+                $this->llamadas++;
+
+                return $respuesta ?? ['success' => false, 'message' => 'cURL error 28: Operation timed out'];
+            });
+        });
+    }
+
+    private function lectura(string $dbm): array
+    {
+        return ['success' => true, 'status' => true, 'onu_signal' => 'Very good', 'onu_signal_1310' => '-24.10 dBm', 'onu_signal_1490' => $dbm . ' dBm'];
+    }
+
+    private function como(int $userId): static
+    {
+        Sanctum::actingAs(User::find($userId));
+
+        return $this;
+    }
+
+    private function cerrar(?int $orden = null)
+    {
+        return $this->como($this->tecnicoId)->postJson('/talento/api/ots/' . ($orden ?? $this->orden) . '/completar');
+    }
+
+    private function intentos(?int $orden = null): array
+    {
+        return DB::table('talento_orden_potencia_onu')->where('origen', 'task')->where('orden_id', $orden ?? $this->orden)
+            ->orderBy('id')->pluck('resultado')->all();
+    }
+
+    /** La caja del Mapa de Red con el puerto del cliente de la orden; devuelve el id de la caja. */
+    private function cajaConCliente(int $orden): int
+    {
+        $ficha = (int) DB::table('tasks')->where('id', $orden)->value('client_main_information_id');
+        $caja = DB::table('mapared_layers')->insertGetId([
+            'type' => 'caja', 'coords' => '[]', 'data' => '{}', 'dialog' => '', 'icon' => '', 'label' => 'Caja sintética',
+            'route' => '', 'text' => '', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $equipo = DB::table('mapared_devices')->insertGetId([
+            'layer_id' => $caja, 'name' => 'Splitter sintético', 'type' => 'splitter', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        DB::table('mapared_devices_ports')->insert(['device_id' => $equipo, 'client_id' => $ficha, 'created_at' => now(), 'updated_at' => now()]);
+
+        return $equipo;
+    }
+
+    /** Otro cliente en el mismo equipo de la caja, con su última lectura guardada. */
+    private function vecino(int $equipo, float $dbm): void
+    {
+        $cliente = 980000 + random_int(1, 9999);
+        $ficha = DB::table('client_main_information')->insertGetId(['client_id' => $cliente, 'name' => 'Vecino', 'created_at' => now(), 'updated_at' => now()]);
+        DB::table('mapared_devices_ports')->insert(['device_id' => $equipo, 'client_id' => $ficha, 'created_at' => now(), 'updated_at' => now()]);
+        DB::table('olt_onus')->insert([
+            'sn' => 'VEC' . Str::upper(Str::random(8)), 'olt_id' => $this->oltId, 'client_id' => $cliente, 'signal_1490' => $dbm,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+    }
+
+    private function esperada(array $salidas): void
+    {
+        $this->mock(PotenciaEsperadaCajaService::class, fn ($m) => $m->shouldReceive('calcular')->andReturn([
+            'entrada_dbm' => $salidas ? -10.0 : null, 'entrada' => null, 'hilos' => [],
+            'salidas' => array_map(fn ($v) => ['esperado_dbm' => $v, 'ruta' => '1'], $salidas),
+        ]));
+    }
+
+    private function aviso(): ?object
+    {
+        return DB::table('talento_evidencia_alertas')->where('origen', 'task')->where('orden_id', $this->orden)->where('regla', 'potencia_caja')->first();
+    }
+
+    public function test_contra_la_potencia_esperada_de_su_caja_avisa_si_pierde_de_mas(): void
+    {
+        $this->cajaConCliente($this->orden);
+        $this->esperada([-21.0, -21.5]);
+        $this->smartolt($this->lectura('-25.90'));
+
+        $this->cerrar()->assertOk(); // dentro del límite de -26.7: cierra
+        $aviso = $this->aviso();
+        $this->assertSame('abierta', $aviso->estado);
+        $this->assertStringContainsString('pierde 4.4 dB de más', $aviso->mensaje);
+        $caja = app(PotenciaOnuService::class)->resumen('task', $this->orden)['caja'];
+        $this->assertSame('esperada', $caja['fuente']);
+        $this->assertEquals(4.4, $caja['dif_db']);
+        $this->assertEquals(-21.5, $caja['ref_dbm']);
+    }
+
+    public function test_sin_esperada_compara_contra_los_demas_clientes_de_la_caja(): void
+    {
+        $equipo = $this->cajaConCliente($this->orden);
+        $this->esperada([]);
+        foreach ([-21.0, -22.0, -23.0] as $v) {
+            $this->vecino($equipo, $v);
+        }
+        $this->smartolt($this->lectura('-23.50'));
+
+        $this->cerrar()->assertOk();
+        $this->assertNull($this->aviso(), '1.5 dB está dentro de la tolerancia');
+        $caja = app(PotenciaOnuService::class)->resumen('task', $this->orden)['caja'];
+        $this->assertSame('medida', $caja['fuente']);
+        $this->assertEquals(-22.0, $caja['ref_dbm']);
+        $this->assertEquals(1.5, $caja['dif_db']);
+    }
+
+    public function test_sin_caja_en_el_mapa_no_compara(): void
+    {
+        $this->smartolt($this->lectura('-25.90'));
+        $this->cerrar()->assertOk();
+        $this->assertNull(app(PotenciaOnuService::class)->resumen('task', $this->orden)['caja']);
+        $this->assertNull($this->aviso());
+    }
+}
