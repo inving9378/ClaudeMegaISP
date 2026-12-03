@@ -53,10 +53,16 @@ class TalentoWorkOrderController extends Controller
         return app(AlcanceOrdenesService::class)->colaboradorIdsVisibles(auth()->user());
     }
 
-    /** 403 si la orden (por id o referencia) es de alguien fuera del equipo del usuario. */
-    private function abortarSiOrdenAjena($id): void
+    /**
+     * 403 si la orden (por id o referencia) es de alguien fuera del equipo del usuario. Con $paraValidar
+     * cuenta solo su equipo: Mostrador ve y gestiona las órdenes de todos (3-dic-2026), pero validar,
+     * calificar y las correcciones le tocan al supervisor del técnico.
+     */
+    private function abortarSiOrdenAjena($id, bool $paraValidar = false): void
     {
-        $ids = $this->idsColaboradoresVisibles();
+        $ids = $paraValidar
+            ? app(AlcanceOrdenesService::class)->colaboradorIdsDelEquipo(auth()->user())
+            : $this->idsColaboradoresVisibles();
         if ($ids === null) {
             return;
         }
@@ -975,7 +981,7 @@ class TalentoWorkOrderController extends Controller
     /** La orden (de `tasks`) a la que se le pide o cierra una corrección, con el mismo alcance de equipo que Validar. */
     private function tareaParaCorreccion($id): Task
     {
-        $this->abortarSiOrdenAjena($id);
+        $this->abortarSiOrdenAjena($id, paraValidar: true);
         [$ordenId, $origen] = $this->ref($id);
         if ($antigua = $this->rechazoOrdenAntigua($ordenId, $origen)) {
             abort($antigua);
@@ -1038,7 +1044,7 @@ class TalentoWorkOrderController extends Controller
             'calificacion.*' => 'La calificación va de 1 a 5.',
         ]);
 
-        $this->abortarSiOrdenAjena($id);
+        $this->abortarSiOrdenAjena($id, paraValidar: true);
         [$ordenId, $origen] = $this->ref($id);
         $result = $this->unified->validarAdmin($ordenId, $origen, $request->input('motivo_excepcion'));
 
@@ -1058,7 +1064,7 @@ class TalentoWorkOrderController extends Controller
     public function calificacion($id)
     {
         $this->authorize('talento.work_orders.validate');
-        $this->abortarSiOrdenAjena($id);
+        $this->abortarSiOrdenAjena($id, paraValidar: true);
         [$ordenId, $origen] = $this->ref($id);
         $task = $origen === OrdenReferencia::ORIGEN_ANTIGUA ? null : Task::where('id', $ordenId)->whereNotNull('talento_type_id')->first();
         $servicio = app(CalificacionTrabajoService::class);
@@ -1072,7 +1078,7 @@ class TalentoWorkOrderController extends Controller
     /** UNI-T D7.3: corrige una orden ya validada (tipo/puntos). El servicio valida permiso, motivo, interruptor y semana cerrada. */
     public function corregirValidada(Request $request, $id)
     {
-        $this->abortarSiOrdenAjena($id);
+        $this->abortarSiOrdenAjena($id, paraValidar: true);
         [$ordenId, $origen] = $this->ref($id);
         $cambios = array_filter($request->only(['tipo_id', 'puntos']), fn ($v) => $v !== null && $v !== '');
         $result = app(CorreccionOrdenValidadaService::class)->corregir(

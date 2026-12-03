@@ -43,10 +43,13 @@ class TalentoFieldFlowController extends Controller
         return app(\App\Modules\Addons\Talento\Services\AlcanceOrdenesService::class)->colaboradorIdsVisibles(auth()->user());
     }
 
-    /** Lo visible SIN uno mismo (verse a uno mismo no da gestionar); null = todas (rol alto). */
+    /**
+     * Su equipo SIN uno mismo (verse a uno mismo no da gestionar); null = todas (rol alto). Mostrador ve
+     * las órdenes de todos, pero la firma, la aceptación y los demás pasos en casa del cliente siguen por equipo.
+     */
     private function idsColaboradoresGestionables(): ?array
     {
-        $ids = $this->idsColaboradoresVisibles();
+        $ids = app(\App\Modules\Addons\Talento\Services\AlcanceOrdenesService::class)->colaboradorIdsDelEquipo(auth()->user());
         if ($ids === null) {
             return null;
         }
