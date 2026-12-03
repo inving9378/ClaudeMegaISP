@@ -66,7 +66,7 @@ class CarpetasArchivarYVariosAppTest extends TestCase
             'nombre' => 'Corte sintético', 'grupo' => $this->tipo->familia, 'severidad_sugerida' => 'alta', 'activo' => true, 'orden' => 999,
             'created_at' => now(), 'updated_at' => now(),
         ]);
-        $this->tecnico = $this->colaborador('Isaac', ['department' => 'Planta externa']);
+        $this->tecnico = $this->colaborador('Tecnico', ['department' => 'Planta externa']);
         $this->apoyo = $this->colaborador('Manuel', ['department' => 'Planta externa']);
     }
 
@@ -126,10 +126,10 @@ class CarpetasArchivarYVariosAppTest extends TestCase
         ]);
 
         $orden = $this->pinEn($carpeta)['orden'];
-        $this->assertEqualsCanonicalizing(['Isaac Sintético', 'Manuel Sintético'], $orden['asignados']);
+        $this->assertEqualsCanonicalizing(['Tecnico Sintético', 'Manuel Sintético'], $orden['asignados']);
         $this->assertSame([], $orden['cerro']);
 
-        // La orden se le mandó a Isaac al frente, pero la hace y la cierra Manuel, que también la ve en su app.
+        // La orden se le mandó a Tecnico al frente, pero la hace y la cierra Manuel, que también la ve en su app.
         Sanctum::actingAs($manuel = User::find($this->apoyo->user_id));
         $this->postJson("/talento/api/ots/{$taskId}/iniciar")->assertOk();
         $this->postJson("/talento/api/ots/{$taskId}/completar")->assertOk();
@@ -149,7 +149,7 @@ class CarpetasArchivarYVariosAppTest extends TestCase
         // Antes: «No se pudo cargar la orden de trabajo».
         $ot = $this->getJson("/talento/api/ots/{$taskId}")->assertOk()->json('ot');
         $this->assertTrue($ot['solo_ver']);
-        $this->assertSame(['Isaac Sintético', []], [$ot['tecnico'], $ot['auxiliares']]);
+        $this->assertSame(['Tecnico Sintético', []], [$ot['tecnico'], $ot['auxiliares']]);
         $this->assertNull($ot['cerro']);
 
         // Quien la tiene asignada la ve para trabajarla. 2-dic-2026 (jefe de planta externa): otra persona del área

@@ -62,7 +62,7 @@ class JornadaUbicacionAppTest extends TestCase
 
     public function test_sin_iniciar_su_dia_no_se_guarda_y_el_telefono_deja_de_mandar(): void
     {
-        $tec = $this->colaborador('Isaac');
+        $tec = $this->colaborador('Tecnico');
         $this->como($tec);
 
         $this->manda([['lat' => 19.7, 'lng' => -99.1]])->assertExactJson(['abierta' => false, 'guardados' => 0]);
@@ -86,20 +86,20 @@ class JornadaUbicacionAppTest extends TestCase
     public function test_el_encargado_ve_donde_va_su_gente_y_nadie_mas(): void
     {
         $jefe = $this->colaborador('Jefe');
-        $isaac = $this->colaborador('Isaac', $jefe);
+        $uno = $this->colaborador('Tecnico', $jefe);
         $manuel = $this->colaborador('Manuel', $jefe);
         $otro = $this->colaborador('Otro');
         $this->iniciaSuDia($otro);
         $this->iniciaSuDia($manuel, '-30 minutes', 19.65, -99.05);
-        $this->iniciaSuDia($isaac);
-        $this->como($isaac);
+        $this->iniciaSuDia($uno);
+        $this->como($uno);
         $this->manda([['lat' => 19.72, 'lng' => -99.12, 'bateria' => 55, 't' => now()->subMinutes(2)->timestamp]]);
 
         $this->como($jefe);
         $gente = collect($this->getJson('/talento/api/equipo/ubicaciones')->assertOk()->json('gente'))->keyBy('colaborador_id');
-        $this->assertEqualsCanonicalizing([$isaac->id, $manuel->id], $gente->keys()->all(), 'Solo su gente');
-        $this->assertSame(['Isaac Sintético', 19.72, -99.12, 55, 'gps'], [
-            $gente[$isaac->id]['nombre'], $gente[$isaac->id]['lat'], $gente[$isaac->id]['lng'], $gente[$isaac->id]['bateria'], $gente[$isaac->id]['fuente'],
+        $this->assertEqualsCanonicalizing([$uno->id, $manuel->id], $gente->keys()->all(), 'Solo su gente');
+        $this->assertSame(['Tecnico Sintético', 19.72, -99.12, 55, 'gps'], [
+            $gente[$uno->id]['nombre'], $gente[$uno->id]['lat'], $gente[$uno->id]['lng'], $gente[$uno->id]['bateria'], $gente[$uno->id]['fuente'],
         ]);
         // Manuel todavía no manda puntos: sale donde marcó su entrada.
         $this->assertSame([19.65, -99.05, 'entrada'], [$gente[$manuel->id]['lat'], $gente[$manuel->id]['lng'], $gente[$manuel->id]['fuente']]);

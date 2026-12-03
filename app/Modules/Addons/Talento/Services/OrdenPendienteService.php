@@ -408,6 +408,103 @@ class OrdenPendienteService
         return $r;
     }
 
+    public const MSG_NOTA_NO_EDITABLE = 'La nota de esta orden ya no se puede editar: está validada o cancelada.';
+
+    /** Estados en que la nota se puede editar (sin validar): pendiente, en curso o completada. */
+    private const ESTADOS_NOTA_EDITABLE = ['ToDo', 'InProgress', 'Done'];
+
+    /**
+     * La nota de la orden tal como se escribió al crearla: con plantilla, solo el bloque NOTAS de la descripción.
+     */
+    public function notaDe(Task $task): ?string
+    {
+        $conPlantilla = TalentoWorkOrderData::where('tarea_id', $task->id)->exists();
+
+        return $conPlantilla ? EsquemaCamposOrden::notasDe($task->description) : $task->description;
+    }
+
+    /**
+     * 3-dic-2026 (jefe de planta externa: «editar la nota de las OT por si al crearla olvidé, me equivoqué o
+     * requiero agregarle algo»). Mientras la orden no esté validada ni cancelada, la nota la editan:
+     *   - quien la creó;
+     *   - su jefe: el supervisor del área del tipo de orden, el supervisor directo del técnico o, en planta
+     *     externa, quien revisa sus pines (la misma regla que «Cambiar a quién está asignada»);
+     *   - quien puede editar órdenes (talento.ordenes.editar).
+     */
+    public function puedeEditarNota(Task $task, User $user): bool
+    {
+        if ($task->talento_type_id === null || $task->validated_at !== null || $task->trashed()
+            || ! in_array($task->status, self::ESTADOS_NOTA_EDITABLE, true)) {
+            return false;
+        }
+        if ($user->can('talento.ordenes.editar') || (int) $task->created_by === (int) $user->id) {
+            return true;
+        }
+        $mio = TalentoColaborador::where('user_id', $user->id)->value('id');
+        if ($mio) {
+            $areaId = TalentoWorkOrderType::whereKey($task->talento_type_id)->value('talento_area_id');
+            if ($areaId && (int) DB::table('talento_areas')->where('id', $areaId)->value('supervisor_colaborador_id') === (int) $mio) {
+                return true;
+            }
+            $asignados = DB::table('task_user')->where('task_id', $task->id)->pluck('user_id');
+            if (TalentoColaborador::whereIn('user_id', $asignados)->where('supervisor_id', $mio)->exists()) {
+                return true;
+            }
+        }
+
+        return $user->can(MapaCampoService::PERMISO_REVISAR) && \App\Modules\Addons\Talento\Support\PlantaExterna::esOrden($task);
+    }
+
+    /**
+     * Cambia solo la nota de la orden (con plantilla, el bloque NOTAS; sin plantilla, la descripción y su título,
+     * como al crearla). Queda en la bitácora de la orden como «order.edited» con la nota de antes y la nueva.
+     *
+     * @return array{ok:bool, codigo:int, mensaje?:string, cambio?:bool}
+     */
+    public function editarNota(int $id, ?string $nota, User $actor): array
+    {
+        return DB::transaction(function () use ($id, $nota, $actor) {
+            $task = Task::whereKey($id)->whereNotNull('talento_type_id')->lockForUpdate()->first();
+            if (! $task) {
+                return $this->noEncontrada($id);
+            }
+            if (! $this->puedeEditarNota($task, $actor)) {
+                $editable = $task->validated_at === null && in_array($task->status, self::ESTADOS_NOTA_EDITABLE, true);
+
+                return $editable ? $this->falla(403, 'Solo quien creó la orden o su jefe pueden editar la nota.')
+                    : $this->falla(422, self::MSG_NOTA_NO_EDITABLE);
+            }
+
+            $datosOrden = TalentoWorkOrderData::where('tarea_id', $task->id)->first();
+            $antes = $datosOrden ? EsquemaCamposOrden::notasDe($task->description) : $task->description;
+            $nueva = trim((string) $nota) !== '' ? trim((string) $nota) : null;
+            if ((string) $nueva === (string) $antes) {
+                return ['ok' => true, 'codigo' => 200, 'cambio' => false];
+            }
+
+            if ($datosOrden) {
+                $checklist = TalentoWorkOrderChecklistItem::where('tarea_id', $task->id)
+                    ->orderBy('sort_order')->orderBy('id')->get(['label', 'cantidad', 'unidad'])->toArray();
+                $updates = ['description' => EsquemaCamposOrden::descripcion(
+                    $datosOrden->schema_snapshot ?? [], (array) ($datosOrden->values ?? []), $datosOrden->template?->description, $checklist, $nueva
+                )];
+            } else {
+                // Mismo título que al crearla: "[Tipo] primeras 60 letras de las notas".
+                $tipo = TalentoWorkOrderType::whereKey($task->talento_type_id)->value('name') ?? '';
+                $updates = ['description' => $nueva, 'title' => '[' . $tipo . '] ' . ($nueva !== null ? mb_substr($nueva, 0, 60) : 'Nueva orden')];
+            }
+            DB::table('tasks')->where('id', $task->id)->update($updates + ['updated_by' => $actor->id, 'updated_at' => now()]);
+
+            TalentoOrderEventRecorder::registrar('task', $task->id, 'order.edited', null, null, $actor->id, null, [
+                'campo' => 'notas',
+                'de'    => self::recorta($antes),
+                'a'     => self::recorta($nueva),
+            ]);
+
+            return ['ok' => true, 'codigo' => 200, 'cambio' => true];
+        });
+    }
+
     /**
      * Borrado lógico con motivo. $motivo ∈ MOTIVOS_ELIMINACION; con 'otro' el detalle es obligatorio.
      *

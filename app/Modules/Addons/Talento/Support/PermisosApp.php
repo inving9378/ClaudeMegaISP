@@ -17,16 +17,19 @@ final class PermisosApp
     public const MAPA = 'talento.app.mapa';
     public const PROSPECTOS = 'talento.app.prospectos';
 
+    /** 3-dic-2026: subir evidencias desde la galería del teléfono (la foto queda marcada «de galería»). */
+    public const GALERIA = 'talento.app.galeria';
+
     /** Alta de prospectos del CRM: el mismo permiso que pide la pantalla «Crear prospecto». */
     public const CRM_ALTA = 'crm_add_crm';
 
     public const ROL_VENDEDOR = 'Vendedor';
 
-    /** @return array{ordenes: bool, mapa: bool, prospectos: bool} */
+    /** @return array{ordenes: bool, mapa: bool, prospectos: bool, galeria: bool} */
     public static function de(?User $user, ?TalentoColaborador $colaborador): array
     {
         if (! $user) {
-            return ['ordenes' => false, 'mapa' => false, 'prospectos' => false];
+            return ['ordenes' => false, 'mapa' => false, 'prospectos' => false, 'galeria' => false];
         }
         $actor = Actor::for($user);
 
@@ -35,7 +38,23 @@ final class PermisosApp
             'ordenes'    => $actor->esTecnico() || $user->can(self::ORDENES),
             'mapa'       => app(MapaCampoService::class)->veMapa($user, $colaborador),
             'prospectos' => self::prospecta($user),
+            'galeria'    => self::galeria($user, $colaborador),
         ];
+    }
+
+    /**
+     * Subir evidencias desde la galería (pedido del jefe de planta externa, 3-dic-2026): el jefe de un área (su
+     * supervisor en Talento) o quien tenga el permiso talento.app.galeria. Los demás, solo con la cámara de la app.
+     */
+    public static function galeria(User $user, ?TalentoColaborador $colaborador = null): bool
+    {
+        if ($user->can(self::GALERIA)) {
+            return true;
+        }
+        $colaboradorId = $colaborador?->id ?? TalentoColaborador::where('user_id', $user->id)->value('id');
+
+        return $colaboradorId !== null
+            && \App\Modules\Addons\Talento\Models\TalentoArea::activas()->where('supervisor_colaborador_id', $colaboradorId)->exists();
     }
 
     /** Quien tiene el rol Vendedor (aunque su puesto principal sea otro, p. ej. Mostrador) o el permiso de la app. */

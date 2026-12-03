@@ -447,13 +447,35 @@ class TalentoMobileApiController extends Controller
             // revisión en la app (RevisionOrdenesAppService): quien gestiona órdenes, todas; un supervisor, las de su gente.
             $deSuGente = app(RevisionOrdenesAppService::class)->detalle($request->user(), $id);
             if ($deSuGente) {
-                return response()->json(['ot' => array_merge($deSuGente, ['solo_ver' => true, 'puede_reasignar' => $this->puedeReasignar($request, $id)])]);
+                return response()->json(['ot' => array_merge($deSuGente, ['solo_ver' => true, 'puede_reasignar' => $this->puedeReasignar($request, $id)], $this->notaEditable($request, $id))]);
             }
 
             return response()->json(['message' => 'OT no encontrada.'], 404);
         }
 
-        return response()->json(['ot' => $detail + ['puede_reasignar' => $this->puedeReasignar($request, $id)]]);
+        return response()->json(['ot' => $detail + ['puede_reasignar' => $this->puedeReasignar($request, $id)] + $this->notaEditable($request, $id)]);
+    }
+
+    /** 3-dic-2026: ¿la app le ofrece «Editar nota»? Y la nota sola (con plantilla, el bloque NOTAS) para editarla. */
+    private function notaEditable(Request $request, int $id): array
+    {
+        $task = \App\Models\Task::whereNotNull('talento_type_id')->find($id);
+        $ordenes = app(\App\Modules\Addons\Talento\Services\OrdenPendienteService::class);
+
+        return $task ? ['puede_editar_nota' => $ordenes->puedeEditarNota($task, $request->user()), 'nota_orden' => $ordenes->notaDe($task)]
+            : ['puede_editar_nota' => false];
+    }
+
+    /** PUT /ots/{id}/nota-orden — la nota de la orden, con la misma regla que la web (OrdenPendienteService). */
+    public function notaOrden(Request $request, int $id)
+    {
+        $data = $request->validate(['nota' => 'nullable|string|max:5000'], ['nota.max' => 'La nota no puede pasar de 5,000 letras.']);
+        $r = app(\App\Modules\Addons\Talento\Services\OrdenPendienteService::class)->editarNota($id, $data['nota'] ?? null, $request->user());
+        if (! $r['ok']) {
+            return response()->json(['message' => $r['mensaje']], $r['codigo']);
+        }
+
+        return response()->json(['ok' => true, 'cambio' => $r['cambio']] + $this->notaEditable($request, $id));
     }
 
     /** 2-dic-2026: ¿la app le ofrece «Cambiar a quién está asignada»? La regla completa está en reasignarEnApp. */
@@ -713,6 +735,11 @@ class TalentoMobileApiController extends Controller
 
         $colaborador = $this->resolveColaborador($request);
         if (! $colaborador) return $this->noColaborador();
+
+        // 3-dic-2026: la foto de la galería solo la sube quien tiene permiso (jefe del área o talento.app.galeria).
+        if ($request->input('origen_captura') === 'galeria' && ! PermisosApp::galeria($request->user(), $colaborador)) {
+            return response()->json(['message' => 'No tienes permiso para subir fotos de la galería; tómala con la cámara de la app.', 'code' => 'GALERIA_SIN_PERMISO'], 403);
+        }
 
         // Idempotencia: si ya existe un media con este client_uuid, devolver el previo
         if ($request->client_uuid) {

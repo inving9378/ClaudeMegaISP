@@ -106,6 +106,29 @@ class TalentoMobileMapaController extends Controller
         return response()->json(['carpeta' => $this->carpetas->resumen($carpeta->fresh())]);
     }
 
+    /**
+     * POST /talento/api/carpetas/{id}/completar — 3-dic-2026 (jefe de planta externa: «no eliminar, pero que salgan
+     * como completadas»). Pasa a «Completadas» con sus pines y órdenes; nada se borra. La que ya tiene todo cerrado
+     * sale completada sola, sin esto.
+     */
+    public function completar(Request $request, int $id)
+    {
+        $carpeta = $this->suya($request, $id);
+        abort_if($carpeta->archivada_at !== null, 422, 'La carpeta está archivada; sácala del archivo primero.');
+        $this->carpetas->completar($carpeta, $request->user());
+
+        return response()->json(['carpeta' => $this->carpetas->resumen($carpeta->fresh())]);
+    }
+
+    /** POST /talento/api/carpetas/{id}/reabrir — vuelve a recibir pines. */
+    public function reabrir(Request $request, int $id)
+    {
+        $carpeta = $this->suya($request, $id);
+        $this->carpetas->reabrir($carpeta, $request->user());
+
+        return response()->json(['carpeta' => $this->carpetas->resumen($carpeta->fresh())]);
+    }
+
     /** GET /talento/api/carpetas/categorias — con su carpeta (`grupo`), que la app muestra primero (25-nov-2026). */
     public function categorias(Request $request)
     {
@@ -130,6 +153,7 @@ class TalentoMobileMapaController extends Controller
     public function agregarPin(Request $request, int $id)
     {
         $carpeta = $this->borrador($request, $id);
+        abort_if($carpeta->completada_at !== null, 422, 'La carpeta está completada; reábrela para agregarle pines.');
         $data = $request->validate([
             'lat'          => 'required|numeric|between:-90,90',
             'lng'          => 'required|numeric|between:-180,180',

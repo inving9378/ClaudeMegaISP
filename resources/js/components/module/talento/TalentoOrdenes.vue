@@ -555,7 +555,23 @@
                 <small class="text-muted">por {{ detail.order.validated_by?.name }}</small>
               </div>
               <!-- Item #1200: en órdenes con plantilla, la descripción es el texto armado que ve el técnico. -->
-              <div class="col-12" v-if="detail.order.notes && !detail.order.datos"><strong>Notas:</strong> {{ detail.order.notes }}</div>
+              <div class="col-12" v-if="detail.order.notes && !detail.order.datos && !detail.order.puede_editar_nota"><strong>Notas:</strong> {{ detail.order.notes }}</div>
+              <!-- 3-dic-2026 (jefe de planta externa): quien creó la orden o su jefe editan la nota hasta que se valide. -->
+              <div class="col-12" v-if="detail.order.puede_editar_nota">
+                <template v-if="!notaEdit.abierta">
+                  <strong>Notas:</strong> {{ (detail.order.datos ? detail.order.nota_orden : detail.order.notes) || 'Sin nota' }}
+                  <button type="button" class="tc-btn ms-2" @click="abrirNota"><i class="fa fa-pen me-1"></i>Editar nota</button>
+                </template>
+                <div v-else>
+                  <label class="form-label small mb-1" for="ord-nota-editar">Nota de la orden</label>
+                  <textarea id="ord-nota-editar" v-model="notaEdit.texto" class="form-control form-control-sm" rows="3" maxlength="5000"></textarea>
+                  <div v-if="notaEdit.error" class="text-danger small mt-1">{{ notaEdit.error }}</div>
+                  <div class="mt-2">
+                    <button type="button" class="tc-btn tc-btn-ok" :disabled="notaEdit.guardando" @click="guardarNota">Guardar nota</button>
+                    <button type="button" class="tc-btn ms-1" :disabled="notaEdit.guardando" @click="notaEdit.abierta = false">Cancelar</button>
+                  </div>
+                </div>
+              </div>
               <div class="col-12" v-if="detail.order.eliminada">
                 <div class="alert alert-secondary py-2 small mb-0">
                   <i class="fa fa-trash-alt me-1"></i>Eliminada el {{ formatDatetime(detail.order.eliminada.cuando) }}
@@ -1051,6 +1067,8 @@ export default {
   },
   data() {
     return {
+      // 3-dic-2026: editar la nota desde el detalle.
+      notaEdit: { abierta: false, texto: "", guardando: false, error: "" },
       // "Nueva orden" es una acción de GESTIÓN, no de ver-lo-mío — un técnico
       // no debe poder crearse órdenes a sí mismo. talento.work_orders.manage
       // ya está acotado a super-administrator/DESARROLLADOR (David, 28-sep:
@@ -1311,6 +1329,8 @@ export default {
     },
   },
   watch: {
+    // Al abrir otra orden se cierra el editor de la nota.
+    'detail.order.id'() { this.notaEdit = { abierta: false, texto: "", guardando: false, error: "" }; },
     // #1227: el aviso de choque deja de ser cierto en cuanto se cambia la fecha o la persona. Hasta el
     // 11-nov este par vivía en un segundo `watch:` del componente, que este de abajo pisaba.
     'createModal.scheduled_at'() { this.limpiarChoque(); },
@@ -1397,6 +1417,24 @@ export default {
     this.abrirDesdePin();
   },
   methods: {
+    abrirNota() {
+      const o = this.detail.order;
+      this.notaEdit = { abierta: true, texto: (o.datos ? o.nota_orden : o.notes) || "", guardando: false, error: "" };
+    },
+    async guardarNota() {
+      this.notaEdit.guardando = true;
+      this.notaEdit.error = "";
+      try {
+        const { data } = await axios.put(`/talento/api/ordenes/${this.detail.ref ?? this.detail.order.id}/nota`, { nota: this.notaEdit.texto });
+        this.detail = { ...this.detail, order: data };
+        this.notaEdit.abierta = false;
+        this.load();
+      } catch (e) {
+        this.notaEdit.error = e.response?.data?.error ?? e.response?.data?.message ?? "No se pudo guardar la nota.";
+      } finally {
+        this.notaEdit.guardando = false;
+      }
+    },
     // 30-nov-2026: el supervisor autoriza o descarta un aviso de la evidencia (queda en la bitácora de la orden).
     async resolverAviso(a, estado) {
       const motivo = window.prompt(estado === 'autorizada' ? `¿Por qué autorizas «${a.titulo}»?` : `¿Por qué descartas «${a.titulo}»?`);

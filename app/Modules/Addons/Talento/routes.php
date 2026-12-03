@@ -206,6 +206,8 @@ Route::middleware(['web', 'auth', 'check_route_permission'])
             Route::get('/ordenes/ticket/{ticketId}',        [TalentoWorkOrderController::class, 'ordenesDeTicket']);
             Route::get('/ordenes/{id}',                     [TalentoWorkOrderController::class, 'show']);
             Route::put('/ordenes/{id}',                     [TalentoWorkOrderController::class, 'update']);
+            // 3-dic-2026: editar solo la nota (quien la creó o su jefe, hasta que se valide).
+            Route::put('/ordenes/{id}/nota',                [TalentoWorkOrderController::class, 'nota']);
             // #1225: eliminar (borrado lógico con motivo) una orden pendiente; el controller exige talento.ordenes.eliminar.
             Route::delete('/ordenes/{id}',                  [TalentoWorkOrderController::class, 'destroy']);
             Route::post('/ordenes/{id}/restaurar',          [TalentoWorkOrderController::class, 'restaurar'])->whereNumber('id'); // #1860
@@ -680,6 +682,8 @@ Route::middleware(['auth:sanctum', 'talento.cuenta_activa', 'talento.idempotente
         Route::post('/ots/{id}/correccion/enviar',    [TalentoMobileApiController::class, 'enviarCorreccion'])->whereNumber('id');
         // #1202: datos de la plantilla que el técnico captura al cerrar (campos y materiales usados).
         Route::put('/ots/{id}/datos-cierre',          [TalentoMobileApiController::class, 'guardarDatosCierre'])->whereNumber('id');
+        // 3-dic-2026: editar la nota de la orden desde la app (quien la creó o su jefe, hasta que se valide).
+        Route::put('/ots/{id}/nota-orden',            [TalentoMobileApiController::class, 'notaOrden'])->whereNumber('id');
         Route::post('/ots/{id}/iniciar',              [TalentoMobileApiController::class, 'iniciarOT']);
         Route::post('/ots/{id}/completar',            [TalentoMobileApiController::class, 'completarOT']);
         // 2-dic-2026 (jefe de planta externa): cambiar a quién está asignada una orden desde la app.
@@ -710,6 +714,9 @@ Route::middleware(['auth:sanctum', 'talento.cuenta_activa', 'talento.idempotente
         Route::patch('/carpetas/{id}',                [TalentoMobileMapaController::class, 'renombrar'])->whereNumber('id');
         Route::post('/carpetas/{id}/archivar',        [TalentoMobileMapaController::class, 'archivar'])->whereNumber('id');
         Route::post('/carpetas/{id}/desarchivar',     [TalentoMobileMapaController::class, 'desarchivar'])->whereNumber('id');
+        // 3-dic-2026: marcar una carpeta como completada (sin borrar nada) y reabrirla.
+        Route::post('/carpetas/{id}/completar',       [TalentoMobileMapaController::class, 'completar'])->whereNumber('id');
+        Route::post('/carpetas/{id}/reabrir',         [TalentoMobileMapaController::class, 'reabrir'])->whereNumber('id');
         // 23-nov-2026 (#1313): la ruta que graba el teléfono durante el recorrido, por tandas.
         Route::post('/carpetas/{id}/puntos',          [TalentoMobileMapaController::class, 'puntos'])->whereNumber('id');
         // 26-nov-2026: la ruta que el jefe dibuja en la carpeta para su gente (se mide al guardar).

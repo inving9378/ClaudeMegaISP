@@ -1328,6 +1328,20 @@ class OrdenTrabajoUnifiedService
             return $rechazo;
         }
 
+        // 3-dic-2026: la foto de la galería lleva la fecha y el lugar en que se tomó (de la propia foto, si los trae);
+        // si no, la fecha que manda el teléfono y el lugar desde donde se subió. El sello dice «De galería».
+        $galeria = ($data['origen_captura'] ?? null) === 'galeria';
+        if ($galeria) {
+            // El mismo lector de EXIF que las fotos de los pines de planta externa.
+            $exif = \App\Modules\Addons\Talento\Support\ExifFoto::leer($file->getRealPath());
+            if ($exif['tomada_at'] && $exif['tomada_at']->lte(now()->addMinutes(10))) {
+                $data['captured_at'] = $exif['tomada_at']->toIso8601String();
+            }
+            if ($exif['lat'] !== null) {
+                [$data['lat'], $data['lng'], $data['_lugar_de_la_foto']] = [$exif['lat'], $exif['lng'], true];
+            }
+        }
+
         $lat      = (float)$data['lat'];
         $lng      = (float)$data['lng'];
         $accuracy = isset($data['accuracy']) ? (float)$data['accuracy'] : null;
@@ -1368,9 +1382,11 @@ class OrdenTrabajoUnifiedService
             'file_path'           => $path,
             'captured_lat'        => $lat,
             'captured_lng'        => $lng,
-            'captured_at'         => now(),   // #1734: se sustituye por la hora del teléfono en horaCapturaColumnas()
+            // #1734 quería la hora del teléfono, pero con `+` la de esta línea gana. 3-dic-2026: la de la galería sí
+            // guarda la fecha en que se tomó (de la foto o del teléfono), que puede ser de otro día.
+            'captured_at'         => $galeria ? ($this->horaCapturaColumnas($data)['captured_at'] ?? now()) : now(),
             'server_captured_at'  => now(),
-            'captured_in_app'     => true,
+            'captured_in_app'     => ! $galeria,
             'watermark_applied'   => true,
             'location_flagged'    => $locationFlagged,
             'is_mock_location'    => $isMock,
@@ -2766,9 +2782,19 @@ class OrdenTrabajoUnifiedService
         }
         $u = DB::table('users')->where('id', $userId)->first(['name', 'father_last_name']);
         $tecnico = $u ? trim($u->name . ' ' . $u->father_last_name) : '';
+        $lugar = number_format($lat, 5, '.', '') . ', ' . number_format($lng, 5, '.', '');
+
+        // 3-dic-2026: la de la galería dice que lo es y cuándo se tomó (aunque sea de otro día); el lugar, si no venía
+        // en la foto, es desde donde se subió.
+        if (($data['origen_captura'] ?? null) === 'galeria') {
+            $tomada = isset($col['captured_at']) ? 'tomada ' . $col['captured_at']->format('d/m/Y H:i') : 'sin fecha de la foto';
+
+            return 'OT #' . $ordenId . ($tecnico !== '' ? ' · ' . $tecnico : '') . "\n"
+                . 'De galería · ' . $tomada . ' · ' . $lugar . (empty($data['_lugar_de_la_foto']) ? ' (al subir)' : '');
+        }
 
         return 'OT #' . $ordenId . ($tecnico !== '' ? ' · ' . $tecnico : '') . "\n"
-            . 'Meganet ISP · ' . $hora->format('d/m/Y H:i:s') . ' · ' . number_format($lat, 5, '.', '') . ', ' . number_format($lng, 5, '.', '');
+            . 'Meganet ISP · ' . $hora->format('d/m/Y H:i:s') . ' · ' . $lugar;
     }
 
     private function horaCapturaColumnas(array $data): array

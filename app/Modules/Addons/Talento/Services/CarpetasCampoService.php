@@ -130,6 +130,44 @@ class CarpetasCampoService
         $carpeta->update(['archivada_at' => null, 'archivada_por' => null, 'updated_by' => $por->id]);
     }
 
+    /**
+     * 3-dic-2026 (jefe de planta externa: «no eliminar, pero que salgan como completadas»): se marca completada a mano
+     * aunque le quede algo abierto (p. ej. el trabajo se terminó por otro lado). No recibe pines nuevos hasta reabrirla.
+     */
+    public function completar(TalentoRecorrido $carpeta, User $por): void
+    {
+        if (Schema::hasColumn('talento_recorridos', 'completada_at') && $carpeta->completada_at === null) {
+            $carpeta->update(['completada_at' => now(), 'completada_por' => $por->id, 'updated_by' => $por->id]);
+        }
+    }
+
+    public function reabrir(TalentoRecorrido $carpeta, User $por): void
+    {
+        if (Schema::hasColumn('talento_recorridos', 'completada_at')) {
+            $carpeta->update(['completada_at' => null, 'completada_por' => null, 'updated_by' => $por->id]);
+        }
+    }
+
+    /**
+     * Todo cerrado: tiene pines o la orden de su ruta, y cada pin está hecho, descartado o con su orden validada (o
+     * eliminada), igual que la orden de la ruta. Es lo que la app pinta como «cerrado».
+     */
+    public static function todoCerrado(array $resumen): bool
+    {
+        $cerrada = fn (?array $orden) => $orden !== null && (($orden['validada'] ?? false) || ($orden['estado'] ?? null) === 'Eliminada');
+        $pines = $resumen['pines'] ?? [];
+        if (! $pines && ($resumen['ruta_orden'] ?? null) === null) {
+            return false;
+        }
+        foreach ($pines as $p) {
+            if (! in_array($p['estado'] ?? null, ['hecho', 'descartado'], true) && ! $cerrada($p['orden'] ?? null)) {
+                return false;
+            }
+        }
+
+        return ($resumen['ruta_orden'] ?? null) === null || $cerrada($resumen['ruta_orden']);
+    }
+
     public function carpetaDe(TalentoColaborador $colaborador, int $id): ?TalentoRecorrido
     {
         return TalentoRecorrido::where('colaborador_id', $colaborador->id)->where('fuente', 'app')->find($id);
@@ -266,12 +304,14 @@ class CarpetasCampoService
             ->get(['id', 'name', 'father_last_name'])
             ->mapWithKeys(fn ($u) => [$u->id => trim($u->name . ' ' . $u->father_last_name)]);
 
-        return [
+        $resumen = [
             'id'         => $carpeta->id,
             'titulo'     => $carpeta->titulo,
             'estado'     => $carpeta->estado,
             'enviada_at' => $carpeta->enviado_at?->format('Y-m-d H:i'),
             'archivada_at' => $carpeta->archivada_at?->format('Y-m-d H:i'),
+            // 3-dic-2026: completada a mano (fecha) o sola, cuando ya tiene todo cerrado (ver abajo).
+            'completada_at' => $carpeta->completada_at?->format('Y-m-d H:i'),
             // 23-nov-2026 (#1313): la ruta grabada en el teléfono (línea simplificada) y sus paradas.
             'grabacion'   => $carpeta->grabacion,
             'distancia_m' => (int) $carpeta->distancia_m,
@@ -297,6 +337,10 @@ class CarpetasCampoService
                 'orden'       => $this->estadoOrden($h->ordenes->pluck('tarea_id')->map(fn ($id) => $tareas->get($id))->filter(), $asignados, $nombres),
             ])->all(),
         ];
+        $resumen['todo_cerrado'] = self::todoCerrado($resumen);
+        $resumen['completada'] = $resumen['completada_at'] !== null || $resumen['todo_cerrado'];
+
+        return $resumen;
     }
 
     /**

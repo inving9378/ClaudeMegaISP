@@ -801,7 +801,39 @@ class TalentoWorkOrderController extends Controller
             403
         );
 
-        return response()->json($data);
+        return response()->json($data + $this->notaEditable($data));
+    }
+
+    /** 3-dic-2026: si quien la ve puede editar la nota, y la nota sola (con plantilla, el bloque NOTAS). */
+    private function notaEditable(array $data): array
+    {
+        if (($data['_source'] ?? null) !== 'task') {
+            return ['puede_editar_nota' => false];
+        }
+        $task = Task::find((int) $data['id']);
+        $ordenes = app(OrdenPendienteService::class);
+
+        return $task ? ['puede_editar_nota' => $ordenes->puedeEditarNota($task, auth()->user()), 'nota_orden' => $ordenes->notaDe($task)]
+            : ['puede_editar_nota' => false];
+    }
+
+    /**
+     * PUT /talento/api/ordenes/{id}/nota — editar solo la nota de la orden (3-dic-2026, jefe de planta externa).
+     * Quién y hasta cuándo lo decide OrdenPendienteService::puedeEditarNota; queda en la bitácora de la orden.
+     */
+    public function nota(Request $request, $id, OrdenPendienteService $ordenes)
+    {
+        $this->authorize('talento.work_orders.view');
+        $data = $request->validate(['nota' => 'nullable|string|max:5000'], ['nota.max' => 'La nota no puede pasar de 5,000 letras.']);
+        [$ordenId] = $this->ref($id);
+
+        $r = $ordenes->editarNota((int) $ordenId, $data['nota'] ?? null, auth()->user());
+        if (! $r['ok']) {
+            return response()->json(['error' => $r['mensaje']], $r['codigo']);
+        }
+        $orden = $this->unified->showForAdmin($ordenId, OrdenReferencia::ORIGEN_TAREA) ?? [];
+
+        return response()->json($orden + $this->notaEditable($orden) + ['cambio' => $r['cambio']]);
     }
 
     /**

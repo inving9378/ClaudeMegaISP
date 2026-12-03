@@ -27,7 +27,7 @@ class TalentoRecorrido extends BaseModel
         'iniciado_at', 'terminado_at', 'recorte_desde', 'recorte_hasta', 'puntos_total', 'puntos',
         'distancia_m', 'geometria', 'muestra', 'bbox', 'paradas', 'ruta_trazada', 'ruta_trazada_m', 'ruta_tarea_id', 'grabacion', 'archivo_ruta', 'archivo_nombre',
         'archivo_bytes', 'archivo_sha256', 'enviado_at', 'enviado_por', 'evaluado_at', 'evaluado_por',
-        'archivada_at', 'archivada_por', 'created_by', 'updated_by',
+        'archivada_at', 'archivada_por', 'completada_at', 'completada_por', 'created_by', 'updated_by',
     ];
 
     protected $casts = [
@@ -49,6 +49,7 @@ class TalentoRecorrido extends BaseModel
         'terminado_at'   => 'datetime',
         'enviado_at'     => 'datetime',
         'archivada_at'   => 'datetime',
+        'completada_at'  => 'datetime',
         'evaluado_at'    => 'datetime',
     ];
 

@@ -2736,6 +2736,7 @@ return [
         '/talento/api/ordenes',
         '/talento/api/ordenes/{id}',
         '/talento/api/ordenes/{id}/restaurar', // #1860 (el controller exige talento.ordenes.eliminar)
+        '/talento/api/ordenes/{id}/nota', // 3-dic-2026: la regla de quién la edita está en OrdenPendienteService::puedeEditarNota
         // "Asignar trabajo" desde la ficha del cliente o del prospecto (2026-10-22).
         '/talento/api/ordenes/asignables',
         // #1324: quiénes marcaron asistencia hoy en «Nueva orden» (el controller acota a su equipo si no gestiona).
