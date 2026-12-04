@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Modules\Addons\VoIP\Models\Troncal;
 use App\Modules\Addons\VoIP\Services\AsteriskProvisioningService;
 use App\Modules\Addons\VoIP\Services\DialplanGeneratorService;
+use App\Modules\Addons\VoIP\Services\EstadoTroncales;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
@@ -14,9 +15,24 @@ use Illuminate\Support\Facades\Log;
 
 class TroncalController extends Controller
 {
+    /** Mensajes de validación en palabras de la pantalla. */
+    private const MENSAJES = [
+        'nombre.required'      => 'Ponle un nombre para reconocerla.',
+        'nombre.unique'        => 'Ya hay una troncal con ese nombre.',
+        'host.required'        => 'Falta el servidor del proveedor.',
+        'usuario.required_if'  => 'Falta el usuario que te dio el proveedor.',
+        'secret.required_if'   => 'Falta la contraseña que te dio el proveedor.',
+        'secret.required'      => 'Falta la contraseña que te dio el proveedor.',
+        'secret.min'           => 'La contraseña es muy corta (mínimo 4 caracteres).',
+        'puerto.integer'       => 'El puerto es un número (normalmente 5060).',
+        'puerto.min'           => 'El puerto va de 1 a 65535 (normalmente 5060).',
+        'puerto.max'           => 'El puerto va de 1 a 65535 (normalmente 5060).',
+    ];
+
     public function __construct(
         private AsteriskProvisioningService $provisioner,
         private DialplanGeneratorService $generator,
+        private EstadoTroncales $estados,
     ) {}
 
     // ── Vista ────────────────────────────────────────────────────────────────
@@ -37,7 +53,10 @@ class TroncalController extends Controller
             return response()->json(['error' => 'Forbidden'], 403);
         }
 
-        $troncales = Troncal::with('grupoEntrante')->orderBy('nombre')->get()->map(function (Troncal $t) {
+        $lista   = Troncal::with('grupoEntrante')->orderBy('nombre')->get();
+        $estados = $this->estados->de($lista);
+
+        $troncales = $lista->map(function (Troncal $t) use ($estados) {
             return [
                 'id'                   => $t->id,
                 'nombre'               => $t->nombre,
@@ -57,11 +76,87 @@ class TroncalController extends Controller
                 'activo'               => $t->activo,
                 'provisionado_at'      => $t->provisionado_at?->toDateTimeString(),
                 'endpoint_id'          => $t->endpointId(),
-                'tiene_secret'         => ! empty($t->attributes['secret'] ?? null),
+                'tiene_secret'         => ! empty($t->getAttributes()['secret'] ?? null),
+                // Lo que de verdad pasa en Asterisk (registrada, rechazada y por qué…).
+                'estado'               => $estados[$t->id],
             ];
         });
 
         return response()->json($troncales);
+    }
+
+    /** Estado real de todas las troncales en Asterisk (la pantalla lo pide cada pocos segundos). */
+    public function estados(): JsonResponse
+    {
+        if (! auth()->user()->can('voip.troncales.view')) {
+            return response()->json(['error' => 'Forbidden'], 403);
+        }
+
+        // Lo que Asterisk no aceptó por estar ocupado se reintenta aquí también (una vez por
+        // minuto como mucho): sin el programador de Laravel se quedaba «cargando» para siempre.
+        $this->provisioner->aplicarPendientesSiToca();
+
+        return response()->json([
+            'troncales' => $this->estados->de(Troncal::orderBy('id')->get()),
+            'central'   => $this->central(),
+        ]);
+    }
+
+    /** Lo que le pasa a la central en general: ataque SIP y recargas que esperan turno. */
+    private function central(): array
+    {
+        $pendientes = array_keys(array_filter(
+            AsteriskProvisioningService::MODULOS_PENDIENTES,
+            fn ($clave) => Cache::has($clave),
+            ARRAY_FILTER_USE_KEY
+        ));
+
+        return [
+            'ataque'     => app(\App\Modules\Addons\VoIP\Services\AtaquesSip::class)->resumen(),
+            'pendientes' => $pendientes,
+        ];
+    }
+
+    /**
+     * Lo que se le contesta a la pantalla después de guardar: la troncal, qué pasó en Asterisk
+     * y su estado real en ese momento.
+     *
+     * @param  array{estado: string, mensaje: string}|null  $asterisk
+     */
+    private function respuesta(Troncal $troncal, ?array $asterisk, int $codigo = 200): JsonResponse
+    {
+        $troncal = $troncal->fresh('grupoEntrante');
+
+        return response()->json([
+            'ok'       => true,
+            'troncal'  => [
+                'id' => $troncal->id, 'nombre' => $troncal->nombre, 'activo' => $troncal->activo,
+                'provisionado_at' => $troncal->provisionado_at?->toDateTimeString(),
+            ],
+            // null = no hubo que tocar Asterisk (cambio de nombre, troncal apagada…)
+            'asterisk' => $asterisk,
+            'estado'   => $this->estados->de([$troncal])[$troncal->id],
+            // Compatibilidad con la pantalla anterior.
+            'provision_error' => ($asterisk['estado'] ?? 'ok') === 'error' ? $asterisk['mensaje'] : null,
+        ], $codigo);
+    }
+
+    /**
+     * Aplica la troncal en Asterisk sin dejar que una falla de la central tumbe el guardado.
+     *
+     * @return array{estado: string, mensaje: string}
+     */
+    private function aplicar(Troncal $troncal): array
+    {
+        try {
+            return $troncal->activo
+                ? $this->provisioner->provisionar($troncal->fresh())
+                : $this->provisioner->desprovisionar($troncal);
+        } catch (\Throwable $e) {
+            Log::warning("VoIP: no se pudo aplicar la troncal #{$troncal->id} en Asterisk: {$e->getMessage()}");
+
+            return ['estado' => 'error', 'mensaje' => $e->getMessage()];
+        }
     }
 
     public function store(Request $request): JsonResponse
@@ -78,39 +173,24 @@ class TroncalController extends Controller
             'proposito'         => 'nullable|in:registro_ucm,saliente_cobranza,saliente_avisos,saliente_anuncio,saliente_corte',
             'host'              => 'required|string|max:255',
             'puerto'            => 'nullable|integer|min:1|max:65535',
-            'usuario'           => 'nullable|string|max:100',
-            'secret'            => 'nullable|string|min:4',
+            // Una troncal «con usuario y contraseña» sin ellos se guardaba y nunca registraba.
+            'usuario'           => 'nullable|required_if:tipo,registro|string|max:100',
+            'secret'            => 'nullable|required_if:tipo,registro|string|min:4',
             'contexto'          => 'nullable|string|max:100',
             'did'               => 'nullable|string|max:50',
             'grupo_entrante_id' => 'nullable|integer|exists:voip_grupos_timbrado,id',
             'codecs'            => 'nullable|string|max:100',
             'transporte'        => 'nullable|string|max:100',
             'activo'            => 'nullable|boolean',
-        ]);
+        ], self::MENSAJES);
 
         $troncal = Troncal::create($data);
         $this->generarDialplan();
 
-        $provisionError = null;
-        if ($troncal->activo) {
-            try {
-                // fresh(): con los valores por omisión de la base (contexto, transporte…).
-                $this->provisioner->provisionar($troncal->fresh());
-                $troncal->refresh();
-            } catch (\Throwable $e) {
-                Log::warning("VoIP: auto-provisión falló para nueva troncal #{$troncal->id}: {$e->getMessage()}");
-                $provisionError = $e->getMessage();
-            }
-        }
+        // fresh() dentro de aplicar(): con los valores por omisión de la base (contexto, transporte…).
+        $asterisk = $troncal->fresh()->activo ? $this->aplicar($troncal) : null;
 
-        return response()->json(array_merge(
-            $troncal->only([
-                'id', 'nombre', 'proveedor', 'tipo', 'direccion', 'proposito',
-                'host', 'puerto', 'usuario', 'contexto', 'did',
-                'grupo_entrante_id', 'codecs', 'transporte', 'activo', 'provisionado_at',
-            ]),
-            ['provision_error' => $provisionError]
-        ), 201);
+        return $this->respuesta($troncal, $asterisk, 201);
     }
 
     public function update(Request $request, Troncal $troncal): JsonResponse
@@ -127,15 +207,19 @@ class TroncalController extends Controller
             'proposito'         => 'nullable|in:registro_ucm,saliente_cobranza,saliente_avisos,saliente_anuncio,saliente_corte',
             'host'              => 'required|string|max:255',
             'puerto'            => 'nullable|integer|min:1|max:65535',
-            'usuario'           => 'nullable|string|max:100',
-            'secret'            => 'nullable|string|min:4',
+            'usuario'           => 'nullable|required_if:tipo,registro|string|max:100',
+            // Al editar, vacía = se queda la que tenía; solo se exige si no tenía ninguna.
+            'secret'            => [
+                'nullable', 'string', 'min:4',
+                \Illuminate\Validation\Rule::requiredIf(fn () => $request->input('tipo') === 'registro' && empty($troncal->getAttributes()['secret'] ?? null)),
+            ],
             'contexto'          => 'nullable|string|max:100',
             'did'               => 'nullable|string|max:50',
             'grupo_entrante_id' => 'nullable|integer|exists:voip_grupos_timbrado,id',
             'codecs'            => 'nullable|string|max:100',
             'transporte'        => 'nullable|string|max:100',
             'activo'            => 'nullable|boolean',
-        ]);
+        ], self::MENSAJES);
 
         // No sobreescribir el secret cifrado si llega vacío
         if (empty($data['secret'])) {
@@ -154,21 +238,22 @@ class TroncalController extends Controller
             }
         }
 
+        $estabaActiva = (bool) $troncal->activo;
         $troncal->update($data);
         $this->generarDialplan();
 
-        $provisionError = null;
-        if ($cambioAsterisk && $troncal->fresh()->activo) {
-            try {
-                $this->provisioner->provisionar($troncal->fresh());
-            } catch (\Throwable $e) {
-                Log::warning("VoIP: re-provisión falló para troncal #{$troncal->id}: {$e->getMessage()}");
+        // Se toca Asterisk si cambió algo que él usa, si se prendió o apagó, o si la troncal
+        // activa todavía no estaba en Asterisk (antes eso solo pasaba con «Provisionar»).
+        $troncal->refresh();
+        $asterisk = null;
+        if ($cambioAsterisk || $estabaActiva !== (bool) $troncal->activo || ($troncal->activo && ! $troncal->provisionado_at)) {
+            $asterisk = $this->aplicar($troncal);
+            if ($asterisk['estado'] === 'error' && $troncal->activo) {
                 $troncal->update(['provisionado_at' => null]);
-                $provisionError = $e->getMessage();
             }
         }
 
-        return response()->json(['ok' => true, 'provision_error' => $provisionError]);
+        return $this->respuesta($troncal, $asterisk);
     }
 
     public function destroy(Troncal $troncal): JsonResponse
@@ -177,18 +262,20 @@ class TroncalController extends Controller
             return response()->json(['error' => 'Forbidden'], 403);
         }
 
-        if ($troncal->estiProvisionada()) {
-            try {
-                $this->provisioner->desprovisionar($troncal);
-            } catch (\Throwable $e) {
-                Log::warning("VoIP: no se pudo desprovisionar {$troncal->nombre} al eliminar: {$e->getMessage()}");
-            }
+        // Siempre se quita de Asterisk (aunque aquí dijera «sin provisionar»: pudo quedar ahí
+        // de antes) y se avisa si no se pudo, en vez de callarlo.
+        $asterisk = null;
+        try {
+            $asterisk = $this->provisioner->desprovisionar($troncal);
+        } catch (\Throwable $e) {
+            Log::warning("VoIP: no se pudo quitar {$troncal->nombre} de Asterisk al eliminarla: {$e->getMessage()}");
+            $asterisk = ['estado' => 'error', 'mensaje' => $e->getMessage()];
         }
 
         $troncal->delete();
         $this->generarDialplan();
 
-        return response()->json(['ok' => true]);
+        return response()->json(['ok' => true, 'asterisk' => $asterisk]);
     }
 
     // ── Provisión ────────────────────────────────────────────────────────────
@@ -199,16 +286,14 @@ class TroncalController extends Controller
             return response()->json(['error' => 'Forbidden'], 403);
         }
 
-        try {
-            $this->provisioner->provisionar($troncal);
-            return response()->json([
-                'ok'             => true,
-                'provisionado_at'=> $troncal->fresh()->provisionado_at?->toDateTimeString(),
-            ]);
-        } catch (\Throwable $e) {
-            Log::error("VoIP: error provisionando {$troncal->nombre}: {$e->getMessage()}");
-            return response()->json(['ok' => false, 'error' => $e->getMessage()], 500);
+        $this->generarDialplan();
+        $asterisk = $this->aplicar($troncal);
+        if ($asterisk['estado'] === 'error') {
+            return response()->json(['ok' => false, 'error' => $asterisk['mensaje'], 'asterisk' => $asterisk,
+                'estado' => $this->estados->de([$troncal->fresh()])[$troncal->id]], 500);
         }
+
+        return $this->respuesta($troncal, $asterisk);
     }
 
     public function desprovisionar(Troncal $troncal): JsonResponse
@@ -218,8 +303,7 @@ class TroncalController extends Controller
         }
 
         try {
-            $this->provisioner->desprovisionar($troncal);
-            return response()->json(['ok' => true]);
+            return response()->json(['ok' => true, 'asterisk' => $this->provisioner->desprovisionar($troncal)]);
         } catch (\Throwable $e) {
             Log::error("VoIP: error desprovisionando {$troncal->nombre}: {$e->getMessage()}");
             return response()->json(['ok' => false, 'error' => $e->getMessage()], 500);
@@ -236,20 +320,17 @@ class TroncalController extends Controller
 
         // Antes solo cambiaba el interruptor en MegaISP: la troncal seguía registrada en
         // Asterisk y recibiendo llamadas aunque aquí se viera apagada.
-        try {
-            $troncal->activo
-                ? $this->provisioner->provisionar($troncal->fresh())
-                : $this->provisioner->desprovisionar($troncal);
-            $this->generarDialplan();
-        } catch (\Throwable $e) {
-            Log::warning("VoIP: toggle de la troncal {$troncal->nombre} no se aplicó en Asterisk: {$e->getMessage()}");
-            return response()->json(['ok' => true, 'activo' => $troncal->activo,
-                'provisionado_at' => $troncal->fresh()->provisionado_at?->toDateTimeString(), 'warning' => $e->getMessage()]);
-        }
+        $asterisk = $this->aplicar($troncal);
+        $this->generarDialplan();
 
-        // La pantalla actualiza «Provisionada» con esto, sin recargar.
-        return response()->json(['ok' => true, 'activo' => $troncal->activo,
-            'provisionado_at' => $troncal->fresh()->provisionado_at?->toDateTimeString()]);
+        $r = $this->respuesta($troncal, $asterisk)->getData(true);
+
+        // La pantalla anterior leía estas llaves sueltas.
+        return response()->json($r + [
+            'activo'          => $troncal->fresh()->activo,
+            'provisionado_at' => $r['troncal']['provisionado_at'],
+            'warning'         => $asterisk['estado'] === 'error' ? $asterisk['mensaje'] : null,
+        ]);
     }
 
     // ── Tests de conectividad ─────────────────────────────────────────────────

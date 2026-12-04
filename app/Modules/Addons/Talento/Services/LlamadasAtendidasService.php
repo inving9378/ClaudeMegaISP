@@ -4,7 +4,7 @@ namespace App\Modules\Addons\Talento\Services;
 
 use App\Modules\Addons\Talento\Models\TalentoColaborador;
 use App\Modules\Addons\VoIP\Services\HistorialLlamadasService;
-use Carbon\Carbon;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -68,6 +68,8 @@ class LlamadasAtendidasService
             return [];
         }
 
+        // Illuminate\Support\Carbon: es lo que pide HistorialLlamadasService::llamadas() (la ventana
+        // de PayWeek llega como Carbon\Carbon; con ese tipo la lectura tronaba siempre, #2371).
         $desde = Carbon::parse($window['start_instant']);
         $hasta = Carbon::parse($window['end_instant']);
         $llave = $desde->toDateTimeString() . '|' . $hasta->toDateTimeString();

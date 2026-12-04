@@ -8,12 +8,22 @@ use App\Modules\Addons\VoIP\Models\Troncal;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Carbon;
 
 /**
  * Gestiona la provisión de troncales y extensiones PJSIP.
  *
  * Endpoints / auths / aors → ps_* en DB realtime (sin reload).
- * Registraciones salientes → archivo estático incluido en pjsip.conf + pjsip reload vía AMI.
+ * Registraciones salientes → archivo estático incluido en pjsip.conf + recarga SOLO del
+ * módulo de registraciones (res_pjsip_outbound_registration.so).
+ *
+ * 2026-12-03: antes se recargaba res_pjsip.so completo. Con la central bajo un ataque SIP
+ * esa recarga tardó 9 minutos en dev y, mientras, Asterisk rechazó todas las demás («A
+ * reload is in progress»); el código lo daba por hecho y la troncal nueva nunca se
+ * cargaba. La de registraciones solo toca eso: quitar una tardó 0.03 s con el ataque encima;
+ * dar de alta una, ~2 min (Asterisk espera su primer envío al proveedor). Si Asterisk está
+ * ocupado o no contesta a tiempo, la recarga queda pendiente y `voip:aplicar-pendientes` la
+ * reintenta cada minuto; la pantalla muestra «Cargando en Asterisk…» mientras tanto.
  */
 class AsteriskProvisioningService
 {
@@ -33,12 +43,36 @@ class AsteriskProvisioningService
     // TRONCALES
     // ─────────────────────────────────────────────────────────────────────────
 
-    public function provisionar(Troncal $troncal): void
-    {
-        if ($troncal->tipo === 'registro') {
-            $this->warnIfTransportMissing();
-        }
+    /**
+     * Recargas que Asterisk no aceptó (ocupado) y que se reintentan: `voip:aplicar-pendientes`
+     * cada minuto y la pantalla de Troncales al revisar el estado. El valor es cuándo quedó
+     * pendiente por primera vez (los reintentos no lo mueven).
+     */
+    public const PENDIENTE_REGISTRACIONES = 'voip.recarga_pendiente.registraciones';
+    public const PENDIENTE_PLAN           = 'voip.recarga_pendiente.plan';
+    public const PENDIENTE_COLAS          = 'voip.recarga_pendiente.colas';
 
+    /** Cuánto se muestra «Cargando en Asterisk…» mientras se reintenta; después, cuánto lleva. */
+    public const MINUTOS_CARGANDO = 10;
+
+    /** Un reintento por minuto entre todos (la pantalla pregunta cada 5 s). */
+    private const ULTIMO_REINTENTO = 'voip.recarga_pendiente.ultimo_reintento';
+
+    /** Módulo de Asterisk que se recarga por cada marca de pendiente. */
+    public const MODULOS_PENDIENTES = [
+        self::PENDIENTE_REGISTRACIONES => 'res_pjsip_outbound_registration.so',
+        self::PENDIENTE_PLAN           => 'pbx_config.so',
+        self::PENDIENTE_COLAS          => 'app_queue.so',
+    ];
+
+    /**
+     * Da de alta (o actualiza) la troncal en Asterisk y dice si ya quedó cargada.
+     *
+     * @return array{estado: string, mensaje: string}  estado: 'ok' | 'pendiente' (Asterisk
+     *         ocupado: se reintenta solo) | 'error'
+     */
+    public function provisionar(Troncal $troncal): array
+    {
         $id     = $troncal->endpointId();
         $authId = "{$id}_auth";
 
@@ -75,12 +109,13 @@ class AsteriskProvisioningService
             }
             $this->upsert('ps_auths', $auth);
             $this->db()->table('ps_registrations')->where('id', $id)->delete();
-            $this->provisionarRegistracion($troncal);
+            $recarga = $this->provisionarRegistracion($troncal);
         } else {
-            // tipo=ip: limpiar restos de registro previo
+            // tipo=ip: limpiar restos de registro previo. Sin registración no hay nada que
+            // recargar si el archivo no la tenía (endpoint, aor e identify son realtime).
             $this->db()->table('ps_auths')->where('id', $authId)->delete();
             $this->db()->table('ps_registrations')->where('id', $id)->delete();
-            $this->desprovisionarRegistracion($troncal, reload: true);
+            $recarga = $this->desprovisionarRegistracion($troncal, reload: true);
         }
 
         // ── ps_endpoint_id_ips + identify_by ─────────────────────────────────
@@ -97,10 +132,13 @@ class AsteriskProvisioningService
         $this->db()->table('ps_endpoints')->where('id', $id)->update(['identify_by' => 'ip,username']);
 
         $troncal->update(['provisionado_at' => now()->toDateTimeString()]);
-        Log::info("VoIP: troncal {$troncal->nombre} ({$id}) provisionada.");
+        Log::info("VoIP: troncal {$troncal->nombre} ({$id}) provisionada; recarga de registraciones: {$recarga['estado']}.");
+
+        return $recarga;
     }
 
-    public function desprovisionar(Troncal $troncal): void
+    /** @return array{estado: string, mensaje: string} */
+    public function desprovisionar(Troncal $troncal): array
     {
         $id     = $troncal->endpointId();
         $authId = "{$id}_auth";
@@ -109,10 +147,12 @@ class AsteriskProvisioningService
             $this->db()->table($table)->where('id', $id)->delete();
         }
         $this->db()->table('ps_auths')->where('id', $authId)->delete();
-        $this->desprovisionarRegistracion($troncal, reload: true);
+        $recarga = $this->desprovisionarRegistracion($troncal, reload: true);
 
         $troncal->update(['provisionado_at' => null]);
         Log::info("VoIP: troncal {$troncal->nombre} ({$id}) desprovisionada.");
+
+        return $recarga;
     }
 
     /**
@@ -136,7 +176,8 @@ class AsteriskProvisioningService
     // ARCHIVO DE REGISTRACIONES ESTÁTICAS
     // ─────────────────────────────────────────────────────────────────────────
 
-    public function provisionarRegistracion(Troncal $troncal): void
+    /** @return array{estado: string, mensaje: string} */
+    public function provisionarRegistracion(Troncal $troncal): array
     {
         $regId  = "trunk_reg_{$troncal->id}";
         $authId = $troncal->endpointId() . '_auth';
@@ -155,15 +196,110 @@ class AsteriskProvisioningService
         ]);
 
         $this->mergeBlock($regId, $block);
-        $this->reloadPjsip();
+
+        return $this->recargarRegistraciones();
     }
 
-    public function desprovisionarRegistracion(Troncal $troncal, bool $reload = false): void
+    /** @return array{estado: string, mensaje: string} */
+    public function desprovisionarRegistracion(Troncal $troncal, bool $reload = false): array
     {
         $regId = "trunk_reg_{$troncal->id}";
+        $habia = $this->blockExists($regId);
         $this->removeBlock($regId);
-        if ($reload) {
-            $this->reloadPjsip();
+
+        // Si el archivo no la tenía, Asterisk tampoco: no hay nada que recargar.
+        return ($reload && $habia)
+            ? $this->recargarRegistraciones()
+            : ['estado' => 'ok', 'mensaje' => 'sin cambios en las registraciones'];
+    }
+
+    /**
+     * Hace que Asterisk relea las registraciones del archivo. Si está ocupado con otra
+     * recarga, lo deja anotado para `voip:aplicar-pendientes` (cada minuto).
+     *
+     * @return array{estado: string, mensaje: string}  'ok' | 'pendiente' | 'error'
+     */
+    public function recargarRegistraciones(): array
+    {
+        return $this->recargarModulo('res_pjsip_outbound_registration.so', self::PENDIENTE_REGISTRACIONES);
+    }
+
+    /** @return array{estado: string, mensaje: string}  'ok' | 'pendiente' | 'error' */
+    public function recargarModulo(string $modulo, string $clavePendiente): array
+    {
+        $r = app(\App\Modules\Core\Voice\AmiClient::class)->recargar($modulo);
+
+        if ($r['estado'] === 'ok') {
+            Cache::forget($clavePendiente);
+
+            return $r;
+        }
+
+        // Ocupado o sin respuesta: se reintenta solo. Sin la marca la troncal se quedaba
+        // escrita pero sin cargar hasta que algo más recargara la central.
+        if (! Cache::has($clavePendiente)) {
+            Cache::forever($clavePendiente, now()->toDateTimeString());
+            Log::warning("VoIP: Asterisk no recargó {$modulo} ({$r['estado']}: {$r['mensaje']}); queda pendiente.");
+        }
+
+        return match ($r['estado']) {
+            'aplicando' => ['estado' => 'pendiente', 'mensaje' => 'Asterisk está aplicando el cambio; con la central saturada puede tardar un par de minutos. Se revisa solo.'],
+            'ocupado'   => ['estado' => 'pendiente', 'mensaje' => 'Asterisk está ocupado con otra recarga; se aplica sola en cuanto termine (se reintenta cada minuto).'],
+            default     => ['estado' => 'error', 'mensaje' => "Asterisk no aceptó la recarga: {$r['mensaje']}. Se reintenta cada minuto."],
+        };
+    }
+
+    /**
+     * Reintenta las recargas pendientes.
+     *
+     * @return array<string, array{estado: string, mensaje: string}>  por módulo; [] si no había nada
+     */
+    public function aplicarPendientes(): array
+    {
+        $resultados = [];
+        foreach (self::MODULOS_PENDIENTES as $clave => $modulo) {
+            if (Cache::has($clave)) {
+                $resultados[$modulo] = $this->recargarModulo($modulo, $clave);
+            }
+        }
+
+        return $resultados;
+    }
+
+    /**
+     * Lo llama la pantalla de Troncales cada vez que revisa el estado: reintenta lo pendiente
+     * desde hace un minuto o más, una vez por minuto como mucho. Así nada se queda «cargando»
+     * aunque el servidor no corra el programador de Laravel (en dev no corre; en prod se
+     * verifica aparte). Nunca truena: es un extra de la consulta.
+     */
+    public function aplicarPendientesSiToca(): void
+    {
+        $viejas = array_filter(
+            array_keys(self::MODULOS_PENDIENTES),
+            fn ($clave) => ($desde = self::pendienteDesde($clave)) !== null && $desde->diffInSeconds(now()) >= 60
+        );
+        if ($viejas === [] || ! Cache::add(self::ULTIMO_REINTENTO, now()->toDateTimeString(), 60)) {
+            return;
+        }
+
+        try {
+            $this->aplicarPendientes();
+        } catch (\Throwable $e) {
+            Log::warning('VoIP: no se pudieron reintentar las recargas pendientes: ' . $e->getMessage());
+        }
+    }
+
+    /** Desde cuándo está pendiente una recarga (null si no lo está). Una marca ilegible cuenta como de ahora. */
+    public static function pendienteDesde(string $clave): ?Carbon
+    {
+        $valor = Cache::get($clave);
+        if ($valor === null) {
+            return null;
+        }
+        try {
+            return Carbon::parse((string) $valor);
+        } catch (\Throwable) {
+            return now();
         }
     }
 
@@ -171,86 +307,32 @@ class AsteriskProvisioningService
     // VERIFICAR ESTADO DE REGISTRO (AMI)
     // ─────────────────────────────────────────────────────────────────────────
 
+    /**
+     * Estado del registro de una troncal con el proveedor (forma vieja, la usa el Diagnóstico).
+     * Lo calcula EstadoTroncales con la consola de Asterisk; antes era la acción AMI
+     * PJSIPShowRegistrationsOutbound, que con la central saturada no contestaba en 12 s.
+     */
     public function verificarRegistro(Troncal $troncal): array
     {
-        if ($troncal->tipo !== 'registro') {
-            return [
-                'ok'         => null,
-                'status'     => 'n/a',
-                'server'     => $troncal->host,
-                'expires'    => null,
-                'last_error' => 'Troncal tipo IP — sin registro SIP saliente',
-            ];
-        }
+        $e = app(EstadoTroncales::class)->de([$troncal])[$troncal->id];
+        $status = [
+            'registrada' => 'Registered', 'registrando' => 'Registering', 'rechazada' => 'Rejected',
+            'sin_cargar' => 'Not provisioned', 'cargando' => 'Loading', 'por_ip' => 'n/a', 'inactiva' => 'Stopped', 'sin_central' => 'Error AMI',
+        ][$e['estado']] ?? 'Unknown';
 
-        $regId = "trunk_reg_{$troncal->id}";
-
-        try {
-            $events = $this->amiAction('PJSIPShowRegistrationsOutbound');
-
-            foreach ($events as $event) {
-                if (($event['Event'] ?? '') !== 'OutboundRegistrationDetail') continue;
-                if (($event['ObjectName'] ?? '') !== $regId) continue;
-
-                $status  = $event['Status'] ?? 'Unknown';
-                $nextReg = isset($event['NextReg']) ? (int) $event['NextReg'] : null;
-
-                return [
-                    'ok'         => $status === 'Registered',
-                    'status'     => $status,
-                    'server'     => $event['ServerUri'] ?? $troncal->host,
-                    'expires'    => $status === 'Registered' ? $nextReg : null,
-                    'last_error' => in_array($status, ['Rejected', 'Stopped'])
-                                    ? "Servidor rechazó el registro ({$event['ServerUri']}). Verifica credenciales."
-                                    : null,
-                ];
-            }
-        } catch (\Throwable $e) {
-            Log::warning("VoIP: verificarRegistro AMI error: {$e->getMessage()}");
-            return [
-                'ok'         => false,
-                'status'     => 'Error AMI',
-                'server'     => $troncal->host,
-                'expires'    => null,
-                'last_error' => $e->getMessage(),
-            ];
-        }
-
-        // El AMI respondió pero no encontró el registro
-        $inFile = $this->blockExists($regId);
         return [
-            'ok'         => false,
-            'status'     => $inFile ? 'Registering' : 'Not provisioned',
+            'ok'         => $e['estado'] === 'registrada' ? true : ($e['estado'] === 'por_ip' ? null : false),
+            'status'     => $status,
             'server'     => $troncal->host,
-            'expires'    => null,
-            'last_error' => $inFile
-                ? 'Bloque en config pero sin respuesta de Asterisk aún'
-                : 'Sin bloque de registración — ejecuta Provisionar',
+            'expires'    => $e['vence_en'],
+            'last_error' => $e['estado'] === 'registrada' ? null : $e['detalle'],
+            'estado'     => $e,
         ];
     }
 
     // ─────────────────────────────────────────────────────────────────────────
     // AMI
     // ─────────────────────────────────────────────────────────────────────────
-
-    private function warnIfTransportMissing(): void
-    {
-        try {
-            $events = $this->amiAction('PJSIPShowTransports');
-            $found  = false;
-            foreach ($events as $event) {
-                if (($event['Event'] ?? '') === 'TransportDetail' && ($event['ObjectName'] ?? '') === 'transport-udp') {
-                    $found = true;
-                    break;
-                }
-            }
-            if (!$found) {
-                Log::warning('VoIP: [transport-udp] no encontrado en Asterisk. Agrega el bloque en pjsip.conf y recarga.');
-            }
-        } catch (\Throwable) {
-            // No bloquear la provisión si el check de transporte falla
-        }
-    }
 
     // ─────────────────────────────────────────────────────────────────────────
     // COLAS (MegaVoz Fase 3)
@@ -316,84 +398,19 @@ class AsteriskProvisioningService
 
     public function reloadQueues(): bool
     {
-        try {
-            $raw = $this->amiSend("Action: Reload\r\nModule: app_queue.so\r\n\r\n", readAll: false);
-            $ok  = str_contains($raw, 'Response: Success') || str_contains($raw, 'Module reloaded');
-            if (! $ok) {
-                Log::warning("VoIP: queue reload AMI response: {$raw}");
-            }
-            return $ok;
-        } catch (\Throwable $e) {
-            Log::warning("VoIP: queue reload AMI failed: {$e->getMessage()}");
-            return false;
-        }
+        return $this->recargarModulo('app_queue.so', self::PENDIENTE_COLAS)['estado'] === 'ok';
     }
 
-    public function reloadPjsip(): bool
-    {
-        try {
-            $raw = $this->amiSend("Action: Reload\r\nModule: res_pjsip.so\r\n\r\n", readAll: false);
-            $ok  = str_contains($raw, 'Response: Success') || str_contains($raw, 'Module reloaded');
-            if (!$ok) {
-                Log::warning("VoIP: pjsip reload AMI response: {$raw}");
-            }
-            return $ok;
-        } catch (\Throwable $e) {
-            Log::warning("VoIP: pjsip reload AMI failed: {$e->getMessage()}");
-            return false;
-        }
-    }
+    // No hay reloadPjsip(): recargar res_pjsip.so completo con la central saturada tardó 9
+    // minutos (3-dic) y bloqueó toda otra recarga. Endpoints, auths, AORs e identify son
+    // realtime (no necesitan recarga); las registraciones usan recargarRegistraciones().
 
     public function reloadDialplan(): bool
     {
-        try {
-            // Solo la respuesta: Asterisk contesta "Response: Success / Message: Module Reloaded"
-            // al instante. Con readAll se esperaba un "EventList: Complete" que un Reload nunca
-            // manda, y cada recarga tardaba todo el plazo de lectura (13 s medidos en test,
-            // 2026-11-14): el interruptor de troncales parecía no hacer caso y, al volver a
-            // tocarlo, se revertía.
-            $raw = $this->amiSend("Action: Reload\r\nModule: pbx_config.so\r\n\r\n", readAll: false);
-            $ok  = str_contains($raw, 'Response: Success')
-                || str_contains($raw, 'Module Reloaded')
-                || str_contains($raw, 'Module reloaded');
-            if (!$ok) {
-                Log::warning("VoIP: dialplan reload AMI response: {$raw}");
-            }
-            return $ok;
-        } catch (\Throwable $e) {
-            Log::warning("VoIP: dialplan reload AMI failed: {$e->getMessage()}");
-            return false;
-        }
-    }
-
-    /** Envía una acción AMI de tipo EventList y retorna los eventos parseados. */
-    private function amiAction(string $action, array $params = []): array
-    {
-        $str = "Action: {$action}\r\n";
-        foreach ($params as $k => $v) {
-            $str .= "{$k}: {$v}\r\n";
-        }
-        $str .= "\r\n";
-
-        $raw    = $this->amiSend($str, readAll: true);
-        $events = [];
-        $block  = [];
-
-        foreach (explode("\r\n", $raw) as $line) {
-            if ($line === '') {
-                if (!empty($block)) {
-                    $events[] = $block;
-                    $block    = [];
-                }
-            } elseif (str_contains($line, ': ')) {
-                [$key, $val] = explode(': ', $line, 2);
-                $block[$key] = $val;
-            }
-        }
-        if (!empty($block)) {
-            $events[] = $block;
-        }
-        return $events;
+        // Solo la respuesta (2026-11-14: esperar un EventList hacía tardar 13 s cada recarga).
+        // 2026-12-03: si Asterisk está ocupado con otra recarga se reintenta y, si sigue
+        // ocupado, queda pendiente para `voip:aplicar-pendientes`.
+        return $this->recargarModulo('pbx_config.so', self::PENDIENTE_PLAN)['estado'] === 'ok';
     }
 
     private function amiSend(string $action, bool $readAll = false): string
@@ -412,7 +429,7 @@ class AsteriskProvisioningService
         $content = file_get_contents($this->regFile);
         $content = $this->removeSection($content, $sectionId);
         $content = rtrim($content) . "\n\n" . $block . "\n";
-        file_put_contents($this->regFile, $content, LOCK_EX);
+        $this->escribirRegFile($content);
     }
 
     private function removeBlock(string $sectionId): void
@@ -420,7 +437,15 @@ class AsteriskProvisioningService
         if (!file_exists($this->regFile)) return;
         $content = file_get_contents($this->regFile);
         $content = $this->removeSection($content, $sectionId);
-        file_put_contents($this->regFile, $content, LOCK_EX);
+        $this->escribirRegFile($content);
+    }
+
+    /** Antes un error de permisos aquí pasaba callado y la troncal «quedaba provisionada». */
+    private function escribirRegFile(string $content): void
+    {
+        if (@file_put_contents($this->regFile, $content, LOCK_EX) === false) {
+            throw new \RuntimeException("No se pudo escribir {$this->regFile}: el usuario web no tiene permiso en la carpeta de Asterisk. Corre «Instalar dependencias» de VoIP.");
+        }
     }
 
     private function removeSection(string $content, string $sectionId): string
@@ -462,14 +487,11 @@ class AsteriskProvisioningService
     private function ensureRegFile(): void
     {
         $dir = dirname($this->regFile);
-        if (!is_dir($dir)) {
-            mkdir($dir, 0755, true);
+        if (!is_dir($dir) && ! @mkdir($dir, 0755, true) && ! is_dir($dir)) {
+            throw new \RuntimeException("No existe {$dir} y el usuario web no la puede crear. Corre «Instalar dependencias» de VoIP.");
         }
         if (!file_exists($this->regFile)) {
-            file_put_contents(
-                $this->regFile,
-                "; MegaISP PJSIP Registrations — generado automáticamente. No editar manualmente.\n"
-            );
+            $this->escribirRegFile("; MegaISP PJSIP Registrations — generado automáticamente. No editar manualmente.\n");
         }
     }
 

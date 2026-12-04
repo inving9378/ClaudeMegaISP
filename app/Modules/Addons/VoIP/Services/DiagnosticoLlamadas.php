@@ -77,11 +77,36 @@ class DiagnosticoLlamadas
         $s[] = trim(strtok($this->cli('core show version'), "\n") ?: '(sin versión de Asterisk)');
         $s[] = 'Ahora: ' . trim(preg_replace('/\s+/', ' ', $this->cli('core show channels count')));
 
-        foreach (['troncales', 'plan', 'telefonos', 'registroDeLlamadas', 'traficoSip'] as $seccion) {
+        foreach (['central', 'troncales', 'plan', 'telefonos', 'registroDeLlamadas', 'traficoSip'] as $seccion) {
             $s = array_merge($s, [''], $this->{$seccion}());
         }
 
         return implode("\n", $s) . "\n";
+    }
+
+    /** Ataque SIP y recargas pendientes: lo que el 3-dic impedía que una troncal nueva se cargara. */
+    private function central(): array
+    {
+        $s = ['== Central'];
+        $a = app(AtaquesSip::class)->resumen();
+        if (! $a['leido']) {
+            $s[] = 'Intentos fallidos de afuera: no se pudo leer el log de Asterisk.';
+        } else {
+            $s[] = "Intentos fallidos de afuera en el último minuto: {$a['por_minuto']}" . ($a['ataque'] ? ' ✘ ATAQUE' : ' ✔');
+            foreach ($a['ips'] as $ip) {
+                $s[] = "    {$ip['ip']}: {$ip['intentos']}";
+            }
+        }
+        $s[] = 'Protección contra ataques (fail2ban, «Instalar dependencias»): ' . ($a['protegida'] ? 'instalada ✔' : 'NO instalada ✘');
+        $pend = [];
+        foreach (AsteriskProvisioningService::MODULOS_PENDIENTES as $clave => $modulo) {
+            if (($desde = AsteriskProvisioningService::pendienteDesde($clave)) !== null) {
+                $pend[] = "{$modulo} (desde hace " . (int) $desde->diffInMinutes(now()) . ' min)';
+            }
+        }
+        $s[] = 'Recargas pendientes: ' . ($pend ? implode(', ', $pend) . ' ✘ (se reintentan cada minuto)' : 'ninguna ✔');
+
+        return $s;
     }
 
     private function troncales(): array

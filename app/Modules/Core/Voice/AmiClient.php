@@ -46,7 +46,10 @@ class AmiClient
         stream_set_timeout($sock, 6);
         fgets($sock, 1024); // Banner de Asterisk
 
-        fwrite($sock, "Action: Login\r\nUsername: {$this->user}\r\nSecret: {$this->secret}\r\n\r\n");
+        // Events: off — la sesión solo recibe la respuesta a lo que pide. Sin esto, con la
+        // central bajo ataque (miles de intentos de registro por minuto) los eventos
+        // espontáneos llenan el socket y cada acción tardaba todo el plazo de lectura.
+        fwrite($sock, "Action: Login\r\nUsername: {$this->user}\r\nSecret: {$this->secret}\r\nEvents: off\r\n\r\n");
         $loginResp = $this->readResponseBlock($sock);
         if (!str_contains($loginResp, 'Response: Success')) {
             @fclose($sock);
@@ -63,6 +66,65 @@ class AmiClient
         @fclose($sock);
 
         return $response;
+    }
+
+    /**
+     * Salida de un comando de la consola de Asterisk (por AMI `Command`), sin encabezados.
+     * La consola responde al instante aunque la central esté saturada; las acciones AMI
+     * de lista (PJSIPShowRegistrationsOutbound…) pueden no responder en ese caso.
+     */
+    public function comando(string $comando): string
+    {
+        $crudo  = $this->send('Command', ['Command' => $comando]);
+        $salida = [];
+        foreach (preg_split('/\r?\n/', $crudo) as $linea) {
+            if (str_starts_with($linea, 'Output: ')) {
+                $salida[] = substr($linea, 8);
+            }
+        }
+
+        return implode("\n", $salida);
+    }
+
+    /**
+     * Recarga UN módulo de Asterisk y dice qué pasó: 'ok', 'ocupado' (hay otra recarga en
+     * curso; Asterisk solo hace una a la vez) o 'error'. Si está ocupado reintenta unas
+     * veces antes de rendirse.
+     *
+     * Por qué importa (2026-12-03): con un ataque SIP, una recarga completa de res_pjsip.so
+     * tardó 9 minutos en dev y en ese tiempo Asterisk contestó «A reload is in progress» a
+     * todas las demás; el código lo tomaba como hecho y la troncal nunca se cargaba.
+     *
+     * @return array{estado: string, mensaje: string}
+     */
+    public function recargar(string $modulo, int $intentos = 2, int $esperaMs = 1000): array
+    {
+        $mensaje = '';
+        for ($i = 1; $i <= max(1, $intentos); $i++) {
+            try {
+                $crudo = $this->send('Reload', ['Module' => $modulo]);
+            } catch (\Throwable $e) {
+                return ['estado' => 'error', 'mensaje' => $e->getMessage()];
+            }
+            if (! str_contains($crudo, 'Response:')) {
+                // Asterisk contesta el Reload hasta terminarlo. Sin respuesta en el tiempo del socket
+                // la recarga sigue corriendo: con la central saturada, dar de alta un registro tardó
+                // ~2 min en dev el 3-dic (quitarlo, 0.03 s). No es un error: se está aplicando.
+                return ['estado' => 'aplicando', 'mensaje' => 'Asterisk recibió la recarga y la sigue aplicando'];
+            }
+            $mensaje = preg_match('/Message: (.*)/', $crudo, $m) ? trim($m[1]) : trim($crudo);
+            if (str_contains($crudo, 'Response: Success')) {
+                return ['estado' => 'ok', 'mensaje' => $mensaje];
+            }
+            if (! str_contains(strtolower($mensaje), 'reload is in progress')) {
+                return ['estado' => 'error', 'mensaje' => $mensaje];
+            }
+            if ($i < $intentos) {
+                usleep($esperaMs * 1000);
+            }
+        }
+
+        return ['estado' => 'ocupado', 'mensaje' => $mensaje];
     }
 
     /**

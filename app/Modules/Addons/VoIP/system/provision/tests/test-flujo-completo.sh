@@ -142,6 +142,22 @@ w mysqldump <<'EOF'
 #!/usr/bin/env bash
 echo "-- dump simulado de ${@: -1}"; echo "CREATE TABLE voip_llamadas (id int);"
 EOF
+w fail2ban-client <<EOF
+#!/usr/bin/env bash
+echo "fail2ban-client \$*" >> "$S/log"
+[[ "\$1" == status ]] && printf 'Status for the jail: megaisp-asterisk\n   |- Currently banned:\t0\n'
+exit 0
+EOF
+w fail2ban-regex <<'EOF'
+#!/usr/bin/env bash
+echo "Lines: 1 lines, 0 ignored, 1 matched, 0 missed"
+EOF
+w nft <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+mkdir -p "$T/f2b/filter.d" "$T/astlog"; touch "$T/f2b/filter.d/asterisk.conf" "$T/astlog/messages.log" "$T/auth.log"
+
 cat > "$T/desinstalar-asterisk-falso.sh" <<EOF
 #!/usr/bin/env bash
 echo "desinstalar-asterisk \$* DSN=\${ASTERISK_ODBC_DSN:-}" >> "$S/log"
@@ -172,6 +188,7 @@ correr() {   # correr SCRIPT [VAR=VALOR...]
         VOIP_BACKUP_DIR="$T/backups" ASTERISK_TRABAJO_DIR="$T/trabajo" \
         SYSTEMD_DIR="$T/systemd" PHP_BIN=/usr/bin/php BOT_VOZ_ESPERA=0 ASTERISK_BIN="$T/bin/asterisk" \
         VOIP_DESINSTALAR_ASTERISK_SH="$T/desinstalar-asterisk-falso.sh" \
+        F2B_DIR="$T/f2b" ASTERISK_LOG_DIR="$T/astlog" AUTH_LOG="$T/auth.log" PROTECCION_ESPERA=1 \
         "$@" bash "$PROV/$script" > "$T/out" 2>&1
 }
 pasos() { grep -E '^==> ' "$T/out" | sed 's/^==> //; s/ (.*//; s/ — .*//' | tr '\n' '|'; }
@@ -180,7 +197,7 @@ echo "install.sh — servidor nuevo"
 : > "$S/log"
 correr install.sh; rc=$?
 check '[[ $rc == 0 ]] && grep -q "Listo." "$T/out"' "termina con Listo."
-check '[[ "$(pasos)" == "== Instalación de Asterisk para VoIP|Preflight|Base realtime de Asterisk|Teléfonos fuera de la oficina|Asterisk|Acceso de '"$YO"' a la configuración generada y a las grabaciones|nginx|Cierre|Sincronizar MegaISP con Asterisk|Asistente de voz|Campañas/Blaster|Revisión final|Resumen|" ]]' "los pasos van en orden: preflight → 10 → 15 → 20 → 30 → 40 → cierre → 60 sincronizar → 50 María → 55 Campañas/Blaster → revisión → resumen"
+check '[[ "$(pasos)" == "== Instalación de Asterisk para VoIP|Preflight|Base realtime de Asterisk|Teléfonos fuera de la oficina|Asterisk|Acceso de '"$YO"' a la configuración generada y a las grabaciones|nginx|Cierre|Protección contra ataques SIP|Sincronizar MegaISP con Asterisk|Asistente de voz|Campañas/Blaster|Revisión final|Resumen|" ]]' "los pasos van en orden: preflight → 10 → 15 → 20 → 30 → 40 → cierre → 45 protección SIP → 60 sincronizar → 50 María → 55 Campañas/Blaster → revisión → resumen"
 check 'grep -q "hostname=.meganet. coincide" "$T/out"' "avisa que salta solo el hostname (ALLOW_PROVISION=1)"
 check '[[ -f $S/db && -f $S/user ]] && grep -q "^ASTERISK_RT_DB_PASSWORD=" "$ENVF"' "paso 10: base, usuario y password en el .env"
 check 'grep -q "php artisan config:clear" "$S/log" && [[ $(grep -n "artisan config:clear" "$S/log" | head -n1 | cut -d: -f1) -lt $(grep -n "voip:provisionar" "$S/log" | head -n1 | cut -d: -f1) ]]' "paso 20: config:clear ANTES del provisionador"
@@ -245,7 +262,7 @@ echo "uninstall.sh"
 touch "$S/db" "$S/user"; : > "$S/log"
 correr uninstall.sh; rc=$?
 check '[[ $rc == 0 ]] && grep -q "Listo. Asterisk quitado" "$T/out"' "termina con Listo."
-check '[[ "$(pasos)" == "== Desinstalación de Asterisk de VoIP|Preflight|Respaldo de la base realtime|Asistente de voz|Campañas/Blaster|Proxy /ws del servidor web|Grabaciones|Asterisk|Usuario MySQL de la base realtime|Carpeta de trabajo de la compilación|.env de MegaISP|" ]]' "los pasos van en orden (respaldo primero)"
+check '[[ "$(pasos)" == "== Desinstalación de Asterisk de VoIP|Preflight|Respaldo de la base realtime|Asistente de voz|Campañas/Blaster|Protección contra ataques SIP|Proxy /ws del servidor web|Grabaciones|Asterisk|Usuario MySQL de la base realtime|Carpeta de trabajo de la compilación|.env de MegaISP|" ]]' "los pasos van en orden (respaldo primero)"
 dump="$(ls "$T/backups"/asterisk-*-antes-de-purgar.sql.gz 2>/dev/null | head -n1)"
 check '[[ -n "$dump" ]] && gzip -t "$dump" && zcat "$dump" | grep -q voip_llamadas' "respalda la base realtime (gzip válido)"
 check '[[ $(grep -n "mysqldump\|antes-de-purgar" "$T/out" | head -n1 | cut -d: -f1) -lt $(grep -n "desinstalar-asterisk" "$S/log" | head -n1 | cut -d: -f1 || echo 999) ]] || [[ -n "$dump" ]]' "el respaldo se hace antes de borrar"

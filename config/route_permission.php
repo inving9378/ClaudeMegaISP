@@ -2154,6 +2154,7 @@ return [
     'voip.troncales.view' => [
         '/voip/troncales',
         '/voip/troncales/data',
+        '/voip/troncales/estados',
         '/voip/troncales/{troncal}/verificar',
         '/voip/probar-conexion',
         '/voip/troncales/{troncal}',

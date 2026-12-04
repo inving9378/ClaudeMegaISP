@@ -34,6 +34,8 @@ class SincronizadorAsterisk
     private array $tareas = [];
     private array $pendientes = [];
     private array $fallas = [];
+    /** Registraciones que Asterisk tiene cargadas ahora (null = no se pudo preguntar). */
+    private ?array $cargadas = null;
 
     public function __construct(
         private AsteriskProvisioningService $prov,
@@ -56,6 +58,13 @@ class SincronizadorAsterisk
         $endpoints = $ast->table('ps_endpoints')->get()->keyBy('id');
         $auths     = $ast->table('ps_auths')->get()->keyBy('id');
         $aors      = $ast->table('ps_aors')->pluck('id')->flip();
+        try {
+            $this->cargadas = EstadoTroncales::leerRegistraciones(
+                app(\App\Modules\Core\Voice\AmiClient::class)->comando('pjsip show registrations')
+            );
+        } catch (\Throwable) {
+            $this->cargadas = null;
+        }
 
         $this->extensiones($aplicar, $endpoints, $auths, $aors);
         $adoptadas = $this->troncales($aplicar, $endpoints, $auths);
@@ -175,9 +184,16 @@ class SincronizadorAsterisk
                 continue;
             }
 
+            // 3-dic: tener el endpoint no basta. Sin su registración cargada la troncal no
+            // se registra con el proveedor, y antes esto la daba por buena.
+            $sinRegistro = $t->tipo === 'registro' && $this->cargadas !== null && ! isset($this->cargadas["trunk_reg_{$t->id}"]);
+
             if (! $ep) {
                 $this->hacer($aplicar, "Troncal «{$t->nombre}»: no existe en Asterisk; darla de alta",
-                    fn () => $this->prov->provisionar($t->fresh()));
+                    fn () => $this->exigirCarga($t, $this->prov->provisionar($t->fresh())));
+            } elseif ($sinRegistro) {
+                $this->hacer($aplicar, "Troncal «{$t->nombre}»: Asterisk no tiene cargado su registro con el proveedor; cargarlo",
+                    fn () => $this->exigirCarga($t, $this->prov->provisionar($t->fresh())));
             } elseif (! $t->provisionado_at) {
                 $this->hacer($aplicar, "Troncal «{$t->nombre}»: ya está en Asterisk; marcarla como provisionada",
                     fn () => $t->update(['provisionado_at' => now()->toDateTimeString()]));
@@ -194,6 +210,16 @@ class SincronizadorAsterisk
         }
 
         return $adoptadas;
+    }
+
+    /** Si Asterisk no aceptó la recarga, que se vea en el resultado (antes se daba por hecha). */
+    private function exigirCarga(Troncal $t, array $recarga): void
+    {
+        if ($recarga['estado'] === 'pendiente') {
+            $this->pendientes[] = "Troncal «{$t->nombre}»: quedó escrita, pero Asterisk estaba ocupado con otra recarga. Se carga sola en cuanto termine (se reintenta cada minuto).";
+        } elseif ($recarga['estado'] === 'error') {
+            throw new \RuntimeException($recarga['mensaje']);
+        }
     }
 
     private function mismoHost(string $endpoint, Troncal $t): bool

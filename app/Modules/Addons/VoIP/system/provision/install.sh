@@ -13,6 +13,8 @@
 #   30 el usuario web en el grupo `asterisk` (config generada y grabaciones)
 #   40 /ws en el vhost de MegaISP (nginx o Apache) para el mini-teléfono web
 #   cierre: config:clear + queue:restart y verificación (CLI, ARI y /ws)
+#   45 protección contra ataques SIP: fail2ban bloquea 24 h a la IP que falle 20 veces
+#      en un minuto (nunca a la red local ni a los proveedores de las troncales)
 #   60 sincronizar MegaISP con Asterisk (extensiones, troncales, colas, plan de
 #      marcado con salida a la calle)
 #   50 servicio del asistente de voz «María» (megaisp-bot-voz); va DESPUÉS de
@@ -47,6 +49,7 @@
 #                                    con el .env cuando no coinciden (si no, aborta)
 #   VOIP_BIND_EXTERNO=IP:puerto|no   paso 15: fijar a mano el transporte de fuera, o no tocarlo
 #   VOIP_REINICIAR_CON_LLAMADAS=1    seguir aunque haya llamadas en curso (se cortan)
+#   VOIP_PROTECCION_SIP=no           paso 45: no instalar ni tocar fail2ban
 #
 # Paso por paso: cada paso dice OMITIDO / [ok] / [XX]. Si uno falla, deshace lo
 # suyo, se detiene y deja el motivo a la vista; reintentar retoma desde ahí.
@@ -66,6 +69,8 @@ source "${SCRIPT_DIR}/lib/20-asterisk.sh"
 source "${SCRIPT_DIR}/lib/30-acceso-web.sh"
 # shellcheck source=lib/40-proxy-ws.sh
 source "${SCRIPT_DIR}/lib/40-proxy-ws.sh"
+# shellcheck source=lib/45-proteccion-sip.sh
+source "${SCRIPT_DIR}/lib/45-proteccion-sip.sh"
 # shellcheck source=lib/50-bot-voz.sh
 source "${SCRIPT_DIR}/lib/50-bot-voz.sh"
 # shellcheck source=lib/55-campanas.sh
@@ -177,9 +182,11 @@ summary() {
         && printf '  %s\n' "María está lista pero apagada: contesta cuando se encienda en VoIP → Asistente IA."
     (( CAMPANAS_FALLA == 0 )) && [[ -f "$(_campanas_unit_path)" ]] \
         && printf '  %s\n' "Campañas/Blaster: audios en $(_campanas_audio_dir) y servicio ${CAMPANAS_SERVICIO} (arranca en boot)."
+    (( PROTECCION_FALLA == 0 )) && [[ -f "$(_proteccion_jail_path)" ]] \
+        && printf '  %s\n' "Protección SIP: fail2ban bloquea 24 h a quien falle ${PROTECCION_MAXRETRY} veces en un minuto (jaula ${PROTECCION_JAULA})."
 
     # Pendiente = solo lo que la revisión final encontró mal, no una lista fija.
-    if (( ${#VERIF_PENDIENTES[@]} == 0 && SINCRONIZAR_FALLAS == 0 && BOT_VOZ_FALLA == 0 && CAMPANAS_FALLA == 0 )); then
+    if (( ${#VERIF_PENDIENTES[@]} == 0 && SINCRONIZAR_FALLAS == 0 && BOT_VOZ_FALLA == 0 && CAMPANAS_FALLA == 0 && PROTECCION_FALLA == 0 )); then
         printf '\n'
         log_ok "Nada pendiente: la central quedó configurada."
     elif (( ${#VERIF_PENDIENTES[@]} > 0 )); then
@@ -197,6 +204,7 @@ main() {
     provision_acceso_web      # 30 — usuario web en el grupo asterisk
     provision_proxy_ws        # 40 — /ws en el vhost (nginx o Apache)
     finalize                  # cierre — config + verificación
+    provision_proteccion_sip  # 45 — fail2ban contra ataques SIP; si falla, sigue
     provision_sincronizar     # 60 — MegaISP ↔ Asterisk (extensiones, troncales, colas, plan)
     provision_bot_voz         # 50 — servicio del asistente de voz (María); si falla, sigue
     provision_campanas        # 55 — Campañas/Blaster: audios, ffmpeg, servicio de estados; si falla, sigue
@@ -206,6 +214,7 @@ main() {
     (( SINCRONIZAR_FALLAS == 0 )) || fallas+=("la sincronización (paso 60)")
     (( BOT_VOZ_FALLA == 0 ))      || fallas+=("el servicio de María (paso 50)")
     (( CAMPANAS_FALLA == 0 ))     || fallas+=("Campañas/Blaster (paso 55)")
+    (( PROTECCION_FALLA == 0 ))   || fallas+=("la protección contra ataques SIP (paso 45)")
     if (( ${#fallas[@]} > 0 )); then
         local que="${fallas[0]}" i
         for (( i = 1; i < ${#fallas[@]}; i++ )); do

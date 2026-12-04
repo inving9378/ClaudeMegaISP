@@ -93,7 +93,10 @@ class VoipConfiguracionController extends Controller
                 'callerid_nombre' => $config->callerid_nombre,
                 'callerid_numero' => $config->callerid_numero,
             ]);
-            $reloaded = $gateway->reloadPjsip();
+            // 3-dic: sin recargar res_pjsip.so. Endpoint, auth, AOR e identify de esta troncal
+            // son realtime y Asterisk los lee al momento; esa recarga, con la central bajo
+            // ataque, tardó 9 minutos y bloqueó toda otra recarga (troncales de VoIP incluidas).
+            $reloaded = true;
 
             $config->update(['estado' => 'activa', 'activa' => true]);
 
@@ -113,8 +116,7 @@ class VoipConfiguracionController extends Controller
                 'reloaded' => $reloaded,
                 'warnings' => $warnings,
                 'ips'      => $result['ips'],
-                'msg'      => 'Troncal de Campañas/Blaster aplicada en Asterisk'
-                              . ($reloaded ? ' y PJSIP recargado.' : ' (recarga de PJSIP no confirmada; revisa AMI).'),
+                'msg'      => 'Troncal de Campañas/Blaster aplicada en Asterisk.',
             ]);
         } catch (\Throwable $e) {
             // Fallo de infraestructura (Asterisk/AMI/BD realtime): nunca 500 hacia la UI.

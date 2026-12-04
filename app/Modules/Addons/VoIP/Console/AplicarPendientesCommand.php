@@ -1,0 +1,41 @@
+<?php
+
+namespace App\Modules\Addons\VoIP\Console;
+
+use App\Modules\Addons\VoIP\Services\AsteriskProvisioningService;
+use Illuminate\Console\Command;
+
+/**
+ * Aplica en Asterisk las recargas que no aceptó en su momento (cada minuto).
+ *
+ * Asterisk hace una recarga a la vez y contesta «A reload is in progress» a las demás. Cuando
+ * eso pasa al guardar una troncal, un grupo o el plan de marcado, AsteriskProvisioningService
+ * deja una marca y este comando la reintenta hasta que entra. Sin marcas no toca la central.
+ * La pantalla de Troncales también reintenta (AsteriskProvisioningService::aplicarPendientesSiToca),
+ * para que nada se quede pendiente donde el programador de Laravel no corre.
+ */
+class AplicarPendientesCommand extends Command
+{
+    protected $signature = 'voip:aplicar-pendientes';
+
+    protected $description = 'Reintenta en Asterisk las recargas que quedaron pendientes (troncales, plan de marcado, colas)';
+
+    public function handle(AsteriskProvisioningService $prov): int
+    {
+        $resultados = $prov->aplicarPendientes();
+        if ($resultados === []) {
+            $this->line('Nada pendiente.');
+
+            return self::SUCCESS;
+        }
+
+        foreach ($resultados as $modulo => $r) {
+            $r['estado'] === 'ok'
+                ? $this->info("{$modulo}: aplicado.")
+                : $this->warn("{$modulo}: sigue pendiente ({$r['mensaje']}).");
+        }
+
+        // Pendiente no es error del comando: se reintenta el minuto siguiente.
+        return self::SUCCESS;
+    }
+}

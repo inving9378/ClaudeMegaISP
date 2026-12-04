@@ -40,6 +40,8 @@ class ModuleServiceProvider extends BaseModuleServiceProvider
                 BotVozEscucharCommand::class,
                 \App\Modules\Addons\VoIP\Console\GenerarConfigAsteriskCommand::class,
                 \App\Modules\Addons\VoIP\Console\SincronizarAsteriskCommand::class,
+                \App\Modules\Addons\VoIP\Console\AplicarPendientesCommand::class,
+                \App\Modules\Addons\VoIP\Console\IpsConfiablesCommand::class,
             ]);
         }
     }

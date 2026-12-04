@@ -173,7 +173,13 @@ class VoiceGateway
         ];
     }
 
-    /** Recarga res_pjsip.so por AMI para que Asterisk relea el realtime. */
+    /**
+     * Recarga res_pjsip.so por AMI para que Asterisk relea el realtime.
+     *
+     * @deprecated 2026-12-03: no usar. El realtime no necesita recarga, y con la central bajo un
+     *             ataque SIP esta recarga tardó 9 minutos y bloqueó toda otra recarga. Para las
+     *             registraciones: AsteriskProvisioningService::recargarRegistraciones().
+     */
     public function reloadPjsip(): bool
     {
         try {

@@ -115,6 +115,10 @@ class Kernel extends ConsoleKernel
         // User lo hace al momento; esto reintenta lo que no se pudo (Asterisk sin responder) o se le escapó.
         $schedule->command('voip:reconciliar-estados')->hourly()->withoutOverlapping();
 
+        // VoIP (3-dic): lo que Asterisk no aceptó al guardar (estaba ocupado con otra recarga) se aplica
+        // en cuanto se pueda. Sin marcas pendientes no toca la central.
+        $schedule->command('voip:aplicar-pendientes')->everyMinute()->withoutOverlapping(5);
+
         // Archivar activity_logs con más de 90 días a la BD meganet_logs
         $schedule->command('activitylog:archive --days=90')->dailyAt('02:00')->withoutOverlapping();
 

@@ -1,59 +1,66 @@
-<!-- Generada por `php artisan asistente:aprender voip` desde docs/modulos/voip.md, el menú y las pantallas de alta · huella ff8277ed040026d67d7b932313e5341adf6d55c7 · 2026-11-28. No editar a mano: corregir la documentación del módulo o agregar una nota en resources/asistente/entrenamiento.json y regenerar. -->
-# VoIP (conmutador telefónico)
-**En pocas palabras:** Aquí se dan de alta las líneas del proveedor, los números internos de cada persona y a quién le timbra una llamada entrante, y todo se aplica solo en la central telefónica.
+<!-- Generada por `php artisan asistente:aprender voip` desde docs/modulos/voip.md, el menú y las pantallas de alta · huella 0a0808c673732a2802e97032fb97a39a5c35483b · 2026-12-04. No editar a mano: corregir la documentación del módulo o agregar una nota en resources/asistente/entrenamiento.json y regenerar. -->
+# VoIP (telefonía)
+**En pocas palabras:** Aquí se administran las líneas telefónicas de los proveedores, los números internos de cada empleado y a quién le suena cada llamada que entra.
 
 ## Para qué sirve
-- Crear, editar y dar de baja líneas del proveedor (troncales) y extensiones sin tocar la central telefónica a mano. Los cambios se aplican al guardar.
-- Decidir a quién timbra una llamada entrante. Cada troncal se asocia a un grupo de timbrado, que puede sonar a todos a la vez o uno por uno en orden.
-- Mantener separados dos tipos de números: **1000–1999** para aparatos físicos (teléfono IP o softphone, un número por aparato) y **2000–2999** para teléfonos web (el teléfono del navegador, uno por persona, en la misma área que su aparato). Todos se marcan con 4 dígitos y cada número timbra solo su línea.
-- Liberar la extensión de quien deja la empresa para poder asignarla a otra persona.
+- Dar de alta, cambiar y borrar troncales (las líneas de los proveedores) y extensiones (los números internos) sin tocar nada en el servidor de telefonía. Los cambios se aplican solos.
+- Decidir a quién le suena una llamada entrante: se asocia la troncal a un grupo de timbrado, que puede sonarle a todos a la vez o en orden.
+- Liberar la extensión de quien se bloquea, se desactiva o se elimina, para poder asignársela a otra persona. En la lista de Extensiones aparece como «Libre». Si la persona se reactiva, no recupera su extensión.
+- Mantener separados los números: **1000–1999** son aparatos físicos y **2000–2999** son teléfonos web (el teléfono del navegador). Todos se marcan con 4 dígitos. El número web nunca se parece al de un aparato: si existe la 1003, no habrá 2003.
 
 ## Pantallas
 - [VoIP › Dashboard](/voip) — entrada al módulo.
-- [VoIP › Troncales](/voip/troncales) — alta, edición y baja de las líneas del proveedor.
-- [VoIP › Extensiones](/voip/extensiones) — alta y asignación de los números internos de cada persona.
+- [VoIP › Troncales](/voip/troncales) — alta y revisión de las líneas de los proveedores, con su estado real.
+- [VoIP › Extensiones](/voip/extensiones) — números internos del personal: aparatos físicos y teléfonos web.
 - [VoIP › Grupos de timbrado](/voip/grupos-timbrado) — grupos que definen a quién le suena una llamada entrante.
-- [VoIP › Asistente IA](/voip/ia-bot) — configuración, conversaciones, prospectos y base de conocimiento del asistente telefónico. Está en construcción parcial: todavía no contesta llamadas en vivo.
+- [VoIP › Asistente IA](/voip/ia-bot) — asistente telefónico con inteligencia artificial, todavía en construcción.
 
 ## Cómo se hace
-### Dar de alta o cambiar una troncal
-Se hace en [Troncales](/voip/troncales). Al guardar, si la troncal está activa, queda aplicada en la central. Si cambias datos de conexión (servidor, puerto, usuario, tipo, códecs, transporte o contraseña), se vuelve a aplicar sola.
+### Dar de alta una troncal
+Se hace en [Troncales](/voip/troncales). Al guardar, el formulario se cierra y la fila de la troncal va mostrando su estado.
 
-### Que una troncal timbre a un grupo
-Se hace en [Troncales](/voip/troncales) (la troncal) y en [Grupos de timbrado](/voip/grupos-timbrado) (el grupo). Cada vez que cambia algo, el sistema rehace solo el enrutamiento de las llamadas entrantes.
+### Revisar el estado de una troncal
+En [Troncales](/voip/troncales), la fila de cada troncal dice su estado real:
+- «Cargando en Asterisk…»: recién guardada. Con la central saturada puede tardar un par de minutos y se revisa sola.
+- «Registrando…» y «Registrada»: es el camino normal hasta quedar lista.
+- «No registra»: muestra el motivo y el botón «Aplicar en Asterisk».
+- «Sin cargar».
+
+Si lleva 10 minutos o más sin cargarse, la fila dice cuánto lleva. Pulsa «Aplicar en Asterisk» y, si no cambia, abre el Diagnóstico.
 
 ### Dar de alta un teléfono web
 1. Entra a [Extensiones](/voip/extensiones).
-2. Usa el botón «Nueva extensión».
-3. En tipo, elige «Teléfono web». Si no pones número, toma el primero disponible del área de la persona.
+2. Pulsa «Nueva extensión».
+3. En tipo, elige «Teléfono web».
+4. Deja el número vacío: toma el primero disponible del área de la persona.
 
 A Mostrador, Ventas y Técnicos el teléfono web se les da solo al darlos de alta en Talento.
 
 ### Asignar una extensión libre a otra persona
-Se hace en [Extensiones](/voip/extensiones). Las extensiones sin dueño aparecen como «Libre». Al asignarla, se da de alta sola en la central.
+Se hace en [Extensiones](/voip/extensiones). Al asignarla, se da de alta sola.
 
-### Qué pasa cuando un usuario se bloquea, se desactiva o se elimina
-Su extensión queda libre y sin dueño, fuera de la central. Si era teléfono web, se le cambia la contraseña. Si estaba restringida por un bloqueo, regresa a su estado normal. Reactivar al usuario **no** le devuelve la extensión. Si la central no responde en ese momento, el sistema lo reintenta cada hora.
+### Si sale «La central está recibiendo un ataque»
+Este aviso sale arriba en Troncales. Significa que hay muchos intentos de entrar con usuarios falsos desde internet. Mientras dure, la central contesta lento.
+1. Si el aviso dice que la protección no está instalada, entra a Módulos → VoIP y pulsa «Instalar dependencias». Eso instala la protección, que bloquea a quien insiste.
+2. Si ya está instalada y el aviso no se quita en unos minutos, abre el Diagnóstico.
 
-### Reglas de numeración
-- El número del teléfono web nunca se parece al de un aparato. Si existe la 1003, no habrá 2003, y el formulario no deja dar de alta un par parecido.
-- «Sincronizar con Asterisk» pasa los teléfonos web viejos a un número propio y deja uno por persona. Se guarda el número anterior para el historial.
+Nunca hay que pedir ni usar comandos en el servidor.
 
 ## Qué datos pide
-### Alta de troncal (se hace dentro de [Troncales](/voip/troncales))
+### Alta de troncal (se hace dentro de Troncales)
 - **Obligatorios:** Nombre, Tipo, Direccion, Host
 - **Opcionales:** ninguno
 
-### Alta de extensión (se hace dentro de [Extensiones](/voip/extensiones))
+### Alta de extensión (se hace dentro de Extensiones)
 - **Obligatorios:** Numero, Nombre
 - **Opcionales:** ninguno
 
-### Alta de grupo de timbrado (se hace dentro de [Grupos de timbrado](/voip/grupos-timbrado))
+### Alta de grupo de timbrado (se hace dentro de Grupos de timbrado)
 - **Obligatorios:** Nombre
 - **Opcionales:** ninguno
 
 ## Quién lo usa
-Lo usan principalmente los administradores de telefonía. Cobranza y Talento también aprovechan la misma central telefónica.
+Lo usan principalmente quienes administran la telefonía. Cobranza y Talento también dependen de él, porque comparten la misma central.
 
 ## Con JARVIS
 Por ahora JARVIS te explica cómo hacerlo y te da el enlace a la pantalla.
