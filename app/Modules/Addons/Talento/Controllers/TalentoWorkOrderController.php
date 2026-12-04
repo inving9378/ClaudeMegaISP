@@ -389,6 +389,7 @@ class TalentoWorkOrderController extends Controller
             'estimado_minutos' => 'nullable|integer|min:5|max:86400',
             // 2-dic-2026: la orden sale de la ruta dibujada de esta carpeta (un tendido o tramo de fibra).
             'ruta_carpeta_id'  => 'nullable|integer',
+            'ruta_id'          => 'nullable|integer',
         ], [
             'scheduled_at.required' => 'Elige el día de la orden.',
             'scheduled_at.date'     => 'El día de la orden no es una fecha válida.',
@@ -398,19 +399,25 @@ class TalentoWorkOrderController extends Controller
 
         // 2-dic-2026 (jefe de planta externa): «que la ruta se genere como orden de trabajo». Lleva lo que mide la ruta y
         // sale en su inicio; quien la recibe ve la ruta en su mapa. Una orden abierta por ruta.
+        // 4-dic-2026: una carpeta tiene varias rutas, cada una con su orden; la app 1.55 manda ruta_id y la 1.54 o
+        // anterior, ruta_carpeta_id (la primera ruta de la carpeta).
         $rutaCarpeta = null;
-        if (! empty($data['ruta_carpeta_id'])) {
+        if (! empty($data['ruta_id']) || ! empty($data['ruta_carpeta_id'])) {
             abort_unless(auth()->user()->can('talento.recorridos.manage'), 403, 'No tienes permiso para crear órdenes de las carpetas.');
-            $rutaCarpeta = \App\Modules\Addons\Talento\Models\TalentoRecorrido::find($data['ruta_carpeta_id']);
-            if (! $rutaCarpeta || count($rutaCarpeta->ruta_trazada ?? []) < 2) {
-                return $this->rechazo(['ruta_carpeta_id' => 'Esa carpeta no tiene una ruta dibujada.']);
+            $rutaCarpeta = ! empty($data['ruta_id'])
+                ? \App\Modules\Addons\Talento\Models\TalentoCarpetaRuta::whereHas('carpeta')->find($data['ruta_id'])
+                : \App\Modules\Addons\Talento\Models\TalentoCarpetaRuta::where('recorrido_id', $data['ruta_carpeta_id'])->whereHas('carpeta')
+                    ->orderBy('numero')->orderBy('id')->first();
+            $campo = ! empty($data['ruta_id']) ? 'ruta_id' : 'ruta_carpeta_id';
+            if (! $rutaCarpeta || count($rutaCarpeta->puntos ?? []) < 2) {
+                return $this->rechazo([$campo => ! empty($data['ruta_id']) ? 'Esa ruta ya no está en la carpeta.' : 'Esa carpeta no tiene una ruta dibujada.']);
             }
-            if ($rutaCarpeta->ruta_tarea_id && Task::whereKey($rutaCarpeta->ruta_tarea_id)->whereIn('status', ['ToDo', 'InProgress'])->exists()) {
-                return $this->rechazo(['ruta_carpeta_id' => "Esta ruta ya tiene la orden #{$rutaCarpeta->ruta_tarea_id} abierta."]);
+            if ($rutaCarpeta->tarea_id && Task::whereKey($rutaCarpeta->tarea_id)->whereIn('status', ['ToDo', 'InProgress'])->exists()) {
+                return $this->rechazo([$campo => "Esta ruta ya tiene la orden #{$rutaCarpeta->tarea_id} abierta."]);
             }
-            $m = (int) $rutaCarpeta->ruta_trazada_m;
+            $m = (int) $rutaCarpeta->metros;
             $medida = $m >= 1000 ? rtrim(rtrim(number_format($m / 1000, 2, '.', ''), '0'), '.') . ' km' : "{$m} m";
-            $data['notes'] = trim("Ruta a seguir: {$medida} de la carpeta «{$rutaCarpeta->titulo}».\n" . ($data['notes'] ?? ''));
+            $data['notes'] = trim("Ruta a seguir: {$medida} de la carpeta «{$rutaCarpeta->carpeta->titulo}» ({$rutaCarpeta->etiqueta()}).\n" . ($data['notes'] ?? ''));
         }
 
         $pines = collect();
@@ -592,7 +599,7 @@ class TalentoWorkOrderController extends Controller
         $geo = $pin ? "{$pin->lat},{$pin->lng}" : null;
         // La de una ruta queda en su inicio.
         if (! $geo && $rutaCarpeta) {
-            $geo = implode(',', array_slice($rutaCarpeta->ruta_trazada[0], 0, 2));
+            $geo = implode(',', array_slice($rutaCarpeta->puntos[0], 0, 2));
         }
 
         // Tarea, asignación, datos y checklist en una sola transacción: o queda todo o nada.
@@ -621,7 +628,7 @@ class TalentoWorkOrderController extends Controller
             ]);
 
             if ($rutaCarpeta) {
-                $rutaCarpeta->update(['ruta_tarea_id' => $task->id]);
+                $rutaCarpeta->update(['tarea_id' => $task->id]);
             }
 
             // Asignar al técnico y, con órdenes en equipo (#1325), a sus auxiliares (task_user + participantes).

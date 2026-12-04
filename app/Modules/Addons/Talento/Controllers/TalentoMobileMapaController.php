@@ -231,17 +231,72 @@ class TalentoMobileMapaController extends Controller
     {
         $carpeta = $this->carpetas->carpetaDe($this->colaborador($request), $id);
         abort_unless($carpeta, 404, 'Carpeta no encontrada.');
-        $data = $request->validate([
-            'puntos'     => 'present|array|max:' . CarpetasCampoService::MAX_PUNTOS_RUTA,
-            'puntos.*'   => 'array|size:2',
-            'puntos.*.0' => 'required|numeric|between:-90,90',
-            'puntos.*.1' => 'required|numeric|between:-180,180',
-        ], [
-            'puntos.max' => 'La ruta tiene demasiados puntos (máximo ' . CarpetasCampoService::MAX_PUNTOS_RUTA . ').',
-        ]);
+        $data = $this->validarPuntos($request, false);
         $this->carpetas->trazarRuta($carpeta, $data['puntos'], $request->user());
 
         return response()->json(['carpeta' => $this->carpetas->resumen($carpeta->fresh())]);
+    }
+
+    /**
+     * POST /talento/api/carpetas/{id}/rutas {puntos, nombre?} (4-dic-2026, jefe de planta externa: «varias rutas
+     * dentro de la misma carpeta»): una ruta más, con su propia orden después.
+     */
+    public function agregarRuta(Request $request, int $id)
+    {
+        $carpeta = $this->carpetas->carpetaDe($this->colaborador($request), $id);
+        abort_unless($carpeta, 404, 'Carpeta no encontrada.');
+        $data = $this->validarPuntos($request, true);
+        $ruta = $this->carpetas->agregarRuta($carpeta, $data['puntos'], $request->user(), $data['nombre'] ?? null);
+        if (is_string($ruta)) {
+            return response()->json(['message' => $ruta], 422);
+        }
+
+        return response()->json(['carpeta' => $this->carpetas->resumen($carpeta->fresh()), 'ruta_id' => $ruta->id], 201);
+    }
+
+    /** PUT /talento/api/carpetas/{id}/rutas/{rutaId} {puntos}: cambiar por dónde va esa ruta. */
+    public function cambiarRuta(Request $request, int $id, int $rutaId)
+    {
+        [$carpeta, $ruta] = $this->rutaDe($request, $id, $rutaId);
+        $this->carpetas->cambiarRuta($ruta, $this->validarPuntos($request, true)['puntos'], $request->user());
+
+        return response()->json(['carpeta' => $this->carpetas->resumen($carpeta->fresh())]);
+    }
+
+    /** DELETE /talento/api/carpetas/{id}/rutas/{rutaId}: quitarla; su orden se queda como estaba. */
+    public function quitarRuta(Request $request, int $id, int $rutaId)
+    {
+        [$carpeta, $ruta] = $this->rutaDe($request, $id, $rutaId);
+        $this->carpetas->quitarRuta($ruta, $request->user());
+
+        return response()->json(['carpeta' => $this->carpetas->resumen($carpeta->fresh())]);
+    }
+
+    /** @return array{0: \App\Modules\Addons\Talento\Models\TalentoRecorrido, 1: \App\Modules\Addons\Talento\Models\TalentoCarpetaRuta} */
+    private function rutaDe(Request $request, int $id, int $rutaId): array
+    {
+        $carpeta = $this->carpetas->carpetaDe($this->colaborador($request), $id);
+        abort_unless($carpeta, 404, 'Carpeta no encontrada.');
+        $ruta = $this->carpetas->rutaDe($carpeta, $rutaId);
+        abort_unless($ruta, 404, 'Esa ruta ya no está en la carpeta.');
+
+        return [$carpeta, $ruta];
+    }
+
+    /** Los puntos [lat, lng] de una ruta dibujada; con $minDos, que sí sea una ruta (la vieja con [] la quita). */
+    private function validarPuntos(Request $request, bool $minDos): array
+    {
+        return $request->validate([
+            'puntos'     => ($minDos ? 'required|array|min:2' : 'present|array') . '|max:' . CarpetasCampoService::MAX_PUNTOS_RUTA,
+            'puntos.*'   => 'array|size:2',
+            'puntos.*.0' => 'required|numeric|between:-90,90',
+            'puntos.*.1' => 'required|numeric|between:-180,180',
+            'nombre'     => 'nullable|string|max:120',
+        ], [
+            'puntos.max'      => 'La ruta tiene demasiados puntos (máximo ' . CarpetasCampoService::MAX_PUNTOS_RUTA . ').',
+            'puntos.min'      => 'Toca al menos dos puntos en el mapa para la ruta.',
+            'puntos.required' => 'Toca al menos dos puntos en el mapa para la ruta.',
+        ]);
     }
 
     /** POST /talento/api/aviso-ubicacion {version} (#1314): queda quién aceptó el aviso y cuándo. */

@@ -5,6 +5,7 @@ namespace App\Modules\Addons\Talento\Services;
 use App\Models\Task;
 use App\Models\User;
 use App\Modules\Addons\Talento\Models\TalentoArea;
+use App\Modules\Addons\Talento\Models\TalentoCarpetaRuta;
 use App\Modules\Addons\Talento\Models\TalentoColaborador;
 use App\Modules\Addons\Talento\Models\TalentoWorkOrderType;
 use App\Modules\Addons\Talento\Support\AreaColaborador;
@@ -234,35 +235,56 @@ class MapaCampoService
         return $dePines + $this->rutasDe($tareaIds);
     }
 
-    /** @return array<int, int> id de la tarea → carpeta de cuya ruta dibujada salió (2-dic-2026) */
+    /**
+     * @return array<int, int> id de la tarea → carpeta de cuya ruta dibujada salió (2-dic-2026). Desde el 4-dic-2026
+     * por la ruta (hay varias por carpeta), aunque después se haya quitado.
+     */
     private function rutasDe(array $tareaIds): array
     {
-        if (! $tareaIds || ! Schema::hasColumn('talento_recorridos', 'ruta_tarea_id')) {
+        if (! $tareaIds || ! TalentoCarpetaRuta::disponible()) {
             return [];
         }
 
-        return DB::table('talento_recorridos')->whereIn('ruta_tarea_id', $tareaIds)->whereNull('deleted_at')
-            ->pluck('id', 'ruta_tarea_id')->map(fn ($id) => (int) $id)->all();
+        return DB::table('talento_carpeta_rutas as r')->join('talento_recorridos as c', 'c.id', '=', 'r.recorrido_id')
+            ->whereIn('r.tarea_id', $tareaIds)->whereNull('c.deleted_at')
+            ->pluck('r.recorrido_id', 'r.tarea_id')->map(fn ($id) => (int) $id)->all();
     }
 
     /**
-     * La ruta que el jefe dibujó en la carpeta de esas órdenes (26-nov-2026): quien recibe la orden la ve en su mapa
-     * para seguirla, con lo que mide.
+     * Las rutas que el jefe dibujó en la carpeta de esas órdenes (26-nov-2026): quien recibe la orden las ve en su
+     * mapa para seguirlas, con lo que miden. 4-dic-2026: varias por carpeta, cada una con cómo va su orden (la app
+     * la pinta verde cuando se cierra).
      */
     private function rutasTrazadas(array $carpetaIds): array
     {
-        if (! $carpetaIds || ! Schema::hasColumn('talento_recorridos', 'ruta_trazada')) {
+        if (! $carpetaIds || ! TalentoCarpetaRuta::disponible()) {
             return [];
         }
 
-        return DB::table('talento_recorridos')->whereIn('id', $carpetaIds)->whereNull('deleted_at')->whereNotNull('ruta_trazada')
-            ->orderBy('id')->get(['id', 'titulo', 'ruta_trazada', 'ruta_trazada_m'])
-            ->map(fn ($c) => [
-                'carpeta_id' => (int) $c->id,
-                'titulo'     => $c->titulo,
-                'puntos'     => json_decode((string) $c->ruta_trazada, true) ?: [],
-                'metros'     => (int) $c->ruta_trazada_m,
-            ])->values()->all();
+        $rutas = TalentoCarpetaRuta::whereIn('recorrido_id', $carpetaIds)
+            ->whereHas('carpeta')
+            ->with('carpeta:id,titulo')
+            ->orderBy('recorrido_id')->orderBy('numero')->orderBy('id')
+            ->get()
+            ->filter(fn (TalentoCarpetaRuta $r) => count($r->puntos ?? []) >= 2);
+        $tareas = DB::table('tasks')->whereIn('id', $rutas->pluck('tarea_id')->filter()->unique()->values())
+            ->get(['id', 'status', 'priority', 'validated_at', 'deleted_at', 'completed_by'])->keyBy('id');
+
+        return $rutas->map(function (TalentoCarpetaRuta $r) use ($tareas) {
+            $orden = $r->tarea_id
+                ? CarpetasCampoService::estadoOrden(collect([$tareas->get($r->tarea_id)])->filter(), collect(), collect())
+                : null;
+
+            return [
+                'carpeta_id' => (int) $r->recorrido_id,
+                'ruta_id'    => $r->id,
+                'nombre'     => $r->etiqueta(),
+                'titulo'     => $r->carpeta?->titulo,
+                'puntos'     => $r->puntos,
+                'metros'     => (int) $r->metros,
+                'orden'      => $orden ? ['id' => (int) $r->tarea_id, 'estado' => $orden['estado'], 'validada' => $orden['validada']] : null,
+            ];
+        })->values()->all();
     }
 
     /** @return array<int, array{0: float, 1: float}> id de la tarea → [lat, lng] */

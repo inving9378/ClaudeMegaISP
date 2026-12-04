@@ -11,7 +11,8 @@ use Illuminate\Database\Eloquent\SoftDeletes;
  * (`archivo_ruta`); en BD solo la línea simplificada, una muestra para el recorte y los totales.
  * Ver Support\TrazaRecorrido y Services\RecorridoImportService.
  * 26-nov-2026: `ruta_trazada` es la ruta que el jefe dibuja en la carpeta para que su gente la siga, con lo que
- * mide en `ruta_trazada_m`; la grabada es `geometria`.
+ * mide en `ruta_trazada_m`; la grabada es `geometria`. Desde el 4-dic-2026 las rutas dibujadas viven en
+ * `talento_carpeta_rutas` (varias por carpeta, ver rutas()); esas columnas quedan como estaban y ya no se usan.
  */
 class TalentoRecorrido extends BaseModel
 {
@@ -63,6 +64,12 @@ class TalentoRecorrido extends BaseModel
     public function hallazgos()
     {
         return $this->hasMany(TalentoHallazgo::class, 'recorrido_id')->orderBy('orden')->orderBy('id');
+    }
+
+    /** 4-dic-2026: las rutas dibujadas de la carpeta (varias, cada una con su orden), en su orden. */
+    public function rutas()
+    {
+        return $this->hasMany(TalentoCarpetaRuta::class, 'recorrido_id')->orderBy('numero')->orderBy('id');
     }
 
     public function enviadoPor()

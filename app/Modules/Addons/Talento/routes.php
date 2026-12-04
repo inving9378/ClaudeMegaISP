@@ -721,6 +721,10 @@ Route::middleware(['auth:sanctum', 'talento.cuenta_activa', 'talento.idempotente
         Route::post('/carpetas/{id}/puntos',          [TalentoMobileMapaController::class, 'puntos'])->whereNumber('id');
         // 26-nov-2026: la ruta que el jefe dibuja en la carpeta para su gente (se mide al guardar).
         Route::post('/carpetas/{id}/ruta',            [TalentoMobileMapaController::class, 'ruta'])->whereNumber('id');
+        // 4-dic-2026: varias rutas por carpeta, cada una con su orden (app 1.55; la de arriba es la primera).
+        Route::post('/carpetas/{id}/rutas',           [TalentoMobileMapaController::class, 'agregarRuta'])->whereNumber('id');
+        Route::put('/carpetas/{id}/rutas/{rutaId}',   [TalentoMobileMapaController::class, 'cambiarRuta'])->whereNumber(['id', 'rutaId']);
+        Route::delete('/carpetas/{id}/rutas/{rutaId}', [TalentoMobileMapaController::class, 'quitarRuta'])->whereNumber(['id', 'rutaId']);
         // 23-nov-2026 (#1314): el técnico aceptó el aviso de ubicación del recorrido.
         Route::post('/aviso-ubicacion',               [TalentoMobileMapaController::class, 'aceptarAviso']);
         // 20-nov-2026: el encargado revisa los pines desde la app; la orden sale del mismo store() de «Nueva orden».

@@ -4,6 +4,7 @@ namespace App\Modules\Addons\Talento\Services;
 
 use App\Models\User;
 use App\Modules\Addons\Talento\Controllers\TalentoMobileApiController;
+use App\Modules\Addons\Talento\Models\TalentoCarpetaRuta;
 use App\Modules\Addons\Talento\Models\TalentoColaborador;
 use App\Modules\Addons\Talento\Models\TalentoHallazgo;
 use App\Modules\Addons\Talento\Models\TalentoHallazgoCategoria;
@@ -26,6 +27,8 @@ use Illuminate\Support\Facades\Schema;
  * «Troncal Zumpango»), cada una con la ruta que el jefe dibuja para su gente y lo que mide.
  * 27-nov-2026 (mismo jefe): una carpeta se archiva en vez de borrarse (se queda con sus pines, órdenes y evidencias,
  * en «Archivadas») y se le cambia el nombre; cada pin dice a quién se asignó su orden y quién la cerró.
+ * 4-dic-2026 (mismo jefe: «varias rutas dentro de la misma carpeta y pueda generar más OT»): una carpeta tiene varias
+ * rutas dibujadas (TalentoCarpetaRuta), cada una con su propia orden.
  */
 class CarpetasCampoService
 {
@@ -40,6 +43,9 @@ class CarpetasCampoService
     /** Puntos de una ruta dibujada: de sobra para un tramo largo tocado punto por punto. */
     public const MAX_PUNTOS_RUTA = 500;
 
+    /** Rutas dibujadas por carpeta (4-dic-2026): de sobra para una semana de trabajo. */
+    public const MAX_RUTAS = 30;
+
     public function __construct(
         private RecorridoImportService $import,
         private MapaCampoService $mapa,
@@ -53,7 +59,7 @@ class CarpetasCampoService
             ->where('fuente', 'app')
             ->whereNull('archivada_at')
             ->where(fn ($q) => $q->where('estado', 'borrador')->orWhere('enviado_at', '>=', now()->subDays(self::DIAS_ENVIADAS)))
-            ->with(['hallazgos.categoria', 'hallazgos.ordenes'])
+            ->with($this->relaciones())
             ->orderByRaw("estado = 'borrador' desc")
             ->orderByDesc('id')
             ->get()
@@ -85,8 +91,10 @@ class CarpetasCampoService
             ->where('colaborador_id', '!=', $yo->id)
             ->where(fn ($q) => $q->whereIn('colaborador_id', $duenos ?: [0])
                 ->orWhereHas('hallazgos.ordenes', fn ($o) => $o->whereIn('tarea_id', $misTareas))
-                ->when(Schema::hasColumn('talento_recorridos', 'ruta_tarea_id'), fn ($q) => $q->orWhereIn('ruta_tarea_id', $misTareas)))
-            ->with(['hallazgos.categoria', 'hallazgos.ordenes', 'colaborador.user'])
+                // La carpeta de cuya ruta salió una orden mía (aunque después se haya quitado la ruta).
+                ->when(TalentoCarpetaRuta::disponible(), fn ($q) => $q->orWhereIn('id',
+                    TalentoCarpetaRuta::withTrashed()->whereIn('tarea_id', $misTareas)->select('recorrido_id'))))
+            ->with([...$this->relaciones(), 'colaborador.user'])
             ->orderByDesc('id')
             ->limit(self::MAX_DEL_AREA)
             ->get()
@@ -97,13 +105,19 @@ class CarpetasCampoService
             ->all();
     }
 
+    /** Lo que se carga de cada carpeta para su resumen (las rutas, si ya está su tabla). */
+    private function relaciones(): array
+    {
+        return ['hallazgos.categoria', 'hallazgos.ordenes', ...(TalentoCarpetaRuta::disponible() ? ['rutas'] : [])];
+    }
+
     /** Las archivadas, la última que se archivó primero. */
     public function archivadas(TalentoColaborador $colaborador): array
     {
         return TalentoRecorrido::where('colaborador_id', $colaborador->id)
             ->where('fuente', 'app')
             ->whereNotNull('archivada_at')
-            ->with(['hallazgos.categoria', 'hallazgos.ordenes'])
+            ->with($this->relaciones())
             ->orderByDesc('archivada_at')
             ->orderByDesc('id')
             ->limit(self::MAX_ARCHIVADAS)
@@ -149,14 +163,18 @@ class CarpetasCampoService
     }
 
     /**
-     * Todo cerrado: tiene pines o la orden de su ruta, y cada pin está hecho, descartado o con su orden validada (o
-     * eliminada), igual que la orden de la ruta. Es lo que la app pinta como «cerrado».
+     * Todo cerrado: tiene pines u órdenes de sus rutas, y cada pin está hecho, descartado o con su orden validada (o
+     * eliminada), igual que la orden de cada ruta. La ruta que todavía no tiene orden no la detiene. Es lo que la app
+     * pinta como «cerrado».
      */
     public static function todoCerrado(array $resumen): bool
     {
         $cerrada = fn (?array $orden) => $orden !== null && (($orden['validada'] ?? false) || ($orden['estado'] ?? null) === 'Eliminada');
         $pines = $resumen['pines'] ?? [];
-        if (! $pines && ($resumen['ruta_orden'] ?? null) === null) {
+        $deRutas = array_key_exists('rutas', $resumen)
+            ? array_values(array_filter(array_map(fn ($r) => $r['orden'] ?? null, $resumen['rutas'])))
+            : array_values(array_filter([$resumen['ruta_orden'] ?? null]));
+        if (! $pines && ! $deRutas) {
             return false;
         }
         foreach ($pines as $p) {
@@ -164,8 +182,13 @@ class CarpetasCampoService
                 return false;
             }
         }
+        foreach ($deRutas as $orden) {
+            if (! $cerrada($orden)) {
+                return false;
+            }
+        }
 
-        return ($resumen['ruta_orden'] ?? null) === null || $cerrada($resumen['ruta_orden']);
+        return true;
     }
 
     public function carpetaDe(TalentoColaborador $colaborador, int $id): ?TalentoRecorrido
@@ -223,20 +246,77 @@ class CarpetasCampoService
     }
 
     /**
-     * La ruta que el jefe dibuja en la carpeta (26-nov-2026): puntos [lat, lng] en orden; vacía la quita.
+     * La ruta que el jefe dibuja en la carpeta (26-nov-2026): puntos [lat, lng] en orden; vacía la quita. Desde el
+     * 4-dic-2026 es la de la app 1.54 o anterior, que solo conoce una ruta: trabaja sobre la primera.
      *
      * @param  array<int, array{0: float, 1: float}>  $puntos
      */
     public function trazarRuta(TalentoRecorrido $carpeta, array $puntos, User $por): void
     {
-        $puntos = array_values(array_map(fn ($p) => [round((float) $p[0], 6), round((float) $p[1], 6)], $puntos));
-        $conRuta = count($puntos) >= 2;
+        $primera = $carpeta->rutas()->first();
+        if (count($puntos) < 2) {
+            if ($primera) {
+                $this->quitarRuta($primera, $por);
+            }
 
-        $carpeta->fill([
-            'ruta_trazada'   => $conRuta ? $puntos : null,
-            'ruta_trazada_m' => $conRuta ? (int) round(TrazaRecorrido::distancia($puntos)) : null,
-            'updated_by'     => $por->id,
-        ])->save();
+            return;
+        }
+        $primera ? $this->cambiarRuta($primera, $puntos, $por) : $this->agregarRuta($carpeta, $puntos, $por);
+    }
+
+    /**
+     * Una ruta más en la carpeta (4-dic-2026): «Ruta N», con lo que mide. El número no se reusa aunque se quite una.
+     *
+     * @param  array<int, array{0: float, 1: float}>  $puntos  al menos dos
+     * @return TalentoCarpetaRuta|string la ruta, o por qué no se agregó
+     */
+    public function agregarRuta(TalentoRecorrido $carpeta, array $puntos, User $por, ?string $nombre = null): TalentoCarpetaRuta|string
+    {
+        if ($carpeta->rutas()->count() >= self::MAX_RUTAS) {
+            return 'La carpeta ya tiene ' . self::MAX_RUTAS . ' rutas. Quita alguna o crea otra carpeta.';
+        }
+        $puntos = self::limpiarPuntos($puntos);
+
+        return DB::transaction(function () use ($carpeta, $puntos, $por, $nombre) {
+            $numero = (int) TalentoCarpetaRuta::withTrashed()->where('recorrido_id', $carpeta->id)->lockForUpdate()->max('numero') + 1;
+            $ruta = TalentoCarpetaRuta::create([
+                'recorrido_id' => $carpeta->id,
+                'numero'       => $numero,
+                'nombre'       => trim((string) $nombre) !== '' ? trim($nombre) : null,
+                'puntos'       => $puntos,
+                'metros'       => (int) round(TrazaRecorrido::distancia($puntos)),
+                'created_by'   => $por->id,
+                'updated_by'   => $por->id,
+            ]);
+            $carpeta->fill(['updated_by' => $por->id])->touch();
+
+            return $ruta;
+        });
+    }
+
+    /** @param  array<int, array{0: float, 1: float}>  $puntos  al menos dos */
+    public function cambiarRuta(TalentoCarpetaRuta $ruta, array $puntos, User $por): void
+    {
+        $puntos = self::limpiarPuntos($puntos);
+        $ruta->update(['puntos' => $puntos, 'metros' => (int) round(TrazaRecorrido::distancia($puntos)), 'updated_by' => $por->id]);
+    }
+
+    /** Sale de la carpeta y del mapa; su orden se queda como estaba y sigue sabiendo de qué carpeta salió. */
+    public function quitarRuta(TalentoCarpetaRuta $ruta, User $por): void
+    {
+        $ruta->update(['updated_by' => $por->id]);
+        $ruta->delete();
+    }
+
+    public function rutaDe(TalentoRecorrido $carpeta, int $rutaId): ?TalentoCarpetaRuta
+    {
+        return $carpeta->rutas()->whereKey($rutaId)->first();
+    }
+
+    /** @return list<array{0: float, 1: float}> */
+    private static function limpiarPuntos(array $puntos): array
+    {
+        return array_values(array_map(fn ($p) => [round((float) $p[0], 6), round((float) $p[1], 6)], $puntos));
     }
 
     /** @return string|null mensaje si no se pudo enviar */
@@ -289,10 +369,13 @@ class CarpetasCampoService
 
     public function resumen(TalentoRecorrido $carpeta): array
     {
-        $carpeta->loadMissing(['hallazgos.categoria', 'hallazgos.ordenes']);
+        $carpeta->loadMissing($this->relaciones());
+        $rutas = TalentoCarpetaRuta::disponible() ? $carpeta->rutas : collect();
         $fotos = DB::table('talento_hallazgo_fotos')->whereIn('hallazgo_id', $carpeta->hallazgos->pluck('id'))
             ->selectRaw('hallazgo_id, COUNT(*) n')->groupBy('hallazgo_id')->pluck('n', 'hallazgo_id');
-        $tareaIds = $carpeta->hallazgos->flatMap->ordenes->pluck('tarea_id')->unique()->values();
+        // Las órdenes de los pines y las de las rutas, en una sola consulta.
+        $tareaIds = $carpeta->hallazgos->flatMap->ordenes->pluck('tarea_id')
+            ->merge($rutas->pluck('tarea_id')->filter())->unique()->values();
         $tareas = DB::table('tasks')->whereIn('id', $tareaIds)
             ->get(['id', 'status', 'priority', 'validated_at', 'deleted_at', 'completed_by',
                 ...(Schema::hasColumn('tasks', 'estimado_minutos') ? ['estimado_minutos'] : [])])->keyBy('id');
@@ -303,6 +386,20 @@ class CarpetasCampoService
             ->whereIn('id', $asignados->flatten()->merge($tareas->pluck('completed_by'))->filter()->unique()->values())
             ->get(['id', 'name', 'father_last_name'])
             ->mapWithKeys(fn ($u) => [$u->id => trim($u->name . ' ' . $u->father_last_name)]);
+        // 4-dic-2026: cada ruta con lo que mide y cómo va su orden (la app la pinta verde al cerrarse).
+        $deRutas = $rutas->values()->map(function (TalentoCarpetaRuta $r) use ($tareas, $asignados, $nombres) {
+            $orden = $r->tarea_id ? $this->estadoOrden(collect([$tareas->get($r->tarea_id)])->filter(), $asignados, $nombres) : null;
+
+            return [
+                'id'     => $r->id,
+                'numero' => $r->numero,
+                'nombre' => $r->etiqueta(),
+                'puntos' => $r->puntos ?? [],
+                'metros' => (int) $r->metros,
+                'orden'  => $orden ? ['id' => (int) $r->tarea_id] + $orden : null,
+            ];
+        })->all();
+        $primera = $deRutas[0] ?? null;
 
         $resumen = [
             'id'         => $carpeta->id,
@@ -317,11 +414,12 @@ class CarpetasCampoService
             'distancia_m' => (int) $carpeta->distancia_m,
             'ruta'        => $carpeta->geometria ?? [],
             'paradas'     => $carpeta->paradas ?? [],
-            // 26-nov-2026: la ruta que el jefe dibujó para su gente y lo que mide.
-            'ruta_trazada'   => $carpeta->ruta_trazada ?? [],
-            'ruta_trazada_m' => (int) $carpeta->ruta_trazada_m,
-            // 2-dic-2026: la orden que salió de esa ruta (null = todavía no).
-            'ruta_orden'     => $this->rutaOrden($carpeta),
+            // 4-dic-2026: las rutas que el jefe dibujó para su gente, cada una con su orden.
+            'rutas'          => $deRutas,
+            // 26-nov-2026 y 2-dic-2026: la ruta y su orden de la app 1.54 o anterior, que solo conoce una (la primera).
+            'ruta_trazada'   => $primera['puntos'] ?? [],
+            'ruta_trazada_m' => $primera['metros'] ?? 0,
+            'ruta_orden'     => $primera['orden'] ?? null,
             'pines'      => $carpeta->hallazgos->sortBy('orden')->values()->map(fn (TalentoHallazgo $h) => [
                 'id'          => $h->id,
                 'lat'         => $h->lat,
@@ -352,23 +450,7 @@ class CarpetasCampoService
      * @param  Collection<int, string>  $nombres  id de usuario → nombre
      * @return array{estado: string, prioridad: ?string, validada: bool, asignados: list<string>, cerro: list<string>}|null
      */
-    /** La orden de la ruta dibujada de la carpeta, como la de un pin (estado, a quién, estimado), con su id. */
-    private function rutaOrden(TalentoRecorrido $carpeta): ?array
-    {
-        if (! $carpeta->ruta_tarea_id) {
-            return null;
-        }
-        $t = DB::table('tasks')->where('id', $carpeta->ruta_tarea_id)
-            ->get(['id', 'status', 'priority', 'validated_at', 'deleted_at', 'completed_by', 'estimado_minutos'])->keyBy('id');
-        $asignados = DB::table('task_user')->where('task_id', $carpeta->ruta_tarea_id)->pluck('user_id');
-        $nombres = DB::table('users')->whereIn('id', $asignados->merge($t->pluck('completed_by'))->filter()->unique()->values())
-            ->get(['id', 'name', 'father_last_name'])->mapWithKeys(fn ($u) => [$u->id => trim($u->name . ' ' . $u->father_last_name)]);
-        $estado = $this->estadoOrden($t, collect([$carpeta->ruta_tarea_id => $asignados->all()]), $nombres);
-
-        return $estado ? ['id' => (int) $carpeta->ruta_tarea_id] + $estado : null;
-    }
-
-    private function estadoOrden(Collection $tareas, Collection $asignados, Collection $nombres): ?array
+    public static function estadoOrden(Collection $tareas, Collection $asignados, Collection $nombres): ?array
     {
         if ($tareas->isEmpty()) {
             return null;
