@@ -20,7 +20,7 @@ use Tests\CreatesApplication;
  */
 class CarpetasCompletadasAppTest extends TestCase
 {
-    use CreatesApplication, DatabaseTransactions;
+    use CreatesApplication, DatabaseTransactions, FotoDePinDePrueba;
 
     private int $categoria;
 
@@ -47,7 +47,7 @@ class CarpetasCompletadasAppTest extends TestCase
     private function pin(int $carpeta): int
     {
         return (int) $this->postJson("/talento/api/carpetas/{$carpeta}/pines", [
-            'lat' => 19.7305, 'lng' => -99.0900, 'categoria_id' => $this->categoria, 'descripcion' => 'Fibra cortada en el poste',
+            'lat' => 19.7305, 'lng' => -99.0900, 'categoria_id' => $this->categoria, 'descripcion' => 'Fibra cortada en el poste', 'foto' => $this->fotoDePin(),
         ])->assertCreated()->json('pin_id');
     }
 
@@ -89,7 +89,7 @@ class CarpetasCompletadasAppTest extends TestCase
         $this->assertTrue($this->carpetaEnLista($carpeta)['completada'], 'Sigue en la lista, como completada');
 
         $this->postJson("/talento/api/carpetas/{$carpeta}/pines", [
-            'lat' => 19.73, 'lng' => -99.09, 'categoria_id' => $this->categoria, 'descripcion' => 'Otro corte',
+            'lat' => 19.73, 'lng' => -99.09, 'categoria_id' => $this->categoria, 'descripcion' => 'Otro corte', 'foto' => $this->fotoDePin(),
         ])->assertStatus(422);
 
         $r = $this->postJson("/talento/api/carpetas/{$carpeta}/reabrir")->assertOk();

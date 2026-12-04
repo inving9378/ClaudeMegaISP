@@ -195,13 +195,13 @@ class RecorridoImportService
 
     /**
      * Foto de un pin puesto desde la app (19-nov-2026): el pin ya trae su ubicación del GPS, así que la
-     * foto solo se reduce y se guarda; no mueve el pin.
+     * foto solo se reduce y se guarda; no mueve el pin. 4-dic-2026: con `$sello`, va al pie de la foto.
      */
-    public function agregarFotoAHallazgo(TalentoHallazgo $hallazgo, UploadedFile $foto, User $por): TalentoHallazgoFoto
+    public function agregarFotoAHallazgo(TalentoHallazgo $hallazgo, UploadedFile $foto, User $por, ?string $sello = null): TalentoHallazgoFoto
     {
         $origen = $foto->getRealPath();
         $exif = ExifFoto::leer($origen);
-        [$jpg, $ancho, $alto] = $this->reducir($origen);
+        [$jpg, $ancho, $alto] = $this->reducir($origen, $sello);
 
         $ruta = "talento/recorridos/{$hallazgo->recorrido_id}/fotos/" . Str::uuid() . '.jpg';
         Storage::disk(self::DISCO)->put($ruta, $jpg);
@@ -228,8 +228,8 @@ class RecorridoImportService
         }
     }
 
-    /** @return array{0: string, 1: int, 2: int} JPEG reducido, ancho y alto. */
-    private function reducir(string $ruta): array
+    /** @return array{0: string, 1: int, 2: int} JPEG reducido (con el sello al pie, si se da), ancho y alto. */
+    private function reducir(string $ruta, ?string $sello = null): array
     {
         $lado = (int) config('talento.recorridos.foto_lado_max', 1600);
         try {
@@ -239,6 +239,9 @@ class RecorridoImportService
                     $c->aspectRatio();
                     $c->upsize();
                 });
+            }
+            if ($sello !== null && $sello !== '') {
+                \App\Services\Fotos\FotoComunService::marcar($img, $sello);
             }
             $jpg = (string) $img->encode('jpg', (int) config('talento.recorridos.foto_calidad', 80));
             $medidas = [$img->width(), $img->height()];

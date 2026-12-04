@@ -16,15 +16,23 @@ final class FotoComunService
     public const CALIDAD = 80;
     /** Alto de la fuente de la marca como fracción del ancho (~2,5 %). */
     public const FUENTE_PROPORCION = 0.025;
+    /**
+     * 4-dic-2026: el logo de Meganet de las fotos de evidencia, el mismo archivo y la misma medida que pone la app de
+     * campo (16 % del lado corto, a un 3 % de la orilla, arriba a la izquierda).
+     */
+    public const LOGO = 'resources/fotos/logo-marca.png';
+    public const LOGO_PROPORCION = 0.16;
+    public const LOGO_MARGEN = 0.03;
 
     /**
      * Procesa el archivo EN SITIO (lo reemplaza por un JPEG reducido).
      *
      * @param  ?string  $marca  texto de la marca de agua (null = sin marca)
+     * @param  bool  $logo  poner el logo arriba a la izquierda (para las fotos a las que no se lo puso la app)
      * @return array{bytes_original: int, bytes: int, ancho: int, alto: int, exif: array, exif_json: ?string}|null
      *         null si no se pudo leer como imagen (el archivo queda intacto).
      */
-    public static function procesar(string $ruta, ?string $marca = null, int $lado = self::LADO_MAX, int $calidad = self::CALIDAD): ?array
+    public static function procesar(string $ruta, ?string $marca = null, int $lado = self::LADO_MAX, int $calidad = self::CALIDAD, bool $logo = false): ?array
     {
         if (! is_file($ruta)) {
             return null;
@@ -39,6 +47,9 @@ final class FotoComunService
                     $c->aspectRatio();
                     $c->upsize();
                 });
+            }
+            if ($logo) {
+                self::ponerLogo($img);
             }
             if ($marca !== null && $marca !== '') {
                 self::marcar($img, $marca);
@@ -109,9 +120,24 @@ final class FotoComunService
         return $out;
     }
 
-    /** Barra inferior translúcida con el texto; tamaño de fuente proporcional al ancho. */
+    /** El logo de Meganet arriba a la izquierda (4-dic-2026). Si el archivo no está, la foto sigue sin él. */
+    public static function ponerLogo($img): void
+    {
+        $archivo = base_path(self::LOGO);
+        if (! is_file($archivo)) {
+            return;
+        }
+        $corto = min($img->width(), $img->height());
+        $margen = (int) round($corto * self::LOGO_MARGEN);
+        $logo = Image::make($archivo)->resize((int) round($corto * self::LOGO_PROPORCION), null, function ($c) {
+            $c->aspectRatio();
+        });
+        $img->insert($logo, 'top-left', $margen, $margen);
+        $logo->destroy();
+    }
+
     /** Franja oscura al pie con el texto. 30-nov-2026: un renglón por cada salto de línea (con uno, igual que antes). */
-    private static function marcar($img, string $texto): void
+    public static function marcar($img, string $texto): void
     {
         $px = max(10, (int) round($img->width() * self::FUENTE_PROPORCION));
         $fuente = '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf';

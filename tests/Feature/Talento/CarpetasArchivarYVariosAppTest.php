@@ -25,7 +25,7 @@ use Tests\CreatesApplication;
  */
 class CarpetasArchivarYVariosAppTest extends TestCase
 {
-    use CreatesApplication, DatabaseTransactions;
+    use CreatesApplication, DatabaseTransactions, FotoDePinDePrueba;
 
     private TalentoWorkOrderType $tipo;
 
@@ -95,7 +95,7 @@ class CarpetasArchivarYVariosAppTest extends TestCase
     {
         $carpeta = (int) $this->postJson('/talento/api/carpetas', ['titulo' => $titulo])->assertCreated()->json('carpeta.id');
         $pin = (int) $this->postJson("/talento/api/carpetas/{$carpeta}/pines", [
-            'lat' => 19.7305, 'lng' => -99.0900, 'categoria_id' => $this->categoria, 'descripcion' => 'Fibra cortada en el poste',
+            'lat' => 19.7305, 'lng' => -99.0900, 'categoria_id' => $this->categoria, 'descripcion' => 'Fibra cortada en el poste', 'foto' => $this->fotoDePin(),
         ])->assertCreated()->json('pin_id');
 
         return [$carpeta, $pin];
@@ -176,7 +176,7 @@ class CarpetasArchivarYVariosAppTest extends TestCase
 
         // Archivada no recibe pines; al sacarla del archivo vuelve a «Mis carpetas».
         $this->postJson("/talento/api/carpetas/{$carpeta}/pines", [
-            'lat' => 19.73, 'lng' => -99.09, 'categoria_id' => $this->categoria, 'descripcion' => 'Otro',
+            'lat' => 19.73, 'lng' => -99.09, 'categoria_id' => $this->categoria, 'descripcion' => 'Otro', 'foto' => $this->fotoDePin(),
         ])->assertStatus(422);
         $this->postJson("/talento/api/carpetas/{$carpeta}/desarchivar")->assertOk();
         $this->assertSame($pin, $this->pinEn($carpeta)['id']);

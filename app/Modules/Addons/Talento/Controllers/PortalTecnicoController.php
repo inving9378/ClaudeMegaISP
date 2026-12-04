@@ -579,17 +579,8 @@ JS;
 
         $file = $request->file('foto');
 
-        // Marca de agua autoritativa del servidor (GD). No bloquea si la imagen no es
-        // decodificable; el resto del anti-fraude (cámara viva, GPS de form, timestamp
-        // de servidor) sigue vigente.
-        $tecnico = $colaborador->user?->name ?: ('Colaborador #' . $colaborador->id);
-        $acc     = isset($data['accuracy']) ? round((float) $data['accuracy']) : null;
-        $this->quemarWatermark($file->getRealPath(), [
-            'Talento Meganet - ' . $tecnico,
-            now()->format('Y-m-d H:i:s') . ' (servidor)',
-            'GPS ' . round((float) $data['lat'], 6) . ', ' . round((float) $data['lng'], 6)
-                . ($acc !== null ? ' +-' . $acc . 'm' : ''),
-        ]);
+        // 4-dic-2026: el sello lo pone subirEvidencia(), igual que a las fotos de la app (logo arriba a la izquierda;
+        // orden, técnico, fecha, hora y coordenadas al pie). Antes aquí se quemaba otra franja al pie y se enciman.
 
         $payload = [
             'evidence_type_id' => (int) $data['evidence_type_id'],
@@ -654,41 +645,6 @@ JS;
     }
 
     // ── helpers ──────────────────────────────────────────────────────────────
-
-    /** Quema una barra semitransparente con líneas de texto al pie de la imagen (GD). */
-    private function quemarWatermark(string $path, array $lineas): void
-    {
-        if (! function_exists('imagecreatefromjpeg')) {
-            return;
-        }
-        $img = @imagecreatefromjpeg($path) ?: @imagecreatefrompng($path);
-        if (! $img) {
-            return; // no bloquea el flujo si no se puede decodificar
-        }
-
-        $w = imagesx($img);
-        $h = imagesy($img);
-        $lineH = 18;
-        $barH  = $lineH * count($lineas) + 12;
-
-        $overlay = imagecreatetruecolor($w, $barH);
-        $black   = imagecolorallocate($overlay, 0, 0, 0);
-        imagefilledrectangle($overlay, 0, 0, $w, $barH, $black);
-        imagecopymerge($img, $overlay, 0, max(0, $h - $barH), 0, 0, $w, $barH, 50);
-
-        $white = imagecolorallocate($img, 255, 255, 255);
-        $y = $h - $barH + 6;
-        foreach ($lineas as $ln) {
-            // La fuente built-in es Latin-1; transliteramos acentos para no ensuciar.
-            $txt = @iconv('UTF-8', 'ASCII//TRANSLIT', (string) $ln) ?: (string) $ln;
-            imagestring($img, 3, 8, $y, $txt, $white);
-            $y += $lineH;
-        }
-
-        imagejpeg($img, $path, 88);
-        imagedestroy($img);
-        imagedestroy($overlay);
-    }
 
     private function siteName(?int $siteId): ?string
     {

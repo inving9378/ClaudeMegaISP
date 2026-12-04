@@ -20,7 +20,7 @@ use Tests\CreatesApplication;
  */
 class MapaCarpetasAppTest extends TestCase
 {
-    use CreatesApplication, DatabaseTransactions;
+    use CreatesApplication, DatabaseTransactions, FotoDePinDePrueba;
 
     private int $tecnicoId;
 
@@ -29,6 +29,8 @@ class MapaCarpetasAppTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        // La foto del pin es lisa: la revisión de oscura/tapada/movida del pin se prueba en FotoPinRevisionYHoraTest.
+        DB::table('settings')->updateOrInsert(['key' => 'talento_fotos_rechazar_malas'], ['value' => '0']);
         Storage::fake('local');
         $this->tecnicoId = $this->usuario();
         $this->categoriaId = (int) DB::table('talento_hallazgo_categorias')->insertGetId([
@@ -85,7 +87,7 @@ class MapaCarpetasAppTest extends TestCase
     {
         return $this->post("/talento/api/carpetas/{$carpetaId}/pines", $datos + [
             'lat' => 19.7301, 'lng' => -99.0902, 'precision_m' => 6.4,
-            'categoria_id' => $this->categoriaId, 'descripcion' => 'Caja caída en el poste',
+            'categoria_id' => $this->categoriaId, 'descripcion' => 'Caja caída en el poste', 'foto' => $this->fotoDePin(),
         ], ['Accept' => 'application/json']);
     }
 

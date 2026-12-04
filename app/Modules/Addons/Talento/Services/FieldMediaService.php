@@ -87,7 +87,14 @@ class FieldMediaService
             // #1733: servicio común (EXIF → reducir → marca proporcional). Reduce a JPEG en sitio.
             $ts  = $capturedAt ? \Carbon\Carbon::parse($capturedAt)->format('d/m/Y H:i:s') : now()->format('d/m/Y H:i:s');
             $gps = ($capturedLat && $capturedLng) ? round($capturedLat, 5) . ', ' . round($capturedLng, 5) : '—';
-            $foto = \App\Services\Fotos\FotoComunService::procesar(Storage::disk($disk)->path($path), "Meganet ISP · {$ts} · {$gps}");
+            // 4-dic-2026: con el logo y quién la subió, igual que las demás fotos de campo.
+            $u = auth()->user();
+            $tecnico = $u ? trim($u->name . ' ' . $u->father_last_name) : '';
+            $foto = \App\Services\Fotos\FotoComunService::procesar(
+                Storage::disk($disk)->path($path),
+                ($isTask ? 'Orden #' : 'OT #') . $entityId . ($tecnico !== '' ? " · {$tecnico}" : '') . "\nMeganet ISP · {$ts} · {$gps}",
+                logo: true
+            );
             $watermarkApplied = $foto !== null;
         }
 

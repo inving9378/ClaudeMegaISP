@@ -20,7 +20,7 @@ use Tests\CreatesApplication;
  */
 class RecorridoGrabadoAppTest extends TestCase
 {
-    use CreatesApplication, DatabaseTransactions;
+    use CreatesApplication, DatabaseTransactions, FotoDePinDePrueba;
 
     private int $tecnicoId;
 
@@ -124,13 +124,13 @@ class RecorridoGrabadoAppTest extends TestCase
         $this->assertStringContainsString($hace2h->format('d/m H:i'), $carpeta['titulo']);
 
         $pin = $this->postJson("/talento/api/carpetas/{$carpeta['id']}/pines", [
-            'lat' => 19.73, 'lng' => -99.09, 'categoria_id' => $categoria, 'descripcion' => 'Poste caído',
+            'lat' => 19.73, 'lng' => -99.09, 'categoria_id' => $categoria, 'descripcion' => 'Poste caído', 'foto' => $this->fotoDePin(),
         ], ['X-Hecho-En' => $hace2h->toIso8601String()])->assertCreated()->json('pin_id');
         $this->assertSame($hace2h->format('Y-m-d H:i'), substr((string) DB::table('talento_hallazgos')->where('id', $pin)->value('capturado_at'), 0, 16));
 
         // Una hora del futuro o de hace semanas no se toma.
         $pin2 = $this->postJson("/talento/api/carpetas/{$carpeta['id']}/pines", [
-            'lat' => 19.73, 'lng' => -99.09, 'categoria_id' => $categoria, 'descripcion' => 'Otro poste',
+            'lat' => 19.73, 'lng' => -99.09, 'categoria_id' => $categoria, 'descripcion' => 'Otro poste', 'foto' => $this->fotoDePin(),
         ], ['X-Hecho-En' => now()->addHours(3)->toIso8601String()])->json('pin_id');
         $this->assertLessThan(120, abs(strtotime((string) DB::table('talento_hallazgos')->where('id', $pin2)->value('capturado_at')) - time()));
 

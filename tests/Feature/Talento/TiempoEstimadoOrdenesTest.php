@@ -24,7 +24,7 @@ use Tests\CreatesApplication;
  */
 class TiempoEstimadoOrdenesTest extends TestCase
 {
-    use CreatesApplication, DatabaseTransactions;
+    use CreatesApplication, DatabaseTransactions, FotoDePinDePrueba;
 
     private TalentoWorkOrderType $tipo;
 
@@ -98,7 +98,7 @@ class TiempoEstimadoOrdenesTest extends TestCase
         Sanctum::actingAs($this->jefe);
         $carpeta = (int) $this->postJson('/talento/api/carpetas', ['titulo' => 'Troncal sintética'])->assertCreated()->json('carpeta.id');
         $pin = (int) $this->postJson("/talento/api/carpetas/{$carpeta}/pines", [
-            'lat' => 19.7305, 'lng' => -99.0900, 'categoria_id' => $this->categoria, 'descripcion' => 'Fibra cortada en el poste',
+            'lat' => 19.7305, 'lng' => -99.0900, 'categoria_id' => $this->categoria, 'descripcion' => 'Fibra cortada en el poste', 'foto' => $this->fotoDePin(),
         ])->assertCreated()->json('pin_id');
         $orden = (int) $this->postJson('/talento/api/pines/ordenes', array_filter([
             'type_id' => $this->tipo->id, 'template_id' => $this->plantilla, 'colaborador_id' => $this->tecnico->id,

@@ -48,13 +48,9 @@ final class PermisosApp
      */
     public static function galeria(User $user, ?TalentoColaborador $colaborador = null): bool
     {
-        if ($user->can(self::GALERIA)) {
-            return true;
-        }
-        $colaboradorId = $colaborador?->id ?? TalentoColaborador::where('user_id', $user->id)->value('id');
-
-        return $colaboradorId !== null
-            && \App\Modules\Addons\Talento\Models\TalentoArea::activas()->where('supervisor_colaborador_id', $colaboradorId)->exists();
+        // 4-dic-2026: la galería se quitó para todos (solo la cámara en el momento). Con esto en falso, la app 1.54 y la
+        // 1.55 dejan de enseñar el botón sin actualizarse; el permiso se queda en la base pero ya no da nada.
+        return false;
     }
 
     /** Quien tiene el rol Vendedor (aunque su puesto principal sea otro, p. ej. Mostrador) o el permiso de la app. */

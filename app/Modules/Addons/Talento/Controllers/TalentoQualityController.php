@@ -172,8 +172,18 @@ class TalentoQualityController extends Controller
                 'talento/inspections/' . now()->format('Y/m'),
                 'local'
             );
-            // #1733: servicio común de fotos (sin marca: la inspección guarda su GPS aparte).
-            $fotoInfo = \App\Services\Fotos\FotoComunService::procesar(Storage::disk('local')->path($photoPath));
+            // #1733: servicio común de fotos. 4-dic-2026: con el logo y el mismo sello que las demás fotos de campo
+            // (la caja y el técnico; la fecha, la hora y las coordenadas). La app no le pone nada a esta foto.
+            $u = auth()->user();
+            $lugar = isset($data['captured_lat'], $data['captured_lng'])
+                ? number_format((float) $data['captured_lat'], 5, '.', '') . ', ' . number_format((float) $data['captured_lng'], 5, '.', '')
+                : 'sin GPS';
+            $fotoInfo = \App\Services\Fotos\FotoComunService::procesar(
+                Storage::disk('local')->path($photoPath),
+                'Inspección · caja ' . $data['caja_ref'] . ' · ' . trim($u->name . ' ' . $u->father_last_name) . "\n"
+                    . 'Meganet ISP · ' . now()->format('d/m/Y H:i:s') . ' · ' . $lugar,
+                logo: true
+            );
         }
 
         $fusionLoss     = isset($data['fusion_loss_measured']) ? (float) $data['fusion_loss_measured'] : null;

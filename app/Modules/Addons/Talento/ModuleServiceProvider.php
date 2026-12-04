@@ -72,6 +72,8 @@ class ModuleServiceProvider extends BaseModuleServiceProvider
                 CerrarEncuestasCommand::class,
                 \App\Modules\Addons\Talento\Console\EncuestasAtencionCommand::class,
                 \App\Modules\Addons\Talento\Console\SimularCajaNivel2Command::class,
+                \App\Modules\Addons\Talento\Console\ExportarCarpetasCommand::class,
+                \App\Modules\Addons\Talento\Console\ImportarCarpetasCommand::class,
             ]);
         }
     }

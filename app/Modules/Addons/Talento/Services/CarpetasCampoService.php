@@ -238,11 +238,29 @@ class CarpetasCampoService
         });
 
         if ($foto) {
-            $this->import->agregarFotoAHallazgo($pin, $foto, $por);
+            $this->import->agregarFotoAHallazgo($pin, $foto, $por, $this->selloPin($carpeta, $pin, $datos, $por));
         }
         $carpeta->fill(['updated_by' => $por->id])->touch();
 
         return $pin;
+    }
+
+    /**
+     * 4-dic-2026: el sello al pie de la foto del pin, como el de las fotos de las órdenes: el pin, la carpeta y quién la
+     * tomó; la fecha y hora y dónde estaba el teléfono. Sin GPS del teléfono (app 1.55 o anterior, o sin señal), el lugar
+     * del pin. El logo lo pone la app (1.56).
+     */
+    public function selloPin(TalentoRecorrido $carpeta, TalentoHallazgo $pin, array $datos, User $por): string
+    {
+        $tecnico = trim($por->name . ' ' . $por->father_last_name);
+        $hora = ($pin->capturado_at ?? now())->copy()->setTimezone(config('app.timezone'));
+        $conGps = isset($datos['foto_lat'], $datos['foto_lng']);
+        $lugar = number_format((float) ($conGps ? $datos['foto_lat'] : $pin->lat), 5, '.', '') . ', '
+            . number_format((float) ($conGps ? $datos['foto_lng'] : $pin->lng), 5, '.', '') . ($conGps ? '' : ' (del pin)');
+        $titulo = trim((string) $carpeta->titulo);
+
+        return 'Pin ' . $pin->orden . ($titulo !== '' ? ' · «' . $titulo . '»' : '') . ($tecnico !== '' ? ' · ' . $tecnico : '') . "\n"
+            . 'Meganet ISP · ' . $hora->format('d/m/Y H:i:s') . ' · ' . $lugar;
     }
 
     /**

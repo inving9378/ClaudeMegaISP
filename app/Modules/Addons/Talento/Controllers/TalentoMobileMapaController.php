@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Modules\Addons\Talento\Models\TalentoColaborador;
 use App\Modules\Addons\Talento\Models\TalentoHallazgoCategoria;
 use App\Modules\Addons\Talento\Services\CarpetasCampoService;
+use App\Modules\Addons\Talento\Services\EvidenciaFotoCalidad;
 use App\Modules\Addons\Talento\Services\GrabacionRecorridoService;
 use App\Modules\Addons\Talento\Services\MapaCampoService;
 use App\Modules\Addons\Talento\Support\HechoEn;
@@ -149,7 +150,7 @@ class TalentoMobileMapaController extends Controller
         return response()->json(['carpeta' => $this->carpetas->resumen($carpeta)], 201);
     }
 
-    /** POST /talento/api/carpetas/{id}/pines (multipart: lat, lng, precision_m?, categoria_id, descripcion, foto?) */
+    /** POST /talento/api/carpetas/{id}/pines (multipart: lat, lng, precision_m?, categoria_id, descripcion, foto, foto_lat?, foto_lng?) */
     public function agregarPin(Request $request, int $id)
     {
         $carpeta = $this->borrador($request, $id);
@@ -160,12 +161,30 @@ class TalentoMobileMapaController extends Controller
             'precision_m'  => 'nullable|numeric|min:0',
             'categoria_id' => ['required', 'integer', Rule::exists('talento_hallazgo_categorias', 'id')->where('activo', true)],
             'descripcion'  => 'required|string|min:3|max:2000',
-            'foto'         => 'nullable|file|mimes:jpg,jpeg,png,webp|max:30720',
+            // 4-dic-2026 (David): el pin no se guarda sin su foto.
+            'foto'         => 'required|file|mimes:jpg,jpeg,png,webp|max:30720',
+            // 4-dic-2026 (1.56): dónde estaba el teléfono al tomar la foto (el pin se pone donde se toca el mapa).
+            'foto_lat'     => 'nullable|numeric|between:-90,90',
+            'foto_lng'     => 'nullable|numeric|between:-180,180',
         ], [
             'categoria_id.required' => 'Elige qué encontraste.',
             'descripcion.required'  => 'Escribe qué está mal.',
             'descripcion.min'       => 'Escribe qué está mal (al menos 3 letras).',
+            'foto.required'         => 'Toma la foto del pin: sin foto no se guarda.',
         ]);
+
+        // 4-dic-2026: la foto oscura, tapada o movida no se guarda (ni el pin), igual que la evidencia de las órdenes
+        // (mismo interruptor y mínimos): se toma otra.
+        if (EvidenciaFotoCalidad::rechazoActivo()
+            && ($motivo = (new EvidenciaFotoCalidad())->motivoRechazo((string) $request->file('foto')->getRealPath()))) {
+            return response()->json([
+                'message' => ($motivo === 'oscura'
+                    ? 'La foto salió muy oscura y no sirve. Prende la linterna o busca más luz y tómala otra vez.'
+                    : 'La foto salió movida, borrosa o tapada y no sirve. Detén el teléfono quieto, enfoca y tómala otra vez.'),
+                'code'    => 'FOTO_NO_SIRVE',
+                'motivo'  => $motivo,
+            ], 422);
+        }
 
         try {
             $pin = $this->carpetas->agregarPin($carpeta, $data + ['capturado_at' => HechoEn::de($request)], $request->file('foto'), $request->user());

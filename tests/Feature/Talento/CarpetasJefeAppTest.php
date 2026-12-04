@@ -25,7 +25,7 @@ use Tests\CreatesApplication;
  */
 class CarpetasJefeAppTest extends TestCase
 {
-    use CreatesApplication, DatabaseTransactions;
+    use CreatesApplication, DatabaseTransactions, FotoDePinDePrueba;
 
     private const RUTA = [[19.7300, -99.0900], [19.7310, -99.0900], [19.7310, -99.0890]];
 
@@ -97,7 +97,7 @@ class CarpetasJefeAppTest extends TestCase
     {
         $carpeta = (int) $this->postJson('/talento/api/carpetas', ['titulo' => $titulo])->assertCreated()->json('carpeta.id');
         $pin = (int) $this->postJson("/talento/api/carpetas/{$carpeta}/pines", [
-            'lat' => 19.7305, 'lng' => -99.0900, 'categoria_id' => $this->categoria, 'descripcion' => 'Fibra cortada en el poste',
+            'lat' => 19.7305, 'lng' => -99.0900, 'categoria_id' => $this->categoria, 'descripcion' => 'Fibra cortada en el poste', 'foto' => $this->fotoDePin(),
         ])->assertCreated()->json('pin_id');
 
         return [$carpeta, $pin];

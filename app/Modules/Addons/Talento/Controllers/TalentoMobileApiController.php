@@ -736,10 +736,7 @@ class TalentoMobileApiController extends Controller
         $colaborador = $this->resolveColaborador($request);
         if (! $colaborador) return $this->noColaborador();
 
-        // 3-dic-2026: la foto de la galería solo la sube quien tiene permiso (jefe del área o talento.app.galeria).
-        if ($request->input('origen_captura') === 'galeria' && ! PermisosApp::galeria($request->user(), $colaborador)) {
-            return response()->json(['message' => 'No tienes permiso para subir fotos de la galería; tómala con la cámara de la app.', 'code' => 'GALERIA_SIN_PERMISO'], 403);
-        }
+        // 4-dic-2026: la foto de la galería ya no se acepta de nadie (antes, con permiso). La rechaza subirEvidencia().
 
         // Idempotencia: si ya existe un media con este client_uuid, devolver el previo
         if ($request->client_uuid) {

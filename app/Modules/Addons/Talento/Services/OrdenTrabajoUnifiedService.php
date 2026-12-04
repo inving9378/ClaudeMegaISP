@@ -33,6 +33,9 @@ use Illuminate\Support\Str;
  */
 class OrdenTrabajoUnifiedService
 {
+    /** 4-dic-2026: lo que se le dice a quien intenta subir una foto de la galería. */
+    public const SOLO_CAMARA = 'Solo se aceptan fotos tomadas en el momento con la cámara de la app.';
+
     // Task.status → OT status equivalente
     private const TASK_STATUS_MAP = [
         'ToDo'       => 'pending',
@@ -1253,6 +1256,11 @@ class OrdenTrabajoUnifiedService
      */
     public function subirEvidencia(int $id, int $colaboradorId, array $data, UploadedFile $file, int $userId): array
     {
+        // 4-dic-2026: la evidencia solo se toma en el momento con la cámara; la galería (1.54) se quitó para todos.
+        if (($data['origen_captura'] ?? null) === 'galeria') {
+            return ['success' => false, 'message' => self::SOLO_CAMARA, 'code' => 'SOLO_CAMARA', 'status_code' => 422];
+        }
+
         $wo = TalentoWorkOrder::where('id', $id)
             ->where('colaborador_id', $colaboradorId)
             ->first();
@@ -1328,20 +1336,6 @@ class OrdenTrabajoUnifiedService
             return $rechazo;
         }
 
-        // 3-dic-2026: la foto de la galería lleva la fecha y el lugar en que se tomó (de la propia foto, si los trae);
-        // si no, la fecha que manda el teléfono y el lugar desde donde se subió. El sello dice «De galería».
-        $galeria = ($data['origen_captura'] ?? null) === 'galeria';
-        if ($galeria) {
-            // El mismo lector de EXIF que las fotos de los pines de planta externa.
-            $exif = \App\Modules\Addons\Talento\Support\ExifFoto::leer($file->getRealPath());
-            if ($exif['tomada_at'] && $exif['tomada_at']->lte(now()->addMinutes(10))) {
-                $data['captured_at'] = $exif['tomada_at']->toIso8601String();
-            }
-            if ($exif['lat'] !== null) {
-                [$data['lat'], $data['lng'], $data['_lugar_de_la_foto']] = [$exif['lat'], $exif['lng'], true];
-            }
-        }
-
         $lat      = (float)$data['lat'];
         $lng      = (float)$data['lng'];
         $accuracy = isset($data['accuracy']) ? (float)$data['accuracy'] : null;
@@ -1368,10 +1362,18 @@ class OrdenTrabajoUnifiedService
         // #1733: servicio común de fotos (EXIF → 1600 px / 80 → marca proporcional), solo subidas nuevas.
         // 30-nov-2026 (Irving): el único sello de la foto, al pie: la orden y el técnico, y la hora en que se tomó con
         // las coordenadas. La app 1.50 ya solo pone el logo (antes los dos sellos se enciman).
+        // 4-dic-2026: la cámara del portal web no pone el logo; aquí se le pone, igual que el de la app.
         $foto = \App\Services\Fotos\FotoComunService::procesar(
             \Illuminate\Support\Facades\Storage::disk('local')->path($path),
-            $this->selloEvidencia($entityId, $userId, $data, $lat, $lng)
+            $this->selloEvidencia($entityId, $userId, $data, $lat, $lng),
+            logo: ($data['source'] ?? 'mobile') === 'portal_web'
         );
+
+        // #2361 (4-dic-2026, decisión de David): la hora de la foto es la de la toma que manda el teléfono, la misma del
+        // sello; si no la manda o es sospechosa (más de 10 min adelante o más de 72 h atrás), la del servidor. Así una
+        // foto tomada sin señal y subida después conserva su hora. `server_captured_at` sigue con la de la subida.
+        $horaCaptura = $this->horaCapturaColumnas($data);
+        $tomadaAt = $this->horaDeLaToma($data);
 
         $mediaId = DB::table('talento_work_order_media')->insertGetId([
             'client_uuid'         => $data['client_uuid'] ?? null,
@@ -1382,11 +1384,9 @@ class OrdenTrabajoUnifiedService
             'file_path'           => $path,
             'captured_lat'        => $lat,
             'captured_lng'        => $lng,
-            // #1734 quería la hora del teléfono, pero con `+` la de esta línea gana. 3-dic-2026: la de la galería sí
-            // guarda la fecha en que se tomó (de la foto o del teléfono), que puede ser de otro día.
-            'captured_at'         => $galeria ? ($this->horaCapturaColumnas($data)['captured_at'] ?? now()) : now(),
+            'captured_at'         => $tomadaAt,
             'server_captured_at'  => now(),
-            'captured_in_app'     => ! $galeria,
+            'captured_in_app'     => true,
             'watermark_applied'   => true,
             'location_flagged'    => $locationFlagged,
             'is_mock_location'    => $isMock,
@@ -1401,7 +1401,7 @@ class OrdenTrabajoUnifiedService
             'created_at'          => now(),
         ] + ($correccion ? ['correccion_id' => $correccion->id] : [])
           + $this->origenCapturaColumna($data)
-          + $this->horaCapturaColumnas($data)
+          + $horaCaptura
           + $this->r2Columnas($data, $path)
           + \App\Services\Fotos\FotoComunService::columnas('talento_work_order_media', $foto));
 
@@ -2744,19 +2744,15 @@ class OrdenTrabajoUnifiedService
             return null;
         }
         try {
-            $a = (new EvidenciaFotoCalidad())->analizarCentro((string) $file->getRealPath());
-            $p = app(EvidenciaRevisionService::class)->regla($tipoOrden, 'foto_calidad')['parametros'] + EvidenciaFotoCalidad::DEFECTOS;
+            $p = app(EvidenciaRevisionService::class)->regla($tipoOrden, 'foto_calidad')['parametros'];
         } catch (\Throwable $e) {
             return null; // si no se puede revisar, se guarda como antes
         }
-        if (! $a) {
-            return null;
-        }
-        $motivo = $a['brillo'] < (float) $p['brillo_min'] ? 'oscura' : ($a['nitidez'] < (float) $p['nitidez_min'] ? 'borrosa' : null);
+        $motivo = (new EvidenciaFotoCalidad())->motivoRechazo((string) $file->getRealPath(), $p);
         if (! $motivo) {
             return null;
         }
-        \Log::info('[FotoNoSirve] rechazada (' . $motivo . '): tipo de evidencia ' . $evType->id . ', brillo ' . $a['brillo'] . ', nitidez ' . $a['nitidez']);
+        \Log::info('[FotoNoSirve] rechazada (' . $motivo . '): tipo de evidencia ' . $evType->id);
 
         return [
             'success'     => false,
@@ -2775,26 +2771,31 @@ class OrdenTrabajoUnifiedService
      */
     private function selloEvidencia(int $ordenId, int $userId, array $data, float $lat, float $lng): string
     {
-        $hora = now();
-        $col = $this->horaCapturaColumnas($data);
-        if (isset($col['captured_at']) && empty($col['hora_dispositivo_sospechosa'])) {
-            $hora = $col['captured_at'];
-        }
+        $hora = $this->horaDeLaToma($data);
         $u = DB::table('users')->where('id', $userId)->first(['name', 'father_last_name']);
         $tecnico = $u ? trim($u->name . ' ' . $u->father_last_name) : '';
         $lugar = number_format($lat, 5, '.', '') . ', ' . number_format($lng, 5, '.', '');
 
-        // 3-dic-2026: la de la galería dice que lo es y cuándo se tomó (aunque sea de otro día); el lugar, si no venía
-        // en la foto, es desde donde se subió.
-        if (($data['origen_captura'] ?? null) === 'galeria') {
-            $tomada = isset($col['captured_at']) ? 'tomada ' . $col['captured_at']->format('d/m/Y H:i') : 'sin fecha de la foto';
-
-            return 'OT #' . $ordenId . ($tecnico !== '' ? ' · ' . $tecnico : '') . "\n"
-                . 'De galería · ' . $tomada . ' · ' . $lugar . (empty($data['_lugar_de_la_foto']) ? ' (al subir)' : '');
-        }
-
         return 'OT #' . $ordenId . ($tecnico !== '' ? ' · ' . $tecnico : '') . "\n"
             . 'Meganet ISP · ' . $hora->format('d/m/Y H:i:s') . ' · ' . $lugar;
+    }
+
+    /**
+     * La hora en que se tomó la foto, en la zona del sistema: la que manda el teléfono; si no la manda, no se entiende o
+     * es sospechosa (más de 10 min adelante o más de 72 h atrás), la del servidor. La usan el sello y `captured_at`.
+     */
+    private function horaDeLaToma(array $data): \Carbon\Carbon
+    {
+        try {
+            $hora = isset($data['captured_at']) && $data['captured_at'] !== '' ? \Carbon\Carbon::parse($data['captured_at']) : null;
+        } catch (\Throwable $e) {
+            $hora = null;
+        }
+        if (! $hora || $hora->gt(now()->addMinutes(10)) || $hora->lt(now()->subHours(72))) {
+            return now();
+        }
+
+        return $hora->setTimezone(config('app.timezone'));
     }
 
     private function horaCapturaColumnas(array $data): array

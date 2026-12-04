@@ -23,6 +23,25 @@ class EvidenciaFotoCalidad
         return (\Illuminate\Support\Facades\DB::table('settings')->where('key', self::CLAVE_RECHAZAR)->value('value') ?? '1') !== '0';
     }
 
+    /**
+     * 4-dic-2026: por qué la foto no sirve, medida en su centro: 'oscura', 'borrosa' (movida, borrosa o tapada) o null
+     * si sirve o no se pudo revisar. La usan la evidencia de las órdenes y la foto de los pines.
+     */
+    public function motivoRechazo(string $ruta, array $parametros = []): ?string
+    {
+        try {
+            $a = $this->analizarCentro($ruta);
+        } catch (\Throwable) {
+            return null;
+        }
+        if (! $a) {
+            return null;
+        }
+        $p = $parametros + self::DEFECTOS;
+
+        return $a['brillo'] < (float) $p['brillo_min'] ? 'oscura' : ($a['nitidez'] < (float) $p['nitidez_min'] ? 'borrosa' : null);
+    }
+
     public static function guardarRechazo(bool $activo): bool
     {
         \Illuminate\Support\Facades\DB::table('settings')->updateOrInsert(['key' => self::CLAVE_RECHAZAR], ['value' => $activo ? '1' : '0', 'updated_at' => now()]);
