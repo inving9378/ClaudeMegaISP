@@ -45,8 +45,8 @@ notifique», y luego «haz el import para que vaya en la V1.117».
 
 - **Qué:** `talento:carpetas-importar` con el .zip del jefe de planta externa: 3 carpetas, 49 pines, 48 órdenes y
   lo que cuelga de ellas (conteo del ensayo de abajo). Solo agrega filas nuevas; no cambia ni borra nada que ya exista.
-- **Contra qué base:** `meganet_prod_claude` (producción, `/var/www/ClaudeMegaISP`, .108). Requiere la V1.117
-  aplicada.
+- **Contra qué base:** `meganet_prod_claude` (producción, `/var/www/ClaudeMegaISP`, .108). Requiere la V1.118
+  aplicada (la V1.117 trae los comandos; la V1.118, los dos tipos de orden que faltaban).
 - **Orden:**
   1. El jefe deja de trabajar en dev.
   2. Exportar en dev, como www-data (las fotos son suyas):
@@ -92,4 +92,26 @@ notifique», y luego «haz el import para que vaya en la V1.117».
   propio catálogo.
 - «Quién las ve» en dev: los dos técnicos asignados y el jefe están activos y en el área, y tienen la app con
   órdenes y mapa. En producción la tabla se calcula con las cuentas de producción.
+
+---
+
+## 2026-12-05 13:37 — En producción faltaban dos tipos de orden
+
+- La simulación en producción se detuvo sin escribir nada. No existen los tipos de orden «Habilitar caja» y
+  «Montaje de fibra óptica». No se tomó respaldo ni se corrió `--aplicar`.
+- En dev esos tipos se dieron de alta a mano el 10-nov (#1200) y nunca llegaron a producción. El tercer tipo que
+  usan las carpetas, «Mantenimiento preventivo y correctivo», llegó por migración y sí existe allá. Del zip, 5
+  órdenes son «Habilitar caja», 1 es «Montaje de fibra óptica» y 42 son de mantenimiento.
+- Decisión de David: crearlos con una migración en la V1.118, no a mano en producción.
+  `2026_12_05_090000_crea_tipos_habilitar_caja_y_montaje_de_fibra`:
+  - copia de dev el tipo, la plantilla (13 y 14 campos, 7 y 13 renglones de material) y las fotos obligatorias
+    («Foto antes» y «Foto después»);
+  - resuelve por nombre el área, el proyecto (sin importar espacios), las evidencias y el material. Un material
+    repetido queda sin artículo: es la abrazadera de tensión, que está dos veces con el mismo nombre;
+  - solo crea lo que falta, y si el tipo ya existe no lo toca. En dev no hace nada. `down()` no borra.
+  - Se comparó contra dev campo por campo: idéntico.
+  - `TiposPlantaExternaAProdTest` (2): crea los dos como en dev, no repite, y no toca un tipo que ya existe.
+- **El zip que se copió a producción es el del ensayo (13:21 del 4-dic) y quedó viejo.** Después de esa hora el
+  jefe agregó en dev 1 pin y cerró una orden con 7 evidencias. Antes de simular otra vez hay que exportar de nuevo
+  como www-data y reemplazar el de producción.
 
