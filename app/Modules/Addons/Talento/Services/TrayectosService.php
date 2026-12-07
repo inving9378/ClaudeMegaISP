@@ -105,6 +105,74 @@ class TrayectosService
             ->sortBy('nombre')->values()->all();
     }
 
+    /**
+     * 7-dic-2026 (jefe de planta externa): la suma de varios días por persona («al fin de semana ver cuánto fue el tiempo
+     * productivo y cuánto el de traslados»). Mide tres cosas, sin calcular ningún bono:
+     * - productividad: horas en órdenes contra horas de traslado (y lo demás de la jornada);
+     * - eficiencia: de las órdenes que cerró, el tiempo estimado contra el real;
+     * - calidad: el promedio de las estrellas que le puso el jefe al validar sus órdenes en esos días.
+     *
+     * @return array<int, array>
+     */
+    public function rango(Carbon $desde, Carbon $hasta, ?int $colaboradorId = null): array
+    {
+        $desde = $desde->copy()->startOfDay();
+        $hasta = $hasta->copy()->endOfDay();
+        $dias = [];
+        for ($d = $desde->copy(); $d->lte($hasta) && $d->lte(now()); $d->addDay()) {
+            $dias[$d->toDateString()] = collect($this->productividad($d->copy(), $colaboradorId))->keyBy('colaborador_id');
+        }
+        $ids = collect($dias)->flatMap(fn (Collection $p) => $p->keys())->unique()->values();
+        $calidad = $this->calidad($ids->all(), $desde, $hasta);
+
+        return $ids->map(function (int $id) use ($dias, $calidad) {
+            $suyos = collect($dias)->map(fn (Collection $p) => $p->get($id))->filter();
+            $cerradas = $suyos->flatMap(fn ($d) => $d['ordenes'])->unique('id')
+                ->filter(fn ($o) => $o['estado'] === 'Done' && $o['estimado_min'] !== null && $o['real_min'] !== null);
+
+            return [
+                'colaborador_id' => $id,
+                'nombre'         => $suyos->first()['nombre'],
+                'dias'           => $suyos->map(fn ($d, $fecha) => [
+                    'fecha'         => $fecha,
+                    'jornada_min'   => $d['jornada_min'],
+                    'ordenes_min'   => $d['ordenes_min'],
+                    'trayectos_min' => $d['trayectos_min'],
+                    'otros_min'     => $d['otros_min'],
+                    'ordenes'       => count($d['ordenes']),
+                ])->values()->all(),
+                'jornada_min'    => $suyos->sum('jornada_min'),
+                'ordenes_min'    => $suyos->sum('ordenes_min'),
+                'trayectos_min'  => $suyos->sum('trayectos_min'),
+                'otros_min'      => $suyos->sum('otros_min'),
+                'eficiencia'     => [
+                    'ordenes'      => $cerradas->count(),
+                    'estimado_min' => (int) $cerradas->sum('estimado_min'),
+                    'real_min'     => (int) $cerradas->sum('real_min'),
+                ],
+                'calidad'        => $calidad[$id] ?? ['promedio' => null, 'calificadas' => 0],
+            ];
+        })->sortBy('nombre')->values()->all();
+    }
+
+    /** @return array<int, array{promedio: ?float, calificadas: int}> por colaborador, de las órdenes validadas en el rango */
+    private function calidad(array $colaboradorIds, Carbon $desde, Carbon $hasta): array
+    {
+        if (! $colaboradorIds || ! Schema::hasTable('talento_calificaciones_trabajo')) {
+            return [];
+        }
+
+        return DB::table('talento_calificaciones_trabajo as c')
+            ->join('tasks as t', 't.id', '=', 'c.tarea_id')
+            ->whereIn('c.colaborador_id', $colaboradorIds)
+            ->whereBetween('t.validated_at', [$desde, $hasta])
+            ->groupBy('c.colaborador_id')
+            ->selectRaw('c.colaborador_id, AVG(c.calificacion) promedio, COUNT(*) n')
+            ->get()
+            ->mapWithKeys(fn ($r) => [(int) $r->colaborador_id => ['promedio' => round((float) $r->promedio, 1), 'calificadas' => (int) $r->n]])
+            ->all();
+    }
+
     private function delDia(TalentoColaborador $c, Carbon $ini, Carbon $fin, Carbon $hasta): array
     {
         $userId = (int) $c->user_id;

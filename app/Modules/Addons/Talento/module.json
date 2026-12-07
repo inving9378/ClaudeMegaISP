@@ -70,7 +70,7 @@
         { "name": "talento.app.ordenes",          "description": "App de campo: trabajar sus órdenes (pestaña Órdenes, órdenes en Hoy, secciones de campo) aunque su puesto no sea técnico" },
         { "name": "talento.app.mapa",             "description": "App de campo: pestaña Mapa (red, sus órdenes y pines al encargado) aunque no sea de planta externa" },
         { "name": "talento.app.prospectos",       "description": "App de campo: dar de alta y ver sus prospectos del CRM (además necesita crm_add_crm)" },
-        { "name": "talento.app.galeria",          "description": "Ya no se usa: desde el 4-dic-2026 la evidencia solo se toma con la cámara, para todos" },
+        { "name": "talento.app.galeria",          "description": "App de campo: subir evidencias desde la galería del teléfono (la foto queda marcada «De galería»; el jefe de un área ya lo tiene)" },
         { "name": "talento.encuestas.manage",     "description": "Encuestas de atención de Mostrador: ver resultados y capturar las que se hacen por llamada" },
         { "name": "talento.teams.manage",         "description": "Administrar los equipos fijos de un área (planta externa) y su supervisor" },
         { "name": "talento.work_orders.assign_team", "description": "Asignar una orden de trabajo a un equipo fijo (solo los equipos del área que supervisa)" }

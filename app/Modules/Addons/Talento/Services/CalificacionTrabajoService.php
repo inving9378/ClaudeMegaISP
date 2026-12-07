@@ -20,10 +20,15 @@ class CalificacionTrabajoService
 {
     public function __construct(private TalentoWeeklyRuleEvaluationService $reglas) {}
 
-    /** Si la regla del puesto del responsable usa la calificación: la pantalla de validar pide las estrellas. */
+    /**
+     * Si la regla del puesto del responsable usa la calificación: la pantalla de validar pide las estrellas.
+     * 7-dic-2026 (jefe de planta externa): en sus órdenes también, para medir la calidad junto con los tiempos; sin
+     * bono_calificacion en la regla, la calificación solo se guarda y se ve (no cambia el pago).
+     */
     public function pide(Task $task): bool
     {
-        return $this->reglaDe($this->responsable($task))?->bono_calificacion !== null;
+        return $this->reglaDe($this->responsable($task))?->bono_calificacion !== null
+            || \App\Modules\Addons\Talento\Support\PlantaExterna::esOrden($task);
     }
 
     public function calificacionDe(int $tareaId): ?int

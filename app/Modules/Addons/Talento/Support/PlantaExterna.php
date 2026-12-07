@@ -66,6 +66,23 @@ final class PlantaExterna
         return array_values(array_unique($ids));
     }
 
+    /**
+     * 7-dic-2026: el jefe: el supervisor del área o quien revisa las carpetas (talento.recorridos.manage). Cuando sube
+     * fotos o cierra una orden de su gente lo hace a nombre de ella (OrdenTrabajoUnifiedService::porSuGente).
+     */
+    public static function esJefe(?TalentoColaborador $colaborador): bool
+    {
+        if (! $colaborador || $colaborador->status !== 'active') {
+            return false;
+        }
+        $area = self::area();
+        if ($area && (int) $area->supervisor_colaborador_id === (int) $colaborador->id) {
+            return true;
+        }
+
+        return (bool) $colaborador->user?->can(MapaCampoService::PERMISO_REVISAR);
+    }
+
     /** ¿Puede trabajar esta orden aunque no se le haya asignado? */
     public static function puedeTrabajar(Task $task, ?TalentoColaborador $colaborador): bool
     {

@@ -23,7 +23,8 @@ use Tests\CreatesApplication;
 /**
  * 4-dic-2026: la evidencia solo se toma con la cámara (la galería de la 1.54 se quitó para todos) y cada foto de campo
  * lleva el logo y el sello con quién, cuándo y dónde: las de las órdenes, las de la cámara del portal web y las de los
- * pines de planta externa. Reemplaza a EvidenciaGaleriaTest. Datos sintéticos; correr SOLO por nombre de archivo
+ * pines de planta externa. Reemplaza a EvidenciaGaleriaTest. 7-dic-2026: la galería vuelve solo para el jefe de un área
+ * o quien tenga el permiso talento.app.galeria (pedido del jefe de planta externa, decisión de David). Datos sintéticos; correr SOLO por nombre de archivo
  * contra megaisp_test.
  */
 class FotosSoloCamaraTest extends TestCase
@@ -108,24 +109,23 @@ class FotosSoloCamaraTest extends TestCase
         ], $extra));
     }
 
-    public function test_la_galeria_se_rechaza_a_todos_y_la_camara_si_se_acepta(): void
+    public function test_la_galeria_solo_con_permiso_o_siendo_jefe_de_un_area_y_la_camara_para_todos(): void
     {
-        $this->subir()->assertStatus(422)->assertJsonPath('code', 'SOLO_CAMARA')
-            ->assertJsonPath('message', OrdenTrabajoUnifiedService::SOLO_CAMARA);
+        // 7-dic-2026: sin permiso ni ser jefe de un área, la galería se rechaza; la cámara sí.
+        $this->subir()->assertStatus(403)->assertJsonPath('code', 'GALERIA_SIN_PERMISO');
         $this->getJson('/talento/api/me')->assertOk()->assertJsonPath('app.galeria', false);
-
-        // Ni con el permiso de antes ni siendo jefe de un área.
-        User::find($this->userId)->givePermissionTo('talento.app.galeria');
-        app(PermissionRegistrar::class)->forgetCachedPermissions();
-        TalentoArea::create(['nombre' => 'Área sintética ' . Str::random(6), 'active' => true, 'supervisor_colaborador_id' => $this->colaboradorId]);
-        $this->subir()->assertStatus(422)->assertJsonPath('code', 'SOLO_CAMARA');
-        $this->getJson('/talento/api/me')->assertOk()->assertJsonPath('app.galeria', false);
-
         $id = $this->subir(['origen_captura' => 'camara'])->assertStatus(201)->json('media_id');
         $m = DB::table('talento_work_order_media')->find($id);
         $this->assertSame('camara', $m->origen_captura);
         $this->assertTrue((bool) $m->captured_in_app);
-        $this->assertSame(0, DB::table('talento_work_order_media')->where('tarea_id', $this->tareaId)->where('origen_captura', 'galeria')->count());
+
+        // Jefe de un área: sí, marcada de galería (no tomada en la app).
+        TalentoArea::create(['nombre' => 'Área sintética ' . Str::random(6), 'active' => true, 'supervisor_colaborador_id' => $this->colaboradorId]);
+        $this->getJson('/talento/api/me')->assertOk()->assertJsonPath('app.galeria', true);
+        $id = $this->subir()->assertStatus(201)->json('media_id');
+        $m = DB::table('talento_work_order_media')->find($id);
+        $this->assertSame('galeria', $m->origen_captura);
+        $this->assertFalse((bool) $m->captured_in_app);
     }
 
     public function test_el_sello_lleva_orden_tecnico_fecha_hora_y_lugar(): void

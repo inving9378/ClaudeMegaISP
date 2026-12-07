@@ -33,8 +33,6 @@ use Illuminate\Support\Str;
  */
 class OrdenTrabajoUnifiedService
 {
-    /** 4-dic-2026: lo que se le dice a quien intenta subir una foto de la galería. */
-    public const SOLO_CAMARA = 'Solo se aceptan fotos tomadas en el momento con la cámara de la app.';
 
     // Task.status → OT status equivalente
     private const TASK_STATUS_MAP = [
@@ -163,6 +161,22 @@ class OrdenTrabajoUnifiedService
         activity('talento')->performedOn($task)->causedBy(User::find($userId))
             ->withProperties(['colaborador_id' => $colaboradorId, 'antes' => $antes, 'tomo' => $tomar])
             ->log("Planta externa: {$accion} la orden #{$task->id}" . ($antes !== '' ? " (asignada a {$antes})" : ''));
+    }
+
+    /**
+     * 7-dic-2026 (jefe de planta externa, decisión de David): el jefe que sube las fotos o cierra una orden asignada a su
+     * gente lo hace a nombre de ella: no la toma ni se suma (la orden y sus puntos siguen siendo de quien la tenía) y no
+     * le corre su reloj. Queda anotado quién la cerró (completed_by y activity_log). Con la orden sin nadie asignado, la
+     * toma como cualquiera del área.
+     */
+    private function porSuGente(Task $task, int $colaboradorId): bool
+    {
+        $userId = $this->getUserId($colaboradorId);
+        if (! $userId || ! $task->users()->exists() || $task->users()->where('users.id', $userId)->exists()) {
+            return false;
+        }
+
+        return PlantaExterna::esJefe(TalentoColaborador::find($colaboradorId));
     }
 
     /**
@@ -1003,6 +1017,8 @@ class OrdenTrabajoUnifiedService
             $ajena = ! $task->users->contains('id', $userId);
             $detalle['ajena'] = $ajena;
             $detalle['asignada_a'] = $ajena ? $task->users->map(fn ($u) => trim($u->name . ' ' . $u->father_last_name))->values()->all() : [];
+            // 7-dic-2026: el jefe la trabaja a nombre de quien la tiene (la app ya no le dice «pasa a tu nombre»).
+            $detalle['a_nombre_de'] = $ajena && $this->porSuGente($task, $colaboradorId);
             // 2-dic-2026: tiempo estimado, lo que lleva y si le corre el reloj (pausar / continuar).
             $detalle['tiempo'] = app(TiemposOrdenService::class)->resumen($task, $userId);
 
@@ -1111,8 +1127,10 @@ class OrdenTrabajoUnifiedService
         if ($task->status !== 'InProgress') {
             return ['success' => false, 'message' => 'Solo se continúa una orden en curso.', 'status_code' => 422];
         }
-        $this->sumarAlEquipo($task, $colaboradorId, false);
-        app(TiemposOrdenService::class)->abrir($task, (int) $this->getUserId($colaboradorId), \App\Modules\Addons\Talento\Support\HechoEn::de(request()));
+        if (! $this->porSuGente($task, $colaboradorId)) {
+            $this->sumarAlEquipo($task, $colaboradorId, false);
+            app(TiemposOrdenService::class)->abrir($task, (int) $this->getUserId($colaboradorId), \App\Modules\Addons\Talento\Support\HechoEn::de(request()));
+        }
 
         return ['success' => true, 'tiempo' => app(TiemposOrdenService::class)->resumen($task->fresh(), $this->getUserId($colaboradorId))];
     }
@@ -1145,10 +1163,15 @@ class OrdenTrabajoUnifiedService
             if (app(IncidenciasOrdenService::class)->abierta($task->id)) {
                 return ['success' => false, 'message' => 'Esta orden está con tu supervisor por la incidencia que reportaste. Espera a que la regrese o la reprograme.', 'status_code' => 422];
             }
-            $this->sumarAlEquipo($task, $colaboradorId, true);
+            $aNombreDe = $this->porSuGente($task, $colaboradorId);
+            if (! $aNombreDe) {
+                $this->sumarAlEquipo($task, $colaboradorId, true);
+            }
             $task->update(['status' => 'InProgress']);
-            // 2-dic-2026: desde aquí corre su tiempo (contra lo estimado).
-            app(TiemposOrdenService::class)->abrir($task, (int) $this->getUserId($colaboradorId), \App\Modules\Addons\Talento\Support\HechoEn::de(request()));
+            // 2-dic-2026: desde aquí corre su tiempo (contra lo estimado). 7-dic-2026: al jefe que la inicia por su gente, no.
+            if (! $aNombreDe) {
+                app(TiemposOrdenService::class)->abrir($task, (int) $this->getUserId($colaboradorId), \App\Modules\Addons\Talento\Support\HechoEn::de(request()));
+            }
             $this->transicionar('task', $task->id, 'order.started', 'pending', 'in_progress', auth()->id());
             return ['success' => true, 'status' => 'in_progress', 'started_at' => null];
         }
@@ -1256,11 +1279,6 @@ class OrdenTrabajoUnifiedService
      */
     public function subirEvidencia(int $id, int $colaboradorId, array $data, UploadedFile $file, int $userId): array
     {
-        // 4-dic-2026: la evidencia solo se toma en el momento con la cámara; la galería (1.54) se quitó para todos.
-        if (($data['origen_captura'] ?? null) === 'galeria') {
-            return ['success' => false, 'message' => self::SOLO_CAMARA, 'code' => 'SOLO_CAMARA', 'status_code' => 422];
-        }
-
         $wo = TalentoWorkOrder::where('id', $id)
             ->where('colaborador_id', $colaboradorId)
             ->first();
@@ -1272,7 +1290,8 @@ class OrdenTrabajoUnifiedService
             if (! $task) {
                 return ['success' => false, 'message' => 'OT no encontrada.', 'status_code' => 404];
             }
-            if (in_array($task->status, ['ToDo', 'InProgress'], true)) {
+            $aNombreDe = $this->porSuGente($task, $colaboradorId);
+            if (! $aNombreDe && in_array($task->status, ['ToDo', 'InProgress'], true)) {
                 $this->sumarAlEquipo($task, $colaboradorId, $task->status === 'ToDo');
             }
             $isTask = true;
@@ -1336,6 +1355,18 @@ class OrdenTrabajoUnifiedService
             return $rechazo;
         }
 
+        // 7-dic-2026 (jefe de planta externa, decisión de David): la galería vuelve solo para el jefe de un área o quien
+        // tenga el permiso (lo revisa el controlador). La foto lleva la fecha y el lugar en que se tomó, de la propia foto
+        // si los trae; si no, la fecha que manda el teléfono, y el lugar desde donde se subió. El sello dice «De galería».
+        $galeria = ($data['origen_captura'] ?? null) === 'galeria';
+        if ($galeria) {
+            $data['_tomada_galeria'] = $this->fechaDeGaleria($file->getRealPath(), $data);
+            $exif = \App\Modules\Addons\Talento\Support\ExifFoto::leer($file->getRealPath());
+            if ($exif['lat'] !== null) {
+                [$data['lat'], $data['lng'], $data['_lugar_de_la_foto']] = [$exif['lat'], $exif['lng'], true];
+            }
+        }
+
         $lat      = (float)$data['lat'];
         $lng      = (float)$data['lng'];
         $accuracy = isset($data['accuracy']) ? (float)$data['accuracy'] : null;
@@ -1384,9 +1415,9 @@ class OrdenTrabajoUnifiedService
             'file_path'           => $path,
             'captured_lat'        => $lat,
             'captured_lng'        => $lng,
-            'captured_at'         => $tomadaAt,
+            'captured_at'         => $galeria ? ($data['_tomada_galeria'] ?? now()) : $tomadaAt,
             'server_captured_at'  => now(),
-            'captured_in_app'     => true,
+            'captured_in_app'     => ! $galeria,
             'watermark_applied'   => true,
             'location_flagged'    => $locationFlagged,
             'is_mock_location'    => $isMock,
@@ -1409,7 +1440,9 @@ class OrdenTrabajoUnifiedService
         if ($isTask) {
             if ($task->status === 'ToDo') {
                 $task->update(['status' => 'InProgress']);
-                app(TiemposOrdenService::class)->abrir($task, $userId, \App\Modules\Addons\Talento\Support\HechoEn::de(request()));
+                if (empty($aNombreDe)) {
+                    app(TiemposOrdenService::class)->abrir($task, $userId, \App\Modules\Addons\Talento\Support\HechoEn::de(request()));
+                }
             }
         } else {
             if ($wo->status === 'pending') {
@@ -1602,7 +1635,8 @@ class OrdenTrabajoUnifiedService
 
         $task = $this->resolveTask($id, $colaboradorId);
         if ($task) {
-            if ($task->status === 'InProgress') {
+            $aNombreDe = $this->porSuGente($task, $colaboradorId);
+            if ($task->status === 'InProgress' && ! $aNombreDe) {
                 $this->sumarAlEquipo($task, $colaboradorId, false);
             }
             if ($task->status !== 'InProgress') {
@@ -1676,6 +1710,11 @@ class OrdenTrabajoUnifiedService
             $task->update($updates);
             $tiempos->detenerOrden($task, 'cierre', $cierreAt);
             $task->refresh();
+            if ($aNombreDe) {
+                activity('talento')->performedOn($task)->causedBy(auth()->user())
+                    ->withProperties(['colaborador_id' => $colaboradorId, 'asignada_a' => $task->users()->pluck('users.id')->all()])
+                    ->log("Planta externa: el jefe cerró la orden #{$task->id} a nombre de quien la tiene asignada");
+            }
             $this->transicionar('task', $task->id, 'order.completed', 'in_progress', 'completed', auth()->id(), null, ['completed_by']);
             // #1202 punto 4: sin la revisión del supervisor la orden queda validada al terminarla.
             if ($task->validated_at) {
@@ -2776,8 +2815,38 @@ class OrdenTrabajoUnifiedService
         $tecnico = $u ? trim($u->name . ' ' . $u->father_last_name) : '';
         $lugar = number_format($lat, 5, '.', '') . ', ' . number_format($lng, 5, '.', '');
 
+        // 7-dic-2026: la de la galería dice que lo es y cuándo se tomó (aunque sea de otro día); el lugar, si no venía en
+        // la foto, es desde donde se subió.
+        if (($data['origen_captura'] ?? null) === 'galeria') {
+            $tomada = ! empty($data['_tomada_galeria']) ? 'tomada ' . $data['_tomada_galeria']->format('d/m/Y H:i') : 'sin fecha de la foto';
+
+            return 'OT #' . $ordenId . ($tecnico !== '' ? ' · ' . $tecnico : '') . "\n"
+                . 'De galería · ' . $tomada . ' · ' . $lugar . (empty($data['_lugar_de_la_foto']) ? ' (al subir)' : '');
+        }
+
         return 'OT #' . $ordenId . ($tecnico !== '' ? ' · ' . $tecnico : '') . "\n"
             . 'Meganet ISP · ' . $hora->format('d/m/Y H:i:s') . ' · ' . $lugar;
+    }
+
+    /**
+     * 7-dic-2026: cuándo se tomó una foto de la galería: la fecha de la propia foto (EXIF) o, si no la trae (las de
+     * WhatsApp llegan sin ella), la que manda el teléfono del archivo. Puede ser de días atrás; del futuro, no.
+     */
+    private function fechaDeGaleria(string $ruta, array $data): ?\Carbon\Carbon
+    {
+        $exif = \App\Modules\Addons\Talento\Support\ExifFoto::leer($ruta);
+        $candidatas = [$exif['tomada_at'] ?? null];
+        try {
+            $candidatas[] = ! empty($data['captured_at']) ? \Carbon\Carbon::parse($data['captured_at']) : null;
+        } catch (\Throwable $e) {
+        }
+        foreach ($candidatas as $fecha) {
+            if ($fecha && $fecha->lte(now()->addMinutes(10))) {
+                return $fecha->copy()->setTimezone(config('app.timezone'));
+            }
+        }
+
+        return null;
     }
 
     /**

@@ -654,6 +654,9 @@ Route::middleware(['auth:sanctum', 'talento.cuenta_activa', 'talento.idempotente
         Route::post('/trayectos/iniciar',    [\App\Modules\Addons\Talento\Controllers\TalentoTrayectosController::class, 'iniciar']);
         Route::post('/trayectos/terminar',   [\App\Modules\Addons\Talento\Controllers\TalentoTrayectosController::class, 'terminar']);
         Route::get('/trayectos/actual',      [\App\Modules\Addons\Talento\Controllers\TalentoTrayectosController::class, 'actual']);
+        // 7-dic-2026 (jefe de planta externa): horas en órdenes y en traslados; la suya (hoy y la semana) y la de su gente.
+        Route::get('/tiempos/mio',           [\App\Modules\Addons\Talento\Controllers\TalentoTrayectosController::class, 'mio']);
+        Route::get('/tiempos/equipo',        [\App\Modules\Addons\Talento\Controllers\TalentoTrayectosController::class, 'productividad']);
         // 28-nov-2026: la ubicación del día (desde «Iniciar mi día» hasta «Terminar mi día») y dónde va la gente.
         Route::post('/asistencia/ubicacion', [TalentoMobileUbicacionController::class, 'guardar'])->middleware('throttle:30,1');
         Route::get('/equipo/ubicaciones',    [TalentoMobileUbicacionController::class, 'equipo']);
@@ -671,6 +674,8 @@ Route::middleware(['auth:sanctum', 'talento.cuenta_activa', 'talento.idempotente
         Route::get('/ots/semanas',                    [TalentoMobileApiController::class, 'otSemanas']);
         Route::get('/ots/hoy',                        [TalentoMobileApiController::class, 'otsHoy']);
         Route::get('/ots/{id}',                       [TalentoMobileApiController::class, 'otShow']);
+        // 7-dic-2026 (jefe de planta externa): eliminar una orden abierta desde la app, con motivo (como la web, #1225).
+        Route::delete('/ots/{id}',                    [TalentoMobileApiController::class, 'eliminarOrden'])->whereNumber('id');
         Route::get('/ots/{id}/tipos-evidencia',       [TalentoMobileApiController::class, 'tiposEvidencia']);
         Route::post('/ots/{id}/evidencia',            [TalentoMobileApiController::class, 'otEvidencia']);
         // 30-nov-2026: velocidad del cliente medida en su MikroTik mientras la app genera tráfico (bajada o subida).

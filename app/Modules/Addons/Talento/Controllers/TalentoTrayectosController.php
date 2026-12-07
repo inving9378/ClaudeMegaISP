@@ -50,18 +50,62 @@ class TalentoTrayectosController extends Controller
         return response()->json(['trayecto' => $this->trayectos->actual((int) $this->colaborador($request)->user_id)]);
     }
 
-    /** GET /talento/api/recorridos/productividad?fecha=&colaborador_id= — el día de cada persona (web, jefe y administración). */
+    /**
+     * GET /talento/api/recorridos/productividad?fecha=&colaborador_id= — el día de cada persona (web, jefe y administración).
+     * 7-dic-2026: con desde y hasta (hasta 31 días), la suma de esos días por persona con eficiencia y calidad (rango()).
+     * La app del jefe usa la misma, en GET /talento/api/tiempos/equipo.
+     */
     public function productividad(Request $request)
     {
         $user = $request->user();
-        abort_unless($user->can(MapaCampoService::PERMISO_REVISAR) || $user->can('talento.work_orders.manage'), 403, 'No tienes permiso para ver los tiempos del personal.');
-        $data = $request->validate(['fecha' => 'nullable|date', 'colaborador_id' => 'nullable|integer']);
+        abort_unless(self::veTiempos($user), 403, 'No tienes permiso para ver los tiempos del personal.');
+        $data = $request->validate([
+            'fecha'          => 'nullable|date',
+            'desde'          => 'nullable|date|required_with:hasta',
+            'hasta'          => 'nullable|date|required_with:desde|after_or_equal:desde',
+            'colaborador_id' => 'nullable|integer',
+        ]);
+        if (isset($data['desde'])) {
+            [$desde, $hasta] = [Carbon::parse($data['desde']), Carbon::parse($data['hasta'])];
+            abort_if($desde->diffInDays($hasta) > 30, 422, 'Elige como máximo 31 días.');
+
+            return response()->json([
+                'desde'    => $desde->toDateString(),
+                'hasta'    => $hasta->toDateString(),
+                'personas' => $this->trayectos->rango($desde, $hasta, $data['colaborador_id'] ?? null),
+            ]);
+        }
         $dia = isset($data['fecha']) ? Carbon::parse($data['fecha']) : today();
 
         return response()->json([
             'fecha'    => $dia->toDateString(),
             'personas' => $this->trayectos->productividad($dia, $data['colaborador_id'] ?? null),
         ]);
+    }
+
+    /**
+     * GET /talento/api/tiempos/mio — 7-dic-2026 (jefe de planta externa): lo que la persona ve junto a «Iniciar mi día» y
+     * al terminarlo: hoy y lo que va de la semana (lunes a hoy), horas en órdenes y en traslados.
+     */
+    public function mio(Request $request)
+    {
+        $c = $this->colaborador($request);
+        $hoy = collect($this->trayectos->productividad(today(), $c->id))->first();
+        $semana = collect($this->trayectos->rango(today()->startOfWeek(Carbon::MONDAY), today(), $c->id))->first();
+        $solo = fn (?array $p) => $p ? [
+            'jornada_min'   => $p['jornada_min'],
+            'ordenes_min'   => $p['ordenes_min'],
+            'trayectos_min' => $p['trayectos_min'],
+            'otros_min'     => $p['otros_min'],
+        ] : null;
+
+        return response()->json(['hoy' => $solo($hoy), 'semana' => $solo($semana)]);
+    }
+
+    /** Quien ve los tiempos de todo el personal: el jefe que revisa las carpetas o quien administra órdenes. */
+    public static function veTiempos($user): bool
+    {
+        return $user && ($user->can(MapaCampoService::PERMISO_REVISAR) || $user->can('talento.work_orders.manage'));
     }
 
     private function colaborador(Request $request): TalentoColaborador

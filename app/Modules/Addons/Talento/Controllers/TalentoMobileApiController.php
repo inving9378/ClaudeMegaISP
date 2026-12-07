@@ -447,13 +447,78 @@ class TalentoMobileApiController extends Controller
             // revisión en la app (RevisionOrdenesAppService): quien gestiona órdenes, todas; un supervisor, las de su gente.
             $deSuGente = app(RevisionOrdenesAppService::class)->detalle($request->user(), $id);
             if ($deSuGente) {
-                return response()->json(['ot' => array_merge($deSuGente, ['solo_ver' => true, 'puede_reasignar' => $this->puedeReasignar($request, $id)], $this->notaEditable($request, $id))]);
+                return response()->json(['ot' => array_merge($deSuGente, ['solo_ver' => true, 'puede_reasignar' => $this->puedeReasignar($request, $id)], $this->notaEditable($request, $id), $this->eliminable($request, $id))]);
             }
 
             return response()->json(['message' => 'OT no encontrada.'], 404);
         }
 
-        return response()->json(['ot' => $detail + ['puede_reasignar' => $this->puedeReasignar($request, $id)] + $this->notaEditable($request, $id)]);
+        return response()->json(['ot' => $detail + ['puede_reasignar' => $this->puedeReasignar($request, $id)] + $this->notaEditable($request, $id) + $this->eliminable($request, $id)]);
+    }
+
+    /**
+     * 7-dic-2026 (jefe de planta externa: dos órdenes en el mismo punto y «no tengo la opción de eliminarla»): ¿la app le
+     * ofrece «Eliminar orden»? Con el permiso talento.ordenes.eliminar (el mismo de la web), la orden abierta y suya: la
+     * creó, es de su gente (el alcance de la web) o es de planta externa y él es el jefe.
+     */
+    private function puedeEliminar(Request $request, int $id): bool
+    {
+        $user = $request->user();
+        if (! $user->can('talento.ordenes.eliminar')) {
+            return false;
+        }
+        $task = \App\Models\Task::whereNotNull('talento_type_id')->find($id);
+        if (! $task || ! \App\Modules\Addons\Talento\Services\OrdenPendienteService::esAbierta($task)) {
+            return false;
+        }
+        $visibles = app(\App\Modules\Addons\Talento\Services\AlcanceOrdenesService::class)->colaboradorIdsVisibles($user);
+        if ($visibles === null || (int) $task->created_by === (int) $user->id) {
+            return true;
+        }
+        if (\App\Modules\Addons\Talento\Support\PlantaExterna::esOrden($task)
+            && \App\Modules\Addons\Talento\Support\PlantaExterna::esJefe(Actor::for($user)->talento())) {
+            return true;
+        }
+        $asignados = TalentoColaborador::whereIn('user_id', $task->users()->pluck('users.id'))->pluck('id')->map(fn ($v) => (int) $v)->all();
+
+        return (bool) array_intersect($asignados, $visibles);
+    }
+
+    private function eliminable(Request $request, int $id): array
+    {
+        if (! $this->puedeEliminar($request, $id)) {
+            return ['puede_eliminar' => false];
+        }
+
+        return [
+            'puede_eliminar'      => true,
+            'motivos_eliminacion' => collect(\App\Modules\Addons\Talento\Services\OrdenPendienteService::MOTIVOS_ELIMINACION)
+                ->map(fn ($texto, $valor) => ['valor' => $valor, 'texto' => $texto])->values()->all(),
+        ];
+    }
+
+    /** DELETE /ots/{id} {motivo, detalle?} — 7-dic-2026: eliminar desde la app, igual que «Eliminar» de la web (#1225). */
+    public function eliminarOrden(Request $request, int $id, \App\Modules\Addons\Talento\Services\OrdenPendienteService $ordenes)
+    {
+        $data = $request->validate([
+            'motivo'  => ['required', \Illuminate\Validation\Rule::in(array_keys(\App\Modules\Addons\Talento\Services\OrdenPendienteService::MOTIVOS_ELIMINACION))],
+            'detalle' => 'nullable|string|max:400|required_if:motivo,otro',
+        ], [
+            'motivo.required'     => 'Elige el motivo de la eliminación.',
+            'motivo.in'           => 'Elige un motivo de la lista.',
+            'detalle.required_if' => 'Escribe el motivo.',
+        ]);
+        if (! $this->puedeEliminar($request, $id)) {
+            $existe = \App\Models\Task::whereNotNull('talento_type_id')->whereKey($id)->exists();
+
+            return response()->json(['message' => $existe ? 'No puedes eliminar esta orden.' : 'OT no encontrada.'], $existe ? 403 : 404);
+        }
+        $r = $ordenes->eliminar($id, $data['motivo'], $data['detalle'] ?? null, (int) $request->user()->id);
+        if (! $r['ok']) {
+            return response()->json(['message' => $r['mensaje'] ?? 'No se pudo eliminar la orden.'], $r['codigo'] ?? 422);
+        }
+
+        return response()->json(['ok' => true, 'message' => 'Orden eliminada.', 'ligada' => $r['ligada'] ?? null]);
     }
 
     /** 3-dic-2026: ¿la app le ofrece «Editar nota»? Y la nota sola (con plantilla, el bloque NOTAS) para editarla. */
@@ -736,7 +801,11 @@ class TalentoMobileApiController extends Controller
         $colaborador = $this->resolveColaborador($request);
         if (! $colaborador) return $this->noColaborador();
 
-        // 4-dic-2026: la foto de la galería ya no se acepta de nadie (antes, con permiso). La rechaza subirEvidencia().
+        // 7-dic-2026 (jefe de planta externa): la foto de la galería solo la sube el jefe de un área o quien tenga el permiso
+        // talento.app.galeria; los demás, con la cámara de la app (del 4 al 7-dic no la subía nadie).
+        if ($request->input('origen_captura') === 'galeria' && ! PermisosApp::galeria($request->user(), $colaborador)) {
+            return response()->json(['message' => 'Solo se aceptan fotos tomadas en el momento con la cámara de la app.', 'code' => 'GALERIA_SIN_PERMISO'], 403);
+        }
 
         // Idempotencia: si ya existe un media con este client_uuid, devolver el previo
         if ($request->client_uuid) {
@@ -1470,6 +1539,8 @@ class TalentoMobileApiController extends Controller
             'tiene_equipo' => $actor->tieneEquipo(),
             // 28-nov-2026: en el mapa de la app ve dónde va su gente que ya inició su día.
             've_gente'     => TalentoMobileUbicacionController::alcance($user) !== [],
+            // 7-dic-2026: «Tiempos de mi gente» (horas en órdenes y traslados, eficiencia y calidad por día o semana).
+            've_tiempos'   => TalentoTrayectosController::veTiempos($user),
             // 13-nov-2026: revisa las órdenes terminadas de su equipo (validar o devolver con nota).
             'puede_validar_ordenes' => $user ? app(RevisionOrdenesAppService::class)->disponible($user) : false,
             // 20-nov-2026: pestaña «Mapa» solo para planta externa y su supervisor.
