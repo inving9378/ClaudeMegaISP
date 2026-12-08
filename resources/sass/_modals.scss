@@ -69,3 +69,12 @@
         max-width: 100%;
     }
 }
+
+/* 7-dic-2026: con una ventana abierta (ModalSimple y los modales de Bootstrap ponen body.modal-open) las
+   burbujas flotantes se ocultan: en el teléfono tapaban «Guardar». Vuelven al cerrar la ventana. */
+body.modal-open .mv-bubble,
+body.modal-open .help-float-btn,
+body.modal-open .ia-float-btn,
+body.modal-open .jv-burbuja {
+    display: none !important;
+}

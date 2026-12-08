@@ -36,21 +36,34 @@ class RolController extends Controller
         return view($this->data['url'] . '.listar',$this->data);
     }
 
+    /**
+     * 7-dic-2026: la lista trae cuántos permisos y usuarios tiene cada rol, y si el sistema lo usa por su nombre
+     * (esos no se renombran ni se borran desde la pantalla).
+     */
     public function get()
     {
-        $roles = Role::all();
-        return response()->json($roles);
+        $roles = Role::withCount(['permissions', 'users'])->orderBy('name')->get();
+
+        return response()->json($roles->map(fn (Role $role) => $role->toArray() + [
+            'del_sistema' => in_array($role->name, self::ROLES_DEL_SISTEMA, true),
+        ])->values());
     }
 
     public function store(Request $request)
     {
         $this->validate($request, [
-            'name' => 'required|unique:roles,name',
+            'name' => 'required|string|max:255|unique:roles,name',
+            'descripcion' => 'nullable|string|max:500',
+        ], [
+            'name.required' => 'Escribe el nombre del rol.',
+            'name.unique' => 'Ya existe un rol con ese nombre.',
+            'descripcion.max' => 'La descripción admite hasta 500 letras.',
         ]);
 
-        Role::create(['name' => $request->input('name')]);
+        // 8-dic-2026: «Para qué es» (opcional) y el id, para que la pantalla abra los permisos del rol nuevo.
+        $role = Role::create(['name' => $request->input('name')] + $this->descripcion($request));
 
-        return response()->json(['status' => 200, 'message' => 'Rol creado correctamente']);
+        return response()->json(['status' => 200, 'message' => 'Rol creado correctamente', 'id' => $role->id]);
     }
 
 
@@ -67,12 +80,28 @@ class RolController extends Controller
 
     public function updateRole(Request $request, $id)
     {
+        $role = Role::find($id);
+        if (!$role) {
+            abort(404, 'Rol no encontrado');
+        }
+
         $request->validate([
-            'name' => 'required|string|max:255',
+            'name' => 'required|string|max:255|unique:roles,name,' . $role->id,
+            'descripcion' => 'nullable|string|max:500',
+        ], [
+            'name.required' => 'Escribe el nombre del rol.',
+            'name.unique' => 'Ya existe un rol con ese nombre.',
+            'descripcion.max' => 'La descripción admite hasta 500 letras.',
         ]);
 
-        $role = Role::find($id);
+        // 7-dic-2026: el sistema busca estos roles por su nombre; renombrarlo le quitaría funciones a sus usuarios.
+        if ($role->name !== $request->input('name') && in_array($role->name, self::ROLES_DEL_SISTEMA, true)) {
+            abort(422, 'El sistema usa el rol «' . $role->name . '» por su nombre y no se puede renombrar. Crea un rol nuevo si necesitas otro nombre.');
+        }
+
         $role->name = $request->input('name');
+        // 8-dic-2026: la descripción sí se edita en los roles del sistema (solo el nombre queda fijo).
+        $role->fill($this->descripcion($request));
         $role->save();
 
         return response()->json(['status' => 200, 'message' => 'Rol actualizado correctamente']);
@@ -100,6 +129,28 @@ class RolController extends Controller
      */
     private const PROTECTED_ROLES = ['super-administrator', 'DESARROLLADOR', 'ADMINISTRADOR_COMPLETO', 'client'];
 
+    /**
+     * 7-dic-2026: roles que el código busca por su nombre (permisos de pantallas, listas de técnicos, Mostrador,
+     * Solo lectura, portal cliente…). Renombrarlos o borrarlos rompe esas funciones sin avisar, así que la pantalla
+     * no lo permite. Sus permisos sí se editan. Un rol creado desde la pantalla no está aquí.
+     */
+    private const ROLES_DEL_SISTEMA = [
+        'super-administrator', 'Super Administrador', 'DESARROLLADOR', 'ADMINISTRADOR_COMPLETO', 'Administrador',
+        'client', 'Mostrador', 'SUPERVISOR_MOSTRADOR', 'Almacen', 'Solo lectura', 'Supervisor de área',
+        'TECNICO', 'TECNICO_INSTALADOR', 'TECNICO_PLANTA', 'Vendedor',
+    ];
+
+    /** «Para qué es» del rol, solo si la pantalla la mandó (vacía = sin descripción). */
+    private function descripcion(Request $request): array
+    {
+        if (!$request->has('descripcion')) {
+            return [];
+        }
+        $texto = trim((string) $request->input('descripcion'));
+
+        return ['descripcion' => $texto === '' ? null : $texto];
+    }
+
     public function destroy($id)
     {
         $role = Role::find($id);
@@ -108,12 +159,12 @@ class RolController extends Controller
             abort(404, 'Rol no encontrado');
         }
 
-        if (in_array($role->name, self::PROTECTED_ROLES, true)) {
-            abort(422, 'Este rol es protegido y no se puede eliminar');
+        if (in_array($role->name, self::PROTECTED_ROLES, true) || in_array($role->name, self::ROLES_DEL_SISTEMA, true)) {
+            abort(422, 'El sistema usa el rol «' . $role->name . '» y no se puede eliminar.');
         }
 
         if (\App\Models\User::role($role->name)->exists()) {
-            abort(422, 'El rol tiene usuarios asignados y no se puede eliminar');
+            abort(422, 'El rol tiene usuarios asignados y no se puede eliminar. Cámbialos de rol primero.');
         }
 
         $permissions = $role->permissions;

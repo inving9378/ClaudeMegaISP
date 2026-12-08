@@ -9,6 +9,7 @@
         :entity-id="roleId"
         :entity-name="roleName"
         :show-modal="showModal"
+        :entity-users="roleUsers"
         @update:show-modal="(v) => emit('update:showModal', v)"
     />
 </template>
@@ -28,6 +29,11 @@ const props = defineProps({
     showModal: {
         type: Boolean,
         required: true,
+    },
+    // 7-dic-2026: cuántos usuarios tienen el rol, para que la ventana diga a quién afecta el cambio.
+    roleUsers: {
+        type: Number,
+        default: null,
     },
 });
 

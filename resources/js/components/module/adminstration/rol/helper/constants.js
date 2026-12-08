@@ -52,13 +52,13 @@ export const fieldsJson = {
 
         {
             field: "dashboard_view_block_server_status",
-            label: "Ver bloque de Informacion del Servidor",
+            label: "Ver bloque de Información del Servidor",
             value: false,
             depend: "dashboard_view_dashboard",
         },
         {
             field: "dashboard_view_info_invoice_transaction",
-            label: "Ver bloque Informacion Facturas Transacciones",
+            label: "Ver bloque Información Facturas Transacciones",
             value: false,
             depend: "dashboard_view_dashboard",
         },
@@ -981,14 +981,14 @@ export const fieldsJson = {
         },
         {
             field: "finance_edit_general_accounting_expense",
-            label: "Editar Operacion de Gasto",
+            label: "Editar Operación de Gasto",
             value: false,
             depend: "finance_view_general_accounting",
         },
 
         {
             field: "finance_delete_general_accounting_expense",
-            label: "Eliminar Operacion de Gasto",
+            label: "Eliminar Operación de Gasto",
             value: false,
             depend: "finance_view_general_accounting",
         },
@@ -1000,7 +1000,7 @@ export const fieldsJson = {
         },
         {
             field: "finance_add_general_accounting_expense",
-            label: "Agregar Operacion de Gasto",
+            label: "Agregar Operación de Gasto",
             value: false,
             depend: "finance_view_general_accounting",
         },
@@ -1012,7 +1012,7 @@ export const fieldsJson = {
         },
         {
             field: "finance_add_general_accounting_income",
-            label: "Agregar Operacion de Ingreso",
+            label: "Agregar Operación de Ingreso",
             value: false,
             depend: "finance_view_general_accounting",
         },
@@ -1655,55 +1655,55 @@ export const fieldsJson = {
         //Almacen
         {
             field: "supervision_store",
-            label: "Supervisor de Almacen",
+            label: "Supervisor de Almacén",
             value: false,
             depend: "inventory_store_view_inventory_store",
         },
         {
             field: "inventory_store_view_inventory_store",
-            label: "Ver Almacen",
+            label: "Ver Almacén",
             value: false,
         },
         {
             field: "inventory_store_add_inventory_store",
-            label: "Agregar Almacen",
+            label: "Agregar Almacén",
             value: false,
             depend: "inventory_store_view_inventory_store",
         },
         {
             field: "inventory_store_edit_inventory_store",
-            label: "Editar Almacen",
+            label: "Editar Almacén",
             value: false,
             depend: "inventory_store_view_inventory_store",
         },
         {
             field: "inventory_store_delete_inventory_store",
-            label: "Eliminar Almacen",
+            label: "Eliminar Almacén",
             value: false,
             depend: "inventory_store_view_inventory_store",
         },
         //Zonas
         {
             field: "store_zone_view_store_zone",
-            label: "Ver Zonas de Almacen",
+            label: "Ver Zonas de Almacén",
             value: false,
             depend: "inventory_view_inventory",
         },
         {
             field: "store_zone_add_store_zone",
-            label: "Agregar Zonas de Almacen",
+            label: "Agregar Zonas de Almacén",
             value: false,
             depend: "inventory_view_inventory",
         },
         {
             field: "store_zone_edit_store_zone",
-            label: "Editar Zonas de Almacen",
+            label: "Editar Zonas de Almacén",
             value: false,
             depend: "inventory_view_inventory",
         },
         {
             field: "store_zone_delete_store_zone",
-            label: "Eliminar Zonas de Almacen",
+            label: "Eliminar Zonas de Almacén",
             value: false,
             depend: "inventory_view_inventory",
         },
@@ -2268,7 +2268,7 @@ export const fieldsJson = {
     message: [
         {
             field: "inbox_view_inbox",
-            label: "Ver Modulo de mensajes",
+            label: "Ver Módulo de mensajes",
             value: false,
         },
         {
@@ -2540,6 +2540,8 @@ export const accordions = ref({
             title: "Articulos",
             filter: "selleritems_view_selleritems",
         },
+        // 7-dic-2026: tenían permiso pero ningún grupo, así que la ventana no los mostraba.
+        { title: "Estadísticas", filter: "seller_view_statics" },
     ],
     ticket: [
         {
@@ -2565,7 +2567,7 @@ export const accordions = ref({
             filter: "finance_view_transactions",
         },
         {
-            title: "Listado de facturacion",
+            title: "Listado de facturación",
             filter: "finance_view_billing",
         },
         {
@@ -2633,7 +2635,7 @@ export const accordions = ref({
             filter: "inventory_view_inventory",
         },
         {
-            title: "Almacen",
+            title: "Almacén",
             filter: "inventory_store_view_inventory_store",
         },
         {
@@ -2658,6 +2660,7 @@ export const accordions = ref({
             title: "Administración",
             filter: "admin_view_module",
         },
+        { title: "Paquetes", filter: "package_view_package" },
         {
             title: "Estado",
             filter: "state_view_state",
@@ -2777,6 +2780,7 @@ export const accordions = ref({
             title: "Google Maps",
             filter: "config_view_google_maps",
         },
+        { title: "Información de la empresa", filter: "company_information_view_company_information" },
     ],
     releases: [
         {
