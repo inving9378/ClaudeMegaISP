@@ -167,6 +167,34 @@
                     </button>
                 </section>
 
+                <!-- 6-dic: la tarifa del proveedor, para saber cuánto saldo consume cada llamada -->
+                <form v-if="config.id" class="cvc-panel cvc-tarifa" novalidate @submit.prevent="guardarTarifa">
+                    <h2 class="cvc-panel-titulo">Costo de las llamadas</h2>
+                    <div class="cvc-fila">
+                        <div class="cp-campo-grupo">
+                            <label for="cvc-tarifa" class="cp-etiqueta">Pesos por minuto</label>
+                            <input id="cvc-tarifa" v-model="tarifa.minuto" class="cp-campo cp-num" type="number" min="0" max="1000" step="0.0001"
+                                   inputmode="decimal" placeholder="Sin tarifa" :aria-invalid="!!errorTarifa" aria-describedby="cvc-tarifa-ayuda">
+                        </div>
+                        <div class="cp-campo-grupo">
+                            <label for="cvc-cobro" class="cp-etiqueta">Cobra</label>
+                            <select id="cvc-cobro" v-model.number="tarifa.cobro" class="cp-campo">
+                                <option v-for="c in cobros" :key="c.valor" :value="c.valor">{{ c.texto }}</option>
+                            </select>
+                        </div>
+                    </div>
+                    <p id="cvc-tarifa-ayuda" class="cp-ayuda cvc-tarifa-ayuda">
+                        Con esto el Dashboard y la página de cada campaña dicen cuánto saldo consumió cada llamada (solo cuentan las
+                        contestadas, desde que contestan). Es un cálculo: lo que cobra el proveedor está en su estado de cuenta.
+                    </p>
+                    <p v-if="errorTarifa" class="cp-error" role="alert">{{ errorTarifa }}</p>
+                    <p v-else-if="mensajeTarifa" class="cvc-tarifa-ok" role="status"><i class="fa fa-check" aria-hidden="true"></i> {{ mensajeTarifa }}</p>
+                    <button type="submit" class="cvc-boton cvc-boton--ancho" :disabled="guardandoTarifa || ! cambioTarifa">
+                        <i class="fa" :class="guardandoTarifa ? 'fa-spinner fa-spin' : 'fa-check'" aria-hidden="true"></i>
+                        {{ guardandoTarifa ? 'Guardando…' : 'Guardar tarifa' }}
+                    </button>
+                </form>
+
                 <p v-if="mensajeGuardado" class="cvc-aviso cvc-aviso--bien" role="status">
                     <i class="fa fa-check-circle" aria-hidden="true"></i><span>{{ mensajeGuardado }}</span>
                 </p>
@@ -228,6 +256,18 @@ export default {
             dialogoGrupo:    false,
             nombreGrupoInicial: '',
             grupoRecien:     null,
+            // Tarifa (6-dic): se guarda aparte, sin volver a aplicar la troncal.
+            tarifa:          { minuto: '', cobro: 60 },
+            tarifaGuardada:  '|60',
+            cobros: [
+                { valor: 60, texto: 'Por minuto completo' },
+                { valor: 30, texto: 'Cada 30 segundos' },
+                { valor: 6,  texto: 'Cada 6 segundos' },
+                { valor: 1,  texto: 'Por segundo' },
+            ],
+            guardandoTarifa: false,
+            mensajeTarifa:   '',
+            errorTarifa:     '',
         };
     },
     computed: {
@@ -264,6 +304,9 @@ export default {
         grupoElegido() {
             return this.grupos.find(g => g.id === this.form.grupo_entrante_id) || null;
         },
+        cambioTarifa() {
+            return `${this.tarifa.minuto ?? ''}|${this.tarifa.cobro}` !== this.tarifaGuardada;
+        },
     },
     mounted() {
         this.cargar();
@@ -294,6 +337,7 @@ export default {
                 if (config.id) {
                     this.config = config;
                     this.form = { ...FORM_VACIO, ...Object.fromEntries(CAMPOS.map(k => [k, config[k] ?? FORM_VACIO[k]])), sip_secret: '' };
+                    this.ponerTarifa(config.tarifa_minuto, config.tarifa_cobro_segundos);
                 }
                 this.guardado = huella(this.form);
             } catch (e) {
@@ -342,6 +386,30 @@ export default {
                 }
             } finally {
                 this.guardando = false;
+            }
+        },
+        ponerTarifa(minuto, cobro) {
+            this.tarifa = { minuto: minuto === null || minuto === undefined ? '' : String(Number(minuto)), cobro: Number(cobro) || 60 };
+            this.tarifaGuardada = `${this.tarifa.minuto}|${this.tarifa.cobro}`;
+        },
+        async guardarTarifa() {
+            if (this.guardandoTarifa) return;
+            this.guardandoTarifa = true;
+            this.mensajeTarifa = '';
+            this.errorTarifa = '';
+            const minuto = String(this.tarifa.minuto ?? '').trim();
+            try {
+                const { data } = await axios.post(`${this.baseUrl}/voip/tarifa`, {
+                    tarifa_minuto: minuto === '' ? null : minuto,
+                    tarifa_cobro_segundos: this.tarifa.cobro,
+                }, { headers: { 'X-CSRF-TOKEN': this.csrfToken } });
+                this.ponerTarifa(data.tarifa_minuto, data.tarifa_cobro_segundos);
+                this.mensajeTarifa = data.tarifa_minuto === null ? 'Sin tarifa: no se calcula el costo.' : 'Tarifa guardada.';
+            } catch (e) {
+                const errores = e.response?.data?.errors;
+                this.errorTarifa = errores ? Object.values(errores).flat()[0] : (e.response?.data?.message || 'No se pudo guardar la tarifa.');
+            } finally {
+                this.guardandoTarifa = false;
             }
         },
         async probarConexion() {
@@ -470,6 +538,10 @@ export default {
 /* Lado: el registro con Servnet */
 .cvc-lado { position: sticky; top: 16px; display: grid; gap: 12px; }
 .cvc-registro { padding: 18px 20px; }
+.cvc-tarifa { padding: 18px 20px; }
+.cvc-tarifa-ayuda { margin: 4px 0 0; }
+.cvc-tarifa-ok { margin: 8px 0 0; font-size: 12.5px; color: #15803d; }
+.cd-dark .cvc-tarifa-ok { color: #86efac; }
 .cvc-panel-titulo { margin: 0 0 14px; font-size: 14px; line-height: 1.3; font-weight: 600; color: var(--cp-tinta); }
 .cvc-registro-estado { display: flex; align-items: flex-start; gap: 12px; padding: 14px; border-radius: 10px; }
 .cvc-registro-estado--neutro { background: var(--cp-cabecera); }

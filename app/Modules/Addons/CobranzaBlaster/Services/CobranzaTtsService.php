@@ -94,15 +94,44 @@ class CobranzaTtsService
     protected string $audioBasePath;
     protected string $voice;
 
+    /** Por qué no salió la última voz, en palabras de la pantalla (null = salió). */
+    protected ?string $ultimoError = null;
+
     public function __construct()
     {
         $this->voice         = (string) config('cobranza.blaster_tts_voice', 'nova');
         $this->audioBasePath = (string) config('cobranza.blaster_audio_base_path');
     }
 
+    /**
+     * Por qué generateAudio()/generateAudioCached() devolvieron '' (4-dic: el Sandbox solo decía
+     * «No se pudo generar la voz» y el motivo, p. ej. la carpeta de audios, quedaba en el log).
+     */
+    public function ultimoError(): ?string
+    {
+        return $this->ultimoError;
+    }
+
+    /**
+     * ¿Se puede dejar la voz en la carpeta de audios? null = sí (la crea si puede); si no, qué
+     * pasa y qué hacer. La carpeta la deja «Instalar dependencias» de VoIP (paso 55).
+     */
+    public static function problemaCarpeta(string $dir): ?string
+    {
+        if (!is_dir($dir) && !@mkdir($dir, 0775, true)) {
+            return "Falta la carpeta de audios del servidor ({$dir}). La crea «Instalar dependencias» de VoIP.";
+        }
+        if (!is_writable($dir)) {
+            return "No se puede escribir en la carpeta de audios del servidor ({$dir}). Lo arregla «Instalar dependencias» de VoIP.";
+        }
+
+        return null;
+    }
+
     /** Audio de una llamada (uno por llamada: el texto lleva los datos del cliente). */
     public function generateAudio(int $llamadaId, string $texto, array $voz = []): string
     {
+        $this->ultimoError = null;
         // El nombre lleva el texto: si entre intentos cambia el saldo, se genera de nuevo
         // (antes se reusaba el primer audio con el saldo viejo).
         $cacheKey   = "blaster_{$llamadaId}_" . substr(md5(self::VERSION_AUDIO . '|' . $texto . '|' . json_encode($voz)), 0, 10);
@@ -132,11 +161,13 @@ class CobranzaTtsService
     /** Un solo audio para todas las llamadas con el mismo texto y la misma voz. */
     public function generateAudioCached(string $slot, string $texto, array $voz = []): string
     {
+        $this->ultimoError = null;
         $voz        = $voz === [] ? [] : $this->normalizarVoz($voz);
         $slug       = 'slot_' . md5(self::VERSION_AUDIO . '|' . ($voz === [] ? $texto : $texto . '|' . json_encode($voz)));
         $outputPath = $this->audioBasePath . $slug . '.wav';
 
         if (file_exists($outputPath)) {
+            @touch($outputPath);   // en uso: limpiarAudiosViejos() no lo borra
             return $outputPath;
         }
 
@@ -310,6 +341,7 @@ class CobranzaTtsService
     {
         $r = $this->pedirAudio($texto, $voz);
         if (!$r['ok']) {
+            $this->ultimoError = $r['error'];
             return false;
         }
 
@@ -357,13 +389,9 @@ class CobranzaTtsService
         // Asterisk requiere WAV 8kHz mono 16-bit (ulaw compatible). La carpeta la crea
         // «Instalar dependencias» (grupo asterisk, con escritura para la app); si no está
         // o no se puede escribir, se dice en el log en vez de fallar callado (25-nov).
-        $dir = dirname($wav);
-        if (!is_dir($dir) && !@mkdir($dir, 0775, true)) {
-            Log::error("CobranzaTtsService: no existe la carpeta de audios {$dir} y no se pudo crear; corre «Instalar dependencias» de VoIP.");
-            return;
-        }
-        if (!is_writable($dir)) {
-            Log::error("CobranzaTtsService: no se puede escribir en la carpeta de audios {$dir}; corre «Instalar dependencias» de VoIP.");
+        if ($problema = self::problemaCarpeta(dirname($wav))) {
+            $this->ultimoError = $problema;
+            Log::error("CobranzaTtsService: {$problema}");
             return;
         }
 
@@ -377,6 +405,7 @@ class CobranzaTtsService
         }
         if (! $proceso->isSuccessful() || ! is_file($wav) || filesize($wav) === 0) {
             @unlink($wav);
+            $this->ultimoError = 'No se pudo convertir la voz para la central (ffmpeg). El detalle quedó en el log; ffmpeg lo instala «Instalar dependencias» de VoIP.';
             Log::error('CobranzaTtsService: ffmpeg no pudo convertir la voz a WAV (código ' . $proceso->getExitCode() . ')', [
                 'salida' => mb_substr($proceso->getErrorOutput(), -500),
             ]);
@@ -390,12 +419,23 @@ class CobranzaTtsService
      * Borra los audios de llamadas de más de $dias días (25-nov): sale uno por llamada y
      * sin esto llenaban el disco. Si una llamada vieja se reintenta, se genera de nuevo.
      */
+    /** Días sin usarse tras los que se borra un audio compartido (slot_*: mensaje igual para todos, conmutador). */
+    public const DIAS_AUDIO_COMPARTIDO = 30;
+
+    /**
+     * Borra los audios por llamada de hace más de $dias días y los compartidos sin usarse en
+     * DIAS_AUDIO_COMPARTIDO días (6-dic: antes los compartidos no se borraban nunca; cada texto o voz
+     * nueva de una campaña o de su conmutador dejaba uno más). Uno compartido que se vuelve a usar se
+     * genera de nuevo.
+     */
     public function limpiarAudiosViejos(int $dias = 3): void
     {
-        $limite = time() - $dias * 86400;
-        foreach (glob($this->audioBasePath . 'blaster_*.wav') ?: [] as $archivo) {
-            if (@filemtime($archivo) < $limite) {
-                @unlink($archivo);
+        foreach (['blaster_*.wav' => $dias, 'slot_*.wav' => self::DIAS_AUDIO_COMPARTIDO] as $patron => $d) {
+            $limite = time() - $d * 86400;
+            foreach (glob($this->audioBasePath . $patron) ?: [] as $archivo) {
+                if (@filemtime($archivo) < $limite) {
+                    @unlink($archivo);
+                }
             }
         }
     }

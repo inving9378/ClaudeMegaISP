@@ -24,6 +24,7 @@
             "children": [
                 { "label": "Dashboard",       "url": "/cobranza/dashboard", "permission": "cobranza.view" },
                 { "label": "Campañas",        "url": "/cobranza/campanas", "permission": "cobranza.view" },
+                { "label": "Sandbox",         "url": "/cobranza/sandbox",  "permission": "cobranza.manage" },
                 { "label": "Config. VoIP",    "url": "/cobranza/voip",     "permission": "cobranza.configure" }
             ]
         }
@@ -89,10 +90,17 @@
     "api_endpoints": [
         { "method": "GET",    "path": "/cobranza/campanas/data",          "description": "Lista campañas (JSON)", "scope": "cobranza.view",      "permission": "cobranza.view" },
         { "method": "GET",    "path": "/cobranza/campanas/kpis",          "description": "KPIs globales",         "scope": "cobranza.view",      "permission": "cobranza.view" },
-        { "method": "GET",    "path": "/cobranza/dashboard/data",         "description": "Llamadas de la central: conteo por tipo, resumen y por día", "scope": "cobranza.view", "permission": "cobranza.view" },
-        { "method": "GET",    "path": "/cobranza/dashboard/llamadas",     "description": "Historial de llamadas con grabación (paginado)", "scope": "cobranza.view", "permission": "cobranza.view" },
+        { "method": "GET",    "path": "/cobranza/dashboard/data",         "description": "Estadísticas de las campañas en un rango: resumen, por campaña, por día y por hora", "scope": "cobranza.view", "permission": "cobranza.view" },
+        { "method": "GET",    "path": "/cobranza/dashboard/llamadas",     "description": "Llamadas de las campañas (cada intento) con filtros y grabación (paginado)", "scope": "cobranza.view", "permission": "cobranza.view" },
         { "method": "POST",   "path": "/cobranza/campanas",               "description": "Crear campaña",         "scope": "cobranza.manage",    "permission": "cobranza.manage" },
         { "method": "PUT",    "path": "/cobranza/campanas/{id}",          "description": "Editar campaña (en borrador todo; activada, sin cambiar a quién se le llama)", "scope": "cobranza.manage", "permission": "cobranza.manage" },
+        { "method": "DELETE", "path": "/cobranza/campanas/{id}",          "description": "Eliminar una campaña que no está activa (sale de la lista y del Dashboard; las grabaciones se quedan en VoIP)", "scope": "cobranza.manage", "permission": "cobranza.manage" },
+        { "method": "GET",    "path": "/cobranza/campanas/clientes",      "description": "Buscar clientes (con cualquier estado) para la lista de una campaña fija", "scope": "cobranza.manage", "permission": "cobranza.manage" },
+        { "method": "GET",    "path": "/cobranza/campanas/{id}/fijos",    "description": "Clientes de la lista de una campaña fija", "scope": "cobranza.view", "permission": "cobranza.view" },
+        { "method": "GET",    "path": "/cobranza/sandbox/contactos",      "description": "Clientes de prueba del Sandbox (no son clientes)", "scope": "cobranza.manage", "permission": "cobranza.manage" },
+        { "method": "POST",   "path": "/cobranza/sandbox/contactos",      "description": "Agregar un cliente de prueba al Sandbox", "scope": "cobranza.manage", "permission": "cobranza.manage" },
+        { "method": "POST",   "path": "/cobranza/sandbox/probar",         "description": "Llamar ya a clientes de prueba con el mensaje y la voz de una campaña", "scope": "cobranza.manage", "permission": "cobranza.manage" },
+        { "method": "GET",    "path": "/cobranza/sandbox/llamadas",       "description": "Últimas llamadas de prueba del Sandbox con su resultado y grabación", "scope": "cobranza.manage", "permission": "cobranza.manage" },
         { "method": "GET",    "path": "/cobranza/voip/configuracion",     "description": "Configuración VoIP",    "scope": "cobranza.configure", "permission": "cobranza.configure" },
         { "method": "POST",   "path": "/cobranza/voip/configuracion",     "description": "Guardar VoIP",          "scope": "cobranza.configure", "permission": "cobranza.configure" },
         { "method": "GET",    "path": "/cobranza/voip/test",              "description": "Probar conexión AMI",   "scope": "cobranza.configure", "permission": "cobranza.configure" },

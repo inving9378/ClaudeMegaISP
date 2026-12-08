@@ -8,7 +8,10 @@
             </div>
             <div class="cp-cabecera-acciones">
                 <a class="cp-boton" :href="dashboardUrl">
-                    <i class="fa fa-headphones" aria-hidden="true"></i> Llamadas y grabaciones
+                    <i class="fa fa-chart-bar" aria-hidden="true"></i> Dashboard
+                </a>
+                <a v-if="puedeGestionar" class="cp-boton" :href="`${baseUrl}/sandbox`">
+                    <i class="fa fa-flask" aria-hidden="true"></i> Sandbox
                 </a>
                 <button v-if="puedeGestionar" type="button" class="cp-boton cp-boton--primario" @click="abrirNueva()">
                     <i class="fa fa-plus" aria-hidden="true"></i> Nueva campaña
@@ -138,9 +141,13 @@
                         </tr>
                         <tr v-for="c in campanas" :key="c.id">
                             <td class="cp-td-campana">
-                                <button type="button" class="cp-nombre" @click="abrirDetalle(c)">{{ c.nombre }}</button>
+                                <div class="cp-nombre-fila">
+                                    <span class="cp-color" :style="{ background: colorDe(c.color) }" aria-hidden="true"></span>
+                                    <button type="button" class="cp-nombre" @click="abrirDetalle(c)">{{ c.nombre }}</button>
+                                </div>
                                 <div class="cp-meta">
                                     <span class="cp-tipo"><i class="fa" :class="tipoInfo(c.tipo).icono" aria-hidden="true"></i>{{ tipoInfo(c.tipo).label }}</span>
+                                    <span class="cp-clase" :title="claseInfo(c.clase).ayuda">{{ claseCorta(c) }}</span>
                                     <span v-if="c.notas" class="cp-nota" :title="c.notas">{{ c.notas }}</span>
                                 </div>
                             </td>
@@ -156,7 +163,7 @@
                             <td class="cp-td-avance">
                                 <div class="cp-avance">
                                     <span class="cp-barra" aria-hidden="true"><span :style="{ width: pctAvance(c) + '%' }"></span></span>
-                                    <span class="cp-num">{{ n(hechas(c)) }} de {{ n(c.total_llamadas) }}</span>
+                                    <span class="cp-num">{{ n(hechas(c)) }} de {{ n(c.total_llamadas) }}<template v-if="soloHoy(c)"> hoy</template></span>
                                 </div>
                                 <div class="cp-tenue" :class="{ 'cp-vivo': +c.marcando > 0 }">{{ notaAvance(c) }}</div>
                             </td>
@@ -173,6 +180,11 @@
                                         <i class="fa" :class="procesando === c.id ? 'fa-spinner fa-spin' : accion(c).icono" aria-hidden="true"></i>{{ accion(c).label }}
                                     </button>
                                     <span v-else class="cp-hueco-accion" aria-hidden="true"></span>
+                                    <!-- 6-dic: su página con todas las métricas, en otra pestaña -->
+                                    <a class="cp-icono" :href="`${baseUrl}/campanas/${c.id}/ver`" target="_blank" rel="noopener"
+                                       title="Ver: clientes, tiempo y saldo consumido (otra pestaña)" :aria-label="`Ver ${c.nombre} en otra pestaña`">
+                                        <i class="fa fa-eye" aria-hidden="true"></i>
+                                    </a>
                                     <button type="button" class="cp-icono" title="Ver llamadas" :aria-label="`Ver las llamadas de ${c.nombre}`" @click="abrirDetalle(c)">
                                         <i class="fa fa-list-ul" aria-hidden="true"></i>
                                     </button>
@@ -183,7 +195,7 @@
                                     <button v-if="puedeGestionar" type="button" class="cp-icono" title="Duplicar" :aria-label="`Duplicar ${c.nombre}`" @click="abrirNueva(c)">
                                         <i class="fa fa-copy" aria-hidden="true"></i>
                                     </button>
-                                    <button v-if="puedeGestionar && c.estado === 'borrador'" type="button" class="cp-icono cp-icono--peligro"
+                                    <button v-if="puedeGestionar && c.estado !== 'activa'" type="button" class="cp-icono cp-icono--peligro"
                                             title="Eliminar" :aria-label="`Eliminar ${c.nombre}`" @click="eliminar(c)">
                                         <i class="fa fa-trash-alt" aria-hidden="true"></i>
                                     </button>
@@ -245,6 +257,21 @@
                             </div>
                         </div>
 
+                        <!-- Cada campaña con su color en el Dashboard (4-dic) -->
+                        <div class="cp-campo-grupo">
+                            <span id="cp-n-color-titulo" class="cp-etiqueta">Color en el Dashboard</span>
+                            <div class="cp-colores" role="radiogroup" aria-labelledby="cp-n-color-titulo" aria-describedby="cp-n-color-ayuda">
+                                <label v-for="(nombreColor, i) in nombresColor" :key="i" class="cp-color-opcion" :title="nombreColor">
+                                    <input v-model.number="nueva.color" type="radio" name="cp-n-color" :value="i + 1" class="visually-hidden">
+                                    <span class="cp-color-muestra" :style="{ background: colorDe(i + 1) }" aria-hidden="true"></span>
+                                    <span class="visually-hidden">{{ nombreColor }}</span>
+                                </label>
+                            </div>
+                            <p id="cp-n-color-ayuda" class="cp-ayuda">
+                                {{ nueva.color ? 'Así se ve en las gráficas y en la lista.' : 'Si no eliges uno, se le da el que menos usan las otras campañas.' }}
+                            </p>
+                        </div>
+
                         <div class="cp-campo-grupo">
                             <label for="cp-n-nota" class="cp-etiqueta">
                                 Lo que escucha el cliente<span v-if="nueva.solo_deudores" class="cp-opcional"> · vacío = el mensaje de cobranza de siempre</span>
@@ -266,11 +293,11 @@
                         <div class="cp-voz">
                             <div class="cp-voz-cabeza">
                                 <span class="cp-etiqueta cp-etiqueta--sin-margen"><i class="fa fa-microphone" aria-hidden="true"></i> Voz de la llamada</span>
-                                <button type="button" class="cp-boton" :class="{ 'cp-boton--peligro': reproduciendo }"
-                                        :disabled="!reproduciendo && (generandoMuestra || !vozOpciones.asignada || !textoNota)"
-                                        @click="reproduciendo ? $refs.muestra.pause() : escucharNota()">
-                                    <i class="fa" :class="reproduciendo ? 'fa-stop' : (generandoMuestra ? 'fa-spinner fa-spin' : 'fa-play')" aria-hidden="true"></i>
-                                    {{ reproduciendo ? 'Detener' : (generandoMuestra ? 'Generando…' : 'Escuchar') }}
+                                <button type="button" class="cp-boton" :class="{ 'cp-boton--peligro': sonandoDe === 'nota' }"
+                                        :disabled="sonandoDe !== 'nota' && (generandoMuestra || !vozOpciones.asignada || !textoNota)"
+                                        @click="sonandoDe === 'nota' ? $refs.muestra.pause() : escucharNota()">
+                                    <i class="fa" :class="sonandoDe === 'nota' ? 'fa-stop' : (generandoDe === 'nota' ? 'fa-spinner fa-spin' : 'fa-play')" aria-hidden="true"></i>
+                                    {{ sonandoDe === 'nota' ? 'Detener' : (generandoDe === 'nota' ? 'Generando…' : 'Escuchar') }}
                                 </button>
                             </div>
                             <p v-if="vozCargada && !vozOpciones.asignada" class="cp-aviso cp-aviso--chico">
@@ -311,22 +338,65 @@
                             <p v-for="campo in ['voz', 'voz_velocidad', 'voz_tono']" v-show="erroresNueva[campo]" :key="campo" class="cp-error">{{ primerError(campo) }}</p>
                         </div>
                     </fieldset>
+
+                    <!-- Conmutador (6-dic, pedido de Irving): después del mensaje, opciones por tecla. -->
+                    <fieldset class="cp-seccion">
+                        <legend class="cp-seccion-titulo">Conmutador <span class="cp-opcional">· opcional</span></legend>
+                        <campanas-conmutador v-model="nueva.conmutador" id-base="cp-n-conm" :datos="conmutadorDatos.datos"
+                                             :cargando="conmutadorDatos.cargando" :error="conmutadorDatos.error" :errores="erroresNueva"
+                                             :generando="generandoDe" :sonando="sonandoDe" :mostrar-faltantes="faltanDestinos"
+                                             :puede-escuchar="vozOpciones.asignada"
+                                             @escuchar="e => escucharNota(e.texto, e.que)" @detener="$refs.muestra && $refs.muestra.pause()"
+                                             @reintentar="cargarConmutador(true)"></campanas-conmutador>
+                    </fieldset>
                 </div>
 
                 <div class="cp-form-col cp-form-col--cuando">
                     <fieldset class="cp-seccion">
                         <legend class="cp-seccion-titulo">Cuándo llamar</legend>
-                        <div class="cp-par">
+                        <!-- Un día, un rango o diario (4-dic, pedido de Irving) -->
+                        <div class="cp-campo-grupo">
+                            <span id="cp-n-periodo-titulo" class="cp-etiqueta">Periodo</span>
+                            <div class="cp-segmentos cp-segmentos--campo" role="group" aria-labelledby="cp-n-periodo-titulo">
+                                <button v-for="(info, id) in PERIODOS" :key="id" type="button" class="cp-segmento"
+                                        :aria-pressed="nueva.periodo === id ? 'true' : 'false'" @click="nueva.periodo = id">{{ info.label }}</button>
+                            </div>
+                        </div>
+                        <div v-if="nueva.periodo === 'dia'" class="cp-campo-grupo">
+                            <label for="cp-n-dia" class="cp-etiqueta">El día</label>
+                            <input id="cp-n-dia" v-model="nueva.fecha_inicio" type="date" class="cp-campo"
+                                   :aria-invalid="!!erroresNueva.fecha_inicio" aria-describedby="cp-n-dia-error">
+                            <p v-if="erroresNueva.fecha_inicio" id="cp-n-dia-error" class="cp-error">{{ primerError('fecha_inicio') }}</p>
+                        </div>
+                        <div v-else-if="nueva.periodo === 'rango'" class="cp-par">
                             <div class="cp-campo-grupo">
-                                <label for="cp-n-desde" class="cp-etiqueta">Desde el día</label>
-                                <input id="cp-n-desde" v-model="nueva.fecha_inicio" type="date" class="cp-campo">
+                                <label for="cp-n-desde" class="cp-etiqueta">Desde el día <span class="cp-opcional">· opcional</span></label>
+                                <input id="cp-n-desde" v-model="nueva.fecha_inicio" type="date" class="cp-campo" :aria-invalid="!!erroresNueva.fecha_inicio">
+                                <p v-if="erroresNueva.fecha_inicio" class="cp-error">{{ primerError('fecha_inicio') }}</p>
                             </div>
                             <div class="cp-campo-grupo">
                                 <label for="cp-n-hasta" class="cp-etiqueta">Hasta el día</label>
-                                <input id="cp-n-hasta" v-model="nueva.fecha_fin" type="date" class="cp-campo" :aria-invalid="!!erroresNueva.fecha_fin">
+                                <input id="cp-n-hasta" v-model="nueva.fecha_fin" type="date" class="cp-campo" :min="nueva.fecha_inicio || undefined"
+                                       :aria-invalid="!!erroresNueva.fecha_fin" aria-describedby="cp-n-hasta-error">
+                                <p v-if="erroresNueva.fecha_fin" id="cp-n-hasta-error" class="cp-error">{{ primerError('fecha_fin') }}</p>
                             </div>
                         </div>
-                        <p class="cp-ayuda">Sin fechas: empieza al activarla y termina cuando se acaba la lista.</p>
+                        <div v-else class="cp-campo-grupo">
+                            <label for="cp-n-desde-diario" class="cp-etiqueta">Desde el día <span class="cp-opcional">· opcional</span></label>
+                            <input id="cp-n-desde-diario" v-model="nueva.fecha_inicio" type="date" class="cp-campo">
+                        </div>
+                        <p class="cp-ayuda cp-ayuda--periodo">{{ ayudaPeriodo }}</p>
+
+                        <!-- Fija de varios días: una vez a cada cliente o toda la lista cada día. -->
+                        <fieldset v-if="nueva.clase === 'fija' && nueva.periodo !== 'dia'" class="cp-campo-grupo cp-repetir">
+                            <legend class="cp-etiqueta">A cada cliente de la lista se le llama</legend>
+                            <label v-for="(info, id) in REPETIR" :key="id" class="cp-opcion" :class="{ 'cp-opcion--marcada': nueva.repetir === id }">
+                                <input v-model="nueva.repetir" type="radio" name="cp-n-repetir" :value="id" :disabled="edicionActivada">
+                                <span><strong>{{ info.label }}</strong> <span class="cp-tenue">{{ info.ayuda }}</span></span>
+                            </label>
+                            <p v-if="edicionActivada" class="cp-ayuda">Ya se activó: esto no cambia.</p>
+                        </fieldset>
+
                         <div class="cp-par">
                             <div class="cp-campo-grupo">
                                 <label for="cp-n-hora-inicio" class="cp-etiqueta">De las</label>
@@ -368,15 +438,40 @@
                 <div class="cp-form-col cp-form-col--lado">
                     <fieldset class="cp-seccion">
                         <legend class="cp-seccion-titulo">A quién se le llama</legend>
-                        <!-- Ya activada, sus llamadas están cargadas: la lista no cambia (para otra, se duplica). -->
+                        <!-- Temporal (por condiciones, cada día) o fija (clientes elegidos), 4-dic. -->
+                        <div class="cp-campo-grupo">
+                            <span id="cp-n-clase-titulo" class="cp-etiqueta">Tipo de campaña</span>
+                            <div v-if="!edicionActivada" class="cp-segmentos cp-segmentos--campo" role="group" aria-labelledby="cp-n-clase-titulo">
+                                <button v-for="(info, id) in CLASES" :key="id" type="button" class="cp-segmento"
+                                        :aria-pressed="nueva.clase === id ? 'true' : 'false'" @click="nueva.clase = id">
+                                    <i class="fa" :class="info.icono" aria-hidden="true"></i>{{ info.label }}
+                                </button>
+                            </div>
+                            <p class="cp-ayuda">
+                                <strong v-if="edicionActivada">{{ claseInfo(nueva.clase).label }}. </strong>{{ claseInfo(nueva.clase).ayuda }}
+                            </p>
+                        </div>
+
+                        <!-- Ya activada: a quién se le llama no cambia (para otra, se duplica). -->
                         <div v-if="edicionActivada" class="cp-fija">
                             <p class="cp-fija-filtros"><i class="fa fa-lock" aria-hidden="true"></i>{{ audienciaFija }}</p>
                             <p class="cp-cuenta-total">
                                 <strong class="cp-num">{{ n(edicion.campana.total_llamadas) }}</strong>
-                                {{ +edicion.campana.total_llamadas === 1 ? 'llamada cargada' : 'llamadas cargadas' }}<template v-if="+edicion.campana.pendientes"> · {{ n(edicion.campana.pendientes) }} por marcar</template>
+                                {{ +edicion.campana.total_llamadas === 1 ? 'llamada cargada' : 'llamadas cargadas' }}<template v-if="soloHoy(edicion.campana)"> hoy</template><template v-if="+edicion.campana.pendientes"> · {{ n(edicion.campana.pendientes) }} por marcar</template>
                             </p>
-                            <p class="cp-cuenta-nota">Ya se activó: esta lista no cambia. Los cambios de mensaje, voz, horario y límites se aplican a las llamadas que faltan. Para llamar a otros clientes, duplícala.</p>
+                            <p class="cp-cuenta-nota">{{ notaEdicionActivada }}</p>
                         </div>
+                        <template v-else-if="nueva.clase === 'fija'">
+                            <campanas-fijos id-base="cp-n-fijos" v-model="nueva.fijos" :base-url="baseUrl" :cargando="fijosCarga.cargando" />
+                            <p v-if="fijosCarga.error" class="cp-error" role="alert">
+                                {{ fijosCarga.error }} <button type="button" class="cp-enlace" @click="cargarFijos(fijosCarga.id)">Reintentar</button>
+                            </p>
+                            <p v-if="erroresFijos" class="cp-error" role="alert">{{ erroresFijos }}</p>
+                            <div class="cp-cuenta">
+                                <campanas-audiencia id-base="cp-n" solo-deben :estados="[]"
+                                                    v-model:solo-deudores="nueva.solo_deudores" v-model:dias="nueva.dias_vencimiento" />
+                            </div>
+                        </template>
                         <template v-else>
                         <campanas-audiencia id-base="cp-n"
                                             v-model:estados="nueva.audiencia.estados" v-model:zona="nueva.audiencia.zona"
@@ -390,9 +485,10 @@
                             <template v-else-if="audNueva.resumen">
                                 <p class="cp-cuenta-total">
                                     <strong class="cp-num">{{ n(audNueva.resumen.clientes_n) }}</strong>
-                                    {{ audNueva.resumen.clientes_n === 1 ? 'cliente entra' : 'clientes entran' }} con estos filtros
+                                    {{ audNueva.resumen.clientes_n === 1 ? 'cliente entra' : 'clientes entran' }} hoy con estos filtros
                                 </p>
                                 <p v-for="(nota, i) in notasAudiencia(audNueva.resumen, nueva.audiencia)" :key="i" class="cp-cuenta-nota">{{ nota }}</p>
+                                <p class="cp-cuenta-nota">{{ nueva.periodo === 'dia' ? 'La lista se arma el día que llama, con quien cumpla ese día.' : 'Cada día que llama se vuelve a armar la lista con quien cumpla ese día.' }}</p>
                             </template>
                             <p v-else class="cp-tenue cp-sin-margen">Contando clientes…</p>
                         </div>
@@ -412,7 +508,7 @@
                     <i class="fa" :class="creando ? 'fa-spinner fa-spin' : 'fa-check'" aria-hidden="true"></i>
                     {{ creando ? 'Guardando…' : 'Guardar cambios' }}
                 </button>
-                <button v-else type="button" class="cp-boton" :disabled="creando" @click="guardarCampana(false)">
+                <button v-else type="button" class="cp-boton" :disabled="creando || esperandoFijos" @click="guardarCampana(false)">
                     {{ edicion ? 'Guardar cambios' : 'Guardar como borrador' }}
                 </button>
                 <button v-if="!edicionActivada && puedeLanzarTipo(nueva.tipo)" type="button" class="cp-boton cp-boton--primario"
@@ -427,8 +523,7 @@
         <!-- ── Revisar y llamar: la lista de clientes, para quitar a quien no se le debe llamar (27-nov) ── -->
         <campanas-dialogo :abierto="dialogo.activar" variante="ancho" :oscuro="darkMode"
                           :titulo="activar.campana ? `Revisar a quién se le llama · «${activar.campana.nombre}»` : 'Revisar a quién se le llama'"
-                          descripcion="Todos empiezan marcados. Quita a quien no quieras llamar: solo se llama a los que dejes marcados."
-                          @cerrar="dialogo.activar = false">
+                          :descripcion="descripcionActivar" @cerrar="dialogo.activar = false">
             <div v-if="activar.campana" class="cp-revisar">
                 <section class="cp-revisar-lista" aria-label="Clientes a los que se llama">
                     <div class="cp-revisar-filtros">
@@ -442,7 +537,7 @@
                             </button>
                         </div>
                         <div v-if="activar.editando" id="cp-a-filtros" class="cp-revisar-editor">
-                            <campanas-audiencia id-base="cp-a" compacta
+                            <campanas-audiencia id-base="cp-a" compacta :solo-deben="activarFija"
                                                 v-model:estados="activar.filtros.estados" v-model:zona="activar.filtros.zona"
                                                 v-model:caja="activar.filtros.caja" v-model:solo-deudores="activar.soloDeudores"
                                                 v-model:dias="activar.dias"
@@ -460,10 +555,16 @@
                     <!-- Lo del listado de clientes (filtro, búsqueda, orden, columnas, exportar) con el diseño de Campañas (28-nov). -->
                     <campanas-revision-tabla :clientes="activar.clientes" :quitados="activar.quitados" :deudores="activar.vistaDeudores"
                                              :cargando="activar.cargando" :nombre="activar.campana.nombre"
+                                             :numero="activar.numero" :numeros="activar.numeros"
                                              v-model:buscar="activar.buscar" v-model:vista="activar.vista"
-                                             @alternar="alternarCliente" @marcar="marcarClientes">
+                                             @alternar="alternarCliente" @marcar="marcarClientes"
+                                             @numero="elegirNumero" @numero-todos="elegirNumeroTodos">
                         <template #vacio>
-                            <template v-if="!activar.filtros.estados.length">
+                            <template v-if="activarFija && !activar.errorLista && activar.resumen">
+                                <div><strong>Nadie de la lista se puede llamar</strong></div>
+                                <div class="cp-tenue">{{ activar.soloDeudores ? 'Nadie de la lista debe, o no tienen ningún teléfono de 10 dígitos.' : 'Nadie de la lista tiene un teléfono de 10 dígitos.' }}</div>
+                            </template>
+                            <template v-else-if="!activarFija && !activar.filtros.estados.length">
                                 <div><strong>Marca al menos un estado del cliente</strong></div>
                                 <div class="cp-tenue">Activos, Bloqueados o Inactivos: con eso se arma la lista.</div>
                             </template>
@@ -475,8 +576,8 @@
                                 </button>
                             </template>
                             <template v-else-if="activar.resumen">
-                                <div><strong>Nadie entra con estos filtros</strong></div>
-                                <div class="cp-tenue">Marca otro estado o elige otra zona.</div>
+                                <div><strong>{{ permiteListaVacia ? 'Hoy nadie entra con estos filtros' : 'Nadie entra con estos filtros' }}</strong></div>
+                                <div class="cp-tenue">{{ permiteListaVacia ? 'Puedes activarla igual: cada día que llama se vuelve a armar la lista.' : 'Marca otro estado o elige otra zona.' }}</div>
                                 <button v-if="!activar.editando" type="button" class="cp-enlace" @click="activar.editando = true">Cambiar los filtros</button>
                             </template>
                             <div v-else>No hay elementos para mostrar</div>
@@ -490,7 +591,7 @@
                             <span class="cp-esqueleto cp-esqueleto--grande"></span>
                             <span class="cp-tenue">Armando la lista…</span>
                         </template>
-                        <template v-else-if="!activar.filtros.estados.length">
+                        <template v-else-if="!activarFija && !activar.filtros.estados.length">
                             <span class="cp-alcance-numero cp-num">0</span>
                             <span class="cp-alcance-texto">Marca al menos un estado del cliente</span>
                         </template>
@@ -500,7 +601,11 @@
                         </template>
                         <template v-else-if="activar.resumen">
                             <span class="cp-alcance-numero cp-num">{{ n(aLlamar) }}</span>
-                            <span class="cp-alcance-texto">{{ aLlamar === 1 ? 'cliente recibirá la llamada' : 'clientes recibirán la llamada' }}</span>
+                            <span class="cp-alcance-texto">{{ textoAlcance }}</span>
+                            <span v-if="numerosALlamarN > aLlamar" class="cp-alcance-nota">
+                                <i class="fa fa-phone-alt" aria-hidden="true"></i>
+                                {{ n(numerosALlamarN) }} números: a {{ n(numerosALlamarN - aLlamar) }} {{ numerosALlamarN - aLlamar === 1 ? 'cliente se le' : 'clientes se les' }} llama a los dos, cada uno con sus reintentos.
+                            </span>
                             <span v-if="quitadosEnLista" class="cp-alcance-nota">
                                 <i class="fa fa-user-minus" aria-hidden="true"></i>
                                 {{ n(quitadosEnLista) }} {{ quitadosEnLista === 1 ? 'quitado' : 'quitados' }} de la lista ·
@@ -508,6 +613,10 @@
                             </span>
                             <span v-for="(nota, i) in notasAudiencia(activar.resumen, activar.filtros)" :key="i" class="cp-alcance-nota">
                                 <i class="fa fa-info-circle" aria-hidden="true"></i> {{ nota }}
+                            </span>
+                            <span v-if="cargaCadaDia(activar.campana)" class="cp-alcance-nota">
+                                <i class="fa fa-redo" aria-hidden="true"></i>
+                                {{ activarFija ? 'Cada día que llama se le vuelve a llamar a la lista' : 'Cada día que llama se vuelve a armar la lista con quien cumpla ese día' }}{{ quitadosEnLista ? '; a los que quitaste no se les llama ningún día.' : '.' }}
                             </span>
                         </template>
                     </div>
@@ -518,10 +627,12 @@
 
                     <dl class="cp-ficha">
                         <div><dt>Motivo</dt><dd>{{ tipoInfo(activar.campana.tipo).label }}</dd></div>
+                        <div><dt>Tipo</dt><dd>{{ claseTexto(activar.campana) }}</dd></div>
                         <div><dt>Mensaje</dt><dd class="cp-cita">{{ activar.campana.notas || 'El mensaje de cobranza de siempre, con el nombre y saldo de cada cliente.' }}</dd></div>
                         <div><dt>Cuándo</dt><dd>{{ horario(activar.campana) }} · {{ periodo(activar.campana) }}</dd></div>
                         <div><dt>Voz</dt><dd>{{ vozTexto(activar.campana) }}</dd></div>
-                        <div><dt>Reintentos</dt><dd>Hasta {{ activar.campana.max_intentos }} por cliente, cada {{ activar.campana.minutos_entre_intentos }} min · {{ activar.campana.max_canales_simultaneos || canalesDefecto }} a la vez</dd></div>
+                        <div v-if="activar.campana.conmutador"><dt>Conmutador</dt><dd>{{ resumenConmutador(activar.campana.conmutador, conmutadorDatos.datos) }}</dd></div>
+                        <div><dt>Reintentos</dt><dd>Hasta {{ activar.campana.max_intentos }} por número, cada {{ activar.campana.minutos_entre_intentos }} min · {{ activar.campana.max_canales_simultaneos || canalesDefecto }} a la vez</dd></div>
                     </dl>
                     <p v-if="activar.campana.tipo === 'corte'" class="cp-aviso cp-aviso--chico">
                         <i class="fa fa-exclamation-triangle" aria-hidden="true"></i> Es un aviso de corte de servicio.
@@ -554,9 +665,10 @@
                 </div>
                 <dl class="cp-ficha cp-ficha--rejilla">
                     <div><dt>Cuándo</dt><dd>{{ horario(detalle.campana) }} · {{ periodo(detalle.campana) }}</dd></div>
+                    <div><dt>Tipo</dt><dd>{{ claseTexto(detalle.campana) }}</dd></div>
                     <div><dt>Voz</dt><dd>{{ vozTexto(detalle.campana) }}</dd></div>
                     <div><dt>Reintentos</dt><dd>Hasta {{ detalle.campana.max_intentos }}, cada {{ detalle.campana.minutos_entre_intentos }} min</dd></div>
-                    <div v-if="detalle.campana.audiencia" class="cp-ficha-ancha"><dt>A quién</dt><dd>{{ resumenAudiencia(filtrosDe(detalle.campana), detalle.campana.solo_deudores, detalle.campana.dias_vencimiento) }}<template v-if="detalle.campana.audiencia.quitados_n"> · {{ n(detalle.campana.audiencia.quitados_n) }} {{ detalle.campana.audiencia.quitados_n === 1 ? 'quitado' : 'quitados' }} de la lista</template></dd></div>
+                    <div v-if="detalle.campana.audiencia || detalle.campana.clase === 'fija'" class="cp-ficha-ancha"><dt>A quién</dt><dd>{{ aQuienTexto(detalle.campana) }}</dd></div>
                     <div class="cp-ficha-ancha"><dt>Mensaje</dt><dd class="cp-cita">{{ detalle.campana.notas || 'El mensaje de cobranza de siempre, con el nombre y saldo de cada cliente.' }}</dd></div>
                 </dl>
 
@@ -628,8 +740,11 @@
                 <button v-if="detalle.campana && puedeEditar(detalle.campana)" type="button" class="cp-boton" @click="editarDesdeDetalle">
                     <i class="fa fa-pen" aria-hidden="true"></i> Editar
                 </button>
-                <a v-if="detalle.campana" class="cp-boton" :href="urlGrabaciones(detalle.campana)">
-                    <i class="fa fa-headphones" aria-hidden="true"></i> Escuchar las grabaciones
+                <a v-if="detalle.campana && puedeGestionar" class="cp-boton" :href="`${baseUrl}/sandbox?campana=${detalle.campana.id}`">
+                    <i class="fa fa-flask" aria-hidden="true"></i> Probar en Sandbox
+                </a>
+                <a v-if="detalle.campana" class="cp-boton" :href="urlDashboard(detalle.campana)">
+                    <i class="fa fa-chart-bar" aria-hidden="true"></i> Ver en el Dashboard
                 </a>
                 <button v-if="detalle.campana && accion(detalle.campana)" type="button" class="cp-boton cp-boton--primario"
                         :disabled="procesando === detalle.campana.id" @click="ejecutar(detalle.campana)">
@@ -644,11 +759,16 @@
 import Swal from 'sweetalert2';
 import * as XLSX from 'xlsx';
 import { darkMode } from '../../../hook/appConfig.js';
+import { colorCampana, NOMBRES as NOMBRES_COLOR } from './colores.js';
 import { message } from '../../../helpers/toastMsg.js';
 import CampanasDialogo from './CampanasDialogo.vue';
 import CampanasAudiencia from './CampanasAudiencia.vue';
 import CampanasRevisionTabla from './CampanasRevisionTabla.vue';
-import { ESTADOS_POR_OMISION, filtrosDe, resumenAudiencia, zonasRepetidas, tieneVariables } from './audiencia.js';
+import CampanasFijos from './CampanasFijos.vue';
+import CampanasConmutador, { resumenConmutador } from './CampanasConmutador.vue';
+import { useTableUrlState } from '../../../hook/useTableUrlState.js';
+import { PARAMETROS_CAMPANAS, filtrosCampanasDeUrl, urlDeFiltrosCampanas } from './urlLista.js';
+import { ESTADOS_POR_OMISION, filtrosDe, resumenAudiencia, zonasRepetidas, tieneVariables, NUMEROS, numerosALlamar } from './audiencia.js';
 
 // Fecha de hoy en la hora local (toISOString da la de UTC: después de las 6 p.m. ya era «mañana»).
 const hoyLocal = () => {
@@ -670,8 +790,24 @@ const TIPOS = {
     corte:    { label: 'Corte de servicio', icono: 'fa-cut' },
 };
 
-// El estado del cliente con los colores de siempre: activo verde, bloqueado ámbar, inactivo gris.
-
+// Temporal o fija, un día / rango / diario, y en las fijas una vez o cada día (4-dic, pedido de Irving).
+const CLASES = {
+    temporal: { label: 'Temporal', icono: 'fa-filter',
+                ayuda: 'Por condiciones: cada día que llama arma la lista con los clientes que las cumplen ese día.' },
+    fija:     { label: 'Fija', icono: 'fa-list-ul',
+                ayuda: 'Clientes elegidos uno por uno, con el estado que tengan (también cancelados).' },
+};
+const PERIODOS = {
+    dia:    { label: 'Un día' },
+    rango:  { label: 'Rango' },
+    diario: { label: 'Diario' },
+};
+const REPETIR = {
+    una_vez:  { label: 'Una vez', ayuda: 'en todo el periodo; los reintentos siguen otro día si hace falta' },
+    cada_dia: { label: 'Cada día', ayuda: 'toda la lista, todos los días del periodo' },
+};
+// Las que cargan su lista cada día: las temporales y las fijas «cada día».
+const cargaCadaDia = c => !!c && (c.clase !== 'fija' || c.repetir === 'cada_dia');
 
 const ORDEN_NOMBRES = new Intl.Collator('es', { numeric: true, sensitivity: 'base' });
 
@@ -683,6 +819,8 @@ function activarVacio(c = null) {
         campana: c, filtros: filtrosDe(c), soloDeudores: !!(c && c.solo_deudores), dias: Number((c && c.dias_vencimiento) ?? 1),
         // La lista que se cargó y con qué «solo los que deben»: el saldo se muestra según la lista, no según la casilla.
         resumen: null, clientes: [], vistaDeudores: false, quitados: {},
+        // A qué número (6-dic): el de toda la lista (el que tenía la campaña) y los que van distinto.
+        numero: (c && c.audiencia && NUMEROS[c.audiencia.numero]) ? c.audiencia.numero : 'telefono', numeros: {},
         buscar: '', vista: 'todos', editando: false, cargando: false, enviando: false, errorLista: '', error: '',
     };
 }
@@ -711,20 +849,34 @@ const ESTADOS_LLAMADA = {
     fallida:     { label: 'Falló',        icono: 'fa-exclamation-triangle' },
     pagada:      { label: 'Ya pagó',      icono: 'fa-user-check' },
     excluida:    { label: 'Sin teléfono', icono: 'fa-phone-slash' },
+    // Las que cargan cada día: la de un día anterior que no se alcanzó a marcar (4-dic).
+    sin_marcar:  { label: 'No se alcanzó', icono: 'fa-hourglass-end' },
 };
 
 const ORDENES = ['nombre', 'estado', 'llamadas', 'contestadas', 'creada'];
 
 // La nota es el mensaje que escucha el cliente; con «solo los que deben» arranca con el de cobranza.
 // Con base: duplicar (fechas nuevas) o, con editar, la misma campaña con su nombre y sus fechas.
+// El conmutador guardado, para editarlo o duplicarlo (una copia: editar no toca la fila de la lista).
+function copiaConmutador(c) {
+    if (!c || !Array.isArray(c.opciones) || !c.opciones.length) return null;
+    return {
+        opciones: c.opciones.map(o => ({ tecla: String(o.tecla), accion: o.accion, destino: o.destino ?? null, frase: o.frase || '' })),
+        promociones: c.promociones || '',
+    };
+}
+
 function nuevaCampana(opcionesVoz, base = null, editar = false) {
     const c = {
-        nombre: '', tipo: 'cobranza', solo_deudores: true, max_canales_simultaneos: null,
+        nombre: '', color: null, tipo: 'cobranza', solo_deudores: true, max_canales_simultaneos: null,
+        clase: 'temporal', periodo: 'dia', repetir: 'una_vez', fijos: [],
         audiencia: { estados: [...ESTADOS_POR_OMISION], zona: null, caja: null },
-        fecha_inicio: '', fecha_fin: '', hora_inicio: '09:00', hora_fin: '20:00',
+        fecha_inicio: hoyLocal(), fecha_fin: '', hora_inicio: '09:00', hora_fin: '20:00',
         max_intentos: 3, minutos_entre_intentos: 180, dias_vencimiento: 1,
         notas: opcionesVoz.plantilla || '',
         voz: opcionesVoz.voz || 'nova', voz_velocidad: opcionesVoz.velocidad.defecto, voz_tono: '',
+        // Conmutador (6-dic): null = sin opciones; si no, { opciones: [{ tecla, accion, destino, frase }], promociones }.
+        conmutador: null,
     };
     if (!base) return c;
     // Duplicar: mismo mensaje, voz, horario y límites; las fechas se eligen de nuevo.
@@ -732,6 +884,11 @@ function nuevaCampana(opcionesVoz, base = null, editar = false) {
         ...c,
         nombre: `Copia de ${base.nombre}`.slice(0, 255),
         tipo: base.tipo || 'cobranza',
+        clase: CLASES[base.clase] ? base.clase : 'temporal',
+        periodo: PERIODOS[base.periodo] ? base.periodo : 'dia',
+        repetir: REPETIR[base.repetir] ? base.repetir : 'una_vez',
+        // Un día: hoy; rango o diario: las fechas se eligen de nuevo.
+        fecha_inicio: base.periodo === 'dia' || !PERIODOS[base.periodo] ? hoyLocal() : '',
         solo_deudores: base.solo_deudores != null ? !!base.solo_deudores : base.tipo === 'cobranza',
         audiencia: filtrosDe(base),
         max_canales_simultaneos: base.max_canales_simultaneos || null,
@@ -744,28 +901,17 @@ function nuevaCampana(opcionesVoz, base = null, editar = false) {
         voz: base.voz || c.voz,
         voz_velocidad: base.voz_velocidad != null ? Number(base.voz_velocidad) : c.voz_velocidad,
         voz_tono: base.voz_tono || '',
+        conmutador: copiaConmutador(base.conmutador),
     };
     if (!editar) return copia;
     const dia = f => String(f || '').slice(0, 10);
-    return { ...copia, nombre: base.nombre, fecha_inicio: dia(base.fecha_inicio), fecha_fin: dia(base.fecha_fin) };
-}
-
-function leerUrl() {
-    const q = new URLSearchParams(window.location.search);
-    return {
-        buscar: q.get('buscar') || '',
-        estado: Object.keys(ESTADOS).includes(q.get('estado')) ? q.get('estado') : '',
-        tipo: Object.keys(TIPOS).includes(q.get('tipo')) ? q.get('tipo') : '',
-        orden: ORDENES.includes(q.get('orden')) ? q.get('orden') : 'creada',
-        dir: q.get('dir') === 'asc' ? 'asc' : 'desc',
-        por_pagina: [10, 25, 50, 100].includes(Number(q.get('por_pagina'))) ? Number(q.get('por_pagina')) : 25,
-        pagina: Math.max(1, Number(q.get('pagina')) || 1),
-    };
+    // Duplicar deja el color en blanco (le toca uno libre); editar conserva el suyo.
+    return { ...copia, nombre: base.nombre, color: base.color || null, fecha_inicio: dia(base.fecha_inicio), fecha_fin: dia(base.fecha_fin) };
 }
 
 export default {
     name: 'CobranzaCampanas',
-    components: { CampanasDialogo, CampanasAudiencia, CampanasRevisionTabla },
+    components: { CampanasDialogo, CampanasAudiencia, CampanasRevisionTabla, CampanasFijos, CampanasConmutador },
     props: {
         baseUrl:        { type: String, required: true },
         csrfToken:      { type: String, required: true },
@@ -774,10 +920,12 @@ export default {
         puedeCortar:    { type: Boolean, default: false },
     },
     setup() {
-        return { darkMode, TIPOS, SEGMENTOS, filtrosDe, resumenAudiencia };
+        // Filtros, orden y página en la URL; la búsqueda en history.state (urlLista.js).
+        const tablaUrl = useTableUrlState({ parametros: PARAMETROS_CAMPANAS });
+        return { tablaUrl, darkMode, TIPOS, SEGMENTOS, CLASES, PERIODOS, REPETIR, NUMEROS, cargaCadaDia, filtrosDe, resumenAudiencia, resumenConmutador, nombresColor: NOMBRES_COLOR };
     },
     data() {
-        const url = leerUrl();
+        const url = filtrosCampanasDeUrl(this.tablaUrl.leer(), { estados: Object.keys(ESTADOS), tipos: Object.keys(TIPOS), ordenes: ORDENES });
         return {
             cargando:     true,
             errorCarga:   '',
@@ -805,6 +953,11 @@ export default {
             creando:          false,
             vozOpciones:      { ...VOZ_INICIAL },
             vozCargada:       false,
+            // Conmutador (6-dic): grupos, extensiones y promociones para sus teclas.
+            conmutadorDatos:  { datos: null, cargando: false, error: '' },
+            // Qué suena en el reproductor de la voz: la nota, las opciones del conmutador o las promociones.
+            muestraDe:        '',
+            faltanDestinos:   false,
             generandoMuestra: false,
             reproduciendo:    false,
             errorMuestra:     '',
@@ -813,10 +966,13 @@ export default {
 
             // A quién se le llama: cuántos entran mientras se llena el alta, y la lista para revisar
             audNueva:  { resumen: null, cargando: false, error: '' },
+            // La lista de una fija al editarla o duplicarla (llega aparte).
+            fijosCarga: { cargando: false, error: '', id: null },
             activar:   activarVacio(),
             temporizadorAudNueva: null,
             temporizadorRevision: null,
             pedidoAudiencia:      0,
+            pedidoFijos:          0,
             // Mientras se cambia el formulario completo (abrir, duplicar), los watchers se callan.
             reemplazando:         false,
             motivoAnterior:       'cobranza',
@@ -851,16 +1007,59 @@ export default {
         },
         textoSiguiente() {
             if (this.creando) return 'Guardando…';
+            if (this.nueva.clase === 'fija') {
+                const k = this.nueva.fijos.length;
+                if (this.esperandoFijos) return 'Siguiente: revisar la lista';
+                if (!k) return 'Agrega clientes a la lista';
+                return `Siguiente: revisar ${this.n(k)} ${k === 1 ? 'cliente' : 'clientes'}`;
+            }
             const r = this.audNueva.resumen;
             if (!r || this.audNueva.cargando || !this.nueva.audiencia.estados.length) return 'Siguiente: revisar la lista';
-            if (!r.clientes_n) return 'Nadie entra con estos filtros';
+            if (!r.clientes_n) return this.nueva.periodo === 'dia' ? 'Nadie entra con estos filtros' : 'Siguiente: revisar (hoy nadie entra)';
             return `Siguiente: revisar ${this.n(r.clientes_n)} ${r.clientes_n === 1 ? 'cliente' : 'clientes'}`;
         },
         // Los campos sin aviso propio: que el 422 no quede mudo.
         otrosErrores() {
+            const conAviso = ['nombre', 'notas', 'voz', 'voz_velocidad', 'voz_tono', 'fecha_inicio', 'fecha_fin', 'clientes_fijos'];
             return Object.entries(this.erroresNueva)
-                .filter(([campo]) => !['nombre', 'notas', 'voz', 'voz_velocidad', 'voz_tono'].includes(campo))
+                .filter(([campo]) => !conAviso.includes(campo) && !campo.startsWith('clientes_fijos.') && !campo.startsWith('conmutador.'))
                 .map(([, e]) => (Array.isArray(e) ? e[0] : e));
+        },
+        erroresFijos() {
+            const campo = Object.keys(this.erroresNueva).find(k => k === 'clientes_fijos' || k.startsWith('clientes_fijos.'));
+            return campo ? this.primerError(campo) : '';
+        },
+        // Al editar o duplicar una fija, su lista llega aparte: mientras, guardar la borraría.
+        esperandoFijos() {
+            return this.nueva.clase === 'fija' && !this.edicionActivada && !!(this.fijosCarga.cargando || this.fijosCarga.error);
+        },
+        ayudaPeriodo() {
+            const c = this.nueva;
+            const cadaDia = cargaCadaDia(c);
+            if (c.periodo === 'dia') return 'Llama solo ese día, en su horario.';
+            if (c.periodo === 'rango') {
+                return (c.fecha_inicio ? '' : 'Sin «desde», empieza al activarla. ')
+                    + (cadaDia ? (c.clase === 'fija' ? 'Cada día del rango se le llama a toda la lista.' : 'Cada día del rango arma la lista de ese día.')
+                        : 'Termina al acabar la lista o al pasar el último día.');
+            }
+            if (!cadaDia) return 'Todos los días en su horario, hasta que a todos se les haya llamado.';
+            return (c.clase === 'fija' ? 'Todos los días se le llama a toda la lista, sin fin.' : 'Todos los días arma la lista de ese día, sin fin.')
+                + ' Para detenerla, ponla en pausa.';
+        },
+        notaEdicionActivada() {
+            const c = this.edicion && this.edicion.campana;
+            if (!c) return '';
+            if (c.clase === 'fija') {
+                return 'Ya se activó: la lista no cambia. Los cambios de mensaje, voz, fechas, horario y límites se aplican a las llamadas que faltan. Para llamar a otros clientes, duplícala.';
+            }
+            return 'Ya se activó: las condiciones no cambian. Cada día que llama se arma la lista con quien las cumpla ese día; los cambios de mensaje, voz, fechas, horario y límites cuentan desde ya. Para otras condiciones, duplícala.';
+        },
+        // Qué se está generando o sonando en el reproductor de la voz: 'nota', 'menu' o 'promociones'.
+        generandoDe() {
+            return this.generandoMuestra ? this.muestraDe : '';
+        },
+        sonandoDe() {
+            return this.reproduciendo ? this.muestraDe : '';
         },
         velocidadEtiqueta() {
             return `${Number(this.nueva.voz_velocidad || 1).toFixed(2)}×`;
@@ -883,11 +1082,35 @@ export default {
         },
         audienciaFija() {
             const c = this.edicion && this.edicion.campana;
-            return c ? resumenAudiencia(filtrosDe(c), !!c.solo_deudores, c.dias_vencimiento) : '';
+            return c ? this.aQuienTexto(c) : '';
+        },
+        activarFija() {
+            return !!(this.activar.campana && this.activar.campana.clase === 'fija');
         },
         resumenActivar() {
             const a = this.activar;
+            if (this.activarFija) return this.textoFija(this.activar.campana.fijos_n ?? a.clientes.length, a.soloDeudores, a.dias);
             return resumenAudiencia(a.filtros, a.soloDeudores, a.dias, zonasRepetidas(a.resumen && a.resumen.zonas));
+        },
+        // Una temporal de varios días, o cuyo día no es hoy, se activa aunque hoy nadie entre: la lista
+        // se arma el día que llama.
+        permiteListaVacia() {
+            const c = this.activar.campana;
+            return !!c && c.clase !== 'fija' && !(c.periodo === 'dia' && this.llamaHoy(c));
+        },
+        descripcionActivar() {
+            const c = this.activar.campana;
+            if (!c) return '';
+            if (c.clase === 'fija') return 'La lista fija de la campaña. Todos empiezan marcados: quita a quien no quieras llamar.';
+            return this.llamaHoy(c)
+                ? 'Quien cumple hoy. Todos empiezan marcados: quita a quien no quieras llamar.'
+                : 'Así se ve hoy la lista; el día que llama se vuelve a armar con quien cumpla ese día. A quien quites no se le llama.';
+        },
+        textoAlcance() {
+            const k = this.aLlamar;
+            const c = this.activar.campana;
+            if (c && c.clase !== 'fija') return k === 1 ? 'cliente entra hoy' : 'clientes entran hoy';
+            return k === 1 ? 'cliente recibirá la llamada' : 'clientes recibirán la llamada';
         },
         quitadosEnLista() {
             const q = this.activar.quitados;
@@ -895,6 +1118,11 @@ export default {
         },
         aLlamar() {
             return this.activar.clientes.length - this.quitadosEnLista;
+        },
+        // Cuántas llamadas son (6-dic: con «los dos números», dos por cliente).
+        numerosALlamarN() {
+            const a = this.activar;
+            return a.clientes.reduce((t, c) => t + (a.quitados[c.id] ? 0 : numerosALlamar(c.telefono, c.telefono2, a.numeros[c.id] || a.numero).length), 0);
         },
         // Sin «solo los que deben» se lee un texto igual para todos: la campaña tiene que traerlo y sin
         // {nombre}/{saldo}… (se leerían tal cual).
@@ -908,22 +1136,27 @@ export default {
             return !this.nueva.solo_deudores && tieneVariables(this.nueva.notas);
         },
         puedeSiguiente() {
+            if (this.creando || this.notaConVariables) return false;
+            if (this.nueva.clase === 'fija') return this.nueva.fijos.length > 0 && !this.esperandoFijos;
             const r = this.audNueva.resumen;
-            return !this.creando && this.nueva.audiencia.estados.length > 0 && !this.notaConVariables
-                && !(r && !this.audNueva.cargando && !r.clientes_n);
+            return this.nueva.audiencia.estados.length > 0
+                && !(r && !this.audNueva.cargando && !r.clientes_n && this.nueva.periodo === 'dia');
         },
         puedeConfirmarActivacion() {
             const a = this.activar;
             // La casilla y la lista tienen que ir de acuerdo: se manda «solo los que deben» de la lista.
-            return !!(a.campana && a.resumen && a.filtros.estados.length && this.aLlamar > 0 && a.soloDeudores === a.vistaDeudores
+            return !!(a.campana && a.resumen && (this.activarFija || a.filtros.estados.length)
+                && (this.aLlamar > 0 || this.permiteListaVacia) && a.soloDeudores === a.vistaDeudores
                 && !a.cargando && !a.enviando && !a.errorLista && !this.sinMensajeFijo);
         },
         textoBotonActivar() {
             const a = this.activar;
             if (a.enviando) return 'Activando…';
             if (a.cargando || !a.resumen) return 'Llamar';
-            if (!this.aLlamar) return 'Nadie a quién llamar';
-            return this.aLlamar === 1 ? 'Llamar a 1 cliente' : `Llamar a ${this.n(this.aLlamar)} clientes`;
+            if (!this.aLlamar) return this.permiteListaVacia ? 'Activar' : 'Nadie a quién llamar';
+            const k = this.aLlamar === 1 ? '1 cliente' : `${this.n(this.aLlamar)} clientes`;
+            if (a.campana.clase === 'fija') return `Llamar a ${k}`;
+            return this.llamaHoy(a.campana) ? `Activar · hoy ${k}` : 'Activar';
         },
         segmentosLlamadas() {
             const pe = this.detalle.porEstado || {};
@@ -943,6 +1176,7 @@ export default {
             this.contarNueva();
         },
         'nueva.audiencia': { deep: true, handler() { if (!this.reemplazando) this.contarNueva(); } },
+        'nueva.clase'() { if (!this.reemplazando) this.contarNueva(); },
         'nueva.dias_vencimiento'() { if (!this.reemplazando && this.nueva.solo_deudores) this.contarNueva(); },
         'activar.filtros': { deep: true, handler() { if (!this.reemplazando && this.dialogo.activar) this.cargarRevision(); } },
         'activar.soloDeudores'() { if (!this.reemplazando && this.dialogo.activar) this.cargarRevision(); },
@@ -997,10 +1231,47 @@ export default {
         periodo(c) {
             const i = this.fechaCorta(c.fecha_inicio);
             const f = this.fechaCorta(c.fecha_fin);
+            if (c.periodo === 'dia') return i ? `solo el ${i}` : 'un día, sin elegir';
+            if (c.periodo === 'diario') return i ? `diario desde el ${i}` : 'diario';
             if (i && f) return `${i} – ${f}`;
-            if (i) return `desde ${i}`;
-            if (f) return `hasta ${f}`;
-            return 'sin fechas';
+            if (f) return `hasta el ${f}`;
+            return i ? `desde el ${i} · falta el «hasta»` : 'falta el «hasta»';
+        },
+        // ¿Hoy es día de llamar? (lo mismo que CobranzaCampana::diaDeLlamada, sin la hora)
+        llamaHoy(c) {
+            const hoy = hoyLocal();
+            const ini = String(c.fecha_inicio || '').slice(0, 10);
+            let fin = String(c.fecha_fin || '').slice(0, 10);
+            if (c.periodo === 'diario') fin = '';
+            if (c.periodo === 'dia') fin = ini || fin;
+            return !(ini && hoy < ini) && !(fin && hoy > fin);
+        },
+        claseInfo(clase) { return CLASES[clase] || CLASES.temporal; },
+        claseCorta(c) {
+            return c.clase === 'fija' ? `Fija · ${this.n(c.fijos_n)}` : 'Temporal';
+        },
+        // «Fija · 12 clientes · una vez a cada uno»
+        claseTexto(c) {
+            if (c.clase !== 'fija') return 'Temporal: cada día que llama arma la lista con quien cumpla ese día';
+            const partes = ['Fija'];
+            if (c.fijos_n != null) partes.push(`${this.n(c.fijos_n)} ${+c.fijos_n === 1 ? 'cliente' : 'clientes'}`);
+            if (c.periodo !== 'dia') partes.push(c.repetir === 'cada_dia' ? 'toda la lista cada día' : 'una vez a cada uno');
+            return partes.join(' · ');
+        },
+        textoFija(k, soloDeudores, dias) {
+            const partes = [k != null ? `Lista fija de ${this.n(k)} ${+k === 1 ? 'cliente' : 'clientes'}` : 'Lista fija'];
+            if (soloDeudores) {
+                const d = Number(dias || 0);
+                partes.push(d > 0 ? `solo los que deben (${d} ${d === 1 ? 'día' : 'días'} o más)` : 'solo los que deben');
+            }
+            return partes.join(' · ');
+        },
+        aQuienTexto(c) {
+            let t = c.clase === 'fija' ? this.textoFija(c.fijos_n, !!c.solo_deudores, c.dias_vencimiento)
+                : resumenAudiencia(filtrosDe(c), !!c.solo_deudores, c.dias_vencimiento);
+            const q = c.audiencia && c.audiencia.quitados_n;
+            if (q) t += ` · ${this.n(q)} ${q === 1 ? 'quitado' : 'quitados'} de la lista`;
+            return t;
         },
         vozTexto(c) {
             const voz = this.vozOpciones.voces.find(v => v.id === c.voz)?.etiqueta?.split(' (')[0] || (c.voz ? c.voz[0].toUpperCase() + c.voz.slice(1) : 'La de siempre');
@@ -1025,8 +1296,20 @@ export default {
         notaAvance(c) {
             if (+c.marcando > 0) return `${this.n(c.marcando)} marcando ahora`;
             if (+c.pendientes > 0) return `${this.n(c.pendientes)} por marcar`;
-            if (+c.total_llamadas > 0) return 'Lista terminada';
+            const diaria = this.soloHoy(c);
+            if (+c.total_llamadas > 0) return diaria ? 'Lo de hoy, terminado' : 'Lista terminada';
+            if (diaria) {
+                // La lista del día se arma cuando abre su horario.
+                if (!this.llamaHoy(c)) return 'Hoy no le toca llamar';
+                const inicio = String(c.hora_inicio || '09:00').slice(0, 5);
+                const ahora = new Date().toTimeString().slice(0, 5);
+                return ahora < inicio ? `La lista de hoy se arma a las ${inicio}` : 'Hoy nadie entra';
+            }
             return c.estado === 'borrador' ? 'Sin activar' : 'Sin llamadas';
+        },
+        // La lista y el avance de una activa que carga cada día son los de hoy (CampanaController::data).
+        soloHoy(c) {
+            return cargaCadaDia(c) && c.estado === 'activa';
         },
 
         // ── Permisos y acciones ─────────────────────────────────────────────────
@@ -1096,18 +1379,8 @@ export default {
         },
         // F5 o un enlace compartido abren la misma vista.
         recordarEnUrl() {
-            const f = this.filtros;
-            const p = new URLSearchParams();
-            if (f.buscar.trim()) p.set('buscar', f.buscar.trim());
-            if (f.estado) p.set('estado', f.estado);
-            if (f.tipo) p.set('tipo', f.tipo);
-            if (f.orden !== 'creada' || f.dir !== 'desc') { p.set('orden', f.orden); p.set('dir', f.dir); }
-            if (f.por_pagina !== 25) p.set('por_pagina', f.por_pagina);
-            if (this.pagina > 1) p.set('pagina', this.pagina);
-            const q = p.toString();
-            try {
-                window.history.replaceState(window.history.state, '', window.location.pathname + (q ? '?' + q : ''));
-            } catch { /* sin historial: solo no se recuerda */ }
+            const { url, privado } = urlDeFiltrosCampanas(this.filtros, this.pagina);
+            this.tablaUrl.guardar(url, privado);
         },
         buscarLuego() {
             clearTimeout(this.temporizadorBusqueda);
@@ -1147,13 +1420,17 @@ export default {
                 const filas = data.data.map(c => ({
                     'Campaña': c.nombre,
                     'Motivo': this.tipoInfo(c.tipo).label,
-                    'A quién': c.audiencia ? resumenAudiencia(filtrosDe(c), c.solo_deudores, c.dias_vencimiento) : '',
+                    'Tipo de campaña': this.claseTexto(c),
+                    'Periodo': (PERIODOS[c.periodo] || {}).label || '',
+                    'A quién': c.clase === 'fija' ? this.textoFija(c.fijos_n, c.solo_deudores, c.dias_vencimiento)
+                        : (c.audiencia ? resumenAudiencia(filtrosDe(c), c.solo_deudores, c.dias_vencimiento) : ''),
                     'Quitados de la lista': c.audiencia ? (c.audiencia.quitados_n || 0) : '',
                     'Estado': this.estadoInfo(c.estado).label,
                     'Horario': this.horario(c),
                     'Desde': c.fecha_inicio ? String(c.fecha_inicio).slice(0, 10) : '',
                     'Hasta': c.fecha_fin ? String(c.fecha_fin).slice(0, 10) : '',
                     'Llamadas': +c.total_llamadas || 0,
+                    'Llamadas de': this.soloHoy(c) ? 'hoy' : 'toda la campaña',
                     'Hechas': this.hechas(c),
                     'Contestadas': +c.contestadas || 0,
                     '% contestadas': this.hechas(c) ? Math.round((+c.contestadas || 0) * 100 / this.hechas(c)) : null,
@@ -1195,7 +1472,10 @@ export default {
             const r = await Swal.fire({
                 icon: 'warning',
                 title: `¿Eliminar «${c.nombre}»?`,
-                text: 'Es un borrador: todavía no tiene llamadas. No se puede deshacer.',
+                // Toda campaña que no está llamando se puede eliminar (4-dic, pedido de Irving).
+                text: c.estado === 'borrador'
+                    ? 'Es un borrador: todavía no tiene llamadas. No se puede deshacer.'
+                    : 'Sale de la lista de campañas y del Dashboard. Sus llamadas se quedan guardadas y las grabaciones siguen en VoIP. No se puede deshacer.',
                 showCancelButton: true,
                 confirmButtonText: 'Eliminar',
                 cancelButtonText: 'Cancelar',
@@ -1216,6 +1496,8 @@ export default {
         // ── Alta / duplicar ─────────────────────────────────────────────────────
         async abrirNueva(base = null, editar = false) {
             if (!this.vozCargada) await this.cargarVoz();
+            this.cargarConmutador();
+            this.faltanDestinos  = false;
             this.nueva           = nuevaCampana(this.vozOpciones, base, editar);
             this.motivoAnterior  = this.nueva.tipo;
             this.callarWatchers();
@@ -1226,8 +1508,27 @@ export default {
             if (!this.vozOpciones.voces.some(v => v.id === this.nueva.voz)) this.nueva.voz = this.vozOpciones.voz;
             if (!this.vozOpciones.soporta_tono) this.nueva.voz_tono = '';
             this.audNueva = { resumen: null, cargando: false, error: '' };
+            // La lista de una fija llega aparte (ya activada no hace falta: no cambia).
+            ++this.pedidoFijos;
+            this.fijosCarga = { cargando: false, error: '', id: null };
+            if (base && base.clase === 'fija' && !(editar && base.estado !== 'borrador')) this.cargarFijos(base.id);
             this.dialogo.nueva = true;
             this.contarNueva(true);
+        },
+        async cargarFijos(id) {
+            const pedido = ++this.pedidoFijos;
+            this.fijosCarga = { cargando: true, error: '', id };
+            try {
+                const { data } = await axios.get(`${this.baseUrl}/campanas/${id}/fijos`);
+                if (pedido !== this.pedidoFijos) return;
+                this.nueva.fijos = data.clientes || [];
+                this.fijosCarga.cargando = false;
+            } catch (e) {
+                if (pedido === this.pedidoFijos) {
+                    this.fijosCarga.error = this.errorDe(e, 'No se pudo cargar la lista de clientes.');
+                    this.fijosCarga.cargando = false;
+                }
+            }
         },
         // Editar (28-nov): en borrador todo; activa o en pausa, sin cambiar a quién se le llama.
         // Una terminada no se edita (se duplica); una de corte ya activada pide su permiso.
@@ -1263,6 +1564,21 @@ export default {
             }
             this.vozCargada = true;
         },
+        // Grupos, extensiones y promociones para el conmutador (una vez; «Reintentar» si falló).
+        async cargarConmutador(otraVez = false) {
+            const d = this.conmutadorDatos;
+            if (d.cargando || (d.datos && !otraVez)) return;
+            d.cargando = true;
+            d.error = '';
+            try {
+                const { data } = await axios.get(`${this.baseUrl}/campanas/conmutador`);
+                d.datos = data;
+            } catch (e) {
+                d.error = this.errorDe(e, 'No se pudieron cargar los grupos y extensiones de VoIP.');
+            } finally {
+                d.cargando = false;
+            }
+        },
         primerError(campo) {
             const e = this.erroresNueva[campo];
             return Array.isArray(e) ? e[0] : (e || '');
@@ -1278,11 +1594,31 @@ export default {
         },
         // Alta y editar: con continuar (borrador que se puede lanzar) sigue a revisar la lista.
         async guardarCampana(continuar) {
-            if (this.creando) return;
+            if (this.creando || this.esperandoFijos) return;
+            // Una tecla que pasa la llamada necesita a dónde: se marca en la opción y no se manda.
+            const opcionesConm = (this.nueva.conmutador && this.nueva.conmutador.opciones) || [];
+            if (opcionesConm.some(o => (o.accion === 'grupo' || o.accion === 'extension') && !o.destino)) {
+                this.faltanDestinos = true;
+                this.erroresNueva = { general: ['Elige a qué grupo o extensión pasa cada tecla del conmutador.'] };
+                return;
+            }
             this.creando      = true;
             this.erroresNueva = {};
             const edicion = this.edicion;
             const datos   = { ...this.nueva, voz_tono: this.nueva.voz_tono || null };
+            // Las fechas según el periodo; la lista fija viaja como números de cliente.
+            delete datos.fijos;
+            // El conmutador sin las llaves de la lista; sin opciones, null (se quita).
+            datos.conmutador = opcionesConm.length ? {
+                opciones: opcionesConm.map(o => ({ tecla: o.tecla, accion: o.accion, destino: o.destino || null, frase: (o.frase || '').trim() })),
+                promociones: (this.nueva.conmutador.promociones || '').trim(),
+            } : null;
+            if (datos.periodo === 'dia') datos.fecha_fin = datos.fecha_inicio;
+            if (datos.periodo === 'diario') datos.fecha_fin = null;
+            datos.fecha_inicio = datos.fecha_inicio || null;
+            datos.fecha_fin = datos.fecha_fin || null;
+            const fijosN = this.nueva.fijos.length;
+            if (!this.edicionActivada) datos.clientes_fijos = this.nueva.clase === 'fija' ? this.nueva.fijos.map(c => c.id) : [];
             const config  = { headers: { 'X-CSRF-TOKEN': this.csrfToken } };
             try {
                 const { data } = edicion
@@ -1292,6 +1628,7 @@ export default {
                 this.recargar(edicion ? this.pagina : 1, true);
                 this.cargarKpis();
                 if (continuar && data.estado === 'borrador' && this.puedeLanzarTipo(data.tipo)) {
+                    if (data.clase === 'fija') data.fijos_n = fijosN;
                     this.abrirActivar(data);
                 } else if (edicion && edicion.activada) {
                     message(`Cambios guardados en «${data.nombre}»: se aplican a las llamadas que faltan.`);
@@ -1311,11 +1648,14 @@ export default {
                 this.creando = false;
             }
         },
-        async escucharNota() {
+        // La nota o (6-dic) lo que dice el conmutador: sus opciones o las promociones. Un solo reproductor.
+        async escucharNota(texto = null, que = 'nota') {
             this.detenerMuestra();
             this.errorMuestra     = '';
             this.avisoAutoplay    = false;
             this.generandoMuestra = true;
+            this.muestraDe        = que;
+            const esNota = que === 'nota';
             // Generar la voz tarda unos segundos y, para entonces, Safari, Firefox o Chrome con el
             // sonido bloqueado ya no lo cuentan como parte del clic y no dejan reproducir. Se le da
             // play al reproductor aquí, todavía dentro del clic (con un silencio), y luego se le cambia
@@ -1327,9 +1667,9 @@ export default {
             }
             try {
                 const { data } = await axios.post(`${this.baseUrl}/campanas/escuchar`, {
-                    notas:         this.textoNota,
-                    solo_deudores: this.nueva.solo_deudores,
-                    fecha_fin:     this.nueva.fecha_fin || null,
+                    notas:         esNota ? this.textoNota : texto,
+                    solo_deudores: esNota ? this.nueva.solo_deudores : false,
+                    fecha_fin:     esNota ? (this.nueva.fecha_fin || null) : null,
                     voz:           this.nueva.voz,
                     voz_velocidad: this.nueva.voz_velocidad,
                     voz_tono:      this.nueva.voz_tono || null,
@@ -1399,7 +1739,7 @@ export default {
         notasAudiencia(r, filtros) {
             const notas = [];
             if (r.sin_telefono) {
-                notas.push(`${this.n(r.sin_telefono)} ${r.sin_telefono === 1 ? 'no tiene' : 'no tienen'} un teléfono de 10 dígitos en su ficha: no se les llama.`);
+                notas.push(`${this.n(r.sin_telefono)} ${r.sin_telefono === 1 ? 'no tiene' : 'no tienen'} ningún teléfono de 10 dígitos en su ficha: no se les llama.`);
             }
             if (filtros.zona && r.sin_caja) {
                 notas.push(`${this.n(r.sin_caja)} ${r.sin_caja === 1 ? 'cliente' : 'clientes'} de estos estados no ${r.sin_caja === 1 ? 'tiene' : 'tienen'} caja en la nomenclatura nueva: al filtrar por zona no aparecen.`);
@@ -1411,6 +1751,11 @@ export default {
             clearTimeout(this.temporizadorAudNueva);
             if (!this.dialogo.nueva || this.edicionActivada) return;
             const c = this.nueva;
+            if (c.clase === 'fija') {
+                ++this.pedidoAudiencia;
+                this.audNueva.cargando = false;
+                return;
+            }
             if (!c.audiencia.estados.length) {
                 this.audNueva.cargando = false;
                 return;
@@ -1436,6 +1781,7 @@ export default {
         // ── Revisar y llamar ────────────────────────────────────────────────────
         abrirActivar(c) {
             this.activar = activarVacio(c);
+            if (c && c.conmutador) this.cargarConmutador();   // los nombres de grupos y extensiones de la ficha
             this.callarWatchers();
             this.dialogo.activar = true;
             this.cargarRevision(true);
@@ -1446,7 +1792,7 @@ export default {
             if (!a.campana) return;
             a.errorLista = '';
             a.error = '';
-            if (!a.filtros.estados.length) {
+            if (a.campana.clase !== 'fija' && !a.filtros.estados.length) {
                 ++this.pedidoAudiencia;   // lo que venía en camino ya no cuenta
                 a.clientes = [];
                 a.cargando = false;
@@ -1496,6 +1842,16 @@ export default {
         verRevision(vista) {
             this.activar.vista = vista;
         },
+        // A qué número (6-dic): uno por uno, o el de toda la lista (borra lo elegido uno por uno).
+        elegirNumero({ id, eleccion }) {
+            const a = this.activar;
+            if (eleccion === a.numero) delete a.numeros[id];
+            else a.numeros[id] = eleccion;
+        },
+        elegirNumeroTodos(eleccion) {
+            this.activar.numero = NUMEROS[eleccion] ? eleccion : 'telefono';
+            this.activar.numeros = {};
+        },
         async confirmarActivacion() {
             const a = this.activar;
             if (!this.puedeConfirmarActivacion) return;
@@ -1508,12 +1864,25 @@ export default {
                     audiencia:        a.filtros,
                     clientes:         a.clientes.filter(c => !a.quitados[c.id]).map(c => c.id),
                     quitados:         a.clientes.filter(c => a.quitados[c.id]).map(c => c.id),
+                    numero:           a.numero,
+                    numeros:          a.numeros,
                 }, { headers: { 'X-CSRF-TOKEN': this.csrfToken } });
                 this.dialogo.activar = false;
+                const c = a.campana;
                 const ya = data.ya_no_entran
                     ? ` ${this.n(data.ya_no_entran)} de los marcados ya no ${data.ya_no_entran === 1 ? 'entraba' : 'entraban'} (pagaron o cambiaron de estado) y no se les llama.`
                     : '';
-                message(`«${a.campana.nombre}» está activa: se le llamará a ${this.n(data.insertados)} ${data.insertados === 1 ? 'cliente' : 'clientes'} en su horario.${ya}`);
+                const k = `${this.n(data.insertados)} ${data.insertados === 1 ? 'cliente' : 'clientes'}`
+                    + (data.llamadas > data.insertados ? ` (${this.n(data.llamadas)} números)` : '');
+                const cadaDia = c.clase === 'fija' ? 'cada día que llama se le vuelve a llamar a la lista' : 'cada día que llama arma la lista de ese día';
+                if (data.carga === 'despues') {
+                    const cuando = this.llamaHoy(c) ? 'hoy ya pasó su horario: empieza el siguiente día' : `empieza el ${this.fechaCorta(c.fecha_inicio)}`;
+                    message(`«${c.nombre}» está activa: ${cuando}, y ${cadaDia}.`);
+                } else if (cargaCadaDia(c)) {
+                    message(`«${c.nombre}» está activa: hoy se le llamará a ${k} en su horario, y ${cadaDia}.${ya}`);
+                } else {
+                    message(`«${c.nombre}» está activa: se le llamará a ${k} en su horario.${ya}`);
+                }
                 await Promise.all([this.recargar(this.pagina, true), this.cargarKpis()]);
                 this.refrescarDetalle(a.campana.id);
             } catch (e) {
@@ -1560,8 +1929,12 @@ export default {
                 d.cargando = false;
             }
         },
-        urlGrabaciones(c) {
-            const p = new URLSearchParams({ tipo: 'campana', buscar: c.nombre });
+        colorDe(lugar) {
+            return colorCampana(lugar, this.darkMode);
+        },
+        // El Dashboard solo con esta campaña, desde que se creó (4-dic: antes buscaba su nombre en todas las llamadas).
+        urlDashboard(c) {
+            const p = new URLSearchParams({ campanas: String(c.id) });
             const desde = String(c.created_at || '').slice(0, 10);
             if (/^\d{4}-\d{2}-\d{2}$/.test(desde)) {
                 p.set('desde', desde);
@@ -1671,6 +2044,7 @@ body.cp-sin-scroll { overflow: hidden !important; }
     font-size: 12.5px; cursor: pointer; transition: background .15s, border-color .15s, color .15s;
 }
 .cp-icono:hover:not(:disabled) { background: var(--cp-acento-suave); border-color: transparent; color: var(--cp-acento); }
+a.cp-icono, a.cp-icono:hover { text-decoration: none; }
 .cp-icono:disabled { opacity: .4; cursor: default; }
 .cp-icono--peligro:hover:not(:disabled) { background: rgba(180, 35, 24, .1); color: var(--cp-alerta); }
 .cp-enlace { border: 0; background: none; padding: 0; color: var(--cp-acento); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
@@ -1738,6 +2112,14 @@ th[aria-sort="ascending"] .cp-orden, th[aria-sort="descending"] .cp-orden { colo
 .cp-orden-icono { opacity: .45; }
 
 .cp-td-campana { min-width: 220px; }
+.cp-nombre-fila { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.cp-color { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.cp-colores { display: flex; flex-wrap: wrap; gap: 4px; }
+.cp-color-opcion { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; margin: 0; border-radius: 50%; cursor: pointer; }
+.cp-color-muestra { width: 22px; height: 22px; border-radius: 50%; transition: box-shadow .15s; }
+.cp-color-opcion:hover .cp-color-muestra { box-shadow: 0 0 0 2px var(--cp-superficie), 0 0 0 3px var(--cp-borde-campo); }
+.cp-color-opcion input:checked + .cp-color-muestra { box-shadow: 0 0 0 2px var(--cp-superficie), 0 0 0 4px var(--cp-tinta); }
+.cp-color-opcion input:focus-visible + .cp-color-muestra { box-shadow: 0 0 0 2px var(--cp-superficie), 0 0 0 4px var(--cp-acento); }
 /* El mensaje recortado no debe ensanchar la columna (si no, la tabla se sale del panel). */
 .cp-td-campana .cp-meta { max-width: 0; min-width: 100%; }
 .cp-nombre {
@@ -1748,6 +2130,8 @@ th[aria-sort="ascending"] .cp-orden, th[aria-sort="descending"] .cp-orden { colo
 .cp-meta { display: flex; align-items: baseline; gap: 6px; margin-top: 3px; min-width: 0; font-size: 12.5px; color: var(--cp-tenue); }
 .cp-tipo { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 12.5px; color: var(--cp-tenue); }
 .cp-tipo i { font-size: 11px; }
+.cp-clase { white-space: nowrap; }
+.cp-clase::before { content: '·'; margin-right: 6px; }
 .cp-nota { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cp-nota::before { content: '·'; margin-right: 6px; }
 .cp-td-cuando { white-space: nowrap; }
@@ -1770,12 +2154,14 @@ th[aria-sort="ascending"] .cp-orden, th[aria-sort="descending"] .cp-orden { colo
 .cp-estado--completada, .cp-ll--marcando { background: #dbeafe; color: #1e40af; }
 .cp-ll--fallida { background: #fee2e2; color: #991b1b; }
 .cp-ll--pagada { background: #ccfbf1; color: #115e59; }
+.cp-ll--sin_marcar { background: #eef1f5; color: #475569; }
 .cd-dark .cp-estado--activa, .cd-dark .cp-ll--contestada { background: rgba(34, 197, 94, .16); color: #86efac; }
 .cd-dark .cp-estado--pausada, .cd-dark .cp-ll--ocupado, .cd-dark .cp-ll--no_contesto { background: rgba(245, 158, 11, .16); color: #fcd34d; }
 .cd-dark .cp-estado--borrador, .cd-dark .cp-ll--pendiente, .cd-dark .cp-ll--excluida { background: rgba(148, 163, 184, .16); color: #cbd5e1; }
 .cd-dark .cp-estado--completada, .cd-dark .cp-ll--marcando { background: rgba(59, 130, 246, .18); color: #93c5fd; }
 .cd-dark .cp-ll--fallida { background: rgba(239, 68, 68, .18); color: #fca5a5; }
 .cd-dark .cp-ll--pagada { background: rgba(45, 212, 191, .16); color: #5eead4; }
+.cd-dark .cp-ll--sin_marcar { background: rgba(148, 163, 184, .16); color: #cbd5e1; }
 
 /* Vacíos, avisos, esqueletos */
 .cp-vacio { text-align: center; color: var(--cp-tenue); padding: 44px 20px !important; }
@@ -1856,6 +2242,28 @@ legend.cp-seccion-titulo + * { clear: both; }
 .cp-voz-campos .cp-campo-grupo { margin-bottom: 0; }
 .cp-rango { width: 100%; height: 36px; accent-color: var(--cp-acento); cursor: pointer; }
 .cp-rango-extremos { display: flex; justify-content: space-between; font-size: 12px; color: var(--cp-tenue); margin-top: -6px; }
+
+/* Tipo de campaña y periodo: el segmento ocupa el ancho del campo (4-dic). */
+.cp-segmentos--campo { display: flex; width: 100%; }
+.cp-segmentos--campo .cp-segmento { flex: 1 1 0; justify-content: center; min-height: 30px; }
+.cp-segmentos--campo .cp-segmento i { font-size: 11.5px; }
+.cp-ayuda--periodo { margin: -6px 0 14px; }
+.cp-repetir { border: 0; padding: 0; min-width: 0; display: grid; gap: 6px; }
+.cp-repetir > legend { float: left; width: 100%; padding: 0; }
+.cp-repetir > legend + * { clear: both; }
+.cp-opcion {
+    display: flex; align-items: flex-start; gap: 9px; margin: 0; padding: 8px 12px; cursor: pointer;
+    border: 1px solid var(--cp-borde-campo); border-radius: 8px; background: var(--cp-superficie);
+    font-size: 13.5px; line-height: 1.4; color: var(--cp-tinta); transition: border-color .15s, background .15s;
+}
+.cp-opcion:hover { border-color: var(--cp-acento); }
+.cp-opcion input { flex: none; width: 15px; height: 15px; margin: 2px 0 0; accent-color: var(--cp-acento); cursor: pointer; }
+.cp-opcion strong { font-weight: 600; }
+.cp-opcion .cp-tenue { font-size: 12.5px; }
+.cp-opcion--marcada { border-color: var(--cp-acento); background: var(--cp-acento-suave); box-shadow: inset 0 0 0 1px var(--cp-acento); }
+.cp-opcion:has(input:disabled) { cursor: default; opacity: .7; }
+.cp-opcion:has(input:focus-visible) { box-shadow: 0 0 0 2px var(--cp-superficie), 0 0 0 4px var(--cp-acento); }
+.cp-opcion input:focus-visible { box-shadow: none !important; }
 
 /* A quién se le llama de una campaña ya activada: fijo, con candado. */
 .cp-fija { display: grid; gap: 10px; }
@@ -2021,6 +2429,8 @@ legend.cp-seccion-titulo + * { clear: both; }
     .cp-cabecera-acciones .cp-boton { flex: 1 1 auto; }
 
     .cp-boton, .cp-icono, .cp-campo, .cp-segmento { min-height: 44px; }
+    .cp-segmentos--campo .cp-segmento, .cp-opcion { min-height: 44px; }
+    .cp-opcion { align-items: center; }
     .cp-icono { width: 44px; height: 44px; }
     .cp-nombre { padding: 3px 0; }
 

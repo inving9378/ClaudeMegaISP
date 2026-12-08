@@ -49,7 +49,8 @@ class ProcessCallResultJob implements ShouldQueue
             $this->evento,
             (string) $llamada->estado,
             (int) $llamada->intentos,
-            (int) ($campana?->max_intentos ?? 1)
+            // Las de prueba del Sandbox tienen un solo intento: nunca vuelven a la fila del marcador.
+            $llamada->prueba ? 1 : (int) ($campana?->max_intentos ?? 1)
         );
 
         if ($cambio !== null) {

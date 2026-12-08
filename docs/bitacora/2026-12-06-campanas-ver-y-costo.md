@@ -1,0 +1,11 @@
+## 2026-12-06 — Campañas: página «Ver» de cada campaña, clientes y saldo consumido
+
+Pedido de Irving: «en el listado de campañas una acción que sea ver y eso mande a una página específica con un target _blank (…) y allí se vean todos los clientes que contestaron, que no contestaron, o sea todas las métricas de la campaña, inclusive cuánto tiempo y saldo le consumió cada llamada, y esa información también la quiero en el dashboard general».
+
+- **Ver:** en la lista de Campañas, el ojo abre `/cobranza/campanas/{id}/ver` en otra pestaña. Es el tablero del Dashboard fijo en esa campaña, por omisión «Toda la campaña» (desde que se creó). Los clientes van arriba, después de las cifras. Pide `cobranza.view`. Una campaña eliminada da 404.
+- **Clientes** (en la página y en el Dashboard general): un renglón por cliente y campaña, con filtros Contestaron / No contestaron / Todos, búsqueda, cuántas llamadas, la última, tiempo hablado, saldo consumido y, en campañas de deudores, lo que debía. `GET /cobranza/dashboard/clientes`.
+- **Saldo consumido:** tiempo hablado (billsec del CDR) redondeado al paso de cobro, por la tarifa por minuto. Las no contestadas cuestan $0. Una contestada sin duración (sin central) queda «—», no $0. Sale en las cifras, por campaña, por llamada y por cliente.
+- **Tarifa:** el sistema no tenía ninguna. Ahora está en Config. VoIP → «Costo de las llamadas» (pesos por minuto; por minuto completo, cada 30 s, cada 6 s o por segundo). Se guarda sola, sin volver a aplicar la troncal (`POST /cobranza/voip/tarifa`, `cobranza.configure`). Migración aditiva `voip_configuracion.tarifa_minuto` / `tarifa_cobro_segundos`, ya aplicada en dev. **En dev está vacía**: falta que Irving ponga la tarifa real de Servnet.
+- Pruebas: `tests/Unit/VoIP/CostoYClientesCampanasTest.php` (5) y las demás de Campañas OK. Punta a punta contra `megaisp_test` (script fuera del repo, datos inventados, transacción deshecha): 26 comprobaciones de costo, tarifa, clientes, página y permisos.
+- La prueba encontró que la migración dependía de `grupo_entrante_id` (`->after()`), que no existe en todas las bases. Se quitó.
+- Main: 3184da23d (función), a5bf3c218 (guía de JARVIS regenerada). Frontend compilado en dev. Sin publicar.

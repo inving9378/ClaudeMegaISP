@@ -53,6 +53,42 @@ class VoipConfiguracionController extends Controller
             'activa'          => $config->activa,
             'estado'          => $config->estado,
             'ultimo_registro_at' => $config->ultimo_registro_at,
+            'tarifa_minuto'   => $config->tarifa_minuto,
+            'tarifa_cobro_segundos' => $config->tarifa_cobro_segundos ?: 60,
+        ]);
+    }
+
+    /**
+     * Tarifa del proveedor (6-dic): con ella el Dashboard y la página de cada campaña calculan
+     * cuánto saldo consumió cada llamada. Se guarda sola, sin volver a aplicar la troncal.
+     */
+    public function guardarTarifa(Request $request): JsonResponse
+    {
+        if (! auth()->user()->can('cobranza.configure')) {
+            return response()->json(['error' => 'Forbidden'], 403);
+        }
+
+        $data = $request->validate([
+            'tarifa_minuto'         => 'nullable|numeric|min:0|max:1000',
+            'tarifa_cobro_segundos' => 'required|integer|in:' . implode(',', VoipConfiguracion::COBROS),
+        ], [], [
+            'tarifa_minuto'         => 'costo por minuto',
+            'tarifa_cobro_segundos' => 'cómo cobra',
+        ]);
+
+        $config = VoipConfiguracion::first();
+        if (! $config) {
+            return response()->json(['message' => 'Primero guarda la troncal; luego su tarifa.'], 422);
+        }
+        $config->update([
+            'tarifa_minuto'         => $data['tarifa_minuto'] ?? null,
+            'tarifa_cobro_segundos' => (int) $data['tarifa_cobro_segundos'],
+        ]);
+
+        return response()->json([
+            'ok'                    => true,
+            'tarifa_minuto'         => $config->tarifa_minuto,
+            'tarifa_cobro_segundos' => $config->tarifa_cobro_segundos,
         ]);
     }
 

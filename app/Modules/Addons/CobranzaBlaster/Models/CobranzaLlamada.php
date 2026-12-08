@@ -11,12 +11,13 @@ class CobranzaLlamada extends Model
     protected $table = 'cobranza_llamadas';
 
     protected $fillable = [
-        'campana_id', 'client_id', 'telefono', 'intentos', 'estado',
+        'campana_id', 'prueba', 'client_id', 'sandbox_contacto_id', 'telefono', 'intentos', 'estado',
         'ultimo_intento_at', 'proximo_intento_at',
         'ami_channel', 'ami_uniqueid', 'monto_vencido',
     ];
 
     protected $casts = [
+        'prueba'              => 'boolean',
         'monto_vencido'       => 'decimal:2',
         'intentos'            => 'integer',
         'ultimo_intento_at'   => 'datetime',
@@ -87,6 +88,12 @@ class CobranzaLlamada extends Model
     public function client()
     {
         return $this->belongsTo(Client::class, 'client_id');
+    }
+
+    /** El cliente de prueba del Sandbox (solo en las llamadas de prueba; no es un cliente). */
+    public function sandboxContacto()
+    {
+        return $this->belongsTo(CobranzaSandboxContacto::class, 'sandbox_contacto_id');
     }
 
     public function eventos()

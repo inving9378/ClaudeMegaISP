@@ -9,6 +9,7 @@ use App\Modules\Addons\CobranzaBlaster\Models\VoipConfiguracion;
 use App\Modules\Addons\CobranzaBlaster\Services\AmiConnectionService;
 use App\Modules\Addons\CobranzaBlaster\Services\CobranzaCampanaService;
 use App\Modules\Addons\CobranzaBlaster\Services\CobranzaTtsService;
+use App\Modules\Addons\CobranzaBlaster\Services\ConmutadorCampana;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -39,6 +40,13 @@ class BlastCampanaJob implements ShouldQueue
      */
     public const MINUTOS_SIN_NOTICIAS = 10;
 
+    /**
+     * Si la central ya escribió el CDR de la llamada (ya colgó) y el listener no la resolvió en
+     * este tiempo, se toma del CDR sin esperar los 10 minutos (5-dic: en dev, con el listener
+     * caído, el Sandbox se quedaba «marcando» 10 minutos con llamadas que ya habían terminado).
+     */
+    public const SEGUNDOS_PARA_EL_LISTENER = 60;
+
     /** Si la voz falla tantas veces seguidas en una pasada, se deja para la siguiente. */
     private const FALLAS_DE_VOZ_SEGUIDAS = 3;
 
@@ -61,7 +69,9 @@ class BlastCampanaJob implements ShouldQueue
     {
         // El candado vence poco después del tope del pase (120 s): si un worker muere a media pasada,
         // los que esperan turno lo consiguen antes de su retryUntil.
-        return [(new WithoutOverlapping('blaster'))->releaseAfter(15)->expireAfter(180)];
+        // 4-dic: el candado es compartido con las pruebas del Sandbox (ProbarCampanaJob): las dos
+        // marcan por la misma troncal y cuentan los mismos canales.
+        return [(new WithoutOverlapping('blaster'))->shared()->releaseAfter(15)->expireAfter(180)];
     }
 
     /** Antes del siguiente envío del cron (cada 5 min): no se juntan pases de la misma campaña. */
@@ -78,8 +88,9 @@ class BlastCampanaJob implements ShouldQueue
             return;
         }
 
-        // Fechas de la campaña (25-nov: antes no se revisaban). Pasada la fecha fin, termina.
-        $fechas = self::enFechas($campana->fecha_inicio, $campana->fecha_fin, now());
+        // Fechas de la campaña (25-nov: antes no se revisaban). Pasado su último día, termina.
+        // 4-dic: según su periodo (un día, rango o diario; el diario no termina solo).
+        $fechas = $campana->hoyLlama();
         if ($fechas === 'termino') {
             $campana->update(['estado' => 'completada']);
             Log::info("BlastCampanaJob: campaña #{$campana->id} completada (pasó su fecha fin).");
@@ -96,6 +107,13 @@ class BlastCampanaJob implements ShouldQueue
 
         self::recuperarSinNoticias();
 
+        // La lista del día (4-dic): las temporales y las fijas «cada día» cargan la de hoy en la
+        // primera pasada dentro de su horario (quien cumpla hoy; lo de ayer sin terminar se cierra).
+        if ($campana->cargaCadaDia() && $campana->ultima_carga?->toDateString() !== now()->toDateString()) {
+            app(CobranzaCampanaService::class)->cargarJornada($campana);
+            $campana->refresh();
+        }
+
         // Canales simultáneos: los de la campaña o, si no se fijaron, el tope por omisión
         // (antes salían hasta 50 a la vez y la troncal rechazaba las que no cabían). Se
         // cuentan las llamadas en curso de TODAS las campañas: la troncal es una sola.
@@ -106,18 +124,13 @@ class BlastCampanaJob implements ShouldQueue
             return;
         }
 
-        $llamadas = CobranzaLlamada::where('campana_id', $this->campanaId)
-            ->where('estado', 'pendiente')
-            ->where(fn ($q) => $q->whereNull('proximo_intento_at')
-                ->orWhere('proximo_intento_at', '<=', now()))
-            ->with('client.client_main_information')
-            ->orderBy('id')
-            ->limit($lote)
-            ->get();
+        $llamadas = self::porMarcar($this->campanaId, $lote);
 
         if ($llamadas->isEmpty()) {
-            // Nadie esperando turno ni en curso: la campaña terminó.
-            if (!CobranzaLlamada::where('campana_id', $this->campanaId)->whereIn('estado', ['pendiente', 'marcando'])->exists()) {
+            // Nadie esperando turno ni en curso: la campaña terminó. Las que cargan cada día solo
+            // terminan así si son de un solo día; las de rango o diario esperan la lista de mañana.
+            $acaba = ! $campana->cargaCadaDia() || $campana->periodo === 'dia';
+            if ($acaba && !CobranzaLlamada::where('campana_id', $this->campanaId)->where('prueba', false)->whereIn('estado', ['pendiente', 'marcando'])->exists()) {
                 $campana->update(['estado' => 'completada']);
                 Log::info("BlastCampanaJob: campaña #{$campana->id} completada (ya no quedan llamadas).");
             }
@@ -145,6 +158,10 @@ class BlastCampanaJob implements ShouldQueue
         $voz  = $campana->opcionesVoz();
         $nota = $campana->hablaLaNota() ? $campana->notas : null;
 
+        // Antes de generar las voces (6-dic): un audio compartido que se borre por viejo se vuelve a
+        // generar aquí mismo, en vez de marcar con un archivo que ya no está.
+        $tts->limpiarAudiosViejos();
+
         // Sin voz no se marca (25-nov): antes la llamada salía igual y el cliente
         // contestaba a una llamada muda.
         $audioComun = null;
@@ -156,7 +173,20 @@ class BlastCampanaJob implements ShouldQueue
             }
         }
 
-        $tts->limpiarAudiosViejos();
+        // El conmutador (6-dic): las mismas opciones para todas las llamadas de la campaña. Sin su voz
+        // no se marca: el cliente oiría el mensaje sin saber qué tecla marcar.
+        $conmutador = app(ConmutadorCampana::class)->paraLlamar($campana->conmutador, $tts, $voz);
+        if (! $conmutador['ok']) {
+            Log::error("BlastCampanaJob: campaña #{$campana->id}: {$conmutador['error']} No se marca a nadie hasta que se pueda.");
+            return;
+        }
+        if ($conmutador['omitidas']) {
+            Log::warning("BlastCampanaJob: campaña #{$campana->id}: las teclas " . implode(', ', $conmutador['omitidas'])
+                . ' del conmutador pasan a un grupo o extensión que ya no está activo; no se ofrecen.');
+        }
+        if ($conmutador['variables']) {
+            app(ConmutadorCampana::class)->asegurarPlan();
+        }
 
         if (!$ami->connect(false)) {
             Log::error("BlastCampanaJob: no se pudo conectar al AMI para campaña #{$this->campanaId}");
@@ -236,7 +266,7 @@ class BlastCampanaJob implements ShouldQueue
             }
 
             try {
-                $result = $ami->originate($telefono, $audioPath, $llamada->id, $cmi->name, $uniqueid);
+                $result = $ami->originate($telefono, $audioPath, $llamada->id, $cmi->name, $uniqueid, $conmutador['variables']);
             } catch (\Throwable $e) {
                 $result = ['success' => false, 'error' => $e->getMessage()];
             }
@@ -275,64 +305,114 @@ class BlastCampanaJob implements ShouldQueue
 
     /**
      * ¿Toca marcar hoy? 'si', 'no_empieza' (antes de la fecha inicio) o 'termino' (pasó la
-     * fecha fin, que cuenta completa). Pura: probada en tests/Unit.
+     * fecha fin, que cuenta completa). Es el periodo «rango» de CobranzaCampana::diaDeLlamada.
+     * Pura: probada en tests/Unit.
      */
     public static function enFechas(?Carbon $inicio, ?Carbon $fin, Carbon $hoy): string
     {
-        $dia = $hoy->toDateString();
+        return CobranzaCampana::diaDeLlamada('rango', $inicio, $fin, $hoy);
+    }
 
-        if ($fin && $dia > $fin->toDateString()) {
-            return 'termino';
-        }
-        if ($inicio && $dia < $inicio->toDateString()) {
-            return 'no_empieza';
-        }
-
-        return 'si';
+    /**
+     * Las llamadas de la campaña que ya toca marcar, hasta `$lote`. Con «los dos números» (6-dic) el
+     * cliente tiene dos llamadas y no suenan a la vez: se salta a quien ya se le está marcando y, del
+     * lote, va una por cliente; la otra sale en otra pasada.
+     */
+    public static function porMarcar(int $campanaId, int $lote): \Illuminate\Support\Collection
+    {
+        return CobranzaLlamada::where('campana_id', $campanaId)
+            ->where('prueba', false)
+            ->where('estado', 'pendiente')
+            ->where(fn ($q) => $q->whereNull('proximo_intento_at')
+                ->orWhere('proximo_intento_at', '<=', now()))
+            ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('cobranza_llamadas as en_curso')
+                ->whereColumn('en_curso.campana_id', 'cobranza_llamadas.campana_id')
+                ->whereColumn('en_curso.client_id', 'cobranza_llamadas.client_id')
+                ->where('en_curso.prueba', false)
+                ->where('en_curso.estado', 'marcando'))
+            ->with('client.client_main_information')
+            ->orderBy('id')
+            ->limit($lote * 2)
+            ->get()
+            ->unique('client_id')
+            ->take($lote)
+            ->values();
     }
 
     /**
      * Llamadas «marcando» sin noticias de Asterisk, de CUALQUIER campaña (29-nov: antes solo las
      * de la campaña en turno; las de una campaña pausada o terminada se quedaban «marcando» para
      * siempre y, como el tope de canales cuenta todas, las demás campañas dejaban de marcar).
+     *
+     * @param bool $soloPruebas solo las del Sandbox (4-dic): su pantalla las resuelve al
+     *        consultarse, porque esto solo corre con una campaña activa en su horario y, sin ella,
+     *        una de prueba se quedaba «marcando» para siempre (y su cliente de prueba no se podía borrar).
      */
-    public static function recuperarSinNoticias(): void
+    public static function recuperarSinNoticias(bool $soloPruebas = false): void
     {
-        $perdidas = CobranzaLlamada::where('estado', 'marcando')
-            ->where('ultimo_intento_at', '<', now()->subMinutes(self::MINUTOS_SIN_NOTICIAS))
+        $ahora = now();
+        $candidatas = CobranzaLlamada::where('estado', 'marcando')
+            ->where('ultimo_intento_at', '<', $ahora->copy()->subSeconds(self::SEGUNDOS_PARA_EL_LISTENER))
+            ->when($soloPruebas, fn ($q) => $q->where('prueba', true))
             ->with('campana')
             ->get();
 
-        foreach ($perdidas as $llamada) {
+        $perdidas = collect();
+        foreach ($candidatas as $llamada) {
+            // Lo que dice el CDR de Asterisk: si ya está, la llamada ya terminó y se toma de ahí;
+            // si se contestó (y el listener no se enteró, p. ej. mientras se reiniciaba), queda
+            // contestada. Sin CDR puede seguir timbrando o en curso: se espera los 10 minutos.
+            $filas = self::filasCdr((string) $llamada->ami_uniqueid);
+            if (! self::resolverYa($filas !== [], $llamada->ultimo_intento_at, $ahora)) {
+                continue;
+            }
             $campana = $llamada->campana;
-            // Antes de volver a marcar, lo que dice el CDR de Asterisk: si se contestó (y el
-            // listener no se enteró, p. ej. mientras se reiniciaba), queda contestada.
-            $evento = self::eventoSegunCdr(self::disposicionesCdr((string) $llamada->ami_uniqueid));
-            // Una campaña que ya terminó no vuelve a marcar: su llamada queda en un estado final.
-            $sigueViva = $campana && $campana->estado !== 'completada';
+            $evento = self::eventoSegunCdr($filas);
+            // Una campaña que ya terminó (o se eliminó) no vuelve a marcar, ni una llamada de prueba
+            // del Sandbox (un solo intento): su llamada queda en un estado final.
+            $sigueViva = $campana && $campana->estado !== 'completada' && ! $llamada->prueba;
             $cambio = ProcessCallResultJob::siguienteEstado(
                 $evento, 'marcando', (int) $llamada->intentos, $sigueViva ? (int) $campana->max_intentos : (int) $llamada->intentos
             );
-            $llamada->update([
+            // Solo si sigue «marcando»: el listener (o la lista del Sandbox abierta en otra pestaña)
+            // pudo resolverla en este momento y no se le pisa el resultado.
+            $tomada = CobranzaLlamada::whereKey($llamada->id)->where('estado', 'marcando')->update([
                 'estado'             => $cambio['estado'],
                 'proximo_intento_at' => $cambio['reintentar'] ? now()->addMinutes((int) ($campana->minutos_entre_intentos ?? 30)) : null,
             ]);
+            if ($tomada === 0) {
+                continue;
+            }
+            $perdidas->push($llamada);
             CobranzaLlamadaEvento::create([
                 'llamada_id'  => $llamada->id,
                 'evento'      => $evento,
-                'payload'     => ['motivo' => 'sin noticias de Asterisk; se tomó del CDR', 'minutos' => self::MINUTOS_SIN_NOTICIAS],
+                'payload'     => $filas !== []
+                    ? ['motivo' => 'el listener no la registró; se tomó del CDR']
+                    : ['motivo' => 'sin noticias de Asterisk ni CDR; se tomó como no contestada', 'minutos' => self::MINUTOS_SIN_NOTICIAS],
                 'ocurrido_at' => now(),
             ]);
         }
 
         if ($perdidas->isNotEmpty()) {
             Log::warning("BlastCampanaJob: {$perdidas->count()} llamada(s) de las campañas #" . $perdidas->pluck('campana_id')->unique()->implode(', #')
-                . ' sin noticias de Asterisk en ' . self::MINUTOS_SIN_NOTICIAS . ' min; se resolvieron con el CDR. ¿Está corriendo el servicio megaisp-campanas-ami?');
+                . ' sin noticias del listener; se resolvieron con el CDR. ¿Está corriendo el servicio megaisp-campanas-ami?');
         }
     }
 
-    /** Disposiciones del CDR de esa llamada ([] si no hay CDR o no se pudo leer). */
-    private static function disposicionesCdr(string $uniqueid): array
+    /**
+     * ¿Ya se resuelve sin el listener? Con CDR (la llamada ya colgó), pasado el margen del
+     * listener; sin CDR, a los 10 minutos. Pura: probada en tests/Unit.
+     */
+    public static function resolverYa(bool $hayCdr, ?Carbon $ultimoIntento, Carbon $ahora): bool
+    {
+        $segundos = $ultimoIntento ? $ahora->getTimestamp() - $ultimoIntento->getTimestamp() : PHP_INT_MAX;
+
+        return $segundos >= ($hayCdr ? self::SEGUNDOS_PARA_EL_LISTENER : self::MINUTOS_SIN_NOTICIAS * 60);
+    }
+
+    /** Filas del CDR de esa llamada: disposición y duración ([] si no hay CDR o no se pudo leer). */
+    private static function filasCdr(string $uniqueid): array
     {
         if ($uniqueid === '') {
             return [];
@@ -340,7 +420,8 @@ class BlastCampanaJob implements ShouldQueue
         try {
             return DB::connection('asterisk_rt')->table('voip_llamadas')
                 ->where('uniqueid', $uniqueid)
-                ->pluck('disposition')
+                ->get(['disposition', 'duration'])
+                ->map(fn ($f) => ['disposition' => $f->disposition, 'duration' => (int) $f->duration])
                 ->all();
         } catch (\Throwable $e) {
             return [];
@@ -349,16 +430,26 @@ class BlastCampanaJob implements ShouldQueue
 
     /**
      * Evento que corresponde a lo que dejó el CDR. Sin CDR se toma como no contestada.
+     * Cada fila es la disposición o ['disposition' => …, 'duration' => …]. Si ninguna duró ni un
+     * segundo, el proveedor la rechazó sin timbrar: es fallida, no «no contestó» (5-dic).
      * Pura: probada en tests/Unit.
      */
-    public static function eventoSegunCdr(array $disposiciones): string
+    public static function eventoSegunCdr(array $filas): string
     {
-        $d = array_map(fn ($x) => strtoupper(trim((string) $x)), $disposiciones);
+        $d = [];
+        $sinDuracion = $filas !== [];
+        foreach ($filas as $f) {
+            $d[] = strtoupper(trim((string) (is_array($f) ? ($f['disposition'] ?? '') : $f)));
+            if (! is_array($f) || ! array_key_exists('duration', $f) || (int) $f['duration'] > 0) {
+                $sinDuracion = false;
+            }
+        }
 
         return match (true) {
             in_array('ANSWERED', $d, true)                       => 'ANSWER',
             in_array('BUSY', $d, true)                           => 'BUSY',
             in_array('FAILED', $d, true), in_array('CONGESTION', $d, true) => 'FAILED',
+            $sinDuracion                                         => 'FAILED',
             default                                              => 'NOANSWER',
         };
     }

@@ -3,7 +3,8 @@
          que deben». Los números salen de la misma lista a la que se llama (ver AudienciaCampana.php). -->
     <div class="ca" :class="{ 'ca--barra': compacta, 'ca--cargando': cargando && resumen }" :aria-busy="cargando">
         <div class="ca-cuerpo">
-            <fieldset class="ca-grupo ca-grupo--estados">
+            <!-- Fija (4-dic): la lista es la lista; aquí solo «solo los que deben». -->
+            <fieldset v-if="!soloDeben" class="ca-grupo ca-grupo--estados">
                 <legend class="cp-etiqueta ca-leyenda">Estado del cliente</legend>
                 <div class="ca-estados">
                     <label v-for="(etiqueta, e) in ESTADOS_CLIENTE" :key="e" class="ca-estado" :class="{ 'ca-estado--marcado': marcado(e) }">
@@ -19,7 +20,7 @@
                 <p v-if="!estados.length" class="cp-error">Marca al menos un estado.</p>
             </fieldset>
 
-            <div class="ca-lugar">
+            <div v-if="!soloDeben" class="ca-lugar">
                 <!-- Con búsqueda (28-nov): en prod son cientos de zonas y de cajas. -->
                 <div class="cp-campo-grupo">
                     <label :id="`${idBase}-zona-etiqueta`" :for="`${idBase}-zona`" class="cp-etiqueta">Zona <span class="cp-opcional">· opcional</span></label>
@@ -48,7 +49,8 @@
                     <span>{{ Number(dias) === 1 ? 'día o más' : 'días o más' }}</span>
                 </span>
                 <p v-if="!compacta" class="cp-ayuda ca-deben-ayuda">
-                    {{ soloDeudores ? 'El mensaje puede decir el saldo de cada cliente, y al que pague ya no se le llama.' : 'Se le llama a todos, deban o no.' }}
+                    <template v-if="soloDeben">{{ soloDeudores ? 'De la lista, solo se les llama a los que deben; el mensaje puede decir su saldo y al que pague ya no se le llama.' : 'Se le llama a toda la lista, deba o no.' }}</template>
+                    <template v-else>{{ soloDeudores ? 'El mensaje puede decir el saldo de cada cliente, y al que pague ya no se le llama.' : 'Se le llama a todos, deban o no.' }}</template>
                 </p>
             </div>
         </div>
@@ -72,6 +74,8 @@ export default {
         resumen:      { type: Object, default: null },
         cargando:     { type: Boolean, default: false },
         compacta:     { type: Boolean, default: false },
+        // Campaña fija: sin estados ni zona (la lista ya dice a quién).
+        soloDeben:    { type: Boolean, default: false },
         idBase:       { type: String, required: true },
     },
     emits: ['update:estados', 'update:zona', 'update:caja', 'update:soloDeudores', 'update:dias'],

@@ -95,7 +95,11 @@ class AmiConnectionService
         return is_resource($this->socket) && !feof($this->socket);
     }
 
-    public function originate(string $telefono, string $audioPath, int $llamadaId, string $clienteNombre, ?string $channelId = null): array
+    /**
+     * @param array<string, string> $variables más variables de canal (6-dic: las del conmutador de la
+     *        campaña, ConmutadorCampana::paraLlamar). Nombre en MAYÚSCULAS, dígitos y guion bajo.
+     */
+    public function originate(string $telefono, string $audioPath, int $llamadaId, string $clienteNombre, ?string $channelId = null, array $variables = []): array
     {
         $actionId = 'blaster-' . $llamadaId . '-' . time();
         // ChannelId fija el Uniqueid del canal originado (Asterisk >= 12). Así
@@ -110,7 +114,8 @@ class AmiConnectionService
         // hardcodeado aquí — el default vive únicamente en config/voip.php.
         // Siempre la troncal del módulo (Config. VoIP); las campañas ya no eligen otra
         // (pedido de Irving, 23-nov).
-        $channel   = 'PJSIP/' . config('voip.trunk_endpoint_id') . '/' . $telefono;
+        [$host, $puerto] = $this->proveedor();
+        $channel   = self::canal((string) config('voip.trunk_endpoint_id'), $telefono, $host, $puerto);
 
         // #277: sin CallerID configurado, resolveCallerId() ya no cae al placeholder
         // 'Meganet Telecomunicaciones <5551234567>'. Se ABORTA el originate (fallback duro,
@@ -139,9 +144,13 @@ class AmiConnectionService
             'Priority: 1',
             'Timeout: 30000',
             'CallerID: ' . $callerId,
-            'Variable: COBRANZA_LLAMADA_ID=' . $llamadaId,
-            'Variable: COBRANZA_NOMBRE=' . $clienteNombre,
-            'Variable: COBRANZA_AUDIO=' . $audioPath,
+            ...self::lineasVariables([
+                'COBRANZA_LLAMADA_ID' => (string) $llamadaId,
+                'COBRANZA_NOMBRE'     => $clienteNombre,
+                'COBRANZA_AUDIO'      => $audioPath,
+                // El número del cliente (6-dic): al pasarlo a un grupo o extensión, el que contesta ve quién es.
+                'COBRANZA_TELEFONO'   => preg_replace('/\D/', '', $telefono),
+            ] + $variables),
             'ActionID: ' . $actionId,
             'Async: true',
             '', '',
@@ -166,11 +175,71 @@ class AmiConnectionService
     }
 
     /**
+     * Las líneas «Variable: NOMBRE=valor» de la orden (6-dic). La orden viaja como texto: un salto de
+     * línea en un valor (p. ej. en el nombre de un cliente) escribiría otra línea de la orden, y Asterisk
+     * separa las variables de una línea por comas, así que el valor no lleva ninguno de los dos. Tampoco
+     * comillas, diagonal invertida, paréntesis, «|», «:» ni «?» (el plan de marcado los usa para separar).
+     * Un nombre de variable que no es MAYÚSCULAS, dígitos y guion bajo no se manda. Pura: probada en tests/Unit.
+     *
+     * @param array<string, string> $variables
+     * @return string[]
+     */
+    public static function lineasVariables(array $variables): array
+    {
+        $lineas = [];
+        foreach ($variables as $nombre => $valor) {
+            if (! preg_match('/^[A-Z][A-Z0-9_]*$/', (string) $nombre)) {
+                continue;
+            }
+            $limpio = preg_replace('/[\r\n\x00]+/', ' ', (string) $valor);
+            $limpio = trim((string) preg_replace('/[,"\\()|?]+/', ' ', $limpio));
+            // Los «:» se quedan en las opciones del conmutador («grupo:3»); en el nombre del cliente no.
+            if (! str_starts_with((string) $nombre, 'COB_OP_')) {
+                $limpio = trim(str_replace(':', ' ', $limpio));
+            }
+            $lineas[] = 'Variable: ' . $nombre . '=' . preg_replace('/\s{2,}/', ' ', $limpio);
+        }
+
+        return $lineas;
+    }
+
+    /**
      * Lee callerid_nombre/callerid_numero de la VoipConfiguracion (BD, config única id=1, mismo
      * patrón que VoipConfiguracionController::first()). Si la config no existe o ambos campos
      * vienen vacíos, devuelve null (#277: sin fallback a placeholder; originate() aborta la
      * llamada en vez de identificarse con un número que no es real).
      */
+    /**
+     * Canal para marcar un número por la troncal (4-dic). Antes era «PJSIP/servnet/5512345678»:
+     * en PJSIP lo que va tras la diagonal es una URI y Asterisk rechazaba TODAS las llamadas
+     * («Could not create dialog to invalid URI»); con la central de prueba (canal Local) no se veía.
+     * Igual que las salidas del plan de marcado (DialplanGeneratorService::contextoSalida): a la URI
+     * del proveedor con la autenticación y el from_user del endpoint; sin host, al número@endpoint.
+     * El teléfono va solo con dígitos: viaja dentro de la orden al AMI.
+     */
+    public static function canal(string $endpoint, string $telefono, ?string $host = null, ?int $puerto = null): string
+    {
+        $numero = preg_replace('/[^0-9+]/', '', $telefono);
+        $host   = trim((string) $host);
+        if ($host !== '' && preg_match('/^[A-Za-z0-9.\-]+$/', $host)) {
+            return "PJSIP/{$endpoint}/sip:{$numero}@{$host}" . ($puerto ? ":{$puerto}" : '');
+        }
+
+        return "PJSIP/{$numero}@{$endpoint}";
+    }
+
+    /** Host y puerto del proveedor de la troncal del módulo (Config. VoIP). */
+    private function proveedor(): array
+    {
+        try {
+            $cfg = VoipConfiguracion::first();
+        } catch (\Throwable $e) {
+            return [null, null];
+        }
+
+        return [$cfg?->sip_host, $cfg?->sip_port ? (int) $cfg->sip_port : null];
+    }
+
     private function resolveCallerId(): ?string
     {
         try {

@@ -124,6 +124,30 @@ class HistorialLlamadasService
      * @param array<int, array<string, mixed>> $filas filas CDR de un mismo linkedid, en orden
      * @return array<string, mixed>
      */
+    /**
+     * Cuánto estuvo conectado el cliente en una llamada de campaña: desde que contestó hasta que colgó.
+     * 6-dic (conmutador): si marca una tecla y pasa a un grupo o extensión, la central parte la llamada
+     * en varias filas (la del mensaje y la de cada tramo con quien contestó); antes se tomaba solo la
+     * primera y la plática con el asesor no contaba (ni su costo). Con una sola fila es su billsec.
+     * Pura: probada en tests/Unit.
+     */
+    public static function segundosContestada(array $filas): int
+    {
+        $desde = null;
+        $hasta = null;
+        foreach ($filas as $f) {
+            if (($f['disposition'] ?? '') !== 'ANSWERED') {
+                continue;
+            }
+            $fin = Carbon::parse($f['end'] ?? $f['start'])->getTimestamp();
+            $contesto = $fin - (int) $f['billsec'];
+            $desde = $desde === null ? $contesto : min($desde, $contesto);
+            $hasta = $hasta === null ? $fin : max($hasta, $fin);
+        }
+
+        return $desde === null ? 0 : max(0, $hasta - $desde);
+    }
+
     public static function normalizar(array $filas, ?string $troncalCampanas = null, ?string $contextoCampanas = null): array
     {
         $primera = $filas[0];
@@ -145,7 +169,7 @@ class HistorialLlamadasService
                 'numero'             => null,   // lo pone conDatosDeCampana() desde cobranza_llamadas
                 'estado'             => $contestada ? 'contestada' : 'sin_respuesta',
                 'extension'          => null,
-                'segundos'           => $contestada ? (int) $contestada['billsec'] : 0,
+                'segundos'           => $contestada ? self::segundosContestada($filas) : 0,
                 'espera'             => null,
                 'timbro_a'           => [],
                 'grabacion'          => $conGrabacion['uniqueid'] ?? null,
@@ -294,7 +318,7 @@ class HistorialLlamadasService
             $datos = DB::table('cobranza_llamadas as l')
                 ->leftJoin('cobranza_campanas as c', 'c.id', '=', 'l.campana_id')
                 ->whereIn('l.id', $ids)
-                ->get(['l.id', 'l.telefono', 'l.campana_id', 'c.nombre', 'c.tipo'])
+                ->get(['l.id', 'l.telefono', 'l.campana_id', 'l.prueba', 'c.nombre', 'c.tipo'])
                 ->keyBy('id');
         }
 
@@ -306,7 +330,8 @@ class HistorialLlamadasService
                 $d = $datos[$l['campana_llamada_id']] ?? null;
                 $l['numero']       = $d ? self::numeroExterno($d->telefono) : null;
                 $l['campana_id']   = $d->campana_id ?? null;
-                $l['campana']      = $d->nombre ?? null;
+                // Las de prueba del Sandbox de Campañas (4-dic) se distinguen de las de verdad.
+                $l['campana']      = $d ? (($d->prueba ?? false) ? "Sandbox · {$d->nombre}" : $d->nombre) : null;
                 $l['campana_tipo'] = $d->tipo ?? null;
             }
 

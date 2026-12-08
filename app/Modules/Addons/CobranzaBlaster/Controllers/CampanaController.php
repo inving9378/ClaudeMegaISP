@@ -8,6 +8,7 @@ use App\Modules\Addons\CobranzaBlaster\Models\CobranzaLlamada;
 use App\Modules\Addons\CobranzaBlaster\Services\AudienciaCampana;
 use App\Modules\Addons\CobranzaBlaster\Services\CobranzaCampanaService;
 use App\Modules\Addons\CobranzaBlaster\Services\CobranzaTtsService;
+use App\Modules\Addons\CobranzaBlaster\Services\ConmutadorCampana;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -55,11 +56,21 @@ class CampanaController extends Controller
         };
 
         // Cuántas hay en cada estado con la búsqueda y el tipo de ahora (los segmentos).
-        $porEstado = DB::table('cobranza_campanas as c')->tap($filtrar)
+        $porEstado = DB::table('cobranza_campanas as c')->whereNull('c.deleted_at')->tap($filtrar)
             ->selectRaw('c.estado, COUNT(*) as n')->groupBy('c.estado')->pluck('n', 'estado');
 
+        // Sin las eliminadas ni las llamadas de prueba (4-dic). Las activas que cargan cada día
+        // (temporales y fijas «cada día») cuentan solo las de hoy: su avance es el de la lista del día;
+        // en pausa, terminadas o borradores, todo lo de la campaña.
+        $hoy = now()->startOfDay();
         $consulta = DB::table('cobranza_campanas as c')
-            ->leftJoin('cobranza_llamadas as l', 'l.campana_id', '=', 'c.id')
+            ->leftJoin('cobranza_llamadas as l', function ($j) use ($hoy) {
+                $j->on('l.campana_id', '=', 'c.id')->where('l.prueba', false)
+                    ->where(fn ($w) => $w->where('c.estado', '!=', 'activa')
+                        ->orWhere(fn ($x) => $x->where('c.clase', 'fija')->where('c.repetir', 'una_vez'))
+                        ->orWhere('l.created_at', '>=', $hoy));
+            })
+            ->whereNull('c.deleted_at')
             ->tap($filtrar)
             ->when($estado, fn ($q) => $q->where('c.estado', $estado))
             ->select(
@@ -72,7 +83,8 @@ class CampanaController extends Controller
                 DB::raw("SUM(CASE WHEN l.estado = 'no_contesto' THEN 1 ELSE 0 END) as no_contesto"),
                 DB::raw("SUM(CASE WHEN l.estado = 'ocupado'     THEN 1 ELSE 0 END) as ocupado"),
                 DB::raw("SUM(CASE WHEN l.estado = 'fallida'     THEN 1 ELSE 0 END) as fallidas"),
-                DB::raw("SUM(CASE WHEN l.estado = 'excluida'    THEN 1 ELSE 0 END) as excluidas")
+                DB::raw("SUM(CASE WHEN l.estado = 'excluida'    THEN 1 ELSE 0 END) as excluidas"),
+                DB::raw('(SELECT COUNT(*) FROM cobranza_campana_clientes cc WHERE cc.campana_id = c.id) as fijos_n')
             )
             ->groupBy('c.id');
 
@@ -95,9 +107,11 @@ class CampanaController extends Controller
             $a = $c->audiencia !== null ? json_decode($c->audiencia, true) : null;
             if (is_array($a)) {
                 $a['quitados_n'] = count($a['quitados'] ?? []);
-                unset($a['quitados']);
+                $a['numeros_n'] = count($a['numeros'] ?? []);
+                unset($a['quitados'], $a['numeros']);
             }
             $c->audiencia = $a;
+            $c->conmutador = isset($c->conmutador) && $c->conmutador !== null ? json_decode($c->conmutador, true) : null;
             $c->solo_deudores = (bool) $c->solo_deudores;
 
             return $c;
@@ -124,19 +138,21 @@ class CampanaController extends Controller
         }
 
         $hoy = now()->toDateString();
-        $marcadasHoy = CobranzaLlamada::whereDate('ultimo_intento_at', $hoy)->count();
-        $contestadasHoy = CobranzaLlamada::whereDate('ultimo_intento_at', $hoy)->where('estado', 'contestada')->count();
+        // Sin las llamadas de prueba del Sandbox (4-dic).
+        $reales = fn () => CobranzaLlamada::where('prueba', false);
+        $marcadasHoy = $reales()->whereDate('ultimo_intento_at', $hoy)->count();
+        $contestadasHoy = $reales()->whereDate('ultimo_intento_at', $hoy)->where('estado', 'contestada')->count();
 
         return response()->json([
             'campanas_activas'     => CobranzaCampana::where('estado', 'activa')->count(),
             'campanas_pausadas'    => CobranzaCampana::where('estado', 'pausada')->count(),
-            'en_curso'             => CobranzaLlamada::where('estado', 'marcando')->count(),
-            'por_marcar'           => CobranzaLlamada::where('estado', 'pendiente')
+            'en_curso'             => $reales()->where('estado', 'marcando')->count(),
+            'por_marcar'           => $reales()->where('estado', 'pendiente')
                                         ->whereIn('campana_id', CobranzaCampana::where('estado', 'activa')->select('id'))->count(),
             'marcadas_hoy'         => $marcadasHoy,
             'llamadas_contestadas' => $contestadasHoy,
             'contestadas_pct'      => $marcadasHoy ? (int) round($contestadasHoy * 100 / $marcadasHoy) : null,
-            'pagadas_hoy'          => CobranzaLlamada::whereDate('updated_at', $hoy)->where('estado', 'pagada')->count(),
+            'pagadas_hoy'          => $reales()->whereDate('updated_at', $hoy)->where('estado', 'pagada')->count(),
             'canales'              => (int) config('cobranza.canales_por_defecto', 10),
         ]);
     }
@@ -147,13 +163,22 @@ class CampanaController extends Controller
             return response()->json(['error' => 'No tienes permiso para gestionar campañas.'], 403);
         }
 
-        $data = $request->validate($this->reglasCampana() + $this->reglasAudiencia(), $this->mensajesAudiencia());
+        $data = $request->validate($this->reglasCampana() + $this->reglasAudiencia() + $this->reglasFijos(), $this->mensajesAudiencia() + $this->mensajesConmutador());
 
         $data['solo_deudores'] = (bool) ($data['solo_deudores'] ?? false);
         $data['audiencia'] = $this->audienciaDe($request);
+        $fijos = $data['clientes_fijos'] ?? [];
+        unset($data['clientes_fijos']);
         $data = $this->prepararCampana($data, $data['solo_deudores']);
 
-        $campana = CobranzaCampana::create($data);
+        $campana = DB::transaction(function () use ($data, $fijos) {
+            $campana = CobranzaCampana::create($data);
+            if ($campana->clase === 'fija') {
+                $campana->guardarFijos($fijos);
+            }
+
+            return $campana;
+        });
 
         // fresh(): con los valores de siempre de la base (horario, intentos…) para que la
         // pantalla siga al paso «a quién llamar» con la campaña completa.
@@ -187,11 +212,13 @@ class CampanaController extends Controller
         $reglas = $this->reglasCampana();
         if ($activada) {
             // Lo que decidió a quién se cargó: si llega, se ignora.
-            unset($reglas['tipo'], $reglas['solo_deudores'], $reglas['dias_vencimiento']);
+            unset($reglas['tipo'], $reglas['solo_deudores'], $reglas['dias_vencimiento'], $reglas['clase'], $reglas['repetir']);
         } else {
-            $reglas += $this->reglasAudiencia();
+            $reglas += $this->reglasAudiencia() + $this->reglasFijos();
         }
-        $data = $request->validate($reglas, $this->mensajesAudiencia());
+        $data = $request->validate($reglas, $this->mensajesAudiencia() + $this->mensajesConmutador());
+        $fijos = $data['clientes_fijos'] ?? [];
+        unset($data['clientes_fijos']);
 
         if ($activada) {
             $soloDeudores = (bool) $campana->solo_deudores;
@@ -200,8 +227,11 @@ class CampanaController extends Controller
             $data['audiencia'] = $this->audienciaDe($request);
         }
         $data = $this->prepararCampana($data, $soloDeudores);
+        if (empty($data['color'])) {
+            unset($data['color']);   // sin elegir, se queda con el que tiene
+        }
 
-        DB::transaction(function () use ($campana, $data, $activada) {
+        DB::transaction(function () use ($campana, $data, $activada, $fijos) {
             // Si en otra pestaña la activaron (o terminó) mientras se editaba, no se pisa.
             $estado = CobranzaCampana::whereKey($campana->id)->lockForUpdate()->value('estado');
             if ($estado === 'completada' || ($estado !== 'borrador') !== $activada) {
@@ -210,6 +240,10 @@ class CampanaController extends Controller
                 ]);
             }
             $campana->update($data);
+            if (! $activada) {
+                // La lista de una fija; si pasó a temporal, ya no tiene lista.
+                $campana->guardarFijos($campana->clase === 'fija' ? $fijos : []);
+            }
         });
 
         return response()->json($campana->fresh());
@@ -220,7 +254,13 @@ class CampanaController extends Controller
     {
         return [
             'nombre'                  => 'required|string|max:255',
+            // Su color en el Dashboard (4-dic): lugar 1–8 de la paleta; vacío = el que menos se usa.
+            'color'                   => 'nullable|integer|min:1|max:' . CobranzaCampana::COLORES,
             'tipo'                    => 'nullable|in:cobranza,aviso,anuncio,corte',
+            // 4-dic: temporal (por condiciones, cada día) o fija (clientes elegidos); un día, rango o diario.
+            'clase'                   => ['nullable', Rule::in(CobranzaCampana::CLASES)],
+            'periodo'                 => ['nullable', Rule::in(CobranzaCampana::PERIODOS)],
+            'repetir'                 => ['nullable', Rule::in(CobranzaCampana::REPETIR)],
             'max_canales_simultaneos' => 'nullable|integer|min:1|max:100',
             'fecha_inicio'            => 'nullable|date',
             'fecha_fin'               => 'nullable|date|after_or_equal:fecha_inicio',
@@ -232,12 +272,81 @@ class CampanaController extends Controller
             'audio_mensaje'           => 'nullable|string|max:2000',
             'notas'                   => 'nullable|string|max:2000',
             'solo_deudores'           => 'nullable|boolean',
-        ] + $this->reglasVoz();
+        ] + $this->reglasVoz() + $this->reglasConmutador();
+    }
+
+    /**
+     * El conmutador (6-dic): qué hace cada tecla al terminar el mensaje. Se puede cambiar también con la
+     * campaña ya activada: vale desde la siguiente llamada.
+     */
+    private function reglasConmutador(): array
+    {
+        return [
+            'conmutador'                    => 'nullable|array',
+            'conmutador.opciones'           => 'nullable|array|max:' . count(ConmutadorCampana::TECLAS),
+            'conmutador.opciones.*.tecla'   => ['required', Rule::in(ConmutadorCampana::TECLAS), 'distinct'],
+            'conmutador.opciones.*.accion'  => ['required', Rule::in(array_keys(ConmutadorCampana::ACCIONES))],
+            'conmutador.opciones.*.destino' => 'nullable|integer|min:1',
+            'conmutador.opciones.*.frase'   => 'nullable|string|max:' . ConmutadorCampana::MAX_FRASE,
+            'conmutador.promociones'        => 'nullable|string|max:' . ConmutadorCampana::MAX_PROMOCIONES_TEXTO,
+        ];
+    }
+
+    /** En español: si no, diría «conmutador.opciones.0.tecla». */
+    private function mensajesConmutador(): array
+    {
+        return [
+            'conmutador.opciones.max'             => 'Son ' . count(ConmutadorCampana::TECLAS) . ' teclas como mucho.',
+            'conmutador.opciones.*.tecla.required' => 'Elige la tecla de cada opción.',
+            'conmutador.opciones.*.tecla.in'       => 'Las teclas van del 0 al 9.',
+            'conmutador.opciones.*.tecla.distinct' => 'Dos opciones tienen la misma tecla.',
+            'conmutador.opciones.*.accion.required' => 'Elige qué hace cada tecla.',
+            'conmutador.opciones.*.accion.in'      => 'Cada tecla pasa a un grupo o a una extensión, lee las promociones o cuelga.',
+            'conmutador.opciones.*.frase.max'      => 'Lo que se dice de cada opción es de ' . ConmutadorCampana::MAX_FRASE . ' letras como mucho.',
+            'conmutador.promociones.max'           => 'Las promociones son de ' . ConmutadorCampana::MAX_PROMOCIONES_TEXTO . ' letras como mucho.',
+        ];
+    }
+
+    /** Grupos, extensiones y promociones para el conmutador del formulario (6-dic). */
+    public function conmutador(ConmutadorCampana $conmutador): JsonResponse
+    {
+        if (! auth()->user()->can('cobranza.manage')) {
+            return response()->json(['error' => 'No tienes permiso para gestionar campañas.'], 403);
+        }
+
+        return response()->json($conmutador->opcionesFormulario());
+    }
+
+    /** La lista de una campaña fija: los números de cliente (con el estado que tengan). */
+    private function reglasFijos(): array
+    {
+        return [
+            'clientes_fijos'   => 'nullable|array|max:20000',
+            'clientes_fijos.*' => 'integer|min:1',
+        ];
     }
 
     /** La nota, los vacíos y la voz por omisión: igual en el alta y en editar. */
     private function prepararCampana(array $data, bool $soloDeudores): array
     {
+        // Las fechas según el periodo (4-dic): un día = ese día; rango = hasta un día; diario = sin fin.
+        foreach (['clase', 'periodo', 'repetir'] as $campo) {
+            if (array_key_exists($campo, $data) && $data[$campo] === null) {
+                unset($data[$campo]);
+            }
+        }
+        $periodo = $data['periodo'] ?? null;
+        if ($periodo === 'dia') {
+            if (empty($data['fecha_inicio'])) {
+                throw ValidationException::withMessages(['fecha_inicio' => 'Elige el día en que llama.']);
+            }
+            $data['fecha_fin'] = $data['fecha_inicio'];
+        } elseif ($periodo === 'rango' && empty($data['fecha_fin'])) {
+            throw ValidationException::withMessages(['fecha_fin' => 'Elige hasta qué día llama (o elige «Diario»).']);
+        } elseif ($periodo === 'diario') {
+            $data['fecha_fin'] = null;
+        }
+
         // La nota es el mensaje que escucha el cliente (24-nov). Con «solo los que deben»,
         // vacía = el mensaje de cobranza de siempre (con su saldo); sin eso no hay nada que leer.
         if (! $soloDeudores && trim((string) ($data['notas'] ?? '')) === '') {
@@ -262,6 +371,14 @@ class CampanaController extends Controller
 
         $data['voz'] ??= config('cobranza.blaster_tts_voice', 'nova');
         $data['voz_velocidad'] ??= CobranzaTtsService::VELOCIDAD_DEFECTO;
+
+        // El conmutador limpio (sin opciones = sin conmutador) y con su grupo o extensión activos.
+        if (array_key_exists('conmutador', $data)) {
+            $data['conmutador'] = ConmutadorCampana::normalizar($data['conmutador']);
+            if ($data['conmutador'] && ($errores = app(ConmutadorCampana::class)->erroresDestinos($data['conmutador']))) {
+                throw ValidationException::withMessages($errores);
+            }
+        }
 
         return $data;
     }
@@ -364,15 +481,26 @@ class CampanaController extends Controller
         if (! in_array($campana->estado, ['borrador', 'pausada'])) {
             return response()->json(['error' => 'Solo se puede activar desde borrador o pausada.'], 422);
         }
+        if ($motivo = self::sinDiasParaLlamar($campana)) {
+            return response()->json(['error' => $motivo], 422);
+        }
 
+        // Una temporal puede activarse aunque hoy nadie cumpla (mañana se vuelve a ver); una fija no.
+        $temporal = $campana->clase !== 'fija';
         $data = $request->validate([
             'solo_deudores'    => 'required|boolean',
             'dias_vencimiento' => 'nullable|integer|min:0|max:3650',
-            'clientes'         => 'required|array|min:1|max:20000',
+            'clientes'         => $temporal ? 'present|array|max:20000' : 'required|array|min:1|max:20000',
             'clientes.*'       => 'integer',
             'quitados'         => 'nullable|array|max:20000',
             'quitados.*'       => 'integer',
+            // A qué número (6-dic): el de toda la lista y el de cada cliente que va distinto.
+            'numero'           => ['nullable', Rule::in(array_keys(AudienciaCampana::NUMEROS))],
+            'numeros'          => 'nullable|array|max:20000',
+            'numeros.*'        => [Rule::in(array_keys(AudienciaCampana::NUMEROS))],
         ] + $this->reglasAudiencia(), [
+            'numero.in'         => 'Se le llama al Teléfono, al Teléfono 2 o a los dos.',
+            'numeros.*.in'      => 'Se le llama al Teléfono, al Teléfono 2 o a los dos.',
             'clientes.required' => 'Marca al menos un cliente para llamarle.',
             'clientes.min'      => 'Marca al menos un cliente para llamarle.',
         ] + $this->mensajesAudiencia());
@@ -392,7 +520,9 @@ class CampanaController extends Controller
             (bool) $data['solo_deudores'],
             (int) ($data['dias_vencimiento'] ?? $campana->dias_vencimiento),
             $data['clientes'],
-            $data['quitados'] ?? []
+            $data['quitados'] ?? [],
+            AudienciaCampana::eleccion($data['numero'] ?? null),
+            $data['numeros'] ?? []
         );
 
         return response()->json(['ok' => true] + $r);
@@ -421,15 +551,22 @@ class CampanaController extends Controller
             return response()->json(['error' => 'No tienes permiso para gestionar campañas.'], 403);
         }
 
-        $campana = CobranzaCampana::findOrFail($id);
+        // 4-dic (pedido de Irving): toda campaña que no está activa se puede eliminar. Sale de la
+        // lista y del Dashboard; sus llamadas se quedan en la base y las grabaciones en VoIP.
+        return DB::transaction(function () use ($id) {
+            $campana = CobranzaCampana::whereKey($id)->lockForUpdate()->firstOrFail();
 
-        if ($campana->estado !== 'borrador') {
-            return response()->json(['error' => 'Solo se pueden eliminar campañas en borrador.'], 422);
-        }
+            if ($campana->estado === 'activa') {
+                return response()->json(['error' => 'Está llamando: ponla en pausa antes de eliminarla.'], 422);
+            }
+            if (CobranzaLlamada::where('campana_id', $campana->id)->where('estado', 'marcando')->exists()) {
+                return response()->json(['error' => 'Tiene una llamada en curso: espera a que termine (unos segundos) y vuelve a intentarlo.'], 422);
+            }
 
-        $campana->delete();
+            $campana->delete();
 
-        return response()->json(['ok' => true]);
+            return response()->json(['ok' => true]);
+        });
     }
 
     /** Llamadas de una campaña, paginadas, con cuántas hay en cada estado. */
@@ -487,11 +624,41 @@ class CampanaController extends Controller
         $soloDeudores = (bool) ($data['solo_deudores'] ?? false);
         $dias = (int) ($data['dias_vencimiento'] ?? ($campana->dias_vencimiento ?? 1));
 
+        // De una campaña: la fija con su lista y la temporal con estos filtros (4-dic).
+        if ($campana) {
+            return response()->json($audiencia->vista($campana, $request->only(['estados', 'zona', 'caja']), $soloDeudores, $dias, $request->boolean('lista')));
+        }
+
         return response()->json(AudienciaCampana::resumir(
-            $audiencia->candidatos($campana, $soloDeudores, $dias),
+            $audiencia->candidatos(null, $soloDeudores, $dias),
             $request->only(['estados', 'zona', 'caja']),
             $request->boolean('lista')
         ));
+    }
+
+    /**
+     * Buscar clientes para la lista de una campaña fija (4-dic), con el estado que tengan: por número
+     * de cliente, nombre o teléfono, o una lista pegada de números de cliente.
+     */
+    public function buscarClientes(Request $request, AudienciaCampana $audiencia): JsonResponse
+    {
+        if (! auth()->user()->can('cobranza.manage')) {
+            return response()->json(['error' => 'No tienes permiso para gestionar campañas.'], 403);
+        }
+        $texto = (string) ($request->validate(['buscar' => 'nullable|string|max:20000'])['buscar'] ?? '');
+
+        return response()->json(['clientes' => $audiencia->buscarClientes($texto)]);
+    }
+
+    /** La lista de una campaña fija, para editarla o duplicarla. */
+    public function fijos(int $id, AudienciaCampana $audiencia): JsonResponse
+    {
+        if (! auth()->user()->can('cobranza.view')) {
+            return response()->json(['error' => 'No tienes permiso para ver las campañas.'], 403);
+        }
+        $campana = CobranzaCampana::findOrFail($id);
+
+        return response()->json(['clientes' => $audiencia->datosDeClientes($campana->idsFijos())]);
     }
 
     /** Pausada → activa, con lo que ya tenía cargado. */
@@ -511,6 +678,28 @@ class CampanaController extends Controller
     }
 
     private const ESTADOS_CAMPANA = ['activa', 'pausada', 'borrador', 'completada'];
+
+    /**
+     * Por qué no se puede activar por sus fechas (4-dic), o null si sí: un rango sin fecha fin (los
+     * borradores de antes), un día sin fecha, fechas que ya pasaron o un solo día cuyo horario ya acabó.
+     */
+    public static function sinDiasParaLlamar(CobranzaCampana $campana): ?string
+    {
+        if ($campana->periodo === 'rango' && ! $campana->fecha_fin) {
+            return 'Elige hasta qué día llama: edita la campaña (o cámbiala a «Diario»).';
+        }
+        if ($campana->periodo === 'dia' && ! $campana->fecha_inicio) {
+            return 'Elige el día en que llama: edita la campaña.';
+        }
+        if ($campana->hoyLlama() === 'termino') {
+            return 'Sus fechas ya pasaron: edita la campaña y elige otras.';
+        }
+        if ($campana->periodo === 'dia' && $campana->hoyLlama() === 'si' && now()->format('H:i:s') > (string) $campana->hora_fin) {
+            return 'El horario de hoy ya terminó (hasta las ' . substr((string) $campana->hora_fin, 0, 5) . '): elige otro día o cambia el horario.';
+        }
+
+        return null;
+    }
 
     /** Algo entre llaves que no es variable se leería tal cual («Hola {Nombre}» decía «nombre»). */
     private static function validarVariables(?string $nota): void

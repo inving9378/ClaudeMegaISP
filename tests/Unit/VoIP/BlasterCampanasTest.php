@@ -130,6 +130,31 @@ class BlasterCampanasTest extends TestCase
         $this->assertSame('NOANSWER', BlastCampanaJob::eventoSegunCdr([]));   // sin CDR
     }
 
+    public function test_una_llamada_que_el_proveedor_rechazo_sin_timbrar_es_fallida(): void
+    {
+        // 5-dic: Servnet la rechazó al instante (500/503); el CDR dice NO ANSWER con 0 segundos.
+        $this->assertSame('FAILED', BlastCampanaJob::eventoSegunCdr([['disposition' => 'NO ANSWER', 'duration' => 0]]));
+        $this->assertSame('NOANSWER', BlastCampanaJob::eventoSegunCdr([['disposition' => 'NO ANSWER', 'duration' => 25]]));
+        $this->assertSame('NOANSWER', BlastCampanaJob::eventoSegunCdr([
+            ['disposition' => 'NO ANSWER', 'duration' => 0], ['disposition' => 'NO ANSWER', 'duration' => 18],
+        ]));
+        $this->assertSame('ANSWER', BlastCampanaJob::eventoSegunCdr([['disposition' => 'ANSWERED', 'duration' => 0]]));
+        $this->assertSame('BUSY', BlastCampanaJob::eventoSegunCdr([['disposition' => 'BUSY', 'duration' => 0]]));
+        $this->assertSame('NOANSWER', BlastCampanaJob::eventoSegunCdr(['NO ANSWER']));   // sin duración: como antes
+    }
+
+    public function test_con_cdr_se_resuelve_al_minuto_y_sin_cdr_a_los_diez(): void
+    {
+        $ahora = \Illuminate\Support\Carbon::parse('2026-12-05 13:50:00');
+        // Ya colgó (hay CDR): se le da un minuto al listener y luego se toma del CDR.
+        $this->assertFalse(BlastCampanaJob::resolverYa(true, $ahora->copy()->subSeconds(30), $ahora));
+        $this->assertTrue(BlastCampanaJob::resolverYa(true, $ahora->copy()->subSeconds(BlastCampanaJob::SEGUNDOS_PARA_EL_LISTENER), $ahora));
+        // Sin CDR puede seguir timbrando o en curso: a los 10 minutos.
+        $this->assertFalse(BlastCampanaJob::resolverYa(false, $ahora->copy()->subMinutes(5), $ahora));
+        $this->assertTrue(BlastCampanaJob::resolverYa(false, $ahora->copy()->subMinutes(BlastCampanaJob::MINUTOS_SIN_NOTICIAS), $ahora));
+        $this->assertTrue(BlastCampanaJob::resolverYa(true, null, $ahora));
+    }
+
     public function test_un_solo_pase_del_blaster_a_la_vez(): void
     {
         $mw = (new BlastCampanaJob(1))->middleware();
@@ -206,5 +231,21 @@ class BlasterCampanasTest extends TestCase
         fwrite($asterisk, "Event: Newchannel\r\nUniqueid: cob-9-1\r\n\r\n");
 
         $this->assertSame('', $ami->sendRaw("Action: Originate\r\nActionID: blaster-9-1\r\n\r\n"));
+    }
+
+    public function test_el_canal_para_marcar_por_la_troncal_es_una_uri_valida_de_pjsip(): void
+    {
+        // 4-dic: «PJSIP/servnet/5500000199» → Asterisk: «Could not create dialog to invalid URI». Ninguna salía.
+        $this->assertSame('PJSIP/servnet/sip:5500000199@sip.ejemplo.invalid:5060', AmiConnectionService::canal('servnet', '5500000199', 'sip.ejemplo.invalid', 5060));
+        $this->assertSame('PJSIP/servnet/sip:5500000199@sip.ejemplo.invalid', AmiConnectionService::canal('servnet', '5500000199', 'sip.ejemplo.invalid'));
+        // Sin host del proveedor: número@endpoint (usa el contacto del AOR).
+        $this->assertSame('PJSIP/5500000199@servnet', AmiConnectionService::canal('servnet', '5500000199', null, 5060));
+        $this->assertSame('PJSIP/5500000199@servnet', AmiConnectionService::canal('servnet', '5500000199', '  '));
+        // Nunca el número suelto tras la diagonal.
+        $this->assertDoesNotMatchRegularExpression('#^PJSIP/servnet/\d+$#', AmiConnectionService::canal('servnet', '5500000199', 'sip.ejemplo.invalid', 5060));
+        // El teléfono viaja dentro de la orden al AMI: solo dígitos (ni saltos de línea ni otra cosa).
+        $this->assertSame('PJSIP/servnet/sip:5500000199@sip.ejemplo.invalid', AmiConnectionService::canal('servnet', "55 0000-0199\r\nAction: Logoff", 'sip.ejemplo.invalid'));
+        // Un host con algo raro no se usa.
+        $this->assertSame('PJSIP/5500000199@servnet', AmiConnectionService::canal('servnet', '5500000199', "x.invalid\r\nAction: Logoff"));
     }
 }

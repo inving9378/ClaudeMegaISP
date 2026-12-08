@@ -37,9 +37,11 @@ class TroncalCampanasTest extends TestCase
     public function test_sin_grupo_activo_cuelga_en_vez_de_perderse(): void
     {
         $plan = (new DialplanGeneratorService())->planCampanas('from-servnet', 'cobranza-blaster', null, null);
+        // Lo que entra (el conmutador de lo que sale sí pasa a grupos: 6-dic).
+        $entrada = explode('[cobranza-blaster]', $plan)[0];
 
-        $this->assertStringContainsString('[from-servnet]', $plan);
-        $this->assertStringNotContainsString('grupo-', $plan);
+        $this->assertStringContainsString('[from-servnet]', $entrada);
+        $this->assertStringNotContainsString('grupo-', $entrada);
         $this->assertStringContainsString('exten = _X.,1,Goto(s,1)', $plan);
     }
 
@@ -50,6 +52,9 @@ class TroncalCampanasTest extends TestCase
         $this->assertStringContainsString("[cobranza-blaster]\nexten = s,1,", $plan);
         $this->assertStringContainsString('Background(${AUDIO_BASE})', $plan);
         $this->assertStringContainsString('PJSIP/servnet/', $plan);
-        $this->assertStringNotContainsString('Dial(', $plan, 'el blaster no marca a otra troncal desde el plan');
+        // 6-dic: el conmutador marca a una extensión (Dial(PJSIP/<número de extensión>)), nunca a otra troncal.
+        $this->assertStringNotContainsString('Dial(PJSIP/servnet', $plan, 'el blaster no marca a otra troncal desde el plan');
+        $this->assertSame(1, substr_count($plan, 'Dial('));
+        $this->assertStringContainsString('Dial(PJSIP/${COB_DESTINO},30)', $plan);
     }
 }

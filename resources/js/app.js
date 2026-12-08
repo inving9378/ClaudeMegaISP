@@ -493,6 +493,7 @@ import ClientClabeCard from "./components/module/client/ClientClabeCard.vue";
 import CobranzaVoipConfig from "./components/module/cobranza/CobranzaVoipConfig.vue";
 import CobranzaCampanas from "./components/module/cobranza/CobranzaCampanas.vue";
 import CobranzaDashboard from "./components/module/cobranza/CobranzaDashboard.vue";
+import CobranzaSandbox from "./components/module/cobranza/CobranzaSandbox.vue";
 
 // VoIP — addon-voip Fase A+B+D2 (Troncales + Extensiones + Grupos + IA Bot) — 2026-06-09
 import VoipTroncales      from "./components/module/voip/VoipTroncales.vue";
@@ -912,6 +913,7 @@ const app = createApp({
         'cobranza-voip-config': CobranzaVoipConfig,
         'cobranza-campanas':    CobranzaCampanas,
         'cobranza-dashboard':   CobranzaDashboard,
+        'cobranza-sandbox':     CobranzaSandbox,
         'voip-troncales':        VoipTroncales,
         'voip-extensiones':      VoipExtensiones,
         'voip-grupos-timbrado':  VoipGruposTimbrado,

@@ -143,7 +143,7 @@ class DialplanGeneratorService
 
         if ($miembros->isEmpty()) {
             $lines[] = "exten = s,1,NoOp(Grupo {$grupo->id} sin miembros)";
-            $lines[] = " same = n," . $this->fallbackLine($grupo);
+            array_push($lines, ...$this->lineasRespaldo($grupo, true));
             $lines[] = "";
             $lines[] = "exten = i,1,Hangup()";
             $lines[] = "exten = t,1,Hangup()";
@@ -156,6 +156,7 @@ class DialplanGeneratorService
         }
 
         $lines[] = "exten = s,1,NoOp(Grupo {$grupo->id} — {$grupo->nombre} — {$grupo->estrategia})";
+        array_push($lines, ...self::lineasInicioVuelta($grupo));
         array_push($lines, ...self::lineasGrabar());
 
         if ($grupo->estrategia === 'ringall') {
@@ -169,7 +170,7 @@ class DialplanGeneratorService
             }
         }
 
-        $lines[] = " same = n," . $this->fallbackLine($grupo);
+        array_push($lines, ...$this->lineasRespaldo($grupo));
         $lines[] = "";
         $lines[] = "exten = i,1,Hangup()";
         $lines[] = "exten = t,1,Hangup()";
@@ -255,6 +256,7 @@ class DialplanGeneratorService
 
         return [
             "exten = s,1,NoOp(Grupo {$grupo->id} — {$grupo->nombre} — cola real, MegaVoz Fase 3)",
+            ...self::lineasInicioVuelta($grupo),
             " same = n,Answer()",
             ...self::lineasGrabar(),
             " same = n,Playback(beep)  ; contestador — María (si le toca esta llamada) sigue justo después",
@@ -279,7 +281,7 @@ class DialplanGeneratorService
             " same = n(con_agente),Queue({$nombreCola},t,,,{$ringTime})",
             " same = n,Goto(s,fallback)",
             " same = n(sin_agente),NoOp(Sin agentes libres en {$nombreCola} — no se intenta encolar)",
-            " same = n(fallback)," . $this->fallbackLine($grupo),
+            ...$this->lineasRespaldo($grupo, false, 'fallback'),
             "",
             "exten = i,1,Hangup()",
             "exten = t,1,Hangup()",
@@ -353,25 +355,117 @@ class DialplanGeneratorService
             'exten = t,1,Hangup()',
             '',
             ";── Salientes de Campañas/Blaster: Originate por PJSIP/{$endpoint}/<número> ──",
+            '; ' . self::MARCA_CONMUTADOR,
             "[{$ctxBlaster}]",
+            ...$this->planConmutador(),
+        ]));
+    }
+
+    /**
+     * Marca del plan de Campañas con conmutador. Si el archivo generado no la tiene (una central que no
+     * se ha vuelto a generar desde que se publicó), planCampanasAlDia() lo vuelve a generar.
+     */
+    public const MARCA_CONMUTADOR = 'plan-campanas: conmutador v2';
+
+    /**
+     * La llamada de campaña (6-dic, pedido de Irving: conmutador por campaña). Lee el mensaje y, si la
+     * campaña tiene conmutador, sus opciones («Para hablar con un asesor, marque 1…»). Lo que hace cada
+     * tecla llega en la llamada misma (ConmutadorCampana::variables), así que este plan es igual para
+     * todas las campañas y no hay que volver a generarlo al cambiar una:
+     *
+     *   COB_MENU     audio de las opciones (vacío = sin conmutador: como antes, una tecla cuelga)
+     *   COB_OP_<n>   lo que hace la tecla n: grupo:<id>, extension:<número>, promociones o colgar
+     *   COB_PROMOS   audio de las promociones · COB_ADIOS despedida · COB_NADIE «nadie puede atenderle»
+     *   COBRANZA_TELEFONO el número del cliente: al pasarlo, el grupo o la extensión ven quién llama
+     *
+     * Sin respuesta, las opciones se repiten; a la tercera vez sin marcar (o con teclas que no son opción)
+     * se despide y cuelga. Al pasar a una extensión que no contesta (o a un grupo que ya no existe) se le
+     * dice que nadie puede atenderle y vuelve a las opciones. Escuchar las promociones regresa a las
+     * opciones. La grabación sigue (MixMonitor es del canal del cliente).
+     *
+     * @return string[]
+     */
+    private function planConmutador(): array
+    {
+        $sinMenu = '$["${COB_MENU}" = ""]';
+
+        return [
             'exten = s,1,NoOp(Campaña: llamada ${COBRANZA_LLAMADA_ID} -> ${COBRANZA_NOMBRE})',
             ' same = n,Answer()',
             ...self::lineasGrabar(),
             ' same = n,Wait(1)',
             ' same = n,Set(AUDIO_BASE=${CUT(COBRANZA_AUDIO,.,1)})',
+            ' same = n,Set(COB_VUELTAS=0)',
             ' same = n,Background(${AUDIO_BASE})',
-            ' same = n,WaitExten(8)',
-            ' same = n,Hangup()',
+            " same = n(menu),GotoIf({$sinMenu}?espera)",
+            ' same = n,Background(${CUT(COB_MENU,.,1)})',
+            " same = n(espera),WaitExten(\${IF({$sinMenu}?8:6)})",
+            // WaitExten que se agota con una prioridad después NO va a «t»: sigue a esa prioridad
+            // (probado en Asterisk 22). Con Hangup() aquí no se repetían las opciones ni se despedía.
+            ' same = n,Goto(t,1)',
             '',
-            '; «1» = pide asesor: aún sin destino (roadmap #190), mensaje y colgar.',
-            'exten = 1,1,NoOp(Campaña: llamada ${COBRANZA_LLAMADA_ID} pide asesor)',
-            ' same = n,Playback(vm-nobodyavail)',
-            ' same = n,Hangup()',
+            '; Una tecla: lo que diga su opción (COB_OP_<tecla>). Sin opción: como si no hubiera marcado.',
+            'exten = _[0-9],1,NoOp(Campaña: llamada ${COBRANZA_LLAMADA_ID} marcó ${EXTEN})',
+            ' same = n,Set(COB_OP=${COB_OP_${EXTEN}})',
+            ' same = n,Set(COB_ACCION=${CUT(COB_OP,:,1)})',
+            ' same = n,Set(COB_DESTINO=${FILTER(0-9,${CUT(COB_OP,:,2)})})',
+            ' same = n,GotoIf($["${COB_ACCION}" = "grupo" & "${COB_DESTINO}" != ""]?grupo)',
+            ' same = n,GotoIf($["${COB_ACCION}" = "extension" & "${COB_DESTINO}" != ""]?extension)',
+            ' same = n,GotoIf($["${COB_ACCION}" = "promociones"]?promociones)',
+            ' same = n,GotoIf($["${COB_ACCION}" = "colgar"]?colgar)',
+            ' same = n,Goto(t,1)',
+            ' same = n(grupo),GotoIf($[${DIALPLAN_EXISTS(grupo-${COB_DESTINO},s,1)} = 0]?nadie)',
+            ' same = n,Set(CALLERID(num)=${IF($["${COBRANZA_TELEFONO}" != ""]?${COBRANZA_TELEFONO}:${CALLERID(num)})})',
+            ' same = n,Set(CALLERID(name)=${COBRANZA_NOMBRE})',
+            ' same = n,Goto(grupo-${COB_DESTINO},s,1)',
+            ' same = n(extension),Set(CALLERID(num)=${IF($["${COBRANZA_TELEFONO}" != ""]?${COBRANZA_TELEFONO}:${CALLERID(num)})})',
+            ' same = n,Set(CALLERID(name)=${COBRANZA_NOMBRE})',
+            ' same = n,Dial(PJSIP/${COB_DESTINO},30)',
+            ' same = n(nadie),GotoIf($["${COB_NADIE}" = ""]?s,menu)',
+            ' same = n,Playback(${CUT(COB_NADIE,.,1)})',
+            ' same = n,Goto(s,menu)',
+            ' same = n(promociones),GotoIf($["${COB_PROMOS}" = ""]?s,menu)',
+            ' same = n,Background(${CUT(COB_PROMOS,.,1)})',
+            ' same = n,Goto(s,menu)',
+            ' same = n(colgar),Goto(t,adios)',
             '',
-            'exten = i,1,Hangup()',
-            'exten = t,1,Hangup()',
+            '; Sin marcar (o una tecla que no es opción): las opciones otra vez, hasta tres veces; luego se despide.',
+            'exten = t,1,GotoIf(' . $sinMenu . '?fin)',
+            // «0${…}»: vacía cuenta como 0 (una expresión con un lado vacío es un error de sintaxis).
+            ' same = n,Set(COB_VUELTAS=$[0${COB_VUELTAS} + 1])',
+            ' same = n,GotoIf($[0${COB_VUELTAS} < 3]?s,menu)',
+            ' same = n(adios),GotoIf($["${COB_ADIOS}" = ""]?fin)',
+            ' same = n,Playback(${CUT(COB_ADIOS,.,1)})',
+            ' same = n(fin),Hangup()',
             '',
-        ]));
+            'exten = i,1,Goto(t,1)',
+            '',
+        ];
+    }
+
+    /**
+     * ¿La central ya tiene el plan de Campañas con conmutador? Si el archivo generado no lo tiene (se publicó
+     * una versión y nadie ha vuelto a guardar la configuración de VoIP), lo vuelve a generar. Lo llama el
+     * marcador antes de llamar con una campaña que tiene conmutador. false si no se pudo leer el archivo
+     * (sin permiso, otra central): no se regenera a ciegas.
+     */
+    public function planCampanasAlDia(): bool
+    {
+        if (! is_file($this->gruposFile)) {
+            return false;
+        }
+        $contenido = @file_get_contents($this->gruposFile);
+        if ($contenido === false) {
+            return false;
+        }
+        if (str_contains($contenido, self::MARCA_CONMUTADOR)) {
+            return true;
+        }
+
+        Log::info('VoIP: el plan de Campañas no tiene el conmutador; se vuelve a generar el plan de marcado.');
+        $this->regenerar();
+
+        return true;
     }
 
     /**
@@ -493,13 +587,50 @@ class DialplanGeneratorService
         return ' same = n,ExecIf($["${DIALSTATUS}" != "ANSWER"]?Set(CDR(grabacion)=))';
     }
 
-    private function fallbackLine(GrupoTimbrado $grupo): string
+    /** Segundos que dura como mínimo una vuelta de un grupo con respaldo «volver a timbrar». */
+    public const PAUSA_REPETIR = 5;
+
+    /** Con «volver a timbrar»: la hora en que empezó esta vuelta (la mira lineasRespaldo). */
+    private static function lineasInicioVuelta(GrupoTimbrado $grupo): array
     {
-        return match ($grupo->destino_fallback) {
-            'repetir' => "Goto(grupo-{$grupo->id},s,1)",
-            'buzon'   => "VoiceMail(default,u)",
-            default   => "Hangup()",
-        };
+        return $grupo->destino_fallback === 'repetir' ? [' same = n,Set(GRUPO_INICIO=${EPOCH})'] : [];
+    }
+
+    /**
+     * Lo que pasa cuando nadie del grupo contestó: su respaldo.
+     *
+     * «Volver a timbrar» (6-dic): si la vuelta duró menos de PAUSA_REPETIR segundos (nadie timbró:
+     * extensiones desconectadas, grupo sin miembros, cola sin agentes, ocupado), espera ese tiempo con
+     * tono de timbre antes de repetir. Antes repetía sin pausa: en una Asterisk 22 fueron 8,564 vueltas
+     * en 2 segundos, la llamada girando, la CPU ocupada y el log creciendo con cada vuelta. Se mide con
+     * la hora y no con DIALSTATUS, que puede venir de otro Dial (la extensión que intentó el conmutador
+     * de Campañas antes de pasar al grupo).
+     *
+     * @param bool $sinVuelta true en el grupo sin miembros: no hay línea de inicio de vuelta antes.
+     */
+    private function lineasRespaldo(GrupoTimbrado $grupo, bool $sinVuelta = false, string $etiqueta = ''): array
+    {
+        $n = $etiqueta !== '' ? "n({$etiqueta})" : 'n';
+
+        if ($grupo->destino_fallback === 'buzon') {
+            return [" same = {$n},VoiceMail(default,u)"];
+        }
+        if ($grupo->destino_fallback !== 'repetir') {
+            return [" same = {$n},Hangup()"];
+        }
+
+        $otra = "Goto(grupo-{$grupo->id},s,1)";
+        $pausa = self::PAUSA_REPETIR;
+
+        return $sinVuelta
+            // Sin miembros nunca timbra nadie: siempre la pausa.
+            ? [" same = {$n},Ringing()", " same = n,Wait({$pausa})", " same = n,{$otra}"]
+            : [
+                " same = {$n},GotoIf(\$[\${EPOCH} - \${GRUPO_INICIO} >= {$pausa}]?grupo-{$grupo->id},s,1)",
+                ' same = n,Ringing()',
+                " same = n,Wait({$pausa})",
+                " same = n,{$otra}",
+            ];
     }
 
     // ─────────────────────────────────────────────────────────────────────────

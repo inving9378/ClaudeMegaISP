@@ -2,18 +2,25 @@
 
 use App\Modules\Addons\CobranzaBlaster\Controllers\CampanaController;
 use App\Modules\Addons\CobranzaBlaster\Controllers\DashboardController;
+use App\Modules\Addons\CobranzaBlaster\Controllers\SandboxController;
 use App\Modules\Addons\CobranzaBlaster\Controllers\VoipConfiguracionController;
 use Illuminate\Support\Facades\Route;
 
 Route::middleware(['web', 'auth'])->prefix('cobranza')->group(function () {
 
-    // ── Dashboard: todas las llamadas de la central con su grabación (24-nov) ──
+    // ── Dashboard de campañas: estadísticas por campaña y rango de fechas (4-dic) ──
     Route::get('/dashboard',          [DashboardController::class, 'index'])
         ->name('cobranza.dashboard.index');
     Route::get('/dashboard/data',     [DashboardController::class, 'data'])
         ->name('cobranza.dashboard.data');
     Route::get('/dashboard/llamadas', [DashboardController::class, 'llamadas'])
         ->name('cobranza.dashboard.llamadas');
+    // 6-dic: los clientes (contestaron / no contestaron) y la página de cada campaña (se abre aparte)
+    Route::get('/dashboard/clientes', [DashboardController::class, 'clientes'])
+        ->name('cobranza.dashboard.clientes');
+    Route::get('/campanas/{id}/ver',  [DashboardController::class, 'campana'])
+        ->whereNumber('id')
+        ->name('cobranza.campanas.ver');
 
     // ── Campañas — vistas ──────────────────────────────────────────────────────
     Route::get('/', [CampanaController::class, 'index'])
@@ -36,13 +43,27 @@ Route::middleware(['web', 'auth'])->prefix('cobranza')->group(function () {
     Route::get('/campanas/voz',         [CampanaController::class, 'voz'])
         ->name('cobranza.campanas.voz');
 
+    // El tercer valor del throttle le da a la ruta su propio contador. Sin él, todos los
+    // throttle sin prefijo del usuario comparten uno: escuchar 10 notas bloqueaba «Probar» (5-dic).
     Route::post('/campanas/escuchar',   [CampanaController::class, 'escuchar'])
-        ->middleware('throttle:20,1')
+        ->middleware('throttle:20,1,cobranza-campanas-escuchar')
         ->name('cobranza.campanas.escuchar');
 
     // A quién se le llama: estados, zona, caja y la lista para revisarla antes de llamar (27-nov)
     Route::get('/campanas/audiencia',   [CampanaController::class, 'audiencia'])
         ->name('cobranza.campanas.audiencia');
+
+    // Conmutador (6-dic): grupos, extensiones y promociones para las teclas de la campaña
+    Route::get('/campanas/conmutador',   [CampanaController::class, 'conmutador'])
+        ->name('cobranza.campanas.conmutador');
+
+    // Campañas fijas (4-dic): buscar clientes para su lista y la lista de una campaña
+    Route::get('/campanas/clientes',     [CampanaController::class, 'buscarClientes'])
+        ->name('cobranza.campanas.clientes');
+
+    Route::get('/campanas/{id}/fijos',   [CampanaController::class, 'fijos'])
+        ->whereNumber('id')
+        ->name('cobranza.campanas.fijos');
 
     Route::post('/campanas/{id}/activar', [CampanaController::class, 'activar'])
         ->name('cobranza.campanas.activar');
@@ -65,6 +86,27 @@ Route::middleware(['web', 'auth'])->prefix('cobranza')->group(function () {
     Route::get('/campanas/{id}/llamadas', [CampanaController::class, 'llamadas'])
         ->name('cobranza.campanas.llamadas');
 
+    // ── Sandbox (4-dic): clientes de prueba (no son clientes) para probar campañas ──
+    Route::get('/sandbox',                     [SandboxController::class, 'index'])
+        ->name('cobranza.sandbox.index');
+    Route::get('/sandbox/contactos',           [SandboxController::class, 'contactos'])
+        ->name('cobranza.sandbox.contactos');
+    Route::post('/sandbox/contactos',          [SandboxController::class, 'guardar'])
+        ->name('cobranza.sandbox.contactos.store');
+    Route::put('/sandbox/contactos/{id}',      [SandboxController::class, 'guardar'])
+        ->whereNumber('id')
+        ->name('cobranza.sandbox.contactos.update');
+    Route::delete('/sandbox/contactos/{id}',   [SandboxController::class, 'eliminar'])
+        ->whereNumber('id')
+        ->name('cobranza.sandbox.contactos.destroy');
+    Route::get('/sandbox/campanas',            [SandboxController::class, 'campanas'])
+        ->name('cobranza.sandbox.campanas');
+    Route::post('/sandbox/probar',             [SandboxController::class, 'probar'])
+        ->middleware('throttle:10,1,cobranza-sandbox-probar')
+        ->name('cobranza.sandbox.probar');
+    Route::get('/sandbox/llamadas',            [SandboxController::class, 'llamadas'])
+        ->name('cobranza.sandbox.llamadas');
+
     // ── Configuración VoIP ────────────────────────────────────────────────────
     Route::get('/voip',                [VoipConfiguracionController::class, 'index'])
         ->name('cobranza.voip.index');
@@ -77,4 +119,8 @@ Route::middleware(['web', 'auth'])->prefix('cobranza')->group(function () {
 
     Route::get('/voip/test',           [VoipConfiguracionController::class, 'testConexion'])
         ->name('cobranza.voip.test');
+
+    // Tarifa del proveedor (6-dic): cuánto saldo consume cada llamada
+    Route::post('/voip/tarifa',        [VoipConfiguracionController::class, 'guardarTarifa'])
+        ->name('cobranza.voip.tarifa');
 });

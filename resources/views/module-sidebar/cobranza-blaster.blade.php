@@ -17,6 +17,13 @@
                     </a>
                 </li>
             @endif
+            @if(auth()->user()->can('cobranza.manage'))
+                <li>
+                    <a href="{{ url('/cobranza/sandbox') }}">
+                        <span><small><i class="fa fa-fw fa-flask"></i></small> Sandbox</span>
+                    </a>
+                </li>
+            @endif
             @if(auth()->user()->can('cobranza.configure'))
                 <li>
                     <a href="{{ url('/cobranza/voip') }}">

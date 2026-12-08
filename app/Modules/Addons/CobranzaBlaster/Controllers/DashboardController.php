@@ -3,7 +3,8 @@
 namespace App\Modules\Addons\CobranzaBlaster\Controllers;
 
 use App\Http\Controllers\Controller;
-use App\Modules\Addons\VoIP\Services\HistorialLlamadasService;
+use App\Modules\Addons\CobranzaBlaster\Models\CobranzaCampana;
+use App\Modules\Addons\CobranzaBlaster\Services\EstadisticasCampanas;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -11,27 +12,23 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Route;
 
 /**
- * Campañas/Blaster → Dashboard (24-nov, pedido de Irving): todas las llamadas de la
- * central (entrantes, salientes, internas y de campañas) con su grabación.
+ * Campañas/Blaster → Dashboard. Desde el 4-dic (pedido de Irving) es de campañas: cuántas llamadas
+ * hizo cada campaña, cuántas se contestaron y cuántas no, a cuántos clientes se llegó, a qué hora
+ * contestan más, cada campaña con su color y por rango de fechas. Antes (24-nov) listaba todas las
+ * llamadas de la central, que es lo que ya muestra VoIP → Dashboard.
  *
- * Lee el mismo historial que VoIP (HistorialLlamadasService, CDR de Asterisk); las
- * grabaciones se sirven por /voip/grabaciones/{id}, que exige voip.grabaciones.escuchar.
+ * Los números salen de EstadisticasCampanas (bitácora de las llamadas de campaña); la duración y las
+ * grabaciones, del CDR de la central. Escuchar pide voip.grabaciones.escuchar.
+ *
+ * 6-dic (pedido de Irving): cada campaña tiene su página («Ver» en la lista de Campañas, se abre en
+ * otra pestaña) con el mismo tablero fijo en ella; los clientes que contestaron y los que no, y lo
+ * que costó cada llamada, aquí y en el Dashboard general.
  */
 class DashboardController extends Controller
 {
-    public const TIPOS = ['entrante', 'saliente', 'campana', 'interna'];
+    public const RESULTADOS = EstadisticasCampanas::RESULTADOS;
 
-    /**
-     * Filtro de estado del tablero → estados del historial. «Perdida» es la entrante que
-     * nadie atendió (falla del equipo); «sin respuesta», la que hicimos y no contestaron.
-     */
-    private const ESTADOS = [
-        'contestada'    => ['contestada', 'asistente'],
-        'perdida'       => ['no_atendida'],
-        'sin_respuesta' => ['sin_respuesta'],
-    ];
-
-    public function __construct(private HistorialLlamadasService $historial)
+    public function __construct(private EstadisticasCampanas $estadisticas)
     {
     }
 
@@ -46,137 +43,169 @@ class DashboardController extends Controller
         ]);
     }
 
-    /** Conteo por tipo, resumen y llamadas por día del rango (del tipo elegido, si hay). */
+    /** La página de una campaña: el tablero fijo en ella, desde que se creó. */
+    public function campana(int $id)
+    {
+        if (! auth()->user()->can('cobranza.view')) {
+            abort(403);
+        }
+        $c = CobranzaCampana::findOrFail($id);   // las eliminadas no (SoftDeletes)
+
+        return view('addon-cobranza-blaster::dashboard.campana', [
+            'puedeEscuchar' => $this->puedeEscuchar(),
+            'campana'       => [
+                'id'     => (int) $c->id,
+                'nombre' => (string) $c->nombre,
+                'color'  => (int) ($c->color ?: 1),
+                'desde'  => $c->created_at?->toDateString(),
+            ],
+        ]);
+    }
+
+    /** Resumen, cada campaña, por día y por hora del rango (de las campañas elegidas o de todas). */
     public function data(Request $request): JsonResponse
     {
         if (! auth()->user()->can('cobranza.view')) {
             return response()->json(['error' => 'Forbidden'], 403);
         }
         [$desde, $hasta] = $this->rango($request);
-        $base = ['desde' => $desde->toDateString(), 'hasta' => $hasta->toDateString()];
+        $campanas = $this->estadisticas->campanas();
+        $elegidas = $this->elegidas($request, $campanas);
+        $todos    = $this->estadisticas->intentos($desde, $hasta);
+        $intentos = $elegidas ? $todos->whereIn('campana_id', $elegidas)->values() : $todos;
 
-        if (! $this->historial->centralDisponible()) {
-            return response()->json(['central' => false] + $base);
-        }
+        // En el rango: cuántas marcó cada campaña (con o sin filtro, para poder elegirlas).
+        $enRango = $todos->countBy('campana_id');
+        $campanas = $campanas->map(fn ($c) => $c + ['en_rango' => (int) ($enRango[$c['id']] ?? 0)]);
 
-        $todas = $this->historial->llamadas($desde, $hasta);
-        $tipo  = $this->tipo($request);
-        $delTipo = $tipo ? $todas->where('direccion', $tipo) : $todas;
+        // Se muestran las elegidas; sin filtro, las que marcaron en el rango y las activas.
+        $visibles = $campanas->filter(fn ($c) => $elegidas
+            ? in_array($c['id'], $elegidas, true)
+            : ($c['en_rango'] > 0 || $c['estado'] === 'activa'))
+            ->sortByDesc(fn ($c) => sprintf('%09d|%09d', $c['en_rango'], $c['id']))
+            ->values();
 
-        return response()->json(['central' => true] + $base + [
-            'por_tipo' => ['todas' => $todas->count()]
-                + collect(self::TIPOS)->mapWithKeys(fn ($t) => [$t => $todas->where('direccion', $t)->count()])->all(),
-            'resumen'  => self::resumen($delTipo),
-            'por_dia'  => self::porDia($delTipo, $desde, $hasta),
+        return response()->json([
+            'desde'       => $desde->toDateString(),
+            'hasta'       => $hasta->toDateString(),
+            'central'     => $this->estadisticas->centralDisponible(),
+            'campanas'    => $campanas->values(),
+            'elegidas'    => $elegidas,
+            'resumen'     => EstadisticasCampanas::resumen($intentos),
+            'por_campana' => EstadisticasCampanas::porCampana(
+                $intentos,
+                $visibles->all(),
+                $this->estadisticas->estadoActual($visibles->pluck('id')->all())
+            ),
+            'por_dia'     => EstadisticasCampanas::porDia($intentos, $desde, $hasta),
+            'por_hora'    => EstadisticasCampanas::porHora($intentos),
+            'tarifa'      => $this->estadisticas->tarifa(),
+            'puede_tarifa' => auth()->user()->can('cobranza.configure'),
         ]);
     }
 
+    /**
+     * Los clientes del rango, uno por campaña: los que contestaron y los que no (6-dic), con lo que
+     * hablaron y lo que costaron sus llamadas. Filtros: contesto=si|no, buscar; paginado.
+     */
+    public function clientes(Request $request): JsonResponse
+    {
+        if (! auth()->user()->can('cobranza.view')) {
+            return response()->json(['error' => 'Forbidden'], 403);
+        }
+        [$desde, $hasta] = $this->rango($request);
+        $elegidas = $this->elegidas($request, $this->estadisticas->campanas());
+        $intentos = $this->estadisticas->intentos($desde, $hasta);
+        if ($elegidas) {
+            $intentos = $intentos->whereIn('campana_id', $elegidas);
+        }
+        if ($request->filled('buscar')) {
+            $intentos = EstadisticasCampanas::buscar($intentos, (string) $request->get('buscar'));
+        }
+
+        $clientes = EstadisticasCampanas::porCliente($intentos);
+        $cuentas = [
+            'todos'          => $clientes->count(),
+            'contestaron'    => $clientes->where('contesto', true)->count(),
+            'no_contestaron' => $clientes->where('contesto', false)->count(),
+        ];
+        // La columna «Saldo» se ve en todos los filtros o en ninguno.
+        $conSaldo = $clientes->contains(fn ($c) => $c['saldo'] !== null && $c['saldo'] > 0);
+        if ($request->get('contesto') === 'si') {
+            $clientes = $clientes->where('contesto', true);
+        } elseif ($request->get('contesto') === 'no') {
+            $clientes = $clientes->where('contesto', false);
+        }
+
+        $porPagina = min(100, max(10, (int) $request->get('por_pagina', 25)));
+        $total     = $clientes->count();
+        $pagina    = min(max(1, (int) $request->get('pagina', 1)), max(1, (int) ceil($total / $porPagina)));
+
+        return response()->json([
+            'total'      => $total,
+            'pagina'     => $pagina,
+            'por_pagina' => $porPagina,
+            'cuentas'    => $cuentas,
+            'con_saldo'  => $conSaldo,
+            'clientes'   => $clientes->values()->slice(($pagina - 1) * $porPagina, $porPagina)->values(),
+        ]);
+    }
+
+    /** Las llamadas (intentos) del rango, con filtros y paginadas, para revisarlas y escucharlas. */
     public function llamadas(Request $request): JsonResponse
     {
         if (! auth()->user()->can('cobranza.view')) {
             return response()->json(['error' => 'Forbidden'], 403);
         }
         [$desde, $hasta] = $this->rango($request);
+        $campanas = $this->estadisticas->campanas();
+        $elegidas = $this->elegidas($request, $campanas);
+        $intentos = $this->estadisticas->intentos($desde, $hasta);
 
-        if (! $this->historial->centralDisponible()) {
-            return response()->json(['central' => false, 'total' => 0, 'llamadas' => []]);
+        if ($elegidas) {
+            $intentos = $intentos->whereIn('campana_id', $elegidas);
         }
-
-        $llamadas = $this->historial->llamadas($desde, $hasta);
-
-        if ($tipo = $this->tipo($request)) {
-            $llamadas = $llamadas->where('direccion', $tipo);
+        if (in_array($request->get('resultado'), self::RESULTADOS, true)) {
+            $intentos = $intentos->where('resultado', $request->get('resultado'));
+        } elseif ($request->get('resultado') === 'no_contestadas') {
+            $intentos = $intentos->whereIn('resultado', ['no_contesto', 'ocupado', 'fallida']);
         }
-        if ($estados = self::ESTADOS[$request->get('estado')] ?? null) {
-            $llamadas = $llamadas->whereIn('estado', $estados);
+        if ($request->boolean('marco_1')) {
+            $intentos = $intentos->where('marco_1', true);
         }
         if (preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $request->get('dia'))) {
             $dia = $request->get('dia');
-            $llamadas = $llamadas->filter(fn ($l) => str_starts_with($l['inicio'], $dia));
+            $intentos = $intentos->filter(fn ($i) => str_starts_with($i['inicio'], $dia));
         }
         if ($request->boolean('con_grabacion')) {
-            $llamadas = $llamadas->whereNotNull('grabacion');
+            $intentos = $intentos->whereNotNull('grabacion');
         }
         if ($request->filled('buscar')) {
-            $llamadas = self::buscar($llamadas, (string) $request->get('buscar'));
+            $intentos = EstadisticasCampanas::buscar($intentos, (string) $request->get('buscar'));
         }
 
         $porPagina = min(100, max(10, (int) $request->get('por_pagina', 25)));
-        $pagina    = max(1, (int) $request->get('pagina', 1));
-        $total     = $llamadas->count();
-        $pagina    = min($pagina, max(1, (int) ceil($total / $porPagina)));
+        $total     = $intentos->count();
+        $pagina    = min(max(1, (int) $request->get('pagina', 1)), max(1, (int) ceil($total / $porPagina)));
         $puedeEscuchar = $this->puedeEscuchar();
+        $maxIntentos = $campanas->pluck('max_intentos', 'id');
 
         return response()->json([
-            'central'    => true,
             'total'      => $total,
             'pagina'     => $pagina,
             'por_pagina' => $porPagina,
-            'llamadas'   => $llamadas->slice(($pagina - 1) * $porPagina, $porPagina)->values()
-                ->map(function ($l) use ($puedeEscuchar) {
-                    unset($l['timbro_a'], $l['timbro_a_ids'], $l['campana_llamada_id']);
-                    $l['tiene_grabacion'] = $l['grabacion'] !== null;
+            'llamadas'   => $intentos->values()->slice(($pagina - 1) * $porPagina, $porPagina)->values()
+                ->map(function (array $i) use ($puedeEscuchar, $maxIntentos) {
+                    $i['de_intentos'] = (int) ($maxIntentos[$i['campana_id']] ?? 1);
+                    $i['tiene_grabacion'] = $i['grabacion'] !== null;
                     if (! $puedeEscuchar) {
-                        $l['grabacion'] = null;   // sin permiso no viaja el id para pedirla
+                        $i['grabacion'] = null;   // sin permiso no viaja el id para pedirla
                     }
+                    unset($i['llamada_id']);
 
-                    return $l;
+                    return $i;
                 }),
         ]);
-    }
-
-    // ── Cálculos (puros: probados en tests/Unit) ──────────────────────────────
-
-    public static function resumen(Collection $llamadas): array
-    {
-        $contestadas = $llamadas->whereIn('estado', self::ESTADOS['contestada']);
-
-        return [
-            'total'           => $llamadas->count(),
-            'contestadas'     => $contestadas->count(),
-            'perdidas'        => $llamadas->whereIn('estado', self::ESTADOS['perdida'])->count(),
-            'sin_respuesta'   => $llamadas->whereIn('estado', self::ESTADOS['sin_respuesta'])->count(),
-            'contestadas_pct' => $llamadas->count() ? (int) round($contestadas->count() * 100 / $llamadas->count()) : null,
-            'segundos_total'  => (int) $contestadas->sum('segundos'),
-            'duracion_prom'   => $contestadas->isEmpty() ? null : (int) round($contestadas->avg('segundos')),
-            'con_grabacion'   => $llamadas->whereNotNull('grabacion')->count(),
-            // Contestadas sin grabación: antes del 24-nov solo grababa la cola.
-            'sin_grabar'      => $contestadas->whereNull('grabacion')->count(),
-        ];
-    }
-
-    /** Contestadas, perdidas y sin respuesta por día (también los días sin llamadas, en cero). */
-    public static function porDia(Collection $llamadas, Carbon $desde, Carbon $hasta): array
-    {
-        $porFecha = $llamadas->groupBy(fn ($l) => substr($l['inicio'], 0, 10));
-        $dias = [];
-        for ($d = $desde->copy()->startOfDay(); $d->lte($hasta); $d->addDay()) {
-            $grupo = $porFecha[$d->toDateString()] ?? collect();
-            $dias[] = [
-                'fecha'         => $d->toDateString(),
-                'contestadas'   => $grupo->whereIn('estado', self::ESTADOS['contestada'])->count(),
-                'perdidas'      => $grupo->whereIn('estado', self::ESTADOS['perdida'])->count(),
-                'sin_respuesta' => $grupo->whereIn('estado', self::ESTADOS['sin_respuesta'])->count(),
-            ];
-        }
-
-        return $dias;
-    }
-
-    /** Número (por dígitos), cliente, trabajador o campaña. */
-    public static function buscar(Collection $llamadas, string $texto): Collection
-    {
-        $q = mb_strtolower(trim($texto));
-        if ($q === '') {
-            return $llamadas;
-        }
-        $digitos = preg_replace('/\D/', '', $q);
-
-        return $llamadas->filter(fn ($l) => ($digitos !== '' && (str_contains((string) $l['numero'], $digitos)
-                || str_contains((string) $l['origen'], $digitos)))
-            || str_contains(mb_strtolower((string) $l['cliente']), $q)
-            || str_contains(mb_strtolower((string) $l['trabajador']), $q)
-            || str_contains(mb_strtolower((string) ($l['campana'] ?? '')), $q))->values();
     }
 
     // ── Apoyo ─────────────────────────────────────────────────────────────────
@@ -186,11 +215,14 @@ class DashboardController extends Controller
         return auth()->user()->can('voip.grabaciones.escuchar') && Route::has('voip.grabaciones.show');
     }
 
-    private function tipo(Request $request): ?string
+    /** Campañas elegidas (`campanas=3,5`), solo las que existen; [] = todas. */
+    private function elegidas(Request $request, Collection $campanas): array
     {
-        $tipo = $request->get('tipo');
+        $pedidas = $request->get('campanas');
+        $pedidas = is_array($pedidas) ? $pedidas : explode(',', (string) $pedidas);
+        $existen = $campanas->pluck('id')->all();
 
-        return in_array($tipo, self::TIPOS, true) ? $tipo : null;
+        return array_values(array_intersect($existen, array_map('intval', array_filter($pedidas, 'is_numeric'))));
     }
 
     /** @return array{0: Carbon, 1: Carbon} rango pedido; por omisión los últimos 7 días, máximo MAX_DIAS */
@@ -207,8 +239,8 @@ class DashboardController extends Controller
         if ($desde->gt($hasta)) {
             [$desde, $hasta] = [$hasta->copy()->startOfDay(), $desde->copy()->endOfDay()];
         }
-        if ($desde->diffInDays($hasta) >= HistorialLlamadasService::MAX_DIAS) {
-            $desde = $hasta->copy()->subDays(HistorialLlamadasService::MAX_DIAS - 1)->startOfDay();
+        if ($desde->diffInDays($hasta) >= EstadisticasCampanas::MAX_DIAS) {
+            $desde = $hasta->copy()->subDays(EstadisticasCampanas::MAX_DIAS - 1)->startOfDay();
         }
 
         return [$desde, $hasta];

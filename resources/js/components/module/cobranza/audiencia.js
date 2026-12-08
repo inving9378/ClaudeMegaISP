@@ -4,6 +4,15 @@
 export const ESTADOS_CLIENTE = { Activo: 'Activos', Bloqueado: 'Bloqueados', Inactivo: 'Inactivos' };
 export const ESTADOS_POR_OMISION = ['Activo', 'Bloqueado'];
 
+// A qué número se le llama (6-dic). Igual que AudienciaCampana::NUMEROS y ::numerosALlamar del servidor:
+// sin el elegido, el otro; «los dos» con uno solo, ese.
+export const NUMEROS = { telefono: 'Teléfono', telefono2: 'Teléfono 2', ambos: 'Los dos' };
+export function numerosALlamar(t1, t2, eleccion) {
+    const e = NUMEROS[eleccion] ? eleccion : 'telefono';
+    const lista = e === 'telefono2' ? [t2 || t1] : (e === 'ambos' ? [t1, t2] : [t1 || t2]);
+    return lista.filter((t, i) => t && lista.indexOf(t) === i);
+}
+
 export function filtrosDe(campana) {
     const a = (campana && campana.audiencia) || {};
     const estados = Array.isArray(a.estados) ? a.estados.filter(e => e in ESTADOS_CLIENTE) : [...ESTADOS_POR_OMISION];

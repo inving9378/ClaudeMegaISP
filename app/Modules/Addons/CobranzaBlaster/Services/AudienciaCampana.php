@@ -30,6 +30,75 @@ class AudienciaCampana
     public const ESTADOS_POR_OMISION = ['Activo', 'Bloqueado'];
 
     /**
+     * A qué número se le llama (6-dic, pedido de Irving): al «Teléfono» de la ficha, al «Teléfono 2» o a
+     * los dos (una llamada a cada uno, cada una con sus reintentos). Si el cliente no tiene el elegido se
+     * le llama al otro. Se elige para toda la lista y, si se quiere, cliente por cliente al revisarla.
+     */
+    public const NUMEROS = ['telefono' => 'Teléfono', 'telefono2' => 'Teléfono 2', 'ambos' => 'Los dos'];
+
+    public const NUMERO_POR_OMISION = 'telefono';
+
+    /**
+     * Los dos teléfonos de la ficha, ya listos para marcar (10 dígitos) o null. Si el segundo es el mismo
+     * número que el primero, no cuenta como otro. Pura: probada en tests/Unit.
+     *
+     * @return array{0: ?string, 1: ?string}
+     */
+    public static function telefonosDe(?string $phone, ?string $phone2): array
+    {
+        $t1 = CobranzaLlamada::normalizarTelefono($phone);
+        $t2 = CobranzaLlamada::normalizarTelefono($phone2);
+
+        return [$t1, $t2 === $t1 ? null : $t2];
+    }
+
+    /** La elección válida (lo que no se reconoce = la de siempre). */
+    public static function eleccion(mixed $eleccion): string
+    {
+        return is_string($eleccion) && isset(self::NUMEROS[$eleccion]) ? $eleccion : self::NUMERO_POR_OMISION;
+    }
+
+    /**
+     * Los números a los que se le llama a un cliente según lo elegido. Sin el elegido, el otro; «los dos»
+     * con uno solo, ese. Pura: probada en tests/Unit.
+     *
+     * @return string[]
+     */
+    public static function numerosALlamar(?string $t1, ?string $t2, string $eleccion): array
+    {
+        $numeros = match (self::eleccion($eleccion)) {
+            'telefono2' => [$t2 ?? $t1],
+            'ambos'     => [$t1, $t2],
+            default     => [$t1 ?? $t2],
+        };
+
+        return array_values(array_unique(array_filter($numeros, fn ($n) => $n !== null && $n !== '')));
+    }
+
+    /**
+     * Lo que se eligió para cada cliente (solo los que no van con la de toda la lista), limpio: llaves de
+     * clientes de la lista y valores válidos. Pura.
+     *
+     * @param  array<int|string, mixed>  $numeros
+     * @param  int[]  $ids  los clientes de la lista
+     * @return array<int, string>
+     */
+    public static function numerosElegidos(array $numeros, string $porOmision, array $ids): array
+    {
+        $enLista = array_flip(array_map('intval', $ids));
+        $limpio = [];
+        foreach ($numeros as $id => $eleccion) {
+            $id = (int) $id;
+            if (isset($enLista[$id]) && is_string($eleccion) && isset(self::NUMEROS[$eleccion]) && $eleccion !== $porOmision) {
+                $limpio[$id] = $eleccion;
+            }
+        }
+        ksort($limpio);
+
+        return $limpio;
+    }
+
+    /**
      * Filtros limpios. Lo que no se reconoce se descarta, nunca se ensancha: una zona mal escrita
      * no se vuelve «todas las zonas».
      *
@@ -92,8 +161,12 @@ class AudienciaCampana
      *    salida con su nomenclatura vieja);
      * 3. si la ficha la escribió Nomenclatura ONU (`tipo_nomenclatura` lleno), `box_nomenclator` es el
      *    texto (D1Z54C7:3), no un id: se lee tal cual. Un número ahí no se toma por id.
+     *
+     * 4-dic: `$soloIds` = la lista de una campaña fija (esos clientes, con el estado que tengan).
+     * `$excluir`: 'todas' = sin los que ya tienen una llamada en la campaña (las que llaman una vez);
+     * 'hoy' = sin los que ya tienen una de hoy (las que cargan cada día: mañana se les vuelve a llamar).
      */
-    public function candidatos(?CobranzaCampana $campana, bool $soloDeudores, int $diasVencimiento): Collection
+    public function candidatos(?CobranzaCampana $campana, bool $soloDeudores, int $diasVencimiento, ?array $soloIds = null, string $excluir = 'todas'): Collection
     {
         $q = DB::table('clients as c')
             ->join('client_main_information as cmi', 'cmi.client_id', '=', 'c.id')
@@ -108,11 +181,13 @@ class AudienciaCampana
                     ->where(fn ($w) => $w->whereNull('n2.client_id')->orWhereColumn('n2.client_id', 'c.id'));
             })
             ->whereNull('c.deleted_at')
-            ->whereIn('cmi.estado', array_keys(self::ESTADOS))
+            ->when($soloIds === null, fn ($w) => $w->whereIn('cmi.estado', array_keys(self::ESTADOS)))
+            ->when($soloIds !== null, fn ($w) => $w->whereIn('c.id', $soloIds ?: [0]))
             ->select(
                 'c.id as client_id',
                 'cmi.estado',
                 'cmi.phone',
+                'cmi.phone2',
                 DB::raw("TRIM(CONCAT_WS(' ', NULLIF(TRIM(cmi.name), ''), NULLIF(TRIM(cmi.father_last_name), ''), NULLIF(TRIM(cmi.mother_last_name), ''))) as nombre"),
                 DB::raw('COALESCE(n1.name, n2.name, CASE WHEN cai.tipo_nomenclatura IS NOT NULL THEN cai.box_nomenclator END) as nomenclatura')
             )
@@ -128,11 +203,13 @@ class AudienciaCampana
             $q->addSelect(DB::raw('0 as monto'));
         }
 
-        if ($campana && $campana->exists) {
-            $q->whereNotExists(function ($s) use ($campana, $soloDeudores) {
+        if ($campana && $campana->exists && $excluir !== 'ninguna') {
+            $q->whereNotExists(function ($s) use ($campana, $soloDeudores, $excluir) {
                 $s->from('cobranza_llamadas')
                     ->whereColumn('cobranza_llamadas.client_id', 'c.id')
                     ->where('cobranza_llamadas.campana_id', $campana->id)
+                    ->where('cobranza_llamadas.prueba', false)
+                    ->when($excluir === 'hoy', fn ($w) => $w->where('cobranza_llamadas.created_at', '>=', now()->startOfDay()))
                     ->when($soloDeudores, fn ($w) => $w->whereNotIn('cobranza_llamadas.estado', ['pagada', 'excluida']));
             });
         }
@@ -165,7 +242,9 @@ class AudienciaCampana
             }
             $c->estado = $estado;
             $caja = self::leerNomenclatura($c->nomenclatura);
-            $telefono = CobranzaLlamada::normalizarTelefono($c->phone);
+            // Entra con cualquiera de sus dos teléfonos (6-dic: antes solo con el primero).
+            [$t1, $t2] = self::telefonosDe($c->phone, $c->phone2 ?? null);
+            $telefono = $t1 ?? $t2;
             $enLugar = self::enLugar($caja, $f);
 
             if ($telefono !== null && $enLugar) {
@@ -197,7 +276,8 @@ class AudienciaCampana
                 $clientes[] = [
                     'id'           => (int) $c->client_id,
                     'nombre'       => trim((string) $c->nombre) !== '' ? trim((string) $c->nombre) : "Cliente {$c->client_id}",
-                    'telefono'     => $telefono,
+                    'telefono'     => $t1,
+                    'telefono2'    => $t2,
                     'estado'       => $c->estado,
                     'nomenclatura' => $caja ? trim((string) $c->nomenclatura) : null,
                     'monto'        => round((float) $c->monto, 2),
@@ -227,6 +307,153 @@ class AudienciaCampana
         }
 
         return $r;
+    }
+
+    /**
+     * Lo que se le llamaría hoy a esta campaña (la lista para revisar y para cargar): la fija con su
+     * lista, la temporal con sus condiciones. Las que cargan cada día no cuentan a los que ya tienen
+     * una llamada de otro día.
+     */
+    public function vista(CobranzaCampana $campana, array $filtros, bool $soloDeudores, int $diasVencimiento, bool $conLista): array
+    {
+        $excluir = $campana->cargaCadaDia() ? 'hoy' : 'todas';
+
+        return $campana->clase === 'fija'
+            ? self::resumirFija($this->candidatos($campana, $soloDeudores, $diasVencimiento, $campana->idsFijos(), $excluir), $conLista)
+            : self::resumir($this->candidatos($campana, $soloDeudores, $diasVencimiento, null, $excluir), $filtros, $conLista);
+    }
+
+    /**
+     * La lista de una campaña fija (4-dic): los clientes elegidos con el estado que tengan (también
+     * Cancelado) y sin filtros de zona. Mismo formato que resumir() para la revisión y la carga.
+     */
+    public static function resumirFija(Collection $candidatos, bool $conLista): array
+    {
+        $porEstado = [];
+        $clientes = [];
+        $sinTelefono = 0;
+        $monto = 0.0;
+
+        foreach ($candidatos as $c) {
+            $estado = mb_convert_case(trim((string) $c->estado), MB_CASE_TITLE) ?: 'Sin estado';
+            [$t1, $t2] = self::telefonosDe($c->phone, $c->phone2 ?? null);
+            if ($t1 === null && $t2 === null) {
+                $sinTelefono++;
+                continue;
+            }
+            $porEstado[$estado] = ($porEstado[$estado] ?? 0) + 1;
+            $monto += (float) $c->monto;
+            if ($conLista) {
+                $caja = self::leerNomenclatura($c->nomenclatura);
+                $clientes[] = [
+                    'id'           => (int) $c->client_id,
+                    'nombre'       => trim((string) $c->nombre) !== '' ? trim((string) $c->nombre) : "Cliente {$c->client_id}",
+                    'telefono'     => $t1,
+                    'telefono2'    => $t2,
+                    'estado'       => $estado,
+                    'nomenclatura' => $caja ? trim((string) $c->nomenclatura) : null,
+                    'monto'        => round((float) $c->monto, 2),
+                ];
+            }
+        }
+
+        $r = [
+            'filtros'      => ['estados' => [], 'zona' => null, 'caja' => null],
+            'clientes_n'   => array_sum($porEstado),
+            'sin_telefono' => $sinTelefono,
+            'sin_caja'     => 0,
+            'monto'        => round($monto, 2),
+            'por_estado'   => $porEstado,
+            'zonas'        => [],
+        ];
+        if ($conLista) {
+            $r['clientes'] = $clientes;
+        }
+
+        return $r;
+    }
+
+    /**
+     * Buscar clientes para la lista de una campaña fija, con el estado que tengan: por número de
+     * cliente, nombre o teléfono. Varios números de cliente separados por coma o renglón traen a
+     * todos esos (para pegar una lista, p. ej. una columna de Excel).
+     *
+     * @return array<int, array{id: int, nombre: string, telefono: ?string, estado: string}>
+     */
+    public function buscarClientes(string $texto, int $limite = 20): array
+    {
+        $texto = trim($texto);
+        if ($texto === '') {
+            return [];
+        }
+
+        $q = DB::table('clients as c')
+            ->join('client_main_information as cmi', 'cmi.client_id', '=', 'c.id')
+            ->whereNull('c.deleted_at')
+            ->select('c.id', 'cmi.estado', 'cmi.phone', 'cmi.phone2',
+                DB::raw("TRIM(CONCAT_WS(' ', NULLIF(TRIM(cmi.name), ''), NULLIF(TRIM(cmi.father_last_name), ''), NULLIF(TRIM(cmi.mother_last_name), ''))) as nombre"));
+
+        // Una lista lleva coma, punto y coma o renglón: con solo espacios es un teléfono («55 1234 5678»).
+        $numeros = preg_split('/[\s,;]+/', $texto, -1, PREG_SPLIT_NO_EMPTY);
+        if (preg_match('/[,;\n]/', $texto) && count($numeros) > 1 && count(array_filter($numeros, 'ctype_digit')) === count($numeros)) {
+            // Una lista pegada de números de cliente.
+            $q->whereIn('c.id', array_slice(array_map('intval', $numeros), 0, 2000))->orderBy('c.id');
+            $limite = 2000;
+        } else {
+            $digitos = preg_replace('/\D/', '', $texto);
+            $q->where(function ($w) use ($texto, $digitos) {
+                if (ctype_digit($texto)) {
+                    $w->orWhere('c.id', (int) $texto);
+                }
+                if (strlen($digitos) >= 4) {
+                    $w->orWhereRaw("REGEXP_REPLACE(COALESCE(cmi.phone, ''), '[^0-9]', '') LIKE ?", ['%' . $digitos . '%'])
+                        ->orWhereRaw("REGEXP_REPLACE(COALESCE(cmi.phone2, ''), '[^0-9]', '') LIKE ?", ['%' . $digitos . '%']);
+                }
+                $like = '%' . str_replace(['%', '_'], ['\\%', '\\_'], $texto) . '%';
+                $w->orWhereRaw("CONCAT_WS(' ', cmi.name, cmi.father_last_name, cmi.mother_last_name) LIKE ?", [$like]);
+            });
+            $q->orderByRaw('c.id = ? DESC', [ctype_digit($texto) ? (int) $texto : 0])->orderBy('cmi.name');
+        }
+
+        return $q->limit($limite)->get()->unique('id')->map(fn ($c) => self::filaCliente($c))->values()->all();
+    }
+
+    /**
+     * Nombre, teléfono y estado de estos clientes (la lista de una fija), en el orden dado.
+     *
+     * @return array<int, array{id: int, nombre: string, telefono: ?string, estado: string}>
+     */
+    public function datosDeClientes(array $ids): array
+    {
+        $ids = array_values(array_unique(array_map('intval', $ids)));
+        $datos = [];
+        foreach (array_chunk($ids, 1000) as $lote) {
+            DB::table('clients as c')
+                ->join('client_main_information as cmi', 'cmi.client_id', '=', 'c.id')
+                ->whereIn('c.id', $lote)
+                ->select('c.id', 'cmi.estado', 'cmi.phone', 'cmi.phone2',
+                    DB::raw("TRIM(CONCAT_WS(' ', NULLIF(TRIM(cmi.name), ''), NULLIF(TRIM(cmi.father_last_name), ''), NULLIF(TRIM(cmi.mother_last_name), ''))) as nombre"))
+                ->get()
+                ->each(function ($c) use (&$datos) {
+                    $datos[(int) $c->id] ??= self::filaCliente($c);
+                });
+        }
+
+        return array_values(array_filter(array_map(fn ($id) => $datos[$id] ?? null, $ids)));
+    }
+
+    private static function filaCliente(object $c): array
+    {
+        [$t1, $t2] = self::telefonosDe($c->phone, $c->phone2 ?? null);
+
+        return [
+            'id'        => (int) $c->id,
+            'nombre'    => trim((string) $c->nombre) !== '' ? trim((string) $c->nombre) : "Cliente {$c->id}",
+            // El que se muestra: el primero o, si no tiene, el segundo (6-dic: con el segundo ya se le puede llamar).
+            'telefono'  => $t1 ?? $t2,
+            'telefono2' => $t1 !== null ? $t2 : null,
+            'estado'    => mb_convert_case(trim((string) $c->estado), MB_CASE_TITLE) ?: 'Sin estado',
+        ];
     }
 
     /** El mismo cliente con dos filas (dos nomenclaturas o dos fichas): se queda la primera. */

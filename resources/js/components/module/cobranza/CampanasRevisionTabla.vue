@@ -48,11 +48,20 @@
         <div class="crt-filtros">
             <div class="crt-chips" role="group" aria-label="Filtrar por estado del cliente">
                 <span class="crt-chips-etiqueta" aria-hidden="true">Estado</span>
-                <button v-for="e in opcionesEstado" :key="e.id" type="button" class="crt-chip" :class="`crt-chip--${e.id.toLowerCase()}`"
+                <button v-for="e in opcionesEstado" :key="e.id" type="button" class="crt-chip" :class="`crt-chip--${claseEstado(e.id)}`"
                         :aria-pressed="estados.includes(e.id) ? 'true' : 'false'" @click="alternarEstado(e.id)">
                     <span class="crt-punto" aria-hidden="true"></span>{{ e.label }}<span class="crt-chip-n">{{ n(e.n) }}</span>
                 </button>
                 <button v-if="estados.length" type="button" class="crt-enlace" @click="estados = []">Todos los estados</button>
+            </div>
+            <!-- A qué número (6-dic, pedido de Irving): para toda la lista aquí y, cliente por cliente, en su renglón. -->
+            <div v-if="conDos" class="crt-chips crt-numero" role="group" aria-label="A qué número se le llama">
+                <span class="crt-chips-etiqueta" aria-hidden="true">Se le llama al</span>
+                <button v-for="(label, id) in NUMEROS" :key="id" type="button" class="crt-chip"
+                        :aria-pressed="numero === id ? 'true' : 'false'" @click="$emit('numero-todos', id)">{{ label }}</button>
+                <span class="crt-numero-nota">
+                    {{ n(conDos) }} {{ conDos === 1 ? 'tiene' : 'tienen' }} los dos números<template v-if="elegidosN"> · {{ n(elegidosN) }} {{ elegidosN === 1 ? 'elegido' : 'elegidos' }} uno por uno</template>
+                </span>
             </div>
             <label class="crt-orden-movil">
                 <span>Ordenar</span>
@@ -131,9 +140,22 @@
                                 <span class="crt-id-movil">#{{ c.id }}</span>
                                 <span v-if="quitados[c.id]" class="crt-no-llama"><i class="fa fa-phone-slash" aria-hidden="true"></i>No se le llama</span>
                             </template>
-                            <span v-else-if="col.id === 'estado'" class="crt-estado" :class="`crt-estado--${String(c.estado).toLowerCase()}`">
+                            <span v-else-if="col.id === 'estado'" class="crt-estado" :class="`crt-estado--${claseEstado(c.estado)}`">
                                 <span class="crt-punto" aria-hidden="true"></span>{{ c.estado }}
                             </span>
+                            <template v-else-if="col.id === 'telefono'">
+                                <span v-if="!c.telefono || !c.telefono2" class="crt-tel">
+                                    {{ tel(c.telefono || c.telefono2) }}<span v-if="!c.telefono" class="crt-tel-cual">Tel. 2</span>
+                                </span>
+                                <span v-else class="crt-tels" role="group" :aria-label="`A qué número se le llama a ${c.nombre}`">
+                                    <label v-for="cual in [1, 2]" :key="cual" class="crt-tel-op" :class="{ 'crt-tel-op--no': !llamaA(c, cual) }">
+                                        <input type="checkbox" :checked="llamaA(c, cual)" :disabled="!!quitados[c.id] || (llamaA(c, cual) && soloUno(c))"
+                                               :aria-label="`Llamarle al ${cual === 1 ? 'Teléfono' : 'Teléfono 2'} ${tel(cual === 1 ? c.telefono : c.telefono2)}`"
+                                               @change="alternarNumero(c, cual)">
+                                        <span>{{ tel(cual === 1 ? c.telefono : c.telefono2) }}</span><span v-if="cual === 2" class="crt-tel-cual">Tel. 2</span>
+                                    </label>
+                                </span>
+                            </template>
                             <span v-else-if="(col.id === 'caja' || col.id === 'zona') && !c.nomenclatura" class="crt-falta">{{ col.id === 'caja' ? 'Sin caja' : 'Sin zona' }}</span>
                             <template v-else>{{ texto(col.id, c) }}</template>
                         </td>
@@ -165,7 +187,7 @@
 
 <script>
 import * as XLSX from 'xlsx';
-import { ESTADOS_CLIENTE, nombreZona } from './audiencia.js';
+import { ESTADOS_CLIENTE, nombreZona, NUMEROS, numerosALlamar } from './audiencia.js';
 
 const plano = t => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const natural = (a, b) => String(a ?? '').localeCompare(String(b ?? ''), 'es', { numeric: true, sensitivity: 'base' });
@@ -192,8 +214,14 @@ export default {
         buscar:   { type: String, default: '' },
         vista:    { type: String, default: 'todos' },
         nombre:   { type: String, default: 'campaña' },
+        // A qué número (6-dic): el de toda la lista y { id: elección } de los que van distinto.
+        numero:   { type: String, default: 'telefono' },
+        numeros:  { type: Object, default: () => ({}) },
     },
-    emits: ['alternar', 'marcar', 'update:buscar', 'update:vista'],
+    emits: ['alternar', 'marcar', 'update:buscar', 'update:vista', 'numero', 'numero-todos'],
+    setup() {
+        return { NUMEROS };
+    },
     data() {
         const ocultas = leer(COLUMNAS_KEY, []);
         const porPagina = Number(leer(POR_PAGINA_KEY, 50));
@@ -211,7 +239,7 @@ export default {
             const cols = [
                 { id: 'id', label: 'Número', valor: c => c.id, cmp: (a, b) => a - b },
                 { id: 'nombre', label: 'Cliente', valor: c => c.nombre, cmp: natural, fija: true },
-                { id: 'telefono', label: 'Teléfono', valor: c => String(c.telefono || ''), cmp: natural },
+                { id: 'telefono', label: 'Teléfono', valor: c => String(c.telefono || c.telefono2 || ''), cmp: natural },
                 { id: 'estado', label: 'Estado', valor: c => c.estado, cmp: natural },
                 { id: 'zona', label: 'Zona', valor: c => zonaDe(c.nomenclatura), cmp: natural },
                 { id: 'caja', label: 'Caja', valor: c => c.nomenclatura || '', cmp: natural },
@@ -225,7 +253,8 @@ export default {
         // El texto para buscar de cada cliente, una sola vez por lista.
         indice() {
             return this.clientes.map(c => ({
-                c, texto: plano(`${c.nombre} ${c.nomenclatura || ''}`), digitos: `${c.id} ${String(c.telefono || '').replace(/\D/g, '')}`,
+                c, texto: plano(`${c.nombre} ${c.nomenclatura || ''}`),
+                digitos: `${c.id} ${String(c.telefono || '').replace(/\D/g, '')} ${String(c.telefono2 || '').replace(/\D/g, '')}`,
             }));
         },
         filtrados() {
@@ -263,6 +292,13 @@ export default {
             const marcados = f.reduce((t, c) => t + (this.quitados[c.id] ? 0 : 1), 0);
             return marcados === f.length ? true : (marcados === 0 ? false : null);
         },
+        // Los que tienen los dos números (solo a ellos les sirve elegir).
+        conDos() {
+            return this.clientes.reduce((t, c) => t + (c.telefono && c.telefono2 ? 1 : 0), 0);
+        },
+        elegidosN() {
+            return this.clientes.reduce((t, c) => t + (c.telefono && c.telefono2 && this.numeros[c.id] ? 1 : 0), 0);
+        },
         quitadosN() {
             return this.clientes.reduce((t, c) => t + (this.quitados[c.id] ? 1 : 0), 0);
         },
@@ -275,9 +311,13 @@ export default {
             if (this.quitadosN || this.vista === 'quitados') lista.push({ id: 'quitados', label: 'Quitados', n: this.quitadosN });
             return lista;
         },
+        // Los de siempre en su orden y, en una lista fija (4-dic), también los demás estados que traiga (Cancelado…).
         opcionesEstado() {
-            return Object.keys(ESTADOS_CLIENTE)
-                .map(e => ({ id: e, label: ESTADOS_CLIENTE[e], n: this.clientes.filter(c => c.estado === e).length }))
+            const cuenta = {};
+            for (const c of this.clientes) cuenta[c.estado] = (cuenta[c.estado] || 0) + 1;
+            const otros = Object.keys(cuenta).filter(e => !(e in ESTADOS_CLIENTE)).sort(natural);
+            return [...Object.keys(ESTADOS_CLIENTE), ...otros]
+                .map(e => ({ id: e, label: ESTADOS_CLIENTE[e] || e, n: cuenta[e] || 0 }))
                 .filter(e => e.n > 0 || this.estados.includes(e.id));
         },
     },
@@ -292,11 +332,30 @@ export default {
     },
     methods: {
         n(x) { return Number(x || 0).toLocaleString('es-MX'); },
+        claseEstado(e) { return plano(e).replace(/[^a-z]+/g, '-'); },
+        tel(t) {
+            const d = String(t || '').replace(/\D/g, '');
+            return d.length === 10 ? `${d.slice(0, 2)} ${d.slice(2, 6)} ${d.slice(6)}` : (t || '—');
+        },
+        // Los números a los que se le llama a este cliente.
+        numerosDe(c) {
+            return numerosALlamar(c.telefono, c.telefono2, this.numeros[c.id] || this.numero);
+        },
+        llamaA(c, cual) {
+            const t = cual === 1 ? c.telefono : c.telefono2;
+            return !!t && this.numerosDe(c).includes(t);
+        },
+        soloUno(c) {
+            return this.numerosDe(c).length < 2;
+        },
+        alternarNumero(c, cual) {
+            const uno = cual === 1 ? !this.llamaA(c, 1) : this.llamaA(c, 1);
+            const dos = cual === 2 ? !this.llamaA(c, 2) : this.llamaA(c, 2);
+            if (!uno && !dos) return;   // al menos uno: para no llamarle, se le quita la casilla de la izquierda
+            this.$emit('numero', { id: c.id, eleccion: uno && dos ? 'ambos' : (uno ? 'telefono' : 'telefono2') });
+        },
         texto(col, c) {
-            if (col === 'telefono') {
-                const d = String(c.telefono || '').replace(/\D/g, '');
-                return d.length === 10 ? `${d.slice(0, 2)} ${d.slice(2, 6)} ${d.slice(6)}` : (c.telefono || '—');
-            }
+            if (col === 'telefono') return this.tel(c.telefono);
             if (col === 'zona') return c.nomenclatura ? nombreZona(zonaDe(c.nomenclatura)) : 'Sin zona';
             if (col === 'caja') return c.nomenclatura || 'Sin caja';
             if (col === 'monto') return Number(c.monto || 0).toLocaleString('es-MX', { style: 'currency', currency: 'MXN' });
@@ -351,8 +410,10 @@ export default {
                 const fila = {};
                 for (const col of cols) {
                     fila[col.label] = col.id === 'monto' ? Number(c.monto || 0) : (col.id === 'id' ? c.id : this.texto(col.id, c));
+                    if (col.id === 'telefono') fila['Teléfono 2'] = c.telefono2 ? this.tel(c.telefono2) : '';
                 }
                 fila['Se le llama'] = this.quitados[c.id] ? 'No' : 'Sí';
+                fila['Se le llama al'] = this.quitados[c.id] ? '' : this.numerosDe(c).map(t => this.tel(t)).join(' y ');
                 return fila;
             });
             const libro = XLSX.utils.book_new();
@@ -453,6 +514,19 @@ export default {
 .crt-orden-movil { display: none; align-items: center; gap: 8px; margin: 0; font-size: 12.5px; color: var(--cp-tenue); }
 .crt-orden-movil .cp-campo { width: auto; min-height: 34px; padding: 4px 8px; }
 
+/* A qué número: «Se le llama al» y, en el renglón, una casilla por número (6-dic). */
+.crt-numero-nota { font-size: 12.5px; color: var(--cp-tenue); }
+.crt-tel { display: inline-flex; align-items: baseline; gap: 6px; }
+.crt-tels { display: inline-grid; gap: 4px; }
+.crt-tel-op { display: inline-flex; align-items: center; gap: 7px; margin: 0; cursor: pointer; }
+.crt-tel-op input { width: 15px; height: 15px; margin: 0; accent-color: var(--cp-acento); cursor: pointer; }
+.crt-tel-op input:disabled { cursor: default; }
+.crt-tel-op--no > span:first-of-type { color: var(--cp-tenue); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--cp-tenue) 60%, transparent); }
+.crt-tel-cual {
+    padding: 0 6px; border-radius: 999px; background: var(--cp-cabecera); border: 1px solid var(--cp-borde);
+    font-size: 11px; font-weight: 600; color: var(--cp-tenue); white-space: nowrap;
+}
+
 /* Los colores de estado del cliente son los de todo el sistema: verde, rojo y ámbar. */
 .crt-punto { width: 7px; height: 7px; flex: none; border-radius: 50%; background: currentColor; }
 .crt-chip--activo .crt-punto, .crt-estado--activo { color: #15803d; }
@@ -461,6 +535,8 @@ export default {
 .cd-dark .crt-chip--activo .crt-punto, .cd-dark .crt-estado--activo { color: #86efac; }
 .cd-dark .crt-chip--bloqueado .crt-punto, .cd-dark .crt-estado--bloqueado { color: #fca5a5; }
 .cd-dark .crt-chip--inactivo .crt-punto, .cd-dark .crt-estado--inactivo { color: #fcd34d; }
+.crt-chip--cancelado .crt-punto, .crt-estado--cancelado { color: #64748b; }
+.cd-dark .crt-chip--cancelado .crt-punto, .cd-dark .crt-estado--cancelado { color: #94a3b8; }
 
 /* ── Tabla ───────────────────────────────────────────────────────────────── */
 .crt-tabla { width: 100%; border-collapse: separate; border-spacing: 0; color: var(--cp-tinta); font-size: 13.5px; }

@@ -10,6 +10,8 @@
         <cobranza-dashboard
             base-url="{{ url('/cobranza/dashboard') }}"
             grabaciones-url="{{ url('/voip/grabaciones') }}"
+            campanas-url="{{ url('/cobranza/campanas') }}"
+            voip-url="{{ url('/cobranza/voip') }}"
             :puede-escuchar="{{ $puedeEscuchar ? 'true' : 'false' }}"
         ></cobranza-dashboard>
     </div>
