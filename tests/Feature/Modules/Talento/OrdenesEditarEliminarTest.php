@@ -2,6 +2,8 @@
 
 namespace Tests\Feature\Modules\Talento;
 
+use App\Services\Supervision\AlcanceSupervisionService;
+use App\Modules\Addons\Talento\Services\AlcanceOrdenesService;
 use App\Models\Task;
 use App\Models\User;
 use App\Modules\Addons\Talento\Models\TalentoColaborador;
@@ -37,6 +39,13 @@ class OrdenesEditarEliminarTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        // Desde #1915 (20-nov) cada quien ve las órdenes de su equipo; aquí se prueba editar y eliminar, no ese alcance
+        // (lo prueba AlcanceAccionesOrdenesSupervisorTest): quien gestiona ve las de todos.
+        $this->app->instance(AlcanceOrdenesService::class, new class(app(AlcanceSupervisionService::class)) extends AlcanceOrdenesService {
+            public function colaboradorIdsVisibles(?User $usuario = null): ?array { return null; }
+
+            public function colaboradorIdsDelEquipo(?User $usuario = null): ?array { return null; }
+        });
         $this->withoutMiddleware(\App\Http\Middleware\VerifyCsrfToken::class);
 
         foreach (['talento.ordenes.editar', 'talento.ordenes.eliminar', ...self::VER] as $p) {

@@ -319,7 +319,7 @@
                 </template>
                 <div class="form-text">El líder queda como responsable de la orden; los demás la ven en su «Mi día» y reciben aviso. Hasta {{ asignacionEquipo.max }} personas. {{ textoReparto }}</div>
               </div>
-              <div v-if="equipo.activo && !bloqueAsignacion" class="col-12 position-relative">
+              <div v-if="auxiliaresActivos && !bloqueAsignacion" class="col-12 position-relative">
                 <label class="form-label" for="no_aux">Auxiliares <span class="text-muted small">(opcional, hasta {{ equipo.max_auxiliares }})</span></label>
                 <div v-if="createModal.auxiliares.length" class="d-flex flex-wrap gap-1 mb-1">
                   <span v-for="a in createModal.auxiliares" :key="a.id" class="ord-aux">
@@ -1132,7 +1132,7 @@ export default {
       listaColAbierta: false,
       colCloseTimeout: null,
       // #1325: órdenes en equipo (lo dice GET /talento/api/ordenes/asignacion) y el buscador de auxiliares.
-      equipo: { activo: false, max_auxiliares: 5, reparto: { activo: false, responsable: 100, auxiliar: 100 } },
+      equipo: { activo: false, planta_externa: false, max_auxiliares: 5, reparto: { activo: false, responsable: 100, auxiliar: 100 } },
       // #1200 Fase E3: equipos y personas del área del tipo elegido (bloque «Asignación»).
       asignacionEquipo: { tipoId: null, area: null, equipos: [], personas: [], max: 6 },
       auxSearch: '',
@@ -1161,6 +1161,10 @@ export default {
     },
     // #1325: cómo se pagan los puntos con auxiliares, tal como está configurado hoy.
     textoReparto() {
+      // 8-dic-2026: las de planta externa valen 0 puntos; la cuadrilla solo cuenta para tiempos, eficiencia y calidad.
+      if (this.esPlantaExterna) {
+        return 'Cada uno la ve en su app y cuenta para sus tiempos, su eficiencia y su calificación. El pago no cambia: estas órdenes no suman puntos.';
+      }
       const r = this.equipo.reparto || {};
       if (r.activo) {
         // Regla de Irving (#1325): el % de auxiliares se reparte entre ellos; la orden nunca paga más del 100 %.
@@ -1260,12 +1264,14 @@ export default {
         .map(f => ({ familia: f || 'Sin familia', tipos: grupos[f] }));
     },
     esPlantaExterna() { return this.selectedType?.area === 'planta_externa'; },
+    // #1325 y 8-dic-2026: auxiliares con las órdenes en equipo encendidas o, en planta externa, con su propio interruptor.
+    auxiliaresActivos() { return this.equipo.activo || (this.equipo.planta_externa && this.esPlantaExterna); },
     // #1200 Fase E3: el bloque «Asignación» sale al crear una orden de un tipo con área, si las órdenes
     // en equipo están activas y el usuario tiene talento.work_orders.assign_team. Si no, todo es como antes.
     puedeAsignarEquipo() { return new Permission(this.permisosOrdenes).canDo('talento.work_orders.assign_team'); },
     tipoParaAsignacion() { return this.createModal.show && !this.createModal.editId ? this.createModal.type_id : null; },
     bloqueAsignacion() {
-      return !this.createModal.editId && this.esPlantaExterna && this.equipo.activo && this.puedeAsignarEquipo
+      return !this.createModal.editId && this.esPlantaExterna && this.auxiliaresActivos && this.puedeAsignarEquipo
         && !!this.asignacionEquipo.area && this.asignacionEquipo.tipoId === this.createModal.type_id;
     },
     equipoSel() { return this.asignacionEquipo.equipos.find(e => e.id === this.createModal.equipo_id) || null; },
@@ -1589,7 +1595,7 @@ export default {
       this.asignacionEquipo = { tipoId: null, area: null, equipos: [], personas: [], max: 6 };
       Object.assign(this.createModal, { modo: null, equipo_id: null, personas: [] });
       const tipo = this.types.find(t => t.id === tipoId);
-      if (!tipo || tipo.area !== 'planta_externa' || !tipo.talento_area_id || !this.equipo.activo || !this.puedeAsignarEquipo) return;
+      if (!tipo || tipo.area !== 'planta_externa' || !tipo.talento_area_id || !(this.equipo.activo || this.equipo.planta_externa) || !this.puedeAsignarEquipo) return;
       try {
         const { data } = await axios.get('/talento/api/equipos-asignables', { params: { type_id: tipoId } });
         if (this.createModal.type_id !== tipoId || !data?.area) return;
@@ -1834,7 +1840,7 @@ export default {
       if (estimado === false) { this.createModal.error = 'Revisa el tiempo estimado: escribe las horas, p. ej. 1.5.'; return; }
       if (estimado) payload.estimado_minutos = estimado;
       if (this.createModal.pin) payload.hallazgo_ids = [this.createModal.pin.hallazgo_id];
-      if (this.equipo.activo && this.createModal.auxiliares.length) payload.auxiliares = this.createModal.auxiliares.map(a => a.id);
+      if (this.auxiliaresActivos && this.createModal.auxiliares.length) payload.auxiliares = this.createModal.auxiliares.map(a => a.id);
       // #1200 Fase E3: con equipo, los integrantes los pone el servidor; con personas, van como auxiliares.
       if (this.bloqueAsignacion) {
         payload.modo_asignacion = this.createModal.modo;
@@ -2124,7 +2130,7 @@ export default {
       if (estimado === false) { m.error = 'Revisa el tiempo estimado: escribe las horas, p. ej. 1.5.'; return; }
       payload.estimado_minutos = estimado;
       // #1325: con órdenes en equipo se mandan siempre (vacío = quitar a todos los auxiliares).
-      if (this.equipo.activo) payload.auxiliares = (m.auxiliares || []).map(a => a.id);
+      if (this.auxiliaresActivos) payload.auxiliares = (m.auxiliares || []).map(a => a.id);
       // #1200: planta externa manda el cliente de referencia (sin prospecto) y, con plantilla,
       // todos sus campos de creación.
       if (this.esPlantaExterna) {

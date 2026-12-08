@@ -244,7 +244,8 @@ class AsignacionEquipoOrdenesTest extends TestCase
         $this->servicio()->desactivar($grande, null);
         $this->crear($admin, ['colaborador_id' => $miembros[0]->id, 'equipo_id' => $grande->id])->assertStatus(422);
 
-        config(['unificacion.interruptores.ordenes_equipo' => false]);
+        // 8-dic-2026: planta externa tiene su propio interruptor (ordenes_equipo_planta_externa); apagados los dos.
+        config(['unificacion.interruptores.ordenes_equipo' => false, 'unificacion.interruptores.ordenes_equipo_planta_externa' => false]);
         $this->crear($admin, ['colaborador_id' => $this->a->id, 'equipo_id' => $this->equipo->id])
             ->assertStatus(422)->assertJsonPath('error', 'Las órdenes en equipo todavía no están activas.');
     }

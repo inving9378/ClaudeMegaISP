@@ -146,7 +146,8 @@ class EquipoOrdenAppTest extends TestCase
     public function test_con_las_ordenes_en_equipo_apagadas_no_se_muestra_equipo(): void
     {
         $taskId = $this->crearOrden(['colaborador_id' => $this->lider->id, 'equipo_id' => $this->equipo->id, 'modo_asignacion' => 'equipo']);
-        config(['unificacion.interruptores.ordenes_equipo' => false]);
+        // 8-dic-2026: planta externa tiene su propio interruptor (ordenes_equipo_planta_externa); apagados los dos.
+        config(['unificacion.interruptores.ordenes_equipo' => false, 'unificacion.interruptores.ordenes_equipo_planta_externa' => false]);
 
         $this->assertArrayNotHasKey('equipo_trabajo', $this->enMiDia($this->lider, $taskId));
         $this->assertNull($this->detalle($this->lider, $taskId)['equipo_trabajo']);

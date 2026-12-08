@@ -162,14 +162,9 @@ class TrayectosService
             return [];
         }
 
-        return DB::table('talento_calificaciones_trabajo as c')
-            ->join('tasks as t', 't.id', '=', 'c.tarea_id')
-            ->whereIn('c.colaborador_id', $colaboradorIds)
-            ->whereBetween('t.validated_at', [$desde, $hasta])
-            ->groupBy('c.colaborador_id')
-            ->selectRaw('c.colaborador_id, AVG(c.calificacion) promedio, COUNT(*) n')
-            ->get()
-            ->mapWithKeys(fn ($r) => [(int) $r->colaborador_id => ['promedio' => round((float) $r->promedio, 1), 'calificadas' => (int) $r->n]])
+        // 8-dic-2026: con la nota de las órdenes en que fue de la cuadrilla, igual que el bono (CalificacionTrabajoService).
+        return collect(app(CalificacionTrabajoService::class)->notasDe($colaboradorIds, $desde, $hasta))
+            ->map(fn ($notas) => ['promedio' => round(array_sum($notas) / count($notas), 1), 'calificadas' => count($notas)])
             ->all();
     }
 

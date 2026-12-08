@@ -97,7 +97,8 @@ class TalentoMobilePinesController extends Controller
             'personas' => $this->personas($user),
             // 27-nov-2026 (jefe de planta externa): «Varias personas» en la app (un responsable y auxiliares de planta
             // externa), solo si las órdenes en equipo están prendidas; apagadas, store() rechaza los auxiliares.
-            'varias_personas' => OrdenEquipo::activo(),
+            // 8-dic-2026: en planta externa basta su propio interruptor (ordenes_equipo_planta_externa).
+            'varias_personas' => OrdenEquipo::activoEnPlantaExterna(),
         ]);
     }
 

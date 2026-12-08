@@ -96,8 +96,9 @@ class HealthBonusService
      */
     public function evaluateTask(Task $task): TalentoHealthBonusLog
     {
-        // Resolve colaborador via task_user pivot
-        $userId      = $task->users()->value('users.id');
+        // Resolve colaborador via task_user pivot. 8-dic-2026: con cuadrilla (planta externa), el responsable y no
+        // el primero que devuelva la base, para que el bono no cambie de persona por tener auxiliares.
+        $userId      = \App\Modules\Addons\Talento\Support\OrdenEquipo::responsableUserId($task);
         $colaborador = $userId ? TalentoColaborador::where('user_id', $userId)->first() : null;
 
         if (! $colaborador) {

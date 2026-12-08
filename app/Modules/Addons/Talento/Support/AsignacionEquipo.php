@@ -45,7 +45,7 @@ final class AsignacionEquipo
     public static function equiposPara(User $usuario, TalentoWorkOrderType $tipo): Collection
     {
         $area = $tipo->talento_area_id ? TalentoArea::find($tipo->talento_area_id) : null;
-        if (! OrdenEquipo::activo() || ! $area || ! $area->active || ! self::puedeAsignar($usuario, $area)) {
+        if (! OrdenEquipo::activo($tipo) || ! $area || ! $area->active || ! self::puedeAsignar($usuario, $area)) {
             return collect();
         }
 
@@ -71,7 +71,7 @@ final class AsignacionEquipo
      */
     public static function resolver(User $usuario, TalentoWorkOrderType $tipo, int $equipoId, int $liderColaboradorId): array
     {
-        if (! OrdenEquipo::activo()) {
+        if (! OrdenEquipo::activo($tipo)) {
             return ['error' => 'Las órdenes en equipo todavía no están activas.', 'status' => 422];
         }
         if (! $usuario->can(self::PERMISO)) {

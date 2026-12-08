@@ -146,7 +146,7 @@ class OrdenTrabajoUnifiedService
         if ($tomar) {
             OrdenEquipo::asignar($task, $userId, $auxiliares);
             $accion = 'tomó';
-        } elseif (! OrdenEquipo::activo()) {
+        } elseif (! OrdenEquipo::activo($task)) {
             $task->users()->syncWithoutDetaching([$userId]);
             $accion = 'se sumó a';
         } elseif (count($auxiliares) < OrdenEquipo::MAX_AUXILIARES) {
@@ -424,8 +424,8 @@ class OrdenTrabajoUnifiedService
     private function equipoTrabajoDeTarea(Task $task, ?int $userId = null): ?array
     {
         // Con las órdenes en equipo apagadas (así sube a producción) la orden es de una persona, como
-        // en la lista de «Mi día» (conResumenEquipo).
-        if (! OrdenEquipo::activo()) {
+        // en la lista de «Mi día» (conResumenEquipo). Las de planta externa tienen su propio interruptor (8-dic-2026).
+        if (! OrdenEquipo::activo($task)) {
             return null;
         }
         $equipo     = $this->equipoDeTarea($task);
@@ -459,7 +459,9 @@ class OrdenTrabajoUnifiedService
     private function conResumenEquipo(array $ordenes): array
     {
         $ids = collect($ordenes)->where('origen', 'task')->pluck('id')->map(fn ($id) => (int) $id)->unique()->values()->all();
-        if (! $ids || ! OrdenEquipo::activo()) {
+        // 8-dic-2026: con las órdenes en equipo generales apagadas, solo las de planta externa llevan cuadrilla.
+        $ids = OrdenEquipo::idsConEquipo($ids);
+        if (! $ids) {
             return $ordenes;
         }
 
@@ -2277,7 +2279,7 @@ class OrdenTrabajoUnifiedService
             $item['velocidad'] = app(VelocidadClienteService::class)->resumen('task', $task->id);
             // 2-dic-2026 (jefe de planta externa): estimado contra real y por qué tardó más.
             $item['tiempo'] = app(TiemposOrdenService::class)->resumen($task, null);
-            if (app(OrderParticipantsService::class)->activo()) {
+            if (app(OrderParticipantsService::class)->activoPara('task', $task->id)) {
                 $item['participantes'] = app(OrderParticipantsService::class)->listar('task', $task->id);
             }
             return $item;

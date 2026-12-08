@@ -9,10 +9,11 @@ use App\Modules\Addons\Talento\Models\TalentoColaborador;
 use App\Modules\Addons\Talento\Models\TalentoLedgerEntry;
 use App\Modules\Addons\Talento\Models\TalentoWeeklyRule;
 use App\Modules\Addons\Talento\Support\OrdenEquipo;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Calidad del trabajo calificada por el supervisor (18-nov-2026, F2c, decisión de David): al validar una orden
- * le pone de 1 a 5 al responsable. Si la regla de sueldo del puesto trae bono_calificacion, la semana paga ese
+ * le pone de 1 a 5 al responsable. Desde el 8-dic-2026 la nota cuenta también para su cuadrilla (notasDe). Si la regla de sueldo del puesto trae bono_calificacion, la semana paga ese
  * bono cuando el promedio de sus órdenes calificadas (validadas en la semana) llega a calificacion_minima.
  * Las órdenes validadas sin calificación no cuentan para el promedio (la app la manda desde la 1.34).
  */
@@ -64,11 +65,7 @@ class CalificacionTrabajoService
             return;
         }
 
-        $notas = TalentoCalificacionTrabajo::where('colaborador_id', $colaborador->id)
-            ->whereIn('tarea_id', Task::whereNotNull('validated_at')
-                ->whereBetween('validated_at', [$window['start_instant'], $window['end_instant']])
-                ->select('id'))
-            ->pluck('calificacion');
+        $notas = collect($this->notasDe([$colaborador->id], $window['start_instant'], $window['end_instant'])[$colaborador->id] ?? []);
         if ($notas->isEmpty()) {
             return;
         }
@@ -91,6 +88,42 @@ class CalificacionTrabajoService
             'notes'          => "Calidad del trabajo: promedio {$promedio} en {$notas->count()} órdenes (mínimo {$minimo}).",
             'created_by'     => User::systemBot()?->id,
         ]);
+    }
+
+    /**
+     * Las estrellas que cuentan para cada persona, de las órdenes validadas entre $desde y $hasta: las de sus órdenes
+     * como responsable y, desde el 8-dic-2026, también las de las órdenes en que fue de la cuadrilla (task_user). La
+     * orden se califica una vez y la nota es de todos los que la hicieron.
+     *
+     * @return array<int, int[]> colaborador_id => calificaciones
+     */
+    public function notasDe(array $colaboradorIds, $desde, $hasta): array
+    {
+        if (! $colaboradorIds) {
+            return [];
+        }
+        $usuarios = TalentoColaborador::whereIn('id', $colaboradorIds)->whereNotNull('user_id')->pluck('id', 'user_id');
+        $filas = DB::table('talento_calificaciones_trabajo as c')
+            ->join('tasks as t', 't.id', '=', 'c.tarea_id')
+            ->whereBetween('t.validated_at', [$desde, $hasta])
+            ->where(fn ($q) => $q->whereIn('c.colaborador_id', $colaboradorIds)
+                ->orWhereExists(fn ($e) => $e->from('task_user as tu')->whereColumn('tu.task_id', 'c.tarea_id')
+                    ->whereIn('tu.user_id', $usuarios->keys())))
+            ->get(['c.tarea_id', 'c.colaborador_id', 'c.calificacion']);
+        $miembros = DB::table('task_user')->whereIn('task_id', $filas->pluck('tarea_id'))->whereIn('user_id', $usuarios->keys())
+            ->get(['task_id', 'user_id'])->groupBy('task_id');
+
+        $notas = [];
+        foreach ($filas as $f) {
+            $de = collect([(int) $f->colaborador_id])
+                ->merge(($miembros[$f->tarea_id] ?? collect())->map(fn ($m) => (int) $usuarios[$m->user_id]))
+                ->unique()->intersect($colaboradorIds);
+            foreach ($de as $id) {
+                $notas[$id][] = (int) $f->calificacion;
+            }
+        }
+
+        return $notas;
     }
 
     private function responsable(Task $task): ?TalentoColaborador

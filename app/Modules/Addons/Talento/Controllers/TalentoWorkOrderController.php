@@ -518,7 +518,7 @@ class TalentoWorkOrderController extends Controller
         // #1200 Fase E3: con equipo fijo, los auxiliares son los integrantes de hoy menos el líder.
         $auxiliares = $asignacion
             ? $asignacion['auxiliares']
-            : OrdenEquipo::resolverAuxiliares($data['auxiliares'] ?? [], $colaborador->id);
+            : OrdenEquipo::resolverAuxiliares($data['auxiliares'] ?? [], $colaborador->id, $type);
         if (is_string($auxiliares)) {
             return $this->rechazo(['auxiliares' => $auxiliares]);
         }
@@ -1256,6 +1256,8 @@ class TalentoWorkOrderController extends Controller
             // #1325: si se pueden poner auxiliares y cómo se reparten los puntos (para avisarlo al asignar).
             'equipo'    => [
                 'activo'         => OrdenEquipo::activo(),
+                // 8-dic-2026: en las órdenes de planta externa se pueden poner auxiliares aunque «activo» esté apagado.
+                'planta_externa' => OrdenEquipo::activoEnPlantaExterna(),
                 'max_auxiliares' => OrdenEquipo::MAX_AUXILIARES,
                 'reparto'        => OrdenEquipo::reparto(),
             ],

@@ -2,22 +2,49 @@
 
 namespace App\Modules\Addons\Talento\Services;
 
+use App\Models\Task;
+use App\Modules\Addons\Talento\Support\OrdenEquipo;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /**
  * UNI-T D8 — responsable principal + participantes de una orden. Solo datos: el pago no lo lee.
- * Detrás de unificacion.interruptores.participantes_d8.
+ * Detrás de unificacion.interruptores.participantes_d8, y en planta externa también de ordenes_equipo_planta_externa.
  */
 class OrderParticipantsService
 {
+    /**
+     * El interruptor general. Es el que mira el pago (ReconocimientoPorRolService): las cuadrillas de planta externa
+     * (activoPara) no lo encienden.
+     */
     public function activo(): bool
+    {
+        return (bool) config('unificacion.interruptores.participantes_d8') && $this->hayTabla();
+    }
+
+    public function hayTabla(): bool
     {
         // #2222: se pregunta varias veces por orden en los listados; solo se recuerda el «sí».
         static $hayTabla = false;
 
-        return (bool) config('unificacion.interruptores.participantes_d8')
-            && ($hayTabla = $hayTabla || Schema::hasTable('talento_order_participants'));
+        return $hayTabla = $hayTabla || Schema::hasTable('talento_order_participants');
+    }
+
+    /**
+     * Si se guardan y se leen los participantes de esta orden: con el interruptor general, de cualquiera; sin él, de
+     * las órdenes de planta externa con cuadrilla (8-dic-2026, OrdenEquipo::dePlantaExterna).
+     */
+    public function activoPara(string $origen, int $id): bool
+    {
+        if ($this->activo()) {
+            return true;
+        }
+        if ($origen !== 'task' || ! OrdenEquipo::plantaExternaActiva()) {
+            return false;
+        }
+        static $deTarea = [];
+
+        return $deTarea[$id] ??= (($task = Task::find($id, ['id', 'talento_type_id'])) !== null && OrdenEquipo::dePlantaExterna($task));
     }
 
     /** #1200 Fase E3: ¿la tabla ya trae la copia de equipo de origen y quién asignó? */
@@ -31,7 +58,7 @@ class OrderParticipantsService
     /** Lista ordenada (principal primero). Si no hay filas guardadas, deriva de task_user (el primero = principal) sin escribir. */
     public function listar(string $origen, int $id): array
     {
-        if (! $this->activo()) {
+        if (! $this->activoPara($origen, $id)) {
             return [];
         }
         $filas = DB::table('talento_order_participants as p')
@@ -60,7 +87,7 @@ class OrderParticipantsService
      */
     public function fijar(string $origen, int $id, int $principalUserId, array $participantes = [], array $copia = []): void
     {
-        if (! $this->activo()) {
+        if (! $this->activoPara($origen, $id)) {
             return;
         }
         DB::transaction(function () use ($origen, $id, $principalUserId, $participantes, $copia) {

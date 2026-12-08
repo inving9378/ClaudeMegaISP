@@ -301,27 +301,27 @@ class AreasEquiposPlantaExternaTest extends TestCase
 
     // ── E6: familias de tipos ────────────────────────────────────────────────────────────────
 
-    public function test_el_borrador_de_mantenimiento_existe_inactivo_con_su_campo_modalidad(): void
+    // 26-nov-2026: el borrador de #1200 E6 se encendió y perdió el «(borrador)» (migración activa_mantenimiento_de_planta_externa).
+    public function test_mantenimiento_existe_encendido_con_su_campo_modalidad(): void
     {
-        $tipo = TalentoWorkOrderType::where('name', 'Mantenimiento preventivo y correctivo (borrador)')->first();
+        $tipo = TalentoWorkOrderType::where('area', 'planta_externa')->where('name', 'Mantenimiento preventivo y correctivo')->first();
 
-        $this->assertNotNull($tipo, 'La migración crea el borrador de la familia que no tiene tipo.');
-        $this->assertFalse($tipo->active);
-        $this->assertSame('planta_externa', $tipo->area);
+        $this->assertNotNull($tipo, 'Las migraciones crean el tipo de la familia que no lo tenía y lo encienden.');
+        $this->assertTrue((bool) $tipo->active);
         $this->assertSame('Mantenimiento preventivo y correctivo', $tipo->familia);
         $this->assertSame(0, (int) $tipo->points);
         $this->assertFalse((bool) $tipo->is_billable);
 
         $plantilla = TalentoWorkOrderTemplate::where('type_id', $tipo->id)->first();
         $this->assertNotNull($plantilla);
-        $this->assertFalse($plantilla->active);
+        $this->assertTrue((bool) $plantilla->active);
         $esquema = EsquemaCamposOrden::normalizarEsquema($plantilla->fields);
         $this->assertSame([], $esquema['errors'], 'El campo «Modalidad» respeta el formato de las plantillas.');
         $this->assertSame(['modalidad'], array_column($esquema['fields'], 'key'));
         $campo = $esquema['fields'][0];
         $this->assertSame(['seleccion', 'creacion', true, ['Preventivo', 'Correctivo']], [$campo['type'], $campo['when'], $campo['required'], $campo['options']]);
-        // Ningún otro borrador: las demás familias ya tienen tipo (decisión de Irving).
-        $this->assertSame(1, TalentoWorkOrderType::where('name', 'like', '%(borrador)')->count());
+        // Ya no queda ningún borrador.
+        $this->assertSame(0, TalentoWorkOrderType::where('name', 'like', '%(borrador)')->count());
     }
 
     public function test_la_familia_se_guarda_desde_plantillas_de_orden_y_solo_acepta_las_4(): void

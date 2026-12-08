@@ -179,7 +179,7 @@ class OrdenPendienteService
             $auxDespues = $auxAntes;
             if (array_key_exists('auxiliares', $data) && is_array($data['auxiliares'])) {
                 $responsableColId = $colabNuevo?->id ?? (int) TalentoColaborador::where('user_id', $usuarioAnterior?->id)->value('id');
-                $resueltos = OrdenEquipo::resolverAuxiliares($data['auxiliares'], $responsableColId);
+                $resueltos = OrdenEquipo::resolverAuxiliares($data['auxiliares'], $responsableColId, $tipoFinal);
                 if (is_string($resueltos)) {
                     return $this->falla(422, $resueltos);
                 }
