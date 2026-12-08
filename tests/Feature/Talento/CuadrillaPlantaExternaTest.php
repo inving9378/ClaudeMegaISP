@@ -26,8 +26,8 @@ use Tests\CreatesApplication;
 /**
  * 8-dic-2026 (decisión de David): el encargado de planta externa manda a una persona, a dos o a una cuadrilla con su
  * líder, aunque las órdenes en equipo generales sigan apagadas (ordenes_equipo_planta_externa). El pago no cambia
- * (esas órdenes valen 0 puntos); la calificación de la orden cuenta para todos los de la cuadrilla. Las órdenes de
- * cliente siguen siendo de una persona. Datos sintéticos; correr SOLO por nombre de archivo contra megaisp_test.
+ * (esas órdenes valen 0 puntos); la calificación de la orden cuenta para todos los de la cuadrilla y «Iniciar» arranca
+ * el reloj de toda la cuadrilla. Las órdenes de cliente siguen siendo de una persona. Datos sintéticos; correr SOLO por nombre de archivo contra megaisp_test.
  */
 class CuadrillaPlantaExternaTest extends TestCase
 {
@@ -209,5 +209,58 @@ class CuadrillaPlantaExternaTest extends TestCase
             'Las órdenes en equipo todavía no están activas.',
             OrdenEquipo::resolverAuxiliares([$this->apoyo->id], $this->lider->id, $instalacion)
         );
+    }
+
+    private function inicioSuDia(TalentoColaborador $c): void
+    {
+        DB::table('talento_attendances')->insert([
+            'colaborador_id' => $c->id, 'check_in_at' => now()->subHour(), 'check_out_at' => null,
+            'day_type' => 'worked', 'status' => 'open', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+    }
+
+    private function relojCorriendo(TalentoColaborador $c, int $taskId): bool
+    {
+        return DB::table('talento_orden_tiempos')->where('tarea_id', $taskId)->where('user_id', $c->user_id)->whereNull('fin_at')->exists();
+    }
+
+    // 8-dic-2026 (decisión de David): «Iniciar» arranca el reloj de toda la cuadrilla.
+    public function test_iniciar_arranca_el_reloj_de_la_cuadrilla_sin_mover_a_quien_esta_en_otra_orden(): void
+    {
+        $ocupado = $this->colaborador('Ocupado');
+        Sanctum::actingAs($this->jefe());
+        $taskId = (int) $this->pedirOrden([
+            'colaborador_id' => $this->lider->id, 'auxiliares' => [$this->apoyo->id, $this->tercero->id, $ocupado->id], 'modo_asignacion' => 'personas',
+        ])->assertCreated()->json('id');
+        foreach ([$this->lider, $this->apoyo, $ocupado] as $c) {
+            $this->inicioSuDia($c);
+        }
+        // «Ocupado» ya trae corriendo el reloj de otra orden; «Pedro» (tercero) no ha iniciado su día.
+        $otra = DB::table('tasks')->insertGetId([
+            'title' => 'Otra orden sintética', 'status' => 'InProgress', 'tipo' => 'campo', 'talento_type_id' => $this->tipo->id,
+            'start_date' => now()->toDateString(), 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        DB::table('talento_orden_tiempos')->insert(['tarea_id' => $otra, 'user_id' => $ocupado->user_id, 'inicio_at' => now()->subMinutes(20), 'created_at' => now(), 'updated_at' => now()]);
+
+        Sanctum::actingAs(User::find($this->lider->user_id));
+        $this->postJson("/talento/api/ots/{$taskId}/iniciar")->assertOk();
+
+        $this->assertTrue($this->relojCorriendo($this->lider, $taskId));
+        $this->assertTrue($this->relojCorriendo($this->apoyo, $taskId), 'El compañero que ya inició su día empieza a contar con la cuadrilla.');
+        $this->assertFalse($this->relojCorriendo($this->tercero, $taskId), 'Sin iniciar su día no se le arranca.');
+        $this->assertFalse($this->relojCorriendo($ocupado, $taskId), 'No se le mueve de la orden en que está.');
+        $this->assertTrue($this->relojCorriendo($ocupado, $otra));
+
+        // Quien se separa pausa el suyo; el de los demás sigue.
+        Sanctum::actingAs(User::find($this->apoyo->user_id));
+        $this->postJson("/talento/api/ots/{$taskId}/pausar")->assertOk()->assertJsonPath('tiempo.corriendo', false);
+        $this->assertFalse($this->relojCorriendo($this->apoyo, $taskId));
+        $this->assertTrue($this->relojCorriendo($this->lider, $taskId));
+
+        // Quien llega después lo arranca con «Continuar».
+        $this->inicioSuDia($this->tercero);
+        Sanctum::actingAs(User::find($this->tercero->user_id));
+        $this->postJson("/talento/api/ots/{$taskId}/continuar")->assertOk();
+        $this->assertTrue($this->relojCorriendo($this->tercero, $taskId));
     }
 }

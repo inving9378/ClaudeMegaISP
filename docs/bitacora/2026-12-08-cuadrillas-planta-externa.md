@@ -62,3 +62,22 @@ es en las bonificaciones y demás.
   sin área, con el departamento «Planta externa» (`AreaColaborador::pertenece`). La app solo ofrece «Varias personas»
   con al menos dos personas del área.
 - Una cuadrilla lleva hasta 6 personas: el líder y 5 auxiliares.
+
+## 2026-12-08 10:07 — «Iniciar» arranca el reloj de toda la cuadrilla
+
+- **Hueco:** al tocar «Iniciar» solo corría el reloj de quien la iniciaba. Los auxiliares no contaban tiempo hasta
+  tocar «Continuar» en su app, así que en «Tiempos de mi gente» salían sin horas en esa orden.
+- **Decisión de David:** que «Iniciar» arranque el reloj de toda la cuadrilla, y que quien se separe lo pause.
+- **Qué se hizo** (`OrdenTrabajoUnifiedService::arrancarRelojes`, rama `feat/reloj-cuadrilla`):
+  - Al iniciar (o al arrancar sola con la primera foto) corre el reloj de quien la inicia y el de sus compañeros.
+  - A un compañero solo se le arranca si ya inició su día y no tiene el reloj corriendo en otra orden: no se le mueve
+    de donde está.
+  - Quien llega después toca «Continuar» y quien se separa, «Pausar». Las dos ya están en la app 1.57.
+  - Sin cuadrilla no cambia nada. Si el jefe la inicia a nombre de su gente, tampoco corre ningún reloj, como antes.
+- **Pruebas:**
+  - `CuadrillaPlantaExternaTest` 6/6. La nueva revisa que corra el reloj del líder y del compañero que ya inició
+    su día, que no corra el de quien no inició ni el de quien está en otra orden, que «Pausar» detenga solo el
+    suyo y que «Continuar» lo arranque a quien llega.
+  - En verde: `TiempoEstimadoOrdenesTest`, `TrayectosPlantaExternaTest`, `PlantaExternaJefeAppTest`,
+    `EquipoOrdenAppTest`, `CarpetasArchivarYVariosAppTest`, `RutaComoOrdenTest`, `RecorridoGrabadoAppTest`,
+    `OrdenesDelAreaPlantaExternaTest`, `AsignacionEquipoOrdenesTest`, `OrdenEquipoTest` y `JornadaUbicacionAppTest`.

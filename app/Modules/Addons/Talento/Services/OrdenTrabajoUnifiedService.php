@@ -414,6 +414,34 @@ class OrdenTrabajoUnifiedService
     }
 
     /**
+     * 8-dic-2026 (decisión de David): al iniciar una orden de cuadrilla corre el reloj de quien la inicia y el de sus
+     * compañeros, porque van juntos. A un compañero solo se le arranca si ya inició su día y no tiene otra orden con el
+     * reloj corriendo (no se le mueve de donde está). Quien llegue después toca «Continuar»; quien se separe, «Pausar».
+     * Sin cuadrilla, como antes: solo el de quien la inicia.
+     */
+    private function arrancarRelojes(Task $task, int $userId, ?\Carbon\Carbon $at): void
+    {
+        $tiempos = app(TiemposOrdenService::class);
+        $tiempos->abrir($task, $userId, $at);
+
+        $companeros = array_diff(
+            array_map('intval', array_filter([OrdenEquipo::responsableUserId($task), ...OrdenEquipo::auxiliaresUserIds($task)])),
+            [$userId]
+        );
+        foreach (array_unique($companeros) as $otro) {
+            $colaboradorId = TalentoColaborador::where('user_id', $otro)->where('status', 'active')->value('id');
+            $inicioSuDia = $colaboradorId && \App\Modules\Addons\Talento\Models\TalentoAttendance::where('colaborador_id', $colaboradorId)
+                ->whereIn('status', ['open', 'flagged'])->whereNull('check_out_at')
+                ->where('check_in_at', '>=', now()->subHours(18))->exists();
+            $enOtraOrden = \App\Modules\Addons\Talento\Models\TalentoOrdenTiempo::where('user_id', $otro)->whereNull('fin_at')
+                ->where('tarea_id', '!=', $task->id)->exists();
+            if ($inicioSuDia && ! $enOtraOrden) {
+                $tiempos->abrir($task, $otro, $at);
+            }
+        }
+    }
+
+    /**
      * App de campo (27-nov-2026): el equipo de la orden, igual que lo muestra la web (#1200 Fase E4):
      * el equipo fijo con que se asignó (si se asignó a uno), el líder (responsable) y sus compañeros
      * (#1325). Null si la orden es de una sola persona.
@@ -1171,8 +1199,9 @@ class OrdenTrabajoUnifiedService
             }
             $task->update(['status' => 'InProgress']);
             // 2-dic-2026: desde aquí corre su tiempo (contra lo estimado). 7-dic-2026: al jefe que la inicia por su gente, no.
+            // 8-dic-2026: en una cuadrilla, también el de sus compañeros (arrancarRelojes).
             if (! $aNombreDe) {
-                app(TiemposOrdenService::class)->abrir($task, (int) $this->getUserId($colaboradorId), \App\Modules\Addons\Talento\Support\HechoEn::de(request()));
+                $this->arrancarRelojes($task, (int) $this->getUserId($colaboradorId), \App\Modules\Addons\Talento\Support\HechoEn::de(request()));
             }
             $this->transicionar('task', $task->id, 'order.started', 'pending', 'in_progress', auth()->id());
             return ['success' => true, 'status' => 'in_progress', 'started_at' => null];
@@ -1443,7 +1472,7 @@ class OrdenTrabajoUnifiedService
             if ($task->status === 'ToDo') {
                 $task->update(['status' => 'InProgress']);
                 if (empty($aNombreDe)) {
-                    app(TiemposOrdenService::class)->abrir($task, $userId, \App\Modules\Addons\Talento\Support\HechoEn::de(request()));
+                    $this->arrancarRelojes($task, $userId, \App\Modules\Addons\Talento\Support\HechoEn::de(request()));
                 }
             }
         } else {
