@@ -2461,7 +2461,7 @@ export const fieldsJson = {
         { field: "talento.app.ordenes", label: "Trabajar sus órdenes en la app: pestaña Órdenes, iniciar, evidencias y cerrar (los técnicos ya lo tienen)", value: false },
         { field: "talento.app.mapa", label: "Pestaña Mapa: la red, sus órdenes y mandar pines al encargado (planta externa ya lo tiene)", value: false },
         { field: "talento.app.prospectos", label: "Dar de alta y ver sus prospectos desde la app (también necesita «Crear prospecto» del CRM)", value: false },
-        { field: "talento.app.galeria", label: "Subir evidencias desde la galería del teléfono; la foto queda marcada «De galería» (el jefe de un área ya lo tiene)", value: false },
+        { field: "talento.app.galeria", label: "Ya no se usa: desde el 9-dic la galería del teléfono solo la tiene el supervisor de Planta externa (Talento → Equipos)", value: false },
         { field: "talento.work_orders.validate", label: "Revisar las órdenes terminadas de su equipo (app y web)", value: false },
         { field: "talento.recorridos.manage", label: "Revisar los pines de planta externa y sacar su orden (app y web, Recorridos)", value: false },
     ],

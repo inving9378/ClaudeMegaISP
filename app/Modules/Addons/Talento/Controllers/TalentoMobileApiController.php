@@ -801,8 +801,8 @@ class TalentoMobileApiController extends Controller
         $colaborador = $this->resolveColaborador($request);
         if (! $colaborador) return $this->noColaborador();
 
-        // 7-dic-2026 (jefe de planta externa): la foto de la galería solo la sube el jefe de un área o quien tenga el permiso
-        // talento.app.galeria; los demás, con la cámara de la app (del 4 al 7-dic no la subía nadie).
+        // 7-dic-2026 (jefe de planta externa): la foto de la galería solo la sube el jefe; los demás, con la cámara de la app
+        // (del 4 al 7-dic no la subía nadie). Desde el 9-dic, solo el supervisor del área Planta externa (PermisosApp::galeria).
         if ($request->input('origen_captura') === 'galeria' && ! PermisosApp::galeria($request->user(), $colaborador)) {
             return response()->json(['message' => 'Solo se aceptan fotos tomadas en el momento con la cámara de la app.', 'code' => 'GALERIA_SIN_PERMISO'], 403);
         }

@@ -17,7 +17,7 @@ final class PermisosApp
     public const MAPA = 'talento.app.mapa';
     public const PROSPECTOS = 'talento.app.prospectos';
 
-    /** 3-dic-2026: subir evidencias desde la galería del teléfono (la foto queda marcada «de galería»). */
+    /** 3-dic-2026: subir evidencias desde la galería del teléfono. Desde el 9-dic ya no da la galería (ver galeria()). */
     public const GALERIA = 'talento.app.galeria';
 
     /** Alta de prospectos del CRM: el mismo permiso que pide la pantalla «Crear prospecto». */
@@ -43,19 +43,19 @@ final class PermisosApp
     }
 
     /**
-     * Subir evidencias desde la galería (pedido del jefe de planta externa, 3-dic-2026): el jefe de un área (su
-     * supervisor en Talento) o quien tenga el permiso talento.app.galeria. Los demás, solo con la cámara de la app.
+     * Subir evidencias desde la galería (pedido del jefe de planta externa, 3-dic-2026): solo el supervisor del área
+     * Planta externa en Talento → Equipos. Los demás, solo con la cámara de la app.
+     *
+     * 9-dic-2026 (decisión de David): el permiso talento.app.galeria y ser supervisor de otra área ya no la dan. En
+     * producción el rol TECNICO tenía el permiso y con él todos los técnicos podían subir fotos de la galería.
      */
     public static function galeria(User $user, ?TalentoColaborador $colaborador = null): bool
     {
-        // 4-dic-2026 se quitó a todos; 7-dic-2026 (jefe de planta externa, decisión de David) vuelve la regla del 3-dic.
-        if ($user->can(self::GALERIA)) {
-            return true;
-        }
-        $colaboradorId = $colaborador?->id ?? TalentoColaborador::where('user_id', $user->id)->value('id');
+        $colaborador ??= TalentoColaborador::where('user_id', $user->id)->first();
+        $area = PlantaExterna::area();
 
-        return $colaboradorId !== null
-            && \App\Modules\Addons\Talento\Models\TalentoArea::activas()->where('supervisor_colaborador_id', $colaboradorId)->exists();
+        return $colaborador !== null && $colaborador->status === 'active' && $area !== null
+            && (int) $area->supervisor_colaborador_id === (int) $colaborador->id;
     }
 
     /** Quien tiene el rol Vendedor (aunque su puesto principal sea otro, p. ej. Mostrador) o el permiso de la app. */

@@ -24,7 +24,8 @@ use Tests\CreatesApplication;
  * 4-dic-2026: la evidencia solo se toma con la cámara (la galería de la 1.54 se quitó para todos) y cada foto de campo
  * lleva el logo y el sello con quién, cuándo y dónde: las de las órdenes, las de la cámara del portal web y las de los
  * pines de planta externa. Reemplaza a EvidenciaGaleriaTest. 7-dic-2026: la galería vuelve solo para el jefe de un área
- * o quien tenga el permiso talento.app.galeria (pedido del jefe de planta externa, decisión de David). Datos sintéticos; correr SOLO por nombre de archivo
+ * o quien tenga el permiso talento.app.galeria (pedido del jefe de planta externa, decisión de David). 9-dic-2026: solo
+ * el supervisor del área Planta externa; el permiso y otras áreas ya no la dan. Datos sintéticos; correr SOLO por nombre de archivo
  * contra megaisp_test.
  */
 class FotosSoloCamaraTest extends TestCase
@@ -109,9 +110,9 @@ class FotosSoloCamaraTest extends TestCase
         ], $extra));
     }
 
-    public function test_la_galeria_solo_con_permiso_o_siendo_jefe_de_un_area_y_la_camara_para_todos(): void
+    public function test_la_galeria_solo_para_el_supervisor_de_planta_externa_y_la_camara_para_todos(): void
     {
-        // 7-dic-2026: sin permiso ni ser jefe de un área, la galería se rechaza; la cámara sí.
+        // Sin nada, la galería se rechaza; la cámara sí.
         $this->subir()->assertStatus(403)->assertJsonPath('code', 'GALERIA_SIN_PERMISO');
         $this->getJson('/talento/api/me')->assertOk()->assertJsonPath('app.galeria', false);
         $id = $this->subir(['origen_captura' => 'camara'])->assertStatus(201)->json('media_id');
@@ -119,8 +120,22 @@ class FotosSoloCamaraTest extends TestCase
         $this->assertSame('camara', $m->origen_captura);
         $this->assertTrue((bool) $m->captured_in_app);
 
-        // Jefe de un área: sí, marcada de galería (no tomada en la app).
+        // 9-dic-2026: el permiso talento.app.galeria ya no la da (en producción lo tenía el rol TECNICO).
+        $permiso = \Spatie\Permission\Models\Permission::firstOrCreate(['name' => 'talento.app.galeria', 'guard_name' => 'web']);
+        User::find($this->userId)->givePermissionTo($permiso);
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
+        $this->getJson('/talento/api/me')->assertOk()->assertJsonPath('app.galeria', false);
+        $this->subir()->assertStatus(403)->assertJsonPath('code', 'GALERIA_SIN_PERMISO');
+
+        // Ser supervisor de otra área tampoco.
         TalentoArea::create(['nombre' => 'Área sintética ' . Str::random(6), 'active' => true, 'supervisor_colaborador_id' => $this->colaboradorId]);
+        $this->getJson('/talento/api/me')->assertOk()->assertJsonPath('app.galeria', false);
+        $this->subir()->assertStatus(403)->assertJsonPath('code', 'GALERIA_SIN_PERMISO');
+
+        // El supervisor de Planta externa: sí, marcada de galería (no tomada en la app).
+        $planta = TalentoArea::activas()->get()->first(fn ($a) => Str::lower(Str::ascii(trim($a->nombre))) === 'planta externa')
+            ?? TalentoArea::query()->forceCreate(['nombre' => 'Planta externa', 'active' => true]);
+        $planta->forceFill(['supervisor_colaborador_id' => $this->colaboradorId])->save();
         $this->getJson('/talento/api/me')->assertOk()->assertJsonPath('app.galeria', true);
         $id = $this->subir()->assertStatus(201)->json('media_id');
         $m = DB::table('talento_work_order_media')->find($id);

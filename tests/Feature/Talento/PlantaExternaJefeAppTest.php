@@ -166,6 +166,13 @@ class PlantaExternaJefeAppTest extends TestCase
         $this->withHeaders(['Accept' => 'application/json'])->post("/talento/api/ots/{$orden}/evidencia", [
             'foto' => $this->foto(), 'evidence_type_id' => $this->tipoFoto, 'lat' => 19.73, 'lng' => -99.09, 'origen_captura' => 'camara',
         ])->assertStatus(201);
+
+        // 9-dic-2026: ni con el permiso de la galería en su rol (así estaba el rol TECNICO en producción).
+        $this->como($this->tecnico, ['talento.app.galeria']);
+        $this->getJson('/talento/api/me')->assertOk()->assertJsonPath('app.galeria', false);
+        $this->withHeaders(['Accept' => 'application/json'])->post("/talento/api/ots/{$orden}/evidencia", [
+            'foto' => $this->foto(), 'evidence_type_id' => $this->tipoFoto, 'lat' => 19.73, 'lng' => -99.09, 'origen_captura' => 'galeria',
+        ])->assertStatus(403)->assertJsonPath('code', 'GALERIA_SIN_PERMISO');
     }
 
     public function test_el_jefe_elimina_desde_la_app_una_orden_abierta_y_el_tecnico_no(): void

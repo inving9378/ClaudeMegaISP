@@ -1386,8 +1386,8 @@ class OrdenTrabajoUnifiedService
             return $rechazo;
         }
 
-        // 7-dic-2026 (jefe de planta externa, decisión de David): la galería vuelve solo para el jefe de un área o quien
-        // tenga el permiso (lo revisa el controlador). La foto lleva la fecha y el lugar en que se tomó, de la propia foto
+        // 7-dic-2026 (jefe de planta externa, decisión de David): la galería vuelve solo para el jefe; desde el 9-dic, solo
+        // el supervisor del área Planta externa (lo revisa el controlador con PermisosApp::galeria). La foto lleva la fecha y el lugar en que se tomó, de la propia foto
         // si los trae; si no, la fecha que manda el teléfono, y el lugar desde donde se subió. El sello dice «De galería».
         $galeria = ($data['origen_captura'] ?? null) === 'galeria';
         if ($galeria) {
