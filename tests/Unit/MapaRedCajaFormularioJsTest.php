@@ -50,7 +50,7 @@ class MapaRedCajaFormularioJsTest extends TestCase
     {
         $base = dirname(__DIR__, 2) . '/' . self::BASE . 'configuration/';
         foreach (['ServiceBoxConfiguration.vue', 'JunctionBoxConfiguration.vue'] as $archivo) {
-            $this->assertStringContainsString('<caja-informacion-form :object="object" :has-edit="hasEdit" />', file_get_contents($base . $archivo));
+            $this->assertStringContainsString('<caja-informacion-form :object="object" :has-edit="hasEdit" @cerrar="dialog = false" />', file_get_contents($base . $archivo));
         }
         foreach (['SiteInformacion.vue', 'CajaInformacionForm.vue'] as $archivo) {
             $codigo = file_get_contents($base . $archivo);

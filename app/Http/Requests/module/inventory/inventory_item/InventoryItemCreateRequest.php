@@ -12,7 +12,8 @@ class InventoryItemCreateRequest extends CrudModalValidationRequest
         $request = request();
         $rules = [
             'name' => 'required',
-            'initial_stock' => 'required|min:1',
+            'initial_stock' => 'required|integer|min:1',
+            'unidad' => 'nullable|in:pieza,metro',
             'inventory_item_type_id' => 'required',
             'inventory_store_id' => 'required',
             'high_limit' => 'required|min:2',
@@ -38,6 +39,8 @@ class InventoryItemCreateRequest extends CrudModalValidationRequest
         return [
             'name.required' => 'El campo Nombre de Artículo es obligatorio.',
             'initial_stock.required' => 'El campo cantidad inicial es obligatorio.',
+            'initial_stock.integer' => 'La cantidad inicial debe ser un número entero (las existencias no admiten decimales).',
+            'unidad.in' => 'La unidad debe ser Pieza o Metro.',
             'initial_stock.min' => 'La cantidad inicial debe ser mayor o igual a 1.',
             'inventory_item_type_id.required' => 'El campo Tipo de Artículo es obligatorio.',
             'serial_number.required' => 'El campo Numero de Serie es obligatorio.',

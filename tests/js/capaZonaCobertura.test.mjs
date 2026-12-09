@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
     CAPA_ZONA_COBERTURA, ZONA_COBERTURA_ENCENDIDA_POR_DEFECTO, COLOR_ZONA_POR_DEFECTO, colorZona, estiloZona,
-    zonasVisibles, popupZona, poligonoDesdeGeometria, poligonoDesdeLatLngs, latLngsDesdePoligono, cuadroAlrededor,
+    zonasVisibles, zonasDeRutas, puntoEnZona, popupZona, poligonoDesdeGeometria, poligonoDesdeLatLngs, latLngsDesdePoligono, cuadroAlrededor,
 } from '../../resources/js/components/module/mapared/helper/capaZonaCobertura.js';
 import { CAPA_COBERTURA_WIFI } from '../../resources/js/components/module/mapared/helper/capaCoberturaWifi.js';
 
@@ -33,11 +33,27 @@ test('borrador punteado, publicada sólida, relleno suave', () => {
     assert.ok(estiloZona({}).fillOpacity <= 0.2);
 });
 
-test('quien no administra solo ve publicadas', () => {
+test('el mapa de trabajo solo pinta publicadas, administre o no (#2684)', () => {
     const f = [{ properties: { id: 1, publicada: true } }, { properties: { id: 2, publicada: false } }];
-    assert.deepEqual(zonasVisibles(f, false).map((x) => x.properties.id), [1]);
-    assert.equal(zonasVisibles(f, true).length, 2);
-    assert.deepEqual(zonasVisibles(null, true), []);
+    assert.deepEqual(zonasVisibles(f).map((x) => x.properties.id), [1]);
+    assert.deepEqual(zonasVisibles(null), []);
+});
+
+test('con ruta encendida solo las zonas que contienen sus puntos (#2684)', () => {
+    const cuadro = (x0, y0) => ({ type: 'Polygon', coordinates: [[[x0, y0], [x0 + 1, y0], [x0 + 1, y0 + 1], [x0, y0 + 1], [x0, y0]]] });
+    const f = [
+        { properties: { id: 1 }, geometry: cuadro(0, 0) },
+        { properties: { id: 2 }, geometry: cuadro(5, 5) },
+        { properties: { id: 3 }, geometry: { type: 'MultiPolygon', coordinates: [cuadro(10, 10).coordinates] } },
+    ];
+    // puntos [lat, lng]
+    assert.deepEqual(zonasDeRutas(f, { activo: true, puntos: [[0.5, 0.5]] }).map((x) => x.properties.id), [1]);
+    assert.deepEqual(zonasDeRutas(f, { activo: true, puntos: [[10.5, 10.5], [5.5, 5.5]] }).map((x) => x.properties.id), [2, 3]);
+    assert.deepEqual(zonasDeRutas(f, { activo: true, puntos: [] }), []);
+    assert.equal(zonasDeRutas(f, { activo: false, puntos: [] }).length, 3);
+    const conHueco = { type: 'Polygon', coordinates: [[[0, 0], [4, 0], [4, 4], [0, 4], [0, 0]], [[1, 1], [2, 1], [2, 2], [1, 2], [1, 1]]] };
+    assert.equal(puntoEnZona(conHueco, [1.5, 1.5]), false);
+    assert.equal(puntoEnZona(conHueco, [3, 3]), true);
 });
 
 test('popup escapa el nombre y marca el borrador', () => {

@@ -218,6 +218,9 @@ class InventoryItemController extends CrudModalController
         ];
 
         $data = $this->validateMovement($request, $mapFields);
+        // #2375: entregas y devoluciones del almacén exigen nivel operador en cada almacén involucrado.
+        \App\Models\InventoryStore::exigirNivel(auth()->user(), $data['modelableFrom'], $data['idFrom'], 'operador');
+        \App\Models\InventoryStore::exigirNivel(auth()->user(), $data['modelableTo'], $data['idTo'], 'operador');
         $quantity = $data['quantity'];
         $inventoryItemId = $data['inventoryItemId'];
         $idFrom = $data['idFrom'];
@@ -225,6 +228,10 @@ class InventoryItemController extends CrudModalController
         $modelableFrom = $data['modelableFrom'];
         $modelableTo = $data['modelableTo'];
 
+        $workOrderId = $request->filled('work_order_id') ? (int) $request->input('work_order_id') : null;
+        if ($workOrderId && ! DB::table('talento_work_orders')->where('id', $workOrderId)->exists()) {
+            throw ValidationException::withMessages(['work_order_id' => 'La orden de trabajo no existe.']);
+        }
         $inventoryService = new InventoryService();
         return DB::transaction(function () use (
             $inventoryService,
@@ -233,7 +240,8 @@ class InventoryItemController extends CrudModalController
             $idTo,
             $modelableTo,
             $idFrom,
-            $modelableFrom
+            $modelableFrom,
+            $workOrderId
         ) {
             try {
                 $status = ComunConstantsController::INVENTORY_MOVEMENT_PENDING;
@@ -286,6 +294,9 @@ class InventoryItemController extends CrudModalController
                         $modelableFrom,
                         $movement->id
                     );
+                }
+                if ($workOrderId) {
+                    $movement->forceFill(['work_order_id' => $workOrderId])->save();
                 }
                 $model = $this->data['model']::find($inventoryItemId);
 

@@ -44,13 +44,19 @@
             "label": "Inventario",
             "icon": "package",
             "permission": "inventory_view_inventory",
-            "url": "/inventory/inventory_item",
+            "url": "/inventory/inventory_item_stock",
             "children": [
-                { "label": "Ítems",        "url": "/inventory/inventory_item",       "permission": "inventory_item_view_inventory_item" },
+                { "label": "Ítems",        "url": "/inventory/inventory_item_stock", "permission": "inventory_item_view_inventory_item" },
                 { "label": "Tipos",        "url": "/inventory/inventory_item_type",  "permission": "inventory_item_type_view_inventory_item_type" },
                 { "label": "Stock",        "url": "/inventory/inventory_item_stock", "permission": "inventory_item_stock_view_inventory_item_stock" },
                 { "label": "Movimientos",  "url": "/inventory/inventory_movement",   "permission": "inventory_movement_view_inventory_movement" },
-                { "label": "Almacenes",    "url": "/inventory/inventory_store",      "permission": "inventory_store_view_inventory_store" }
+                { "label": "Almacenes",    "url": "/inventory/inventory_store",      "permission": "inventory_store_view_inventory_store" },
+                { "label": "Merma por técnico", "url": "/inventory/merma_tecnico", "permission": "inventory_movement_view_inventory_movement" },
+                { "label": "Entregas y custodia", "url": "/inventory/entregas", "permission": "inventory_movement_view_inventory_movement" },
+                { "label": "Reporte semanal", "url": "/inventory/reporte_semanal", "permission": "inventory_movement_view_inventory_movement" },
+                { "label": "Conteos físicos", "url": "/inventory/conteos", "permission": "inventory_movement_view_inventory_movement" },
+                { "label": "Por reabastecer", "url": "/inventory/por_reabastecer", "permission": "inventory_movement_view_inventory_movement" },
+                { "label": "Plantillas de consumo", "url": "/inventory/consumo_plantilla", "permission": "inventory_movement_view_inventory_movement" }
             ]
         }
     ],
@@ -60,7 +66,7 @@
             "title": "Inventario",
             "description": "Control de equipos y materiales: stock, movimientos y almacenes.",
             "icon": "box",
-            "url": "/inventory/inventory_item",
+            "url": "/inventory/inventory_item_stock",
             "permission": "inventory_view_inventory"
         }
     ],

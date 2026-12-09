@@ -210,12 +210,17 @@ class HelperController extends Controller
 
     public function getAllColumnsByModule(Request $request)
     {
-        $cacheKey = 'datatable_columns_all' . $request->module;
-        // Verificar si existe en caché primero
+        $module = Module::where('name', $request->module)->first();
+        abort_if(!$module, 404, "Module {$request->module} no existe");
+        // #2629: la clave lleva una huella del catálogo (name/label/order/active de column_datatable_modules).
+        // Así un cambio al catálogo —incluso por migración con DB::table, que no toca updated_at— no deja
+        // 24 h de encabezados viejos. Antes la clave era solo el módulo.
+        $huella = md5($module->columnsDatatable()->orderBy('id')
+            ->get(['id', 'name', 'label', 'order', 'active'])->toJson());
+        $cacheKey = 'datatable_columns_all' . $request->module . '_' . $huella;
         if (Cache::has($cacheKey)) {
             return Cache::get($cacheKey);
         }
-        $module = Module::where('name', $request->module)->first();
         $data = $module->getColumnsDatatable(true);
         Cache::put($cacheKey, $data, now()->addHours(24));
         return $data;

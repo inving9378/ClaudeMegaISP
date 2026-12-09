@@ -7,6 +7,7 @@ use App\Http\Controllers\Controller;
 use App\Http\HelpersModule\module\inventory\inventorystore\InventoryStoreDatatableHelper;
 use App\Http\Requests\module\inventory\inventory_store\InventoryStoreCreateRequest;
 use App\Models\InventoryStore;
+use App\Models\InventoryStoreMember;
 use App\Modules\Core\Security\Scopes\OwnScopeFilter;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -44,6 +45,7 @@ class InventoryStoreController extends Controller
                 $request->all();
 
             $model = $this->data['model']::create($input);
+            $this->sincronizarResponsable($model);
             $this->saveRelationMultipleIfExist($this->data['model'], $model, $request);
 
             return response()->json([
@@ -70,7 +72,8 @@ class InventoryStoreController extends Controller
                 $request->except(collect($this->data['model']::MULTIPLE_RELATIONS)->keys()->toArray()) :
                 $request->all();
             $this->saveRelationMultipleIfExist($this->data['model'], $model, $request, 'sync');
-            $model = $model->update($input);
+            $model->update($input);
+            $this->sincronizarResponsable($model);
             return response()->json([
                 'success' => true,
                 'message' => 'Los datos se ha actualizado con éxito.',
@@ -101,8 +104,8 @@ class InventoryStoreController extends Controller
         if (!$store) {
             return view('meganet.pages.404');
         }
-        $responsableId = $store->user_id;
-        if (auth()->user()->id == $responsableId || auth()->user()->isAdmin()) {
+        // #2374: responsable, miembro o permiso general «Ver todos los almacenes»; el rol Administrador ya no entra por defecto.
+        if ($store->puedeEntrar(auth()->user())) {
             $this->data['notifications'] = $this->userNotification();
             $this->data['id'] = $id;
             return view($this->data['url'] . '.my_store', $this->data);
@@ -136,7 +139,11 @@ class InventoryStoreController extends Controller
 
     public function getAll()
     {
-        return $this->data['model']::all();
+        $user = auth()->user();
+
+        return InventoryStore::puedeVerTodos($user)
+            ? $this->data['model']::all()
+            : InventoryStore::accesiblesPara($user)->get();
     }
 
     /**
@@ -154,6 +161,98 @@ class InventoryStoreController extends Controller
         return response()->json([
             'scope_active' => $scopeActive,
             'has_own_stores' => $scopeActive ? InventoryStore::count() > 0 : true,
+            'solo_miembro' => ! InventoryStore::puedeVerTodos($user),
         ]);
+    }
+
+    /** El user_id legacy del almacén siempre es responsable en la tabla de miembros (#2374). */
+    private function sincronizarResponsable(InventoryStore $store): void
+    {
+        if ($store->user_id) {
+            InventoryStoreMember::updateOrCreate(
+                ['inventory_store_id' => $store->id, 'user_id' => $store->user_id],
+                ['level' => 'responsable']
+            );
+        }
+    }
+
+    /** Nivel efectivo de quien consulta en este almacén (#2375); la pantalla muestra u oculta botones con él. */
+    public function miNivel($id)
+    {
+        $store = InventoryStore::findOrFail($id);
+
+        return response()->json($store->nivelParaPantalla(auth()->user()));
+    }
+
+    /** Personas con acceso al almacén (#2374). Lo ve quien puede entrar; lo administra solo un responsable. */
+    public function members($id)
+    {
+        $store = InventoryStore::findOrFail($id);
+        abort_unless($store->puedeEntrar(auth()->user()), 403);
+
+        $miembros = $store->members()->with('user:id,name')->get()->map(fn ($m) => [
+            'user_id' => $m->user_id, 'name' => $m->user->name ?? '', 'level' => $m->level,
+        ]);
+
+        return response()->json([
+            'members' => $miembros,
+            'puede_administrar' => $store->puedeAdministrarMiembros(auth()->user()),
+            'niveles' => InventoryStoreMember::NIVELES,
+        ]);
+    }
+
+    public function saveMember(Request $request, $id)
+    {
+        $store = InventoryStore::findOrFail($id);
+        abort_unless($store->puedeAdministrarMiembros(auth()->user()), 403);
+        $data = $request->validate([
+            'user_id' => 'required|integer|exists:users,id',
+            'level' => 'required|in:' . implode(',', InventoryStoreMember::NIVELES),
+        ]);
+        if ($this->quedariaSinResponsable($store, (int) $data['user_id'], $data['level'])) {
+            return response()->json(['success' => false, 'message' => 'El almacén debe conservar al menos un responsable.'], 422);
+        }
+        InventoryStoreMember::updateOrCreate(
+            ['inventory_store_id' => $store->id, 'user_id' => $data['user_id']],
+            ['level' => $data['level']]
+        );
+
+        return response()->json(['success' => true, 'message' => 'Acceso guardado.']);
+    }
+
+    public function removeMember($id, $userId)
+    {
+        $store = InventoryStore::findOrFail($id);
+        abort_unless($store->puedeAdministrarMiembros(auth()->user()), 403);
+        if ($this->quedariaSinResponsable($store, (int) $userId, null)) {
+            return response()->json(['success' => false, 'message' => 'El almacén debe conservar al menos un responsable.'], 422);
+        }
+        $store->members()->where('user_id', $userId)->delete();
+
+        return response()->json(['success' => true, 'message' => 'Acceso quitado.']);
+    }
+
+    /** ¿Cambiar a este usuario (a $nivel, o quitarlo si null) dejaría el almacén sin responsables en la tabla? */
+    private function quedariaSinResponsable(InventoryStore $store, int $userId, ?string $nivel): bool
+    {
+        if ($nivel === 'responsable') {
+            return false;
+        }
+        $otros = $store->members()->where('level', 'responsable')->where('user_id', '!=', $userId)->count();
+
+        return $otros === 0 && $store->members()->where('user_id', $userId)->where('level', 'responsable')->exists();
+    }
+
+    /** Usuarios que se pueden agregar como miembros. */
+    public function candidates(Request $request, $id)
+    {
+        $store = InventoryStore::findOrFail($id);
+        abort_unless($store->puedeAdministrarMiembros(auth()->user()), 403);
+        $q = \App\Models\User::query()->select('id', 'name')->orderBy('name')->limit(30);
+        if ($request->filled('q')) {
+            $q->where('name', 'like', '%' . $request->input('q') . '%');
+        }
+
+        return $q->get();
     }
 }

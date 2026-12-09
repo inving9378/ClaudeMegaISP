@@ -105,6 +105,9 @@
         <div v-if="activeTab === 'mi_dinero'">
           <talento-mi-dinero />
         </div>
+        <div v-if="activeTab === 'mi_inventario'">
+          <talento-mi-inventario />
+        </div>
         <div v-if="activeTab === 'mis_prospectos'">
           <talento-mis-prospectos :puede-abrir-crm="!!permisos.crm_editar" />
         </div>
@@ -225,6 +228,7 @@ import TalentoFichaAcademia from "./TalentoFichaAcademia.vue";
 import TalentoFichaCalidad from "./TalentoFichaCalidad.vue";
 import TalentoMiDia from "./TalentoMiDia.vue";
 import TalentoMiDinero from "./TalentoMiDinero.vue";
+import TalentoMiInventario from "./TalentoMiInventario.vue"; // #2538
 import TalentoMisProspectos from "./TalentoMisProspectos.vue";
 import TalentoMiEquipo from "./TalentoMiEquipo.vue";
 import TalentoVentas from "./TalentoVentas.vue";
@@ -269,6 +273,7 @@ export default {
     TalentoFichaCalidad,
     TalentoMiDia,
     TalentoMiDinero,
+    TalentoMiInventario,
     TalentoMisProspectos,
     TalentoMiEquipo,
     TalentoVentas,
@@ -341,6 +346,8 @@ export default {
           ayuda: "Lo de hoy: tu entrada y salida, y tus órdenes con su evidencia y firmas." },
         { key: "mi_dinero", label: "Mi dinero", icon: "bi-wallet2", ver: s.includes("mi_dinero"),
           ayuda: "Lo que se te va a pagar esta semana y de qué se compone: unidades, sueldo base, bonos y descuentos." },
+        { key: "mi_inventario", label: "Mi inventario", icon: "bi-box-seam", ver: s.includes("inventario"),
+          ayuda: "Herramientas y material a tu cargo, tus préstamos y lo que te entregaron y falta confirmar." },
         { key: "informacion", label: "Información", icon: "bi-person", ver: true,
           ayuda: "Datos, puesto, credencial para imprimir y avance del trabajo." },
         { key: "asistencia", label: "Asistencia", icon: "bi-calendar-check", ver: !!p.asistencia,
@@ -385,7 +392,7 @@ export default {
     // para pagarle. Lo demás queda en «Más».
     principales() {
       const claves = this.esUnoMismoLiteral && this.secciones.length
-        ? ["mi_dia", "mi_dinero", "informacion", "asistencia", "mis_prospectos", "mi_equipo", "documentos"]
+        ? ["mi_dia", "mi_dinero", "mi_inventario", "informacion", "asistencia", "mis_prospectos", "mi_equipo", "documentos"]
         : ["informacion", "asistencia", "ordenes", "compensacion", "liquidaciones", "penalizaciones", "documentos"];
       return this.pestanas.filter((t) => claves.includes(t.key));
     },

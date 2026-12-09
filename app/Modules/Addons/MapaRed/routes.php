@@ -365,6 +365,8 @@ Route::middleware(['web', 'auth', 'check_route_permission'])->prefix('mapa-red/a
 
     // Item #1655 — última auditoría guardada de la cadena de luz por PON (solo lectura; no recalcula).
     Route::get('/luz/cadena-auditoria', [\App\Modules\Addons\MapaRed\Controllers\CadenaLuzAuditoriaController::class, 'show'])->name('mapa-red.api.luz.cadena-auditoria');
+    // #2667 — «Correr auditoría ahora» desde la pantalla: en segundo plano y solo lectura del mapa (mismo permiso de ver el mapa).
+    Route::post('/luz/cadena-auditoria/correr', [\App\Modules\Addons\MapaRed\Controllers\CadenaLuzAuditoriaController::class, 'correr'])->name('mapa-red.api.luz.cadena-auditoria.correr');
 
     // Item #1656 (luz F7) — mediciones de potencia del técnico por caja/puerto (lectura = ver mapa; alta = escritura de contenido).
     Route::get('/cajas/{layerId}/mediciones', [\App\Modules\Addons\MapaRed\Controllers\MedicionesPotenciaController::class, 'index'])->whereNumber('layerId')->name('mapa-red.api.cajas.mediciones');

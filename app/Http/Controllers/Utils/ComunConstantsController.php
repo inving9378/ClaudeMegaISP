@@ -316,6 +316,8 @@ class ComunConstantsController
     //Inventory
     const INVENTORY_MOVEMENT_TYPE_ENTRADA = "Entrada";
     const INVENTORY_MOVEMENT_TYPE_SALIDA = "Salida";
+    // #2615: movimiento contrario que corrige otro (no lo edita ni lo borra). Constante nueva, sin renumerar.
+    const INVENTORY_MOVEMENT_TYPE_CORRECCION = "Corrección";
     const STATUS_ITEM_NEW = "new";
 
     const INVENTORY_MOVEMENT_PENDING = "pending";

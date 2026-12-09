@@ -1,4 +1,15 @@
 <template>
+    <CatalogoArticulos
+        v-if="catalogo && vista === 'tarjetas'"
+        @ver-lista="vista = 'lista'"
+        @movimiento="showChangeStoreModal"
+        :ficha-completa="ficha"
+    />
+    <div v-if="catalogo && vista === 'lista'" class="mb-2">
+        <button type="button" class="btn btn-sm btn-outline-primary" @click="vista = 'tarjetas'">Ver como tarjetas</button>
+    </div>
+    <!-- #2560: con las tarjetas encendidas, la lista y sus filtros se montan la primera vez que se pide «Ver como lista». -->
+    <div v-if="listaMontada" v-show="!catalogo || vista === 'lista'">
     <div class="d-flex flex-wrap justify-between gap-2 mb-2">
         <div class="row col-9">
             <div class="col-6">
@@ -68,7 +79,16 @@
             >
                 Realiza un Movimiento
             </button>
+            <!-- #2518: con la ficha encendida, «Agregar» abre la pantalla completa; el modal queda como respaldo. -->
+            <a
+                v-if="ficha"
+                class="btn btn-outline-primary waves-effect waves-light"
+                href="/inventory/articulo/nuevo"
+            >
+                Agregar
+            </a>
             <button
+                v-else
                 type="button"
                 class="btn btn-outline-primary waves-effect waves-light"
                 data-bs-toggle="modal"
@@ -87,6 +107,7 @@
         :editButton="{ modal: 'crudinventoryitem' }"
         :filters="filters"
     ></Datatable>
+    </div>
 
     <div
         class="modal fade"
@@ -100,6 +121,7 @@
                     <h6 class="m-auto">{{ title }}</h6>
                 </div>
                 <InventoryItemCrud
+                    v-if="modalesMontados['crudinventoryitem']"
                     :action="action"
                     :key="reloadCrud"
                     @close-modal="closeModal"
@@ -120,6 +142,7 @@
                     <h6 class="m-auto">Mover Artículo</h6>
                 </div>
                 <InventoryMovementAll
+                    v-if="modalesMontados['modalchange_item_store']"
                     @close-modal="closeModal"
                     :key="reloadCrud"
                 >
@@ -140,6 +163,7 @@
                     <h6 class="m-auto">Aumentar o Disminuir Stock</h6>
                 </div>
                 <InventoryIncrementDecrementStock
+                    v-if="modalesMontados['modalchange_item_stock']"
                     @close-modal="closeModal"
                     :key="reloadCrud"
                 >
@@ -160,6 +184,7 @@
                     <h6 class="m-auto">Galeria de Imagenes</h6>
                 </div>
                 <MediaItem
+                    v-if="modalesMontados['modal_media_item']"
                     :url_base="url_base"
                     @close-modal="closeModal"
                     :key="reloadCrud"
@@ -170,9 +195,10 @@
 </template>
 
 <script>
+import CatalogoArticulos from "./CatalogoArticulos.vue";
 import Datatable from "../../../base/shared/Datatable.vue";
 import InventoryItemCrud from "./InventoryItemCrud.vue";
-import { onMounted, reactive, ref, onUnmounted, getCurrentInstance } from "vue";
+import { onMounted, reactive, ref, onUnmounted, getCurrentInstance, watch } from "vue";
 import DatatableHelper from "../../../../helpers/datatableHelper";
 import Form from "../../../../helpers/Form";
 import SelectComponentWithCheckbox from "../../../../shared/SelectComponentWithCheckbox.vue";
@@ -188,6 +214,7 @@ import Swal from "sweetalert2";
 export default {
     name: "InventoryItemListar",
     components: {
+        CatalogoArticulos,
         Datatable,
         InventoryItemCrud,
         SelectComponentWithCheckbox,
@@ -200,11 +227,25 @@ export default {
     props: {
         module_id: Number,
         url_base: String,
+        catalogo: { type: Boolean, default: false },
+        ficha: { type: Boolean, default: false }, // #2518
     },
     setup(props) {
         const ns = `.leak983-inventoryItemStockListar-${getCurrentInstance().uid}`;
         onUnmounted(() => {
             $(document).off(ns);
+        });
+        const vista = ref("tarjetas");
+        // #2560: montaje diferido. Sin catálogo la lista se monta desde el inicio (igual que antes);
+        // con tarjetas, al pulsar «Ver como lista». Cada modal monta su contenido al abrirse
+        // (evento show.bs.modal, cubre data-bs-toggle y getOrCreateInstance().show()) y ya no se desmonta.
+        const listaMontada = ref(!props.catalogo || vista.value === "lista");
+        watch(vista, (v) => { if (v === "lista") listaMontada.value = true; });
+        const modalesMontados = reactive({
+            crudinventoryitem: false,
+            modalchange_item_store: false,
+            modalchange_item_stock: false,
+            modal_media_item: false,
         });
         const title = ref("Crear Articulo");
         const datatable = reactive({
@@ -214,6 +255,19 @@ export default {
         const reloadCrud = ref(true);
         const dataForm = reactive({
             data: new Form({}),
+        });
+
+        // #2560: el contenido del modal se monta justo antes de mostrarse (evento nativo de Bootstrap 5).
+        const montarModal = (e) => { modalesMontados[e.currentTarget.id] = true; };
+        onMounted(() => {
+            Object.keys(modalesMontados).forEach((id) => {
+                document.getElementById(id)?.addEventListener("show.bs.modal", montarModal);
+            });
+        });
+        onUnmounted(() => {
+            Object.keys(modalesMontados).forEach((id) => {
+                document.getElementById(id)?.removeEventListener("show.bs.modal", montarModal);
+            });
         });
 
         onMounted(() => {
@@ -257,6 +311,10 @@ export default {
         };
 
         const showEditModal = (id) => {
+            if (props.ficha) {
+                window.location.href = `/inventory/articulo/${id}`; // #2518
+                return;
+            }
             window.bootstrap.Modal.getOrCreateInstance(document.getElementById('crudinventoryitem')).show();
             window.bootstrap.Modal.getInstance(document.getElementById('modalassign_item_to_user'))?.hide();
             window.bootstrap.Modal.getInstance(document.getElementById('modalchange_item_store'))?.hide();
@@ -425,6 +483,10 @@ export default {
 
 
         return {
+            vista,
+            listaMontada,
+            modalesMontados,
+            showChangeStoreModal,
             title,
             action,
             closeModal,

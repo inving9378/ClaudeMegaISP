@@ -48,6 +48,12 @@ class CadenaLuzAuditoriaService
             $arbol = $this->ruta->desdePuertoPon((int) $p['puerto_id']);
             $filas[] = $this->resumirArbol($arbol) + ['site' => $this->siteDeOlt((int) $p['olt_id'])];
         }
+        return $this->ordenar($filas);
+    }
+
+    /** Ordena filas de peor a mejor (lo usa también el job por tramos #2667 al juntar los tramos). */
+    public function ordenar(array $filas): array
+    {
         usort($filas, fn ($a, $b) => [self::ORDEN[$a['estado']], $a['clientes']] <=> [self::ORDEN[$b['estado']], $b['clientes']]);
 
         return $filas;

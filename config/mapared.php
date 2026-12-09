@@ -6,7 +6,14 @@ return [
     | #2397 — bandera de visibilidad (no es permiso): oculta el botón de la persona («Administrar clientes»)
     | de las cajas del mapa. Por defecto visible. MAPARED_OCULTAR_ADMINISTRAR_CLIENTES=true lo oculta.
     */
-    'ocultar_administrar_clientes' => filter_var(env('MAPARED_OCULTAR_ADMINISTRAR_CLIENTES', false), FILTER_VALIDATE_BOOLEAN),
+    // V1.126 (orden de Irving, 9-dic): por defecto, el mismo valor que el .env de dev, para que producción arranque igual que dev.
+    'ocultar_administrar_clientes' => filter_var(env('MAPARED_OCULTAR_ADMINISTRAR_CLIENTES', true), FILTER_VALIDATE_BOOLEAN),
+
+    /*
+    | #2755/#2767 — bandeja de llegada nueva de la vista trasera (columna Buffer/Hilo). APAGADA por defecto
+    | (MAPARED_BANDEJA_LLEGADA_HABILITADA); apagada, el mapa se ve exactamente como siempre.
+    */
+    'bandeja_llegada_habilitada' => filter_var(env('MAPARED_BANDEJA_LLEGADA_HABILITADA', false), FILTER_VALIDATE_BOOLEAN),
 
     /*
     | #1608 — fuente de los datos de OLT que ve el mapa (tarjetas, puertos PON, ONUs) a través del contrato
@@ -17,10 +24,11 @@ return [
 
     /*
     | #2434 — barra de herramientas nueva del mapa (iconos agrupados en menús), EN PARALELO a la actual.
-    | Apagada por defecto: con ella apagada el mapa se ve exactamente como siempre. Encendida, aparece un
-    | interruptor «Probar nueva barra» (solo con mapa_red_trazar) que recuerda la elección por usuario.
+    | ENCENDIDA por defecto desde la V1.126 (orden de Irving, 9-dic), para que producción la tenga sin tocar
+    | su .env. Encendida, aparece el interruptor «Probar nueva barra» (solo con mapa_red_trazar), que
+    | recuerda la elección por usuario. MAPARED_BARRA_NUEVA=false la apaga: el mapa se ve como antes.
     */
-    'barra_nueva' => filter_var(env('MAPARED_BARRA_NUEVA', false), FILTER_VALIDATE_BOOLEAN),
+    'barra_nueva' => filter_var(env('MAPARED_BARRA_NUEVA', true), FILTER_VALIDATE_BOOLEAN),
 
     /*
     | #2345 — al asignar al cliente un puerto de caja NAP (alta o ficha), ligarlo solo en el mapa a ese puerto del
@@ -85,7 +93,8 @@ return [
     | #2366 — rutas encendidas en dos colores por tramo (hilo continuo + rayas del buffer, gris punteado sin dato).
     | Apagada por defecto; MAPARED_RUTAS_DOS_COLORES=true la enciende. Apagada, cada ruta va de un solo color como antes.
     */
-    'rutas_dos_colores' => filter_var(env('MAPARED_RUTAS_DOS_COLORES', false), FILTER_VALIDATE_BOOLEAN),
+    // V1.126 (orden de Irving, 9-dic): por defecto, el mismo valor que el .env de dev, para que producción arranque igual que dev.
+    'rutas_dos_colores' => filter_var(env('MAPARED_RUTAS_DOS_COLORES', true), FILTER_VALIDATE_BOOLEAN),
 
     /*
     | #2318 — caja de empalme: «Banderas» es la vista inicial. La vista «Fusiones» y el botón de sincronizar (ocultos por
@@ -97,20 +106,23 @@ return [
     | vecina sobre el mismo cable en lugar de la actual, resalta el cable y deja arriba la ruta para volver. Apagado por
     | defecto; encender con MAPARED_CAJA_IR_OTRO_EXTREMO=true. La pantalla lo recibe en la lectura `completa`.
     */
-    'ir_otro_extremo' => filter_var(env('MAPARED_CAJA_IR_OTRO_EXTREMO', false), FILTER_VALIDATE_BOOLEAN),
+    // V1.126 (orden de Irving, 9-dic): por defecto, el mismo valor que el .env de dev, para que producción arranque igual que dev.
+    'ir_otro_extremo' => filter_var(env('MAPARED_CAJA_IR_OTRO_EXTREMO', true), FILTER_VALIDATE_BOOLEAN),
 
     /*
     | #2456 — acercar/alejar en la charola de las cajas de empalme y de servicio (vista Banderas), con la misma lógica del
     | site: rueda o pinza, botones −/+, «Ajustar a pantalla» y mover arrastrando desde el fondo. El zoom no se guarda.
     | Apagado por defecto; encender con MAPARED_CAJA_ZOOM=true. La pantalla lo recibe en la lectura `completa`.
     */
-    'caja_zoom' => filter_var(env('MAPARED_CAJA_ZOOM', false), FILTER_VALIDATE_BOOLEAN),
+    // V1.126 (orden de Irving, 9-dic): por defecto, el mismo valor que el .env de dev, para que producción arranque igual que dev.
+    'caja_zoom' => filter_var(env('MAPARED_CAJA_ZOOM', true), FILTER_VALIDATE_BOOLEAN),
 
     'caja_empalme' => [
         // #2460 (pedido de Irving 5-dic) — la pestaña «Equipos y puertos» se puede ocultar: sus funciones viven en Banderas.
         // Visible por defecto (producción no cambia: la clave nace apagada); el 80 la oculta con MAPARED_CAJA_MOSTRAR_EQUIPOS=false.
         // No se borró código.
-        'mostrar_equipos' => filter_var(env('MAPARED_CAJA_MOSTRAR_EQUIPOS', true), FILTER_VALIDATE_BOOLEAN),
+        // V1.126 (orden de Irving, 9-dic): oculta por defecto, como en el .env de dev.
+        'mostrar_equipos' => filter_var(env('MAPARED_CAJA_MOSTRAR_EQUIPOS', false), FILTER_VALIDATE_BOOLEAN),
         // #2418: los paneles laterales «Entrada» (izq./der.) y sus botones de tres rayas quedan ocultos: sus funciones
         // (distancias, quitar cable, agregar cable) ya están en el lienzo. Revertir: MAPARED_CAJA_MOSTRAR_PANELES_ENTRADA=true.
         'mostrar_paneles_entrada' => filter_var(env('MAPARED_CAJA_MOSTRAR_PANELES_ENTRADA', false), FILTER_VALIDATE_BOOLEAN),
@@ -123,7 +135,8 @@ return [
     'caja_servicio' => [
         // #2432 — la ventana de la caja de servicio usa la vista de la caja de empalme (Banderas, sin paneles laterales)
         // más el chip de potencia. Apagado por default: validar en el 8081 antes de activarlo (MAPARED_CAJA_SERVICIO_VISTA_BANDERAS=true).
-        'vista_banderas' => filter_var(env('MAPARED_CAJA_SERVICIO_VISTA_BANDERAS', false), FILTER_VALIDATE_BOOLEAN),
+        // V1.126 (orden de Irving, 9-dic): encendida por defecto, como en el .env de dev.
+        'vista_banderas' => filter_var(env('MAPARED_CAJA_SERVICIO_VISTA_BANDERAS', true), FILTER_VALIDATE_BOOLEAN),
         // #2454 (pedido de Irving 5-dic) — la pestaña «Derivación» se oculta: enseña lo mismo que la charola. Apagada por
         // default (pestaña oculta); MAPARED_CAJA_SERVICIO_MOSTRAR_DERIVACION=true la regresa. No se borró código.
         'mostrar_derivacion' => filter_var(env('MAPARED_CAJA_SERVICIO_MOSTRAR_DERIVACION', false), FILTER_VALIDATE_BOOLEAN),
@@ -180,7 +193,8 @@ return [
     | que encuentre con líneas reales (Fase 1b/siguientes, no implementado aquí).
     */
 
-    'flujo_animado_enabled' => filter_var(env('MAPARED_FLUJO_ANIMADO_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
+    // V1.126 (orden de Irving, 9-dic): por defecto, el mismo valor que el .env de dev, para que producción arranque igual que dev.
+    'flujo_animado_enabled' => filter_var(env('MAPARED_FLUJO_ANIMADO_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
     'flujo_animado_pilot_route_id' => env('MAPARED_FLUJO_ANIMADO_PILOT_ROUTE_ID', null),
 
     /*
@@ -197,7 +211,8 @@ return [
     */
 
     'flujo_animado_pilots' => (function () {
-        $raw = env('MAPARED_FLUJO_ANIMADO_PILOTS');
+        // V1.126 (orden de Irving, 9-dic): por defecto, las 4 rutas piloto del .env de dev (ids de la red cargada de producción).
+        $raw = env('MAPARED_FLUJO_ANIMADO_PILOTS', '[{"route_id":5732,"estado":"est-ok","tipo":"troncal"},{"route_id":8453,"estado":"est-degradado","tipo":"derivacion"},{"route_id":8454,"estado":"est-critico","tipo":"derivacion"},{"route_id":8471,"estado":"est-caido","tipo":"derivacion"}]');
         if (!$raw) {
             return [];
         }
@@ -250,7 +265,8 @@ return [
     | cable drop con el ID del cliente, su estado y el domicilio del cable que queda suelto. Apagada por defecto;
     | MAPARED_FRANJA_DROPS_ENABLED=true la enciende (la tira vieja del pie de «Banderas» se oculta mientras tanto).
     */
-    'franja_drops_enabled' => filter_var(env('MAPARED_FRANJA_DROPS_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
+    // V1.126 (orden de Irving, 9-dic): por defecto, el mismo valor que el .env de dev, para que producción arranque igual que dev.
+    'franja_drops_enabled' => filter_var(env('MAPARED_FRANJA_DROPS_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
 
     // #2391 — carpeta (fuera del repo) del respaldo previo al ligado por lotes de nomenclatura.
     'nomenclatura_respaldo_dir' => env('MAPARED_NOMENCLATURA_RESPALDO_DIR', '/var/backups/megaisp-nomenclatura'),

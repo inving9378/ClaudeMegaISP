@@ -197,6 +197,7 @@
                             :activa="tabDevice === 'marker-information'"
                             @updated="(o) => emits('updated', o)"
                             @dirty="(v) => (infoSinGuardar = v)"
+                            @cerrar="cerrar"
                             @siguiente="irADispositivos"
                         />
                     </div>
@@ -279,8 +280,15 @@
                         >
                         </site-rejillas>
                         <!-- #2164/#2218: columna fija «Bandeja de llegada» junto al equipo, siempre visible en Atrás -->
+                        <!-- #2767: con la llave de la bandeja nueva, la columna de solo lectura (F2) ocupa su lugar -->
+                        <bandeja-llegada-columna
+                            v-if="bandejaVisible && bandejaColumnaOn"
+                            :key="`blc-${object.id}-${equipoBandeja.id}`"
+                            :site-id="object.id"
+                            :equipo-id="equipoBandeja.id"
+                        />
                         <bandeja-llegada
-                            v-if="bandejaVisible"
+                            v-else-if="bandejaVisible"
                             :key="`bll-${object.id}`"
                             ref="bandejaRef"
                             :site-id="object.id"
@@ -846,6 +854,7 @@ import { apiladoSinHuecos, franjaDeU, motivoNoCabe, rackBajo, textoRango, uDeArr
 import SiteRejillas from "../others/SiteRejillas.vue";
 import PanelConectarCable from "../others/PanelConectarCable.vue";
 import BandejaLlegada from "../others/BandejaLlegada.vue";
+import BandejaLlegadaColumna from "../others/BandejaLlegadaColumna.vue";
 import { AVISO_SOLO_ATRAS, entradaBloqueada, esOrganizador, esTrasero } from "../../helper/caraPuerto";
 import { xEspejo } from "../../helper/troncalesSite";
 import { marcaDeEntrada } from "../../helper/rejillasSite";
@@ -2666,6 +2675,8 @@ const equipoBandeja = computed(() => {
     const con = (devices.value ?? []).filter((d) => d.type !== "rack" && puertosTraserosDe(d).length);
     return con.find((d) => d.id === anclaBandeja.value) ?? con[0] ?? null;
 });
+// #2767: llave MAPARED_BANDEJA_LLEGADA_HABILITADA (config mapared.bandeja_llegada_habilitada), OFF por defecto.
+const bandejaColumnaOn = document.getElementById("mapared-banderas")?.dataset.bandejaLlegada === "1";
 const bandejaVisible = computed(
     () => tabDevice.value === "marker-config" && panelListo.value && !!equipoBandeja.value && !cableCompleto.value && !equipoAcercado.value && !equipoAMover.value
 );

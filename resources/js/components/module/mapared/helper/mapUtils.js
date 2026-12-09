@@ -1205,3 +1205,19 @@ const getMarkerDistanceInRoute = async (marker, route) => {
     }
     return null;
 };
+
+// #2694: color automático del poste por altura × transformador. Editable aquí.
+// Clave: "<altura>-<t|s>" (t = con transformador, s = sin). Sin coincidencia → por defecto.
+export const coloresPoste = [
+    "#1E88E5", "#43A047", "#FB8C00", "#E53935",
+    "#00ACC1", "#FDD835", "#6D4C41", "#546E7A",
+];
+export const mapaColorPoste = {
+    "7-s": "#43A047", "7-t": "#00ACC1",
+    "9-s": "#1E88E5", "9-t": "#FDD835",
+    "12-s": "#FB8C00", "12-t": "#E53935",
+};
+export const colorPosteDefecto = "#546E7A";
+export const colorAutomaticoPoste = (altura, conTransformador) =>
+    mapaColorPoste[`${Number(altura)}-${conTransformador ? "t" : "s"}`] ??
+    colorPosteDefecto;

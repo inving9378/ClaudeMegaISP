@@ -32,6 +32,7 @@ class CustodiaMaterialService
     /** @return array{descontados: int, faltantes: int} cuántos renglones se descontaron y a cuántos les faltó custodia */
     public function descontarAlValidar(Task $task): array
     {
+        app(\App\Modules\Addons\Inventario\Services\ConsumoPlantillaService::class)->prellenar($task); // #2484 (con la clave apagada no hace nada)
         $renglones = TalentoWorkOrderChecklistItem::where('tarea_id', $task->id)
             ->whereNotNull('inventory_item_id')->whereNull('custodia_at')->where('cantidad_usada', '>', 0)
             ->orderBy('sort_order')->orderBy('id')->get();

@@ -2,6 +2,8 @@
 
 namespace App\Modules\Addons\Talento\Services;
 
+use App\Models\Task;
+use App\Modules\Addons\Inventario\Services\ConsumoPlantillaService;
 use App\Modules\Addons\Talento\Models\TalentoWorkOrderChecklistItem;
 use App\Modules\Addons\Talento\Models\TalentoWorkOrderData;
 use App\Modules\Addons\Talento\Support\EsquemaCamposOrden;
@@ -22,6 +24,9 @@ class CierrePlantillaService
     /** Datos de cierre de la orden, o null si su plantilla no pide nada al cerrar. */
     public function datos(int $taskId): ?array
     {
+        if (ConsumoPlantillaService::activo() && ($t = Task::find($taskId))) {
+            app(ConsumoPlantillaService::class)->prellenar($t); // #2484: el cierre sale prellenado desde la plantilla de consumo
+        }
         $d = TalentoWorkOrderData::where('tarea_id', $taskId)->first();
         $checklist = $this->checklist($taskId);
         $campos = $d ? EsquemaCamposOrden::camposDe($d->schema_snapshot ?? [], EsquemaCamposOrden::MOMENTO_CIERRE) : [];
@@ -35,6 +40,7 @@ class CierrePlantillaService
             'campos'    => $campos,
             'valores'   => (object) $valores,
             'checklist' => $checklist,
+            'motivos_excedente' => ConsumoPlantillaService::activo() ? (object) config('inventario.consumo_automatico.motivos', []) : (object) [],
             'faltan'    => EsquemaCamposOrden::obligatoriosVacios($campos, $valores, EsquemaCamposOrden::MOMENTO_CIERRE),
         ];
     }
@@ -96,9 +102,24 @@ class CierrePlantillaService
                 $errores["checklist.$i"] = "«{$item->label}» ya se descontó de la custodia; su cantidad ya no cambia.";
                 continue;
             }
+            // #2484: declarar más de lo sugerido exige motivo (y texto si es «otro»).
+            $motivo = $c['excedente_motivo'] ?? null;
+            $texto = isset($c['excedente_texto']) ? mb_substr(trim((string) $c['excedente_texto']), 0, 255) : null;
+            if ($usada !== null && ! $item->custodia_at && app(ConsumoPlantillaService::class)->excede($item, (float) $usada)) {
+                if (! $motivo || ! array_key_exists($motivo, (array) config('inventario.consumo_automatico.motivos'))) {
+                    $errores["checklist.$i"] = "«{$item->label}»: usaste más de lo sugerido ({$item->consumo_sugerido}); elige el motivo del excedente.";
+                    continue;
+                }
+                if ($motivo === 'otro' && ! $texto) {
+                    $errores["checklist.$i"] = "«{$item->label}»: explica el motivo del excedente.";
+                    continue;
+                }
+            } else {
+                $motivo = $texto = null;
+            }
             // Con una cantidad usada mayor que cero el material cuenta como usado aunque no lo haya marcado.
             $marcado = filter_var($c['checked'] ?? false, FILTER_VALIDATE_BOOLEAN) || ($usada !== null && $usada > 0);
-            $cambios[$item->id] = ['checked' => $marcado, 'cantidad_usada' => $usada];
+            $cambios[$item->id] = ['checked' => $marcado, 'cantidad_usada' => $usada, 'motivo' => $motivo, 'texto' => $texto];
         }
 
         if ($errores) {
@@ -116,6 +137,8 @@ class CierrePlantillaService
                 $item = $items[$id];
                 $item->checked = $c['checked'];
                 $item->cantidad_usada = $c['cantidad_usada'];
+                $item->excedente_motivo = $c['motivo'];
+                $item->excedente_texto = $c['texto'];
                 if ($item->isDirty('checked')) {
                     $item->checked_at = $c['checked'] ? now() : null;
                     $item->checked_by = $c['checked'] ? $userId : null;
@@ -131,7 +154,7 @@ class CierrePlantillaService
     {
         return TalentoWorkOrderChecklistItem::where('tarea_id', $taskId)
             ->orderBy('sort_order')->orderBy('id')
-            ->get(['id', 'label', 'cantidad', 'unidad', 'inventory_item_id', 'checked', 'cantidad_usada', 'custodia_descontada', 'custodia_faltante', 'custodia_at'])
+            ->get(['id', 'label', 'cantidad', 'unidad', 'inventory_item_id', 'checked', 'cantidad_usada', 'custodia_descontada', 'custodia_faltante', 'custodia_at', 'consumo_sugerido', 'consumo_sin_medir', 'excedente_motivo', 'excedente_texto'])
             ->map(fn ($i) => [
                 'id'             => $i->id,
                 'label'          => $i->label,
@@ -140,6 +163,9 @@ class CierrePlantillaService
                 'checked'        => (bool) $i->checked,
                 'cantidad_usada' => $i->cantidad_usada !== null ? (float) $i->cantidad_usada : null,
                 // #1202 punto 4: se cuenta por pieza y se descuenta de la custodia al validarse la orden.
+                'sugerido'       => $i->consumo_sugerido !== null ? (float) $i->consumo_sugerido : null,
+                'sin_medir'      => (bool) $i->consumo_sin_medir,
+                'excedente'      => $i->excedente_motivo ? ['motivo' => $i->excedente_motivo, 'texto' => $i->excedente_texto] : null,
                 'por_pieza'      => (bool) $i->inventory_item_id,
                 'custodia'       => $i->custodia_at ? [
                     'descontada' => (int) $i->custodia_descontada,

@@ -6,9 +6,9 @@
         class="fas fa-exchange-alt change_item_stock" style="transform: rotate(90deg);"></i></a>
     @endif
 
-    @if (
+    @if (isset($puede_editar) ? $puede_editar : (
         \Illuminate\Support\Facades\Auth::user()->can($group . '_edit_' . $submodule) ||
-            \Illuminate\Support\Facades\Auth::user()->isAdmin())
+            \Illuminate\Support\Facades\Auth::user()->isAdmin()))
         <a class="mr-2" href="javascript:void(0);" toggle-modal="{{ $modal }}" id-item="{{ $id_item }}"
             data-toggle="tooltip" data-placement="top" title="Editar"><i class="far fa-edit uil-pen-modal"></i></a>
     @endif

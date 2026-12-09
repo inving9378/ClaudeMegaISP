@@ -209,7 +209,7 @@ class InventoryService
             'inventory_item_id' => $itemId,
             'modelable_id' => $fromId,
             'modelable_type' => $fromType,
-        ])->first();
+        ])->lockForUpdate()->first();
 
         if ($fromStock) {
             if ($fromStock->current_stock < $quantity) {

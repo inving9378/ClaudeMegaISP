@@ -134,7 +134,7 @@
 
         <!-- 7. Barra inferior fija -->
         <barra-guardar v-if="hasEdit" :hay-cambios="hayCambios" :guardando="guardando" @descartar="descartar"
-            @guardar="guardar" />
+            @guardar="guardar" @cerrar="emits('cerrar')" />
     </div>
     <div v-else class="q-pa-xl text-center"><q-spinner color="primary" size="32px" /></div>
 </template>
@@ -153,7 +153,7 @@ const props = defineProps({
     hasEdit: Boolean,
     activa: { type: Boolean, default: true },
 });
-const emits = defineEmits(["updated", "siguiente", "dirty"]);
+const emits = defineEmits(["updated", "siguiente", "dirty", "cerrar"]);
 
 const ESTADOS = [
     { label: "Activo", value: "activo" },

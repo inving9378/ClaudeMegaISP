@@ -42,6 +42,7 @@
             </div>
         </div>
     </div>
+    <div v-if="nivelCargado" :class="'nivel-' + (nivel || 'visor')">
     <Datatable
         module="inventory/inventory_item_stock"
         model="InventoryItemStock"
@@ -51,6 +52,7 @@
         :persistentFilters="filterStoreId"
         :buttons="getButtonDatatable()"
     ></Datatable>
+    </div>
 
     <div
         class="modal fade"
@@ -194,7 +196,17 @@ export default {
         onUnmounted(() => {
             $(document).off(ns);
         });
-        onMounted(() => {});
+        // #2375: nivel de la persona en este almacén (visor | operador | responsable).
+        const nivel = ref(null);
+        const nivelCargado = ref(false);
+        onMounted(async () => {
+            try {
+                nivel.value = (await axios.get(`/inventory/inventory_store/${props.store_id}/mi-nivel`)).data.nivel;
+            } catch (e) {
+                nivel.value = null;
+            }
+            nivelCargado.value = true;
+        });
 
         const title = ref("Crear Articulo");
         const datatable = reactive({
@@ -294,6 +306,7 @@ export default {
 
         const getButtonDatatable = () => {
             let buttons = {};
+            const rango = { visor: 1, operador: 2, responsable: 3 }[nivel.value] || 0;
 
             buttons.view_zones = {
                 class: "btn btn-outline-primary waves-effect waves-light me-3",
@@ -304,7 +317,7 @@ export default {
                 text: "Ver Zonas",
             };
 
-            buttons.add_zone = {
+            if (rango >= 3) buttons.add_zone = {
                 class: "btn btn-outline-primary waves-effect waves-light me-3",
                 href: "javascript:void(0)",
                 id: "modalcrudstore_zone_button",
@@ -313,7 +326,7 @@ export default {
                 text: "Agregar Zona",
             };
 
-            buttons.add_item = {
+            if (rango >= 3) buttons.add_item = {
                 class: "btn btn-outline-primary waves-effect waves-light me-3",
                 href: "javascript:void(0)",
                 id: "buttonmodaluploaddocument",
@@ -322,7 +335,7 @@ export default {
                 text: "Agregar Articulo",
             };
 
-            buttons.change_item_store = {
+            if (rango >= 2) buttons.change_item_store = {
                 class: "btn btn-outline-primary waves-effect waves-light",
                 href: "javascript:void(0)",
                 id: "change_item_store",
@@ -466,6 +479,8 @@ export default {
         };
 
         return {
+            nivel,
+            nivelCargado,
             filterStoreId,
             title,
             action,
@@ -486,5 +501,8 @@ export default {
 };
 </script>
 
-<style scoped>
+<style>
+/* #2375: acciones de fila ocultas según el nivel; el servidor las rechaza igual con 403. */
+.nivel-visor .change_item_stock, .nivel-visor .change_item_store, .nivel-visor .uil-pen-modal, .nivel-visor .uil-trash-alt,
+.nivel-operador .change_item_stock, .nivel-operador .uil-pen-modal, .nivel-operador .uil-trash-alt { display: none !important; }
 </style>

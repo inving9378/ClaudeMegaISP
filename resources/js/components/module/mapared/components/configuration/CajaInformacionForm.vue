@@ -99,7 +99,7 @@
         </div>
 
         <barra-guardar v-if="hasEdit" pegada :hay-cambios="hayCambios" :guardando="guardando" @descartar="descartar"
-            @guardar="guardar" />
+            @guardar="guardar" @cerrar="emits('cerrar')" />
     </div>
 </template>
 
@@ -123,7 +123,7 @@ const props = defineProps({
     object: Object,
     hasEdit: Boolean,
 });
-const emits = defineEmits(["updated"]);
+const emits = defineEmits(["updated", "cerrar"]);
 
 const f = ref(null);
 const original = ref("");

@@ -20,6 +20,12 @@ class InventoryItem extends BaseModel
 
     protected $guarded = [];
 
+    /** Cantidad con su unidad: «12 pzas», «150 m» (#2447). */
+    public static function formatearCantidad($cantidad, ?string $unidad): string
+    {
+        return $cantidad . ' ' . ($unidad === 'metro' ? 'm' : 'pzas');
+    }
+
     protected $append = ['current_stock', 'location_item', 'zone_name', 'first_image_id'];
 
 

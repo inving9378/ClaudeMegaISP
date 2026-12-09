@@ -68,7 +68,7 @@ class InventoryItemType extends BaseModel
             'material' => 'Material'
         ];
 
-        return $types[$this->type];
+        return $types[$this->type] ?? '';
     }
 
     /** Etiqueta legible de la categoría. Sin clasificar (null) → cadena vacía, nunca "null". */

@@ -1,17 +1,17 @@
 <template>
     <div class="arbol-grupos" :class="[dark ? 'arbol-grupos--oscuro' : null, enBarra ? 'arbol-grupos--barra' : null]">
-        <!-- #2497: en la barra nueva el acceso es un botón con nombre «Zonas» -->
+        <!-- #2497: en la barra nueva el acceso es un botón con nombre «Ver por grupo» -->
         <button
             v-if="enBarra"
             type="button"
             class="mrb-btn"
             :class="{ 'mrb-on': abierto }"
-            aria-label="Zonas"
+            aria-label="Ver por grupo"
             :aria-expanded="abierto ? 'true' : 'false'"
-            title="Encender por grupos (zona, colonia, segmento)"
+            title="Encender en el mapa los elementos de un proyecto o los clientes de una colonia"
             @click="abierto = !abierto"
         >
-            <q-icon name="account_tree" size="18px" /><span>Zonas</span>
+            <q-icon name="account_tree" size="18px" /><span>Ver por grupo</span>
         </button>
         <q-btn
             v-else
@@ -21,7 +21,7 @@
             color="primary"
             icon="account_tree"
             aria-label="Encender por grupos"
-            title="Encender por grupos (zona, colonia, segmento)"
+            title="Encender en el mapa los elementos de un proyecto o los clientes de una colonia"
             @click="abierto = !abierto"
         />
         <div v-if="abierto" class="arbol-grupos__panel">
@@ -32,11 +32,11 @@
                 spread
                 toggle-color="primary"
                 :options="[
-                    { label: 'Zona', value: 'zona' },
+                    { label: 'Proyecto', value: 'zona' },
                     { label: 'Colonia', value: 'colonia' },
-                    { label: 'Segmento', value: 'segmento' },
                 ]"
             />
+            <div class="text-caption q-mt-xs">Marca un grupo para ver sus puntos en el mapa. Proyecto: cajas, empalmes y postes. Colonia: clientes.</div>
             <q-input v-model="busqueda" dense outlined clearable placeholder="Buscar grupo…" class="q-mt-sm" />
             <div class="text-caption q-my-xs">
                 {{ resumen }}
@@ -180,7 +180,7 @@ export default {
 </style>
 
 <style>
-/* #2497: dentro de la barra nueva el panel cuelga debajo del botón «Zonas». */
+/* #2497: dentro de la barra nueva el panel cuelga debajo del botón «Ver por grupo». */
 .arbol-grupos.arbol-grupos--barra { position: relative; top: auto; left: auto; z-index: 1003; }
 .arbol-grupos--barra .arbol-grupos__panel { position: absolute; top: 40px; left: 0; margin-top: 0; z-index: 1004; }
 /* #2504: cada fila de la lista de grupos alinea casilla, nombre y total sobre el mismo eje y mismo margen izquierdo. */

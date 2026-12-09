@@ -30,6 +30,11 @@ class Kernel extends ConsoleKernel
             if ($timeExecution && $timeExecution != $currentHour) continue;
             $schedule->command($commandConfig->process_name)->$frequency($timeExecution)->withoutOverlapping();
         }
+        // #2486 — avisos de mínimo en inventario (no hace nada si la clave está apagada)
+        $schedule->command('inventario:alertas-minimo')->hourly()->withoutOverlapping();
+        // #2537 — vence entregas a colaborador sin confirmar y avisa préstamos vencidos (no hace nada con la clave apagada)
+        $schedule->command('inventario:entregas-vencer')->everyFifteenMinutes()->withoutOverlapping();
+
         /*  $schedule->command('app:server-status-command')->everyMinute();
         $schedule->command('app:reminder-payment-command')->dailyAt('03:00');
         $schedule->command('app:send-all-emails-command')->everyFiveMinutes(); */
@@ -88,6 +93,8 @@ class Kernel extends ConsoleKernel
         $schedule->command('promociones:revision-diaria')->dailyAt('06:00')->withoutOverlapping()->onOneServer();
         // Backup diario de la base de datos (mysqldump + gzip, retención 14 días)
         $schedule->command('backup_db:process')->dailyAt('02:00')->withoutOverlapping();
+        // #2376 — reporte semanal de almacén (el comando decide por día/hora/activo; en dev no envía)
+        $schedule->command('inventario:reporte-semanal')->hourlyAt(0)->withoutOverlapping()->onOneServer();
 
         // #146 — retención de los respaldos de release (storage/backup_test/{version}.zip):
         // conserva las últimas 7 versiones y borra el resto, análogo a la retención de

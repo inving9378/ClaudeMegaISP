@@ -7,7 +7,8 @@
         <meta name="mapared-boton-empalmes" content="{{ config('mapared.boton_empalmes_antiguo') ? '1' : '0' }}">
         <meta name="mapared-rutas-dos-colores" content="{{ config('mapared.rutas_dos_colores') ? '1' : '0' }}">
         <div id="mapared-banderas" hidden
-            data-ocultar-administrar-clientes="{{ config('mapared.ocultar_administrar_clientes') ? '1' : '0' }}"></div>
+            data-ocultar-administrar-clientes="{{ config('mapared.ocultar_administrar_clientes') ? '1' : '0' }}"
+            data-bandeja-llegada="{{ config('mapared.bandeja_llegada_habilitada') ? '1' : '0' }}"></div>
         <leaflet-map-red
             :barra-nueva-enabled="{{ config('mapared.barra_nueva') ? 'true' : 'false' }}"
             usuario-id="{{ auth()->id() }}"

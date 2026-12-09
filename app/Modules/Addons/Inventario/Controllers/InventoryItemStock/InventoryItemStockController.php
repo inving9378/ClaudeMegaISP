@@ -44,9 +44,52 @@ class InventoryItemStockController extends CrudModalController
         return (new ModuleRepository())->getModuleByName('InventoryItemStock')->id;
     }
 
+    /** #2375: alta, edición, borrado y ajuste de existencias de un almacén son solo del responsable. */
+    private function exigirResponsableSobre($stock): void
+    {
+        \App\Models\InventoryStore::exigirNivel(auth()->user(), $stock?->modelable_type, $stock?->modelable_id, 'responsable');
+    }
+
+    /** Catálogo en tarjetas (#2489): lectura paginada, mismo alcance que la tabla. */
+    public function catalogo(Request $request)
+    {
+        return response()->json((new \App\Services\Inventario\CatalogoArticulosService())
+            ->listar(auth()->user(), $request->only(['q', 'chip', 'tipo_id', 'almacen_id', 'user_id', 'page'])));
+    }
+
+    public function catalogoFicha($id)
+    {
+        $ficha = (new \App\Services\Inventario\CatalogoArticulosService())->ficha(auth()->user(), (int) $id);
+        abort_if(! $ficha, 404);
+
+        return response()->json($ficha);
+    }
+
+    public function store(Request $request)
+    {
+        \App\Models\InventoryStore::exigirNivel(auth()->user(), $request->input('modelable_type'), $request->input('modelable_id'), 'responsable');
+
+        return parent::store($request);
+    }
+
+    public function update(Request $request, $id)
+    {
+        $this->exigirResponsableSobre($this->data['model']::find($id));
+
+        return parent::update($request, $id);
+    }
+
+    public function destroy($id)
+    {
+        $this->exigirResponsableSobre($this->data['model']::find($id));
+
+        return parent::destroy($id);
+    }
+
     public function changeStock(Request $request)
     {
         $model = $this->data['model']::find($request->id_item);
+        $this->exigirResponsableSobre($model);
         $currentStock = $model->current_stock;
         $inventoryItemId = $model->inventory_item_id;
         $quantity = $request->quantity_change_stock;

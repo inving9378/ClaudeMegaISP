@@ -228,7 +228,7 @@
                         style="margin-right: 0px"
                         v-show="tabCharoles === 'marker-information'"
                     >
-                        <caja-informacion-form :object="object" :has-edit="hasEdit" />
+                        <caja-informacion-form :object="object" :has-edit="hasEdit" @cerrar="dialog = false" />
                     </div>
                     <evidencias-tab
                         v-if="tabCharoles === 'evidencias'"

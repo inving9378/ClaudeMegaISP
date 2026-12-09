@@ -37,6 +37,10 @@ class SupplierInvoiceController extends Controller
 
     public function index()
     {
+        // #2612: con la clave encendida, Compras abre la lista nueva (renglones, piezas, estado calculado, saldos).
+        if (config('inventario.compras_saldos_habilitado')) {
+            return redirect('/inventory/compras');
+        }
         $this->data['notifications'] = $this->userNotification();
         return view($this->data['url'] . '.listar', $this->data);
     }
@@ -168,6 +172,11 @@ class SupplierInvoiceController extends Controller
 
             if ($invoice->status !== 'pending') {
                 return response()->json(['success' => false, 'message' => 'Solo se pueden distribuir facturas en estado Pendiente.'], 422);
+            }
+
+            // #2539: si ya se recogió parte con «Registrar ingreso», distribuir la cantidad completa la duplicaría.
+            if ($invoice->inventoryMovements()->exists()) {
+                return response()->json(['success' => false, 'message' => 'Esta compra ya tiene ingresos registrados; lo que falta se recoge desde la ficha del proveedor.'], 422);
             }
 
             $itemDistributions = collect($request->items)->groupBy('id');

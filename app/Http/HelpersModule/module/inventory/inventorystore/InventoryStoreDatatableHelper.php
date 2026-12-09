@@ -24,7 +24,7 @@ class InventoryStoreDatatableHelper extends HelperModuleDatatable
     {
         $u = auth()->user();
 
-        return $u && ! $u->isAdmin() && ! $u->isSuperAdmin() && ! $u->can('inventory_store_view_inventory_store');
+        return $u && ! InventoryStore::puedeVerTodos($u);
     }
 
     public function count($filters = null)
@@ -32,13 +32,13 @@ class InventoryStoreDatatableHelper extends HelperModuleDatatable
         if (!empty($filters)) {
             $query = $this->model::filters($this->columns, null, $filters);
             if ($this->soloLosSuyos()) {
-                $query->where('user_id', auth()->user()->id);
+                $query->accesiblesPara(auth()->user());
             }
             return $query->count();
         }
         $query = $this->model::select('*');
         if ($this->soloLosSuyos()) {
-            $query->where('user_id', auth()->user()->id);
+            $query->accesiblesPara(auth()->user());
         }
         return $query->count();
     }
@@ -52,7 +52,7 @@ class InventoryStoreDatatableHelper extends HelperModuleDatatable
                 ->orderBy($order, $dir);
 
             if ($this->soloLosSuyos()) {
-                $query->where('user_id', auth()->user()->id);
+                $query->accesiblesPara(auth()->user());
             }
             return $query->get();
         }
@@ -62,21 +62,21 @@ class InventoryStoreDatatableHelper extends HelperModuleDatatable
             ->orderBy($order, $dir);
 
         if ($this->soloLosSuyos()) {
-            $query->where('user_id', auth()->user()->id);
+            $query->accesiblesPara(auth()->user());
         }
         return $query->get();
     }
 
     public function searching_query($start, $limit, $order, $dir, $search, $filters = null)
     {
-        return $this->model::filters($this->columns, $search, $filters)
+        $query = $this->model::filters($this->columns, $search, $filters)
             ->select('*')
             ->offset($start)
             ->limit($limit)
             ->orderBy($order, $dir);
 
         if ($this->soloLosSuyos()) {
-            $query->where('user_id', auth()->user()->id);
+            $query->accesiblesPara(auth()->user());
         }
 
         return $query->get();
@@ -86,7 +86,7 @@ class InventoryStoreDatatableHelper extends HelperModuleDatatable
     {
         $query = $this->model::filters($this->columns, $search);
         if ($this->soloLosSuyos()) {
-            $query->where('user_id', auth()->user()->id);
+            $query->accesiblesPara(auth()->user());
         }
         return $query->count();
     }

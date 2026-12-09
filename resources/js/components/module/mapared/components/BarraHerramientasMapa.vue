@@ -7,7 +7,7 @@
                 <span>Probar nueva barra (temporal, se quitará)</span>
             </label>
         <!-- #2434: barra nueva (en paralelo a la actual). Cada botón le hace clic al botón real de siempre. -->
-        <div ref="barra" class="mrb-barra" role="toolbar" aria-label="Herramientas del mapa">
+        <div ref="barra" class="mrb-barra" role="toolbar" aria-label="Herramientas del mapa" @pointerdown="presionLarga">
             <button type="button" class="mrb-btn" :class="{ 'mrb-on': arbolAbierto }" aria-label="Árbol de la red"
                 :aria-pressed="arbolAbierto ? 'true' : 'false'" title="Mostrar u ocultar el árbol de la red" @click="$emit('arbol')">
                 <q-icon name="view_sidebar" size="18px" /><span>Árbol</span>
@@ -20,12 +20,14 @@
             <div class="mrb-menu">
                 <button type="button" class="mrb-btn" :aria-label="nombreGrupo(g)" :title="nombreGrupo(g)" :aria-expanded="abierto === g ? 'true' : 'false'"
                     aria-haspopup="menu" @click.stop="alternar(g)" @keydown.down.prevent="abrirYEnfocar(g)">
-                    <q-icon :name="ICONOS_MENU[g]" size="18px" class="mrb-gicono" /><span>{{ nombreGrupo(g) }}</span><q-icon name="expand_more" size="16px" class="mrb-chev" />
+                    <q-icon :name="ICONOS_MENU[g]" size="18px" class="mrb-gicono" /><span>{{ nombreGrupo(g) }}</span><span v-if="grupoActivo(g)" class="mrb-punto" title="Hay una herramienta activa en este menú"></span><q-icon name="expand_more" size="16px" class="mrb-chev" />
                 </button>
                 <div v-if="abierto === g" class="mrb-lista" role="menu" @keydown="teclasMenu">
                     <button v-for="h in itemsDe(g)" :key="h.id" type="button" role="menuitem" class="mrb-item"
+                        :class="{ 'mrb-item--on': activas.includes(h.id) }" :aria-pressed="h.activo ? (activas.includes(h.id) ? 'true' : 'false') : null"
                         :title="h.texto" :aria-label="h.nombre" @click="usar(h)">
                         <q-icon :name="h.icono" size="18px" /><span>{{ h.nombre }}</span>
+                        <span v-if="activas.includes(h.id)" class="mrb-activo">Activo · apagar</span>
                     </button>
                     <div v-if="g === 'alta' && !itemsDe(g).length" class="mrb-nota">No tienes permiso para agregar elementos.</div>
                     <div v-if="g === 'ver'" class="mrb-capas" role="group" aria-label="Capas">
@@ -79,6 +81,9 @@
             </div>
         </div>
         </div>
+
+        <!-- #2751: en modo solo icono, mantener pulsado un botón (táctil) muestra su nombre. -->
+        <div v-if="letrero" class="mrb-letrero" role="tooltip" :style="{ left: letrero.x + 'px', top: letrero.y + 'px' }">{{ letrero.texto }}</div>
 
         <div v-if="activa" class="mrb-zoom" role="toolbar" aria-label="Zoom">
             <button v-for="h in porGrupo('zoom')" :key="h.id" type="button" class="mrb-zbtn" :aria-label="h.nombre" :title="h.nombre" @click="usar(h)">
@@ -201,6 +206,26 @@ const alternarRutas = () => {
 const nivel = ref(0);
 let anchosNivel = {};
 
+// #2751: letrero al mantener pulsado (táctil) en modo solo icono: el nombre del botón (aria-label; si no, su title).
+const letrero = ref(null);
+let relojLetrero = null;
+const quitarLetrero = () => { clearTimeout(relojLetrero); relojLetrero = null; letrero.value = null; };
+const presionLarga = (e) => {
+    quitarLetrero();
+    if (e.pointerType !== "touch" || nivel.value < 1) return;
+    const btn = e.target.closest?.("button");
+    const texto = btn && (btn.getAttribute("aria-label") || btn.getAttribute("title"));
+    if (!texto) return;
+    relojLetrero = setTimeout(() => {
+        const r = btn.getBoundingClientRect();
+        letrero.value = { texto, x: Math.round(r.left), y: Math.round(r.bottom + 6) };
+        setTimeout(() => { if (letrero.value?.texto === texto) letrero.value = null; }, 1800);
+    }, 500);
+    const soltar = () => { clearTimeout(relojLetrero); document.removeEventListener("pointerup", soltar, true); document.removeEventListener("pointercancel", soltar, true); };
+    document.addEventListener("pointerup", soltar, true);
+    document.addEventListener("pointercancel", soltar, true);
+};
+
 const nombreGrupo = (g) => GRUPOS.find((x) => x.clave === g)?.nombre ?? g;
 // #2642: un solo menú abierto a la vez en toda la barra (también Ruta de un cliente, Zonas, proyecto y Capas).
 const alternar = (g) => { abierto.value = abierto.value === g ? null : g; if (abierto.value) avisarMenu("grupo:" + g); };
@@ -232,6 +257,15 @@ const filtradas = (g) => {
 };
 const hay = computed(() => GRUPOS.some((g) => filtradas(g.clave).length));
 
+// #2667: herramientas encendidas (filtro, vista de salud, árbol derivado), leídas del botón real del mapa.
+const activas = ref([]);
+const refrescarActivas = () => {
+    const raizMapa = document.getElementById("fullscreen-map");
+    const ids = HERRAMIENTAS.filter((h) => h.activo && raizMapa?.querySelector(h.activo)).map((h) => h.id);
+    if (ids.join() !== activas.value.join()) activas.value = ids;
+};
+const grupoActivo = (g) => activas.value.some((id) => porGrupo(g).some((h) => h.id === id));
+
 // Le hace clic al botón real de la barra actual (sigue existiendo, solo oculto con CSS).
 const usar = (h) => {
     cerrar();
@@ -242,6 +276,7 @@ const usar = (h) => {
         return;
     }
     (el.closest("button, a") || el).click();
+    refrescarActivas();
 };
 
 const abrirYEnfocar = (g) => {
@@ -283,6 +318,7 @@ const PIEZAS = [
 let traidas = [];
 const contenedorMapa = () => raiz.value?.closest(".mapared-map-container");
 const traer = () => {
+    refrescarActivas();
     const cont = contenedorMapa();
     if (!props.activa || !cont) return;
     for (const { sel, ranura } of PIEZAS) {
@@ -352,7 +388,9 @@ const ajustarNivel = () => {
 const observar = (el) => { if (el && observador) observador.observe(el); };
 onMounted(() => {
     document.addEventListener("pointerdown", fueraClic, true); document.addEventListener("keydown", esc);
-    quitarEscucha = alAbrirOtroMenu(null, cerrarPorOtro);
+    // #2748: la barra escucha con un id propio ("barra", que nunca se avisa). Con `null` el aviso «cerrar todos»
+    // (clic en el mapa, Esc) se descartaba por `null !== null` y no cerraba Ver, Dibujar, Datos (Filtrar cajas) ni Más.
+    quitarEscucha = alAbrirOtroMenu("barra", cerrarPorOtro);
     if (typeof ResizeObserver !== "undefined") {
         observador = new ResizeObserver(publicarAlto);
         [contenedorMapa(), abajo.value, arriba.value, barra.value].forEach(observar);
@@ -367,6 +405,7 @@ onBeforeUnmount(() => {
     quitarEscucha();
     if (observador) observador.disconnect();
     clearInterval(reloj);
+    quitarLetrero();
     devolver();
 });
 </script>
@@ -383,10 +422,13 @@ onBeforeUnmount(() => {
     background: var(--mrb-bg); color: var(--mrb-fg); border: 1px solid var(--mrb-borde); border-radius: 10px; padding: 3px; box-shadow: 0 1px 5px rgba(0,0,0,.35); }
 /* #2642: un solo renglón: nada se encoge ni se parte; si no cabe, sube el nivel de compactado. */
 .mrb-barra > * { flex-shrink: 0; }
-.mrb-btn { display: inline-flex; align-items: center; gap: 4px; min-height: 34px; min-width: 34px; padding: 0 10px; border: 0; border-radius: 8px;
-    background: transparent; color: inherit; cursor: pointer; font: inherit; }
-.mrb-btn:hover, .mrb-item:hover { background: rgba(30,136,229,.12); }
-.mrb-btn.mrb-on { background: var(--mrb-on); color: #fff; }
+.mrb-item:hover { background: rgba(30,136,229,.12); }
+/* #2751: con nombre = icono a la izquierda + texto (6 px), padding 6/10, borde 0.5 px, 13 px; alto fijo de 36 px en ambos modos (la barra no crece). */
+.mrb-barra .mrb-btn { box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; height: 36px; min-width: 36px; padding: 6px 10px; border: 0.5px solid var(--mrb-borde); border-radius: 8px;
+    background: transparent; color: inherit; cursor: pointer; font: inherit; font-size: 13px; line-height: 1; white-space: nowrap; }
+.mrb-barra .mrb-btn:hover { background: rgba(30,136,229,.12); }
+/* #2751: botón activo = azul cielo #1E88E5: fondo al 16 % y texto/icono del mismo color, en ambos modos (sin morado). */
+.mrb-barra .mrb-btn.mrb-on { background: rgba(30,136,229,.16); color: var(--mrb-on); border-color: var(--mrb-on); }
 .mrb-btn:focus-visible, .mrb-item:focus-visible, .mrb-zbtn:focus-visible, .mrb-enlace:focus-visible, .mrb-tira input:focus-visible { outline: 2px solid var(--mrb-on); outline-offset: 1px; }
 .mrb-menu { position: relative; }
 .mrb-lista { position: absolute; top: 40px; left: 0; min-width: 260px; background: var(--mrb-bg); color: var(--mrb-fg); border: 1px solid var(--mrb-borde);
@@ -397,6 +439,10 @@ onBeforeUnmount(() => {
 .mrb-op { display: flex; align-items: center; gap: 8px; min-height: 30px; cursor: pointer; }
 .mrb-op input { accent-color: var(--mrb-on); width: 16px; height: 16px; }
 .mrb-op input:focus-visible { outline: 2px solid var(--mrb-on); outline-offset: 2px; }
+/* #2667: herramienta encendida (filtro / salud / árbol derivado) y punto en su menú. */
+.mrb-item--on { background: rgba(30,136,229,.16); font-weight: 600; }
+.mrb-activo { margin-left: auto; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 8px; background: var(--mrb-on); color: #fff; white-space: nowrap; }
+.mrb-punto { width: 8px; height: 8px; border-radius: 50%; background: var(--mrb-on); display: inline-block; }
 .mrb-nota { font-size: 11px; opacity: .7; margin-top: 4px; max-width: 250px; }
 .mrb-guia { border-top: 1px solid var(--mrb-borde); margin-top: 4px; }
 .mrb-zoom { position: absolute; top: calc(var(--mrb-barra-alto, 40px) + 20px); left: 10px; z-index: 1002; display: flex; flex-direction: column; gap: 2px; background: var(--mrb-bg); color: var(--mrb-fg);
@@ -417,7 +463,7 @@ onBeforeUnmount(() => {
 .mrb-guia-texto { font-size: 13px; opacity: .9; }
 /* #2510: «Capas» al final de la barra (azul #1E88E5) y su panel debajo de él. */
 .mrb-capasmenu { position: relative; }
-.mrb-capas-btn { display: inline-flex; align-items: center; gap: 4px; min-height: 34px; min-width: 34px; justify-content: center; padding: 0 12px; border: 0; border-radius: 8px; background: var(--mrb-on); color: #fff; cursor: pointer; font: inherit; }
+.mrb-capas-btn { box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; height: 36px; min-width: 36px; white-space: nowrap; justify-content: center; padding: 0 12px; border: 0; border-radius: 8px; background: var(--mrb-on); color: #fff; cursor: pointer; font: inherit; font-size: 13px; }
 .mrb-capas-btn[aria-pressed="true"] { background: #1565c0; }
 .mrb-capas-btn:focus-visible { outline: 2px solid #fff; outline-offset: -4px; }
 /* #2555: el tope de ancho sale del mapa (--mrb-capas-ancho), y con el panel abierto la franja de arriba sube sobre el zoom (.mrb-zoom, 1002). */
@@ -426,10 +472,10 @@ onBeforeUnmount(() => {
     max-height: calc(var(--mrb-mapa-alto, 80vh) - var(--mrb-barra-alto, 40px) - 30px); box-shadow: 0 4px 12px rgba(0,0,0,.35); }
 .mrb-sep { width: 1px; align-self: stretch; margin: 4px 2px; background: var(--mrb-borde); }
 /* #2510: rutas encendidas = icono con globito; la lista es el panel de siempre traído a la barra (sin su título ni su leyenda: van aquí). */
-.mrb-btn.mrb-solo { position: relative; padding: 0; justify-content: center; }
+.mrb-letrero { position: fixed; z-index: 1010; max-width: 220px; padding: 4px 8px; border-radius: 6px; font-size: 12px; background: var(--mrb-fg); color: var(--mrb-bg); box-shadow: 0 2px 6px rgba(0,0,0,.3); pointer-events: none; }
+.mrb-barra .mrb-btn.mrb-solo { position: relative; width: 36px; padding: 0; justify-content: center; }
 .mrb-globito { position: absolute; top: 0; right: -2px; min-width: 16px; height: 16px; padding: 0 3px; border-radius: 8px; background: var(--mrb-on); color: #fff;
     font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; box-shadow: 0 0 0 2px var(--mrb-bg); }
-.mrb-on .mrb-globito { background: #fff; color: var(--mrb-on); }
 .mrb-rutasenc { position: relative; }
 .mrb-lista.mrb-rutasenc__lista { left: 0; right: auto; min-width: 0; width: min(340px, 90vw); padding: 8px 10px; font-size: 12px; overflow: auto;
     max-height: calc(var(--mrb-mapa-alto, 80vh) - var(--mrb-barra-alto, 40px) - 30px); }
@@ -443,12 +489,13 @@ onBeforeUnmount(() => {
 /* #2642: con la barra nueva el selector de mapa base de Leaflet se oculta: «Ver > Mapa base» ya ofrece Calles y Satélite. */
 .mapared-barra-nueva-on .leaflet-control-layers { display: none; }
 /* #2510: con poco ancho los botones quedan solo con su icono (letrero = title, nombre = aria-label). */
-.mrb-gicono { display: none !important; }
-.mrb-solo-iconos .mrb-gicono { display: inline-flex !important; }
+/* #2751: el icono de cada menú se ve también con nombre (antes solo en modo icono). */
+.mrb-gicono { display: inline-flex; }
 .mrb-solo-iconos .mrb-barra .mrb-btn > span:not(.mrb-globito), .mrb-solo-iconos .mrb-barra .mrb-btn .mrb-chev { display: none; }
-.mrb-solo-iconos .mrb-barra .mrb-btn { padding: 0; justify-content: center; }
-.mrb-capas-icono .mrb-capas-btn { padding: 0; }
-.mrb-capas-icono .mrb-capas-btn > span { display: none; }
+/* #2751: solo icono = botones cuadrados de 36 px; «Capas» también (sin modo mixto). */
+.mrb-solo-iconos .mrb-barra .mrb-btn { width: 36px; padding: 0; justify-content: center; }
+.mrb-solo-iconos .mrb-capas-btn, .mrb-capas-icono .mrb-capas-btn { width: 36px; padding: 0; }
+.mrb-solo-iconos .mrb-capas-btn > span, .mrb-capas-icono .mrb-capas-btn > span { display: none; }
 /* El buscador de direcciones nativo y el panel de capas de la red quedan recogidos (el panel, hasta pulsar «Capas»). */
 .mapared-barra-nueva-on .leaflet-control-geocoder { display: none; }
 .mapared-barra-nueva-on:not(.mapared-capas-abiertas) .capas-panel { display: none; }

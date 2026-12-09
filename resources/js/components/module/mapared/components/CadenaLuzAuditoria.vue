@@ -5,8 +5,31 @@
                 <div class="text-h6 col">Cadena de luz por puerto PON</div>
                 <q-btn flat dense round icon="close" aria-label="Cerrar" v-close-popup />
             </q-card-section>
+            <q-card-section class="row items-center q-gutter-sm q-pb-none">
+                <div class="col text-caption text-grey-8">
+                    <template v-if="fecha">Última corrida: {{ fecha }}.</template>
+                    <template v-else-if="!enCurso">Todavía no hay una corrida guardada.</template>
+                </div>
+                <q-btn
+                    unelevated
+                    dense
+                    no-caps
+                    color="primary"
+                    icon="play_arrow"
+                    label="Correr auditoría ahora"
+                    :loading="lanzando"
+                    :disable="!!enCurso"
+                    @click="correr"
+                />
+            </q-card-section>
+            <q-card-section v-if="enCurso" class="q-pb-none">
+                <div class="text-caption q-mb-xs">
+                    Auditando en segundo plano: {{ enCurso.hechos }} de {{ enCurso.total }} puertos PON. Puedes cerrar esta ventana; el resultado
+                    queda guardado.
+                </div>
+                <q-linear-progress :value="avance" color="primary" size="8px" rounded />
+            </q-card-section>
             <q-card-section class="text-caption text-grey-8 q-pb-none">
-                <template v-if="fecha">Calculada el {{ fecha }}. </template>
                 <template v-if="totales">
                     {{ totales.completa }} llegan a clientes · {{ totales.parcial }} se cortan antes de un cliente · {{ totales.sin_salida }} sin salida (de {{ totales.total }}).
                     «Ramas sin cliente» puede ser capacidad libre (salidas de splitter, puertos de ODF) o un corte de datos.
@@ -14,9 +37,9 @@
             </q-card-section>
             <q-card-section style="max-height: 60vh; overflow: auto">
                 <q-inner-loading :showing="cargando" />
-                <div v-if="error" class="text-negative">
+                <div v-if="error" :class="sinCorrida ? 'text-grey-8' : 'text-negative'">
                     {{ error }}
-                    <div v-if="comando" class="text-caption text-grey-8">Corre: <code>{{ comando }}</code></div>
+                    <span v-if="sinCorrida && !enCurso">Usa «Correr auditoría ahora»; tarda unos minutos.</span>
                 </div>
                 <q-list v-else separator dense>
                     <q-item v-for="f in filas" :key="f.puerto_id">
@@ -54,6 +77,7 @@
 
 <script>
 // #1655: último resultado guardado de mapared:cadena-luz-auditar (GET /mapa-red/api/luz/cadena-auditoria). Solo lectura.
+// #2667: ya no pide correr un comando — «Correr auditoría ahora» la lanza en segundo plano y aquí se ve el avance.
 export default {
     name: "CadenaLuzAuditoria",
     props: { modelValue: Boolean },
@@ -64,28 +88,68 @@ export default {
         fecha: "",
         cargando: false,
         error: "",
-        comando: "",
+        sinCorrida: false,
+        enCurso: null,
+        lanzando: false,
+        sondeo: null,
         color: { completa: "positive", parcial: "orange", sin_salida: "negative" },
         rotulo: { completa: "llega a clientes", parcial: "se corta antes de un cliente", sin_salida: "sin salida" },
     }),
+    computed: {
+        avance() {
+            const e = this.enCurso;
+            return e && e.total ? Math.min(1, e.hechos / e.total) : 0;
+        },
+    },
     mounted() {
-        this.$watch("modelValue", (v) => v && this.cargar(), { immediate: true });
+        this.$watch("modelValue", (v) => (v ? this.cargar() : this.pararSondeo()), { immediate: true });
+    },
+    beforeUnmount() {
+        this.pararSondeo();
     },
     methods: {
+        pararSondeo() {
+            if (this.sondeo) clearTimeout(this.sondeo);
+            this.sondeo = null;
+        },
+        // Mientras corre, vuelve a preguntar el avance cada 4 s (solo con la ventana abierta).
+        seguir() {
+            this.pararSondeo();
+            if (this.enCurso && this.modelValue) this.sondeo = setTimeout(() => this.cargar(true), 4000);
+        },
+        async correr() {
+            this.lanzando = true;
+            try {
+                const { data } = await window.axios.post("/mapa-red/api/luz/cadena-auditoria/correr");
+                this.enCurso = data.en_curso || { hechos: 0, total: 0 };
+                this.$q?.notify?.({ type: "info", message: "Auditoría iniciada; tarda unos minutos." });
+            } catch (e) {
+                if (e.response?.status === 409) this.enCurso = e.response.data?.en_curso || this.enCurso;
+                this.$q?.notify?.({ type: "warning", message: e.response?.data?.message || "No se pudo iniciar la auditoría." });
+            } finally {
+                this.lanzando = false;
+                this.seguir();
+            }
+        },
         cajaCorte(f) {
             const c = (f.cortes || []).find((x) => x.caja_id);
             return c ? c.caja_id : null;
         },
-        async cargar() {
-            this.cargando = true;
-            this.error = this.comando = "";
+        async cargar(silencioso = false) {
+            const corria = !!this.enCurso;
+            if (!silencioso) this.cargando = true;
+            this.error = "";
+            this.sinCorrida = false;
             try {
                 const { data } = await window.axios.get("/mapa-red/api/luz/cadena-auditoria");
+                this.enCurso = data.en_curso || null;
+                if (corria && !this.enCurso) this.$q?.notify?.({ type: "positive", message: "Auditoría terminada." });
                 if (data.disponible === false) {
                     this.filas = [];
                     this.totales = null;
+                    this.fecha = "";
+                    this.sinCorrida = true;
                     this.error = data.message || "Aún no se ha corrido la auditoría.";
-                    this.comando = data.comando || "";
                     return;
                 }
                 this.filas = data.filas || [];
@@ -95,9 +159,9 @@ export default {
                 this.filas = [];
                 this.totales = null;
                 this.error = e.response?.data?.message || "No se pudo cargar la auditoría.";
-                this.comando = e.response?.data?.comando || "";
             } finally {
                 this.cargando = false;
+                this.seguir();
             }
         },
     },

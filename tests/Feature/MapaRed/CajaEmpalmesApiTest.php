@@ -90,9 +90,9 @@ class CajaEmpalmesApiTest extends TestCase
 
     public function test_la_lectura_completa_dice_si_se_muestra_equipos_y_puertos(): void
     {
-        // #2460: la clave nace visible en el código (producción no cambia) y el 80 la apaga desde su .env.
+        // #2460 nació visible; desde la V1.126 (orden de Irving, 9-dic: producción igual que dev) viene oculta por defecto.
         $this->assertMatchesRegularExpression(
-            "/'mostrar_equipos' => filter_var\\(env\\('MAPARED_CAJA_MOSTRAR_EQUIPOS', true\\)/",
+            "/'mostrar_equipos' => filter_var\\(env\\('MAPARED_CAJA_MOSTRAR_EQUIPOS', false\\)/",
             file_get_contents(config_path('mapared.php'))
         );
         config(['mapared.caja_empalme.mostrar_equipos' => false]);

@@ -7,7 +7,7 @@
             separator-style="width: 8px"
             disable
             @pointerdown="iniciarArrastreSeparador"
-            :class="darkMode ? 'bg-grey-10 text-white' : null"
+            :class="[darkMode ? 'bg-grey-10 text-white' : null, { 'mapared-splitter--sin-panel': arbolMin }]"
         >
             <template v-slot:before>
                 <div v-if="barraNuevaActiva" class="mapared-arbol-cab" :class="{ 'mapared-arbol-cab--oscuro': darkMode }">
@@ -351,6 +351,9 @@
         :layer="currentLayerOptions"
         :project="currentProject ?? null"
         :show="dialogs.pole"
+        :plantilla="plantillaPoste"
+        @updated="(obj) => (currentNode = obj)"
+        @created="onPoleCreated"
         @hide="onDialogHide"
     />
 
@@ -791,7 +794,7 @@ import { getTrazoEnlace } from "./helper/enlaces-request";
 import { getCoberturaCapa, consultarCobertura } from "./helper/cobertura-request";
 import { CAPA_COBERTURA_WIFI, COBERTURA_WIFI_ENCENDIDA_POR_DEFECTO, RADIO_SENAL_INICIAL_M, RADIO_SENAL_MIN_M, RADIO_SENAL_MAX_M, COLOR_COBERTURA_WIFI, normalizarRadioSenal, centroDeCobertura } from "./helper/capaCoberturaWifi"; // #2523, #2525
 import { CAPA_COBERTURA_VENDIBLE, COBERTURA_VENDIBLE_ENCENDIDA_POR_DEFECTO, RADIO_VENDIBLE_INICIAL_M, RADIO_VENDIBLE_MIN_M, RADIO_VENDIBLE_MAX_M, COLOR_COBERTURA_VENDIBLE, PANE_RELLENO_VENDIBLE, PANE_CONTORNO_VENDIBLE, PANE_RELLENO_OPACIDAD, CONTORNO_VENDIBLE, normalizarRadioVendible, centrosVendibles } from "./helper/capaCoberturaVendible"; // #2691
-import { CAPA_ZONA_COBERTURA, ZONA_COBERTURA_ENCENDIDA_POR_DEFECTO, estiloZona, zonasVisibles, popupZona } from "./helper/capaZonaCobertura"; // #2529
+import { CAPA_ZONA_COBERTURA, ZONA_COBERTURA_ENCENDIDA_POR_DEFECTO, estiloZona, zonasVisibles, zonasDeRutas, popupZona } from "./helper/capaZonaCobertura"; // #2529, #2684
 import { getZonasCobertura } from "./helper/zonas-cobertura-request"; // #2529
 import { getSectoresCapa } from "./helper/sectores-request";
 import { getTiposSplitter, crearNapRapida } from "./helper/nap-alta-request";
@@ -874,6 +877,7 @@ import { openElementSidePanel, registrarAlVolver, iniciarRecientes, sidePanelRec
 import { anchoOcupado } from "../../../composables/fichaPanelEstado";
 import { crearGestorLamparas } from "./helper/lamparas";
 import BarraHerramientasMapa from "./components/BarraHerramientasMapa.vue"; // #2434
+import { contarCajas, avisoFiltroLibres, avisoVistaCajas, avisoArbolDerivado } from "./helper/avisosDatos"; // #2667
 import SelectorProyectoActivo from "./components/SelectorProyectoActivo.vue"; // #2535
 import { destinoDibujo, mensajeGuardado, MENSAJE_SIN_PROYECTO, BOTON_ELEGIR } from "./helper/proyectoActivo";
 import { getProyectoActivo, fijarProyectoActivo } from "./helper/proyecto-activo-request";
@@ -1788,8 +1792,9 @@ watch(
 );
 
 // #2529 (Z1) — capa de zonas de cobertura comerciales: solo contorno y relleno suave con el color por
-// estado, a cualquier zoom y sin el filtro de rutas encendidas. Los borradores (solo para quien
-// administra) van punteados. Se pide al encenderla y al cambiar algo en la administración.
+// estado, a cualquier zoom. #2684: con «Solo de rutas encendidas» y una ruta encendida, solo las zonas
+// que contienen sus cajas o clientes; los borradores ya no se pintan aquí (solo en la administración).
+// Se pide al encenderla y al cambiar algo en la administración.
 let zonasCoberturaLayer = null;
 let zonasCoberturaDatos = null;
 const cargarCapaZonasCobertura = async () => {
@@ -1805,7 +1810,10 @@ const pintarZonasCobertura = () => {
     if (!capasEncendidas.zonasCobertura) {
         return;
     }
-    const features = zonasVisibles(zonasCoberturaDatos?.features, puedeAdministrarZonas.value);
+    const features = zonasDeRutas(zonasVisibles(zonasCoberturaDatos?.features), {
+        activo: soloDeRutas.value && hayRutasEncendidas.value,
+        puntos: [...Object.values(puntosEncendidos.value ?? {}), ...Object.values(clientesEncendidos.value ?? {})],
+    });
     L.geoJSON({ type: "FeatureCollection", features }, {
         style: (feature) => estiloZona(feature.properties),
         onEachFeature: (feature, layer) => layer.bindPopup(popupZona(feature.properties)),
@@ -1815,6 +1823,7 @@ watch(
     () => capasEncendidas.zonasCobertura,
     (encendida) => (encendida ? cargarCapaZonasCobertura() : zonasCoberturaLayer?.clearLayers())
 );
+watch([soloDeRutas, hayRutasEncendidas, puntosEncendidos, clientesEncendidos], () => pintarZonasCobertura()); // #2684
 
 // MR-26 Fase 4b (item roadmap #9990527) — capa "Sectores" en vivo (backend #9990524). El
 // endpoint devuelve un Feature Point por sector (lat/lng + azimut/apertura/alcance/altura);
@@ -2751,6 +2760,9 @@ const initMap = async () => {
                     arbolDerivadoVisible.value = true;
                     setToLocalStorage("arbol-derivado-visible", true);
                     btn.state("arbol-derivado-visible");
+                    // #2667: la sección vive en el panel del árbol; si está plegado se abre para que se vea.
+                    if (arbolMin.value) alternarArbol();
+                    avisarDatos(avisoArbolDerivado(true, !!selectedNodeId.value));
                 },
             },
             {
@@ -2761,6 +2773,7 @@ const initMap = async () => {
                     arbolDerivadoVisible.value = false;
                     setToLocalStorage("arbol-derivado-visible", false);
                     btn.state("arbol-derivado-oculto");
+                    avisarDatos(avisoArbolDerivado(false)); // #2667
                 },
             },
         ],
@@ -4219,6 +4232,11 @@ const onRealoadedProject = (list) => {
 
 const onCreatedObject = (obj, assiggned_routes = [], textoGenerico = null) => {
     currentNode.value = obj;
+    // #2703: tras el alta el árbol abre solo la rama del elemento nuevo (la del proyecto activo), lo lleva
+    // a la vista y lo resalta; reutiliza el mismo despliegue que «abrir por enlace» (watch de currentMarker).
+    nextTick(() => {
+        currentMarker.value = obj;
+    });
     // #2535/#2724: un solo aviso de alta — dónde quedó guardado si hay proyecto; si no, el texto del formulario.
     const aviso = mensajeGuardado(currentProject.value) ?? textoGenerico;
     if (aviso) message(aviso);
@@ -4245,7 +4263,52 @@ const onCreatedObject = (obj, assiggned_routes = [], textoGenerico = null) => {
     });
 };
 
+// #2758: poste recién guardado → enciende la capa Postes si estaba apagada, lo centra y abre su ficha.
+// #2695: «Guardar y colocar otro» → tras cerrar la ventana se reactiva el modo de colocar con la serie N+1.
+const plantillaPoste = ref(null);
+let seguirColocandoPoste = null;
+const nombreSiguiente = (n) => {
+    const m = String(n ?? "").match(/^(.*?)(\d+)\s*$/);
+    return m ? `${m[1]}${parseInt(m[2], 10) + 1}` : n ? `${n} 2` : n;
+};
+const onPoleCreated = async (obj, otro = false) => {
+    currentNode.value = obj;
+    capasEncendidas[DIALOG_A_CAPA.pole ?? "postes"] = true;
+    await nextTick();
+    if (otro) {
+        seguirColocandoPoste = { type: objectCurrentType.value, project: currentProject.value };
+        const { name, ...resto } = obj?.data ?? {};
+        plantillaPoste.value = { ...resto, name: nombreSiguiente(name) };
+        $q.notify({
+            type: "positive",
+            message: "Poste guardado",
+            position: "top",
+            timeout: 4000,
+            actions: [{ label: "Ver en el mapa", color: "white", handler: () => verPosteEnMapa(obj) }],
+        });
+        return;
+    }
+    plantillaPoste.value = null;
+    seguirColocandoPoste = null;
+    const nodo = allNodes.value.find((n) => n.is_layer && n.id === obj?.id && n.dialog === "pole") ?? obj;
+    if (!nodo?.coords) return;
+    const punto = puntoDe(nodo.coords);
+    if (nodo.key) pintarAlLlegar(nodo.key);
+    if (map && punto) map.flyTo(punto, Math.max(map.getZoom(), 18));
+    marcarEnArbol(nodo);
+    currentMarker.value = nodo;
+    openElementSidePanel(nodo);
+};
+
+const verPosteEnMapa = (obj) => {
+    const nodo = allNodes.value.find((n) => n.is_layer && n.id === obj?.id && n.dialog === "pole") ?? obj;
+    const punto = nodo?.coords ? puntoDe(nodo.coords) : null;
+    if (map && punto) map.flyTo(punto, Math.max(map.getZoom(), 18));
+};
+
 const onNewComponent = (project, type) => {
+    plantillaPoste.value = null;
+    seguirColocandoPoste = null;
     objectCurrentType.value = type;
     currentProject.value = project;
     if (type.dialog === "folder" || type.dialog === "elements_in_serie") {
@@ -4315,9 +4378,13 @@ const aplicarFiltroACapa = (layer) => {
     reserva.aplicar(layer, capaVisiblePorEstado("naps") && !sinPuertos && pasaFiltroDeRutas(layer), map);
 };
 
+// #2667: las herramientas de Datos que solo cambian el mapa avisan qué hicieron (antes callaban).
+const avisarDatos = (a) => $q.notify({ ...a, position: "top", timeout: 5000, group: false });
+
 const toggleFiltroPuertosLibres = (activo) => {
     soloNapsConPuertosLibres.value = activo;
     capasDibujadas.eachLayer((layer) => aplicarFiltroACapa(layer));
+    avisarDatos(avisoFiltroLibres(activo, contarCajas(capasDibujadas)));
 };
 
 // MR-21 (item #957/#9990489) — el ÍCONO sigue el toggle vistaSemaforoNap (ocupación D16 vs.
@@ -4517,6 +4584,7 @@ const cambiarModoColorCajas = (modo) => {
 const toggleVistaSemaforoNap = (vista) => {
     vistaSemaforoNap.value = vista;
     capasDibujadas.eachLayer((layer) => aplicarColorMarcador(layer));
+    avisarDatos(avisoVistaCajas(vista, contarCajas(capasDibujadas), modoColorCajas.value)); // #2667
 };
 
 const drawLayers = (selectedLayers, noSelectedLayers = []) => {
@@ -4640,6 +4708,12 @@ const onDialogHide = (object) => {
         }
     }
     setDefaultData();
+    if (seguirColocandoPoste) {
+        objectCurrentType.value = seguirColocandoPoste.type;
+        currentProject.value = seguirColocandoPoste.project;
+        seguirColocandoPoste = null;
+        nextTick(() => document.getElementsByClassName("leaflet-draw-draw-marker")[0]?.click());
+    }
 };
 
 const getGeoJsonFeatureCollection = () => {
@@ -5002,6 +5076,13 @@ const toKmlColor = (hexColor, opacity = 1) => {
 #fullscreen-map > .q-splitter > .q-splitter__separator {
     cursor: col-resize;
     touch-action: none;
+    /* #2729: por encima de los panes/controles de Leaflet (400-1000), debajo de q-dialog (6000). */
+    z-index: 1001;
+}
+/* #2729: con el árbol plegado no hay panel que redimensionar: la línea de la orilla no se ve ni atrapa clics. */
+#fullscreen-map > .q-splitter.mapared-splitter--sin-panel > .q-splitter__separator {
+    display: none;
+    pointer-events: none;
 }
 #fullscreen-map > .q-splitter > .mapared-separador--arrastrando {
     background-color: var(--q-primary);

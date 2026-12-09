@@ -126,13 +126,32 @@ class Module extends BaseModel
         return $fields;
     }
 
+    /**
+     * #2615: columnas del catálogo que no van en la lista de un módulo (se ven en su detalle). El catálogo no se
+     * toca: las filas, sus duplicadas y las preferencias de usuarios se conservan; solo se omiten al armar la lista.
+     */
+    const COLUMNAS_FUERA_DE_LISTA = [
+        'InventoryMovement' => ['updated_at', 'status'],
+    ];
+
+    /** #2615: en los módulos de COLUMNAS_FUERA_DE_LISTA, una columna por nombre y sin las que no van. */
+    private function limpiarColumnasDeLista($columns)
+    {
+        $fuera = self::COLUMNAS_FUERA_DE_LISTA[$this->name] ?? null;
+        if ($fuera === null) {
+            return $columns;
+        }
+
+        return $columns->reject(fn ($c) => in_array($c->name, $fuera, true))->unique('name')->values();
+    }
+
     public function getColumnsDatatable($isAll = false, $columnsFiltered = null)
     {
         $query = $this->columnsDatatable()
             ->orderBy('order');
 
         if ($isAll) {
-            return $query->with('user_column_datatable_module')->get();
+            return $this->limpiarColumnasDeLista($query->with('user_column_datatable_module')->get());
         }
 
         if (auth()->check()) {
@@ -160,7 +179,7 @@ class Module extends BaseModel
             $columns = $query->get();
         }
 
-        return $columns;
+        return $this->limpiarColumnasDeLista($columns);
     }
 
 

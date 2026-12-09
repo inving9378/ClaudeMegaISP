@@ -4,6 +4,7 @@ namespace Tests\Feature\MapaRed;
 
 use App\Models\User;
 use App\Modules\Addons\MapaRed\Console\CadenaLuzAuditarCommand;
+use App\Modules\Addons\MapaRed\Jobs\CadenaLuzAuditarJob;
 use App\Modules\Addons\MapaRed\Models\MapaRedDevicePort as P;
 use App\Modules\Addons\MapaRed\Services\CadenaLuzAuditoriaService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
@@ -95,9 +96,32 @@ class CadenaLuzAuditoriaTest extends TestCase
         $u = User::forceCreate(['name' => 'Prueba cadena luz', 'login_user' => 'prueba_cadena_luz', 'email' => 'prueba_cadena_luz@sistema.local', 'estado' => 'activo']);
         $u->givePermissionTo('mapa_red_view');
 
-        $this->actingAs($u)->getJson('/mapa-red/api/luz/cadena-auditoria')->assertOk()->assertJsonPath('disponible', false)->assertJsonPath('comando', 'php artisan mapared:cadena-luz-auditar --json');
+        $this->actingAs($u)->getJson('/mapa-red/api/luz/cadena-auditoria')->assertOk()->assertJsonPath('disponible', false)->assertJsonMissingPath('comando')->assertJsonPath('en_curso', null);
 
         Storage::disk('local')->put(CadenaLuzAuditarCommand::ARCHIVO, json_encode(['calculado_en' => '2026-11-18T10:00:00-06:00', 'totales' => ['total' => 0], 'filas' => []]));
         $this->actingAs($u)->getJson('/mapa-red/api/luz/cadena-auditoria')->assertOk()->assertJsonPath('calculado_en', '2026-11-18T10:00:00-06:00');
+    }
+
+    /** #2667 — «Correr auditoría ahora»: lanza el job en segundo plano, una corrida a la vez, y el tramo final publica el resultado. */
+    public function test_correr_desde_pantalla_encola_y_publica(): void
+    {
+        Storage::fake('local');
+        \Illuminate\Support\Facades\Queue::fake();
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
+        Permission::firstOrCreate(['name' => 'mapa_red_view', 'guard_name' => 'web']);
+        $u = User::forceCreate(['name' => 'Prueba correr luz', 'login_user' => 'prueba_correr_luz', 'email' => 'prueba_correr_luz@sistema.local', 'estado' => 'activo']);
+        $u->givePermissionTo('mapa_red_view');
+
+        $this->actingAs($u)->postJson('/mapa-red/api/luz/cadena-auditoria/correr')->assertStatus(202)->assertJsonPath('en_curso.hechos', 0);
+        \Illuminate\Support\Facades\Queue::assertPushed(CadenaLuzAuditarJob::class, 1);
+        $this->actingAs($u)->postJson('/mapa-red/api/luz/cadena-auditoria/correr')->assertStatus(409);
+        $this->actingAs($u)->getJson('/mapa-red/api/luz/cadena-auditoria')->assertOk()->assertJsonPath('disponible', false)->assertJsonPath('en_curso.hechos', 0);
+
+        // Tramo final con un servicio sin PON: publica el resultado y limpia el avance.
+        $corrida = CadenaLuzAuditarJob::progreso()['corrida'];
+        $svc = $this->partialMock(CadenaLuzAuditoriaService::class, fn ($m) => $m->shouldReceive('puertosPon')->andReturn([]));
+        (new CadenaLuzAuditarJob($corrida, 0))->handle($svc);
+        $this->assertNull(CadenaLuzAuditarJob::progreso());
+        $this->actingAs($u)->getJson('/mapa-red/api/luz/cadena-auditoria')->assertOk()->assertJsonPath('disponible', true)->assertJsonPath('totales.total', 0)->assertJsonPath('en_curso', null);
     }
 }

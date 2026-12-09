@@ -44,9 +44,41 @@ export const estiloZona = (props = {}) => {
     };
 };
 
-// Quien no administra solo ve las publicadas (el servidor ya filtra; esto es la segunda barrera).
-export const zonasVisibles = (features, puedeAdministrar) =>
-    (features ?? []).filter((f) => puedeAdministrar || f?.properties?.publicada);
+// En el mapa de trabajo solo van las publicadas, también para quien administra (#2684): los borradores
+// se ven únicamente dentro de «Administrar zonas de cobertura». Para quien no administra, el servidor
+// ya filtra; esto es la segunda barrera.
+export const zonasVisibles = (features) => (features ?? []).filter((f) => f?.properties?.publicada);
+
+// Punto [lng, lat] dentro de un anillo GeoJSON (rayo; sin turf para que esto siga siendo puro).
+const dentroDeAnillo = ([x, y], anillo = []) => {
+    let dentro = false;
+    for (let i = 0, j = anillo.length - 1; i < anillo.length; j = i++) {
+        const [xi, yi] = anillo[i];
+        const [xj, yj] = anillo[j];
+        if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) {
+            dentro = !dentro;
+        }
+    }
+    return dentro;
+};
+
+// Punto dentro de una geometría Polygon/MultiPolygon GeoJSON (respeta huecos).
+export const puntoEnZona = (geometry, punto) => {
+    const polys = geometry?.type === "MultiPolygon" ? geometry.coordinates : geometry?.type === "Polygon" ? [geometry.coordinates] : [];
+    return polys.some((poly) => dentroDeAnillo(punto, poly?.[0]) && !(poly ?? []).slice(1).some((hueco) => dentroDeAnillo(punto, hueco)));
+};
+
+// #2684 — con «Solo de rutas encendidas» y alguna ruta encendida, solo las zonas que contienen algún
+// punto de esas rutas (cajas y clientes, [lat, lng]). No hay columna que una ruta con zona: la unión es
+// geométrica. `activo` falso = sin filtro (como siempre).
+export const zonasDeRutas = (features, { activo, puntos = [] }) => {
+    const lista = features ?? [];
+    if (!activo) {
+        return lista;
+    }
+    const pts = puntos.filter((p) => Array.isArray(p) && p[0] != null && p[1] != null).map(([lat, lng]) => [Number(lng), Number(lat)]);
+    return lista.filter((f) => pts.some((p) => puntoEnZona(f?.geometry, p)));
+};
 
 const escapar = (s) =>
     String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);

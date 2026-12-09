@@ -8,6 +8,10 @@ export const POR_LOTE = 200;
 export const TIPOS_DE_LEJOS = ["site", "route", "junction_box", "service_box", "region"];
 export const ZOOM_DETALLE = 16;
 
+// #2750: el tooltip del punto enseña «nombre · tipo legible», no solo el número capturado.
+const ETIQUETAS_TIPO = { service_box: "Caja NAP", junction_box: "Empalme", kmz: "Marcador KMZ", pole: "Poste", site: "Sitio", route: "Ruta", region: "Región", note: "Nota", cupboard: "Gabinete", cliente: "Cliente" };
+export const textoPunto = (el) => [String(el.name ?? el.key), ETIQUETAS_TIPO[el.tipo] || el.tipo].filter(Boolean).join(" · ");
+
 export const tiposVisibles = (zoom) => (zoom >= ZOOM_DETALLE ? null : TIPOS_DE_LEJOS);
 
 export const esVisible = (el, zoom, bounds) => {
@@ -26,7 +30,7 @@ export const crearPintor = (L, map, { onTope = () => {}, onCambio = () => {} } =
 
     const marcador = (el) =>
         L.circleMarker([el.lat, el.lng], { renderer, radius: el.tipo === "cliente" ? 3 : 5, weight: 1, fillOpacity: 0.8 })
-            .bindTooltip(String(el.name ?? el.key), { sticky: true });
+            .bindTooltip(textoPunto(el), { sticky: true });
 
     const pintarVisibles = (g) => {
         const zoom = map.getZoom();

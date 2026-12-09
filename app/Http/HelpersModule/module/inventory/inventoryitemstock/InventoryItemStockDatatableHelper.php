@@ -8,6 +8,7 @@ use App\Http\HelpersModule\module\base\HelperModuleDatatable;
 use App\Models\Client;
 use App\Models\InventoryItemStock;
 use App\Models\InventoryItemStoreZone;
+use App\Models\InventoryReservation;
 use App\Models\InventoryStore;
 use App\Models\StoreZone;
 use App\Models\User;
@@ -35,7 +36,7 @@ class InventoryItemStockDatatableHelper extends HelperModuleDatatable
      * lo que tienen a su nombre y el almacén del que son responsables. Antes ese filtro solo estaba en el conteo y no
      * en las filas: con el conteo en 0 la tabla salía vacía.
      */
-    private function conAlcance($query)
+    public function conAlcance($query)
     {
         $user = auth()->user();
         if (! $user || $user->isAdmin() || $user->isSuperAdmin() || $user->can('inventory_store_view_inventory_store')) {
@@ -97,10 +98,12 @@ class InventoryItemStockDatatableHelper extends HelperModuleDatatable
             ? '_type_modal' : '';
 
         if (!empty($request['array'])) {
+            $this->precargarPagina($request['array']);
+            $puedeEditar = auth()->user() && (auth()->user()->can('inventory_item_edit_inventory_item') || auth()->user()->isAdmin());
             foreach ($request['array'] as $key => $value) {
                 $id = $value->id;
+                $zone = $this->getZoneName($value);
                 foreach ($this->columns as $val) {
-                    $zone = $this->getZoneName($value);
                     if ($val == 'inventory_item_name') {
                         $value->inventory_item_name = $value->inventory_item->name ?? '';
                     }
@@ -128,6 +131,9 @@ class InventoryItemStockDatatableHelper extends HelperModuleDatatable
                         $value->reserved_stock = $value->reserved_stock ?? 0;
                     }
                     $nestedData[$val] = $value->$val;
+                    if ($val == 'current_stock') {
+                        $nestedData[$val] = \App\Models\InventoryItem::formatearCantidad($value->current_stock, $value->inventory_item->unidad ?? null);
+                    }
                 }
 
                 $info = [
@@ -138,7 +144,8 @@ class InventoryItemStockDatatableHelper extends HelperModuleDatatable
                     'current_stock' => $value->current_stock,
                     'id_item' => $value->inventory_item->id,
                     'url_image' => $value->first_image_url,
-                    'is_custom' => $value->inventory_item->inventory_item_custom_model_id
+                    'is_custom' => $value->inventory_item->inventory_item_custom_model_id,
+                    'puede_editar' => $puedeEditar,
                 ];
 
                 if ($type_modal_edit) $info = Arr::add($info, 'modal', $request['request']->modal['modal']);
@@ -179,8 +186,58 @@ class InventoryItemStockDatatableHelper extends HelperModuleDatatable
     }
 
 
+    /**
+     * #2528: antes cada fila hacía ~37 consultas (zona una vez por columna, lo reservado, el artículo, el tipo, el
+     * dueño, la foto). Aquí se cargan una vez para toda la página; el resultado es el mismo.
+     */
+    private function precargarPagina($filas): void
+    {
+        $filas->load([
+            'inventory_item.inventory_item_type',
+            'modelable',
+            'medias' => fn ($q) => $q->orderBy('order', 'asc'),
+        ]);
+        $filas->loadMorph('modelable', [Client::class => ['client_main_information']]);
+
+        $itemIds = $filas->pluck('inventory_item_id')->unique()->values();
+
+        // Lo reservado: una suma agrupada en lugar de una por fila.
+        $reservas = InventoryReservation::whereIn('inventory_item_id', $itemIds)
+            ->groupBy('inventory_item_id', 'modelable_id', 'modelable_type')
+            ->selectRaw('inventory_item_id, modelable_id, modelable_type, SUM(quantity) as total')
+            ->get()
+            ->keyBy(fn ($r) => $r->inventory_item_id . '|' . $r->modelable_id . '|' . $r->modelable_type);
+
+        // Las zonas de los artículos que están en almacén.
+        $enAlmacen = $filas->where('modelable_type', InventoryStore::class);
+        $asignaciones = $enAlmacen->isEmpty() ? collect() : InventoryItemStoreZone::whereIn('inventory_item_id', $enAlmacen->pluck('inventory_item_id')->unique()->values())
+            ->whereIn('inventory_store_id', $enAlmacen->pluck('modelable_id')->unique()->values())
+            ->orderBy('id')
+            ->get()
+            ->groupBy(fn ($z) => $z->inventory_item_id . '|' . $z->inventory_store_id)
+            ->map->first();
+        $zonas = StoreZone::whereIn('id', $asignaciones->pluck('store_zone_id')->filter()->unique()->values())->get()->keyBy('id');
+
+        foreach ($filas as $fila) {
+            $total = $reservas->get($fila->inventory_item_id . '|' . $fila->modelable_id . '|' . $fila->modelable_type)?->total;
+            $fila->reservadoPrecargado = $total ?: 0;
+
+            if ($fila->modelable_type == InventoryStore::class) {
+                $asignada = $asignaciones->get($fila->inventory_item_id . '|' . $fila->modelable_id);
+                $storeZoneId = $asignada ? $asignada->store_zone_id : null;
+                $fila->zonaPrecargada = [
+                    'zone_name' => $storeZoneId ? ($zonas->get($storeZoneId)->name ?? '') : '',
+                    'zone_id' => $storeZoneId,
+                ];
+            }
+        }
+    }
+
     private function getZoneName($inventoryItemStock)
     {
+        if ($inventoryItemStock->zonaPrecargada !== null) {
+            return $inventoryItemStock->zonaPrecargada;
+        }
         $arrayReturn = [];
         $zoneName = '';
         $storeZoneId = null;

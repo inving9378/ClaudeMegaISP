@@ -116,6 +116,17 @@
                          :aria-label="'Cantidad usada de ' + m.label" placeholder="Cantidad">
                   <span class="small tc-muted-txt mi-unidad">{{ m.por_pieza ? "pzas" : (m.unidad || "") }}</span>
                 </div>
+                <!-- #2484: cantidad sugerida por la plantilla de consumo; más de lo sugerido pide motivo. -->
+                <div v-if="m.sugerido !== null && m.sugerido !== undefined" class="small tc-muted-txt mb-2 ms-4">
+                  Sugerido: {{ m.sugerido }}{{ m.unidad ? " " + m.unidad : "" }}<span v-if="m.sin_medir"> · sin medir (valor de la plantilla)</span>
+                  <template v-if="Number(m.cantidad_usada) > Number(m.sugerido)">
+                    <select v-model="m.excedente_motivo" class="form-select form-select-sm mt-1" aria-label="Motivo del excedente">
+                      <option :value="null">Motivo del excedente…</option>
+                      <option v-for="(t, k) in (detalle.plantilla.motivos_excedente || {})" :key="k" :value="k">{{ t }}</option>
+                    </select>
+                    <input v-if="m.excedente_motivo === 'otro'" v-model="m.excedente_texto" type="text" maxlength="255" class="form-control form-control-sm mt-1" placeholder="Explica el motivo">
+                  </template>
+                </div>
               </div>
               <div v-if="errorCierre" class="text-danger small mt-2">{{ errorCierre }}</div>
               <button type="button" class="tc-btn tc-btn-primary mt-3" :disabled="guardandoCierre" @click="guardarCierre()">
@@ -545,7 +556,7 @@ export default {
     prepararCierre() {
       const p = this.detalle?.plantilla;
       this.datosCierre = { ...(p?.valores || {}) };
-      this.materiales = (p?.checklist || []).map((m) => ({ ...m, cantidad_usada: m.cantidad_usada ?? "" }));
+      this.materiales = (p?.checklist || []).map((m) => ({ ...m, cantidad_usada: m.cantidad_usada ?? "", excedente_motivo: m.excedente?.motivo ?? null, excedente_texto: m.excedente?.texto ?? "" }));
       this.erroresCierre = {};
       this.errorCierre = "";
     },
@@ -557,7 +568,7 @@ export default {
       try {
         const { data } = await axios.put(this.otUrl("/datos-cierre"), {
           datos: this.datosCierre,
-          checklist: this.materiales.map((m) => ({ id: m.id, checked: !!m.checked, cantidad_usada: m.cantidad_usada === "" ? null : m.cantidad_usada })),
+          checklist: this.materiales.map((m) => ({ id: m.id, checked: !!m.checked, cantidad_usada: m.cantidad_usada === "" ? null : m.cantidad_usada, excedente_motivo: m.excedente_motivo || null, excedente_texto: m.excedente_texto || null })),
         });
         this.detalle.plantilla = data.plantilla;
         this.prepararCierre();
@@ -571,7 +582,7 @@ export default {
         });
         this.erroresCierre = porCampo;
         this.errorCierre = Object.keys(errores).some((k) => k.startsWith("checklist."))
-          ? "Revisa las cantidades de material: deben ser números de 0 en adelante."
+          ? (Object.values(errores).flat().join(" ") || "Revisa las cantidades de material.")
           : this.error(e, "No se pudieron guardar los datos.");
         this.avisar("warning", "Revisa los datos de la orden marcados en rojo.");
         return false;

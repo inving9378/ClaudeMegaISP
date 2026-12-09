@@ -268,11 +268,11 @@ const changePortDirection = async () => {
 .mr-cli--der > .mr-cli__circulo { grid-column: 9; justify-self: end; }
 .mr-cli--der > .mr-cli__potencia { grid-column: 1; justify-self: start; text-align: left; }
 [data-layout-mode="dark"] .mr-cli__punto *:not(#_) { color: #fff !important; }
+/* #2757 — el chip sigue blanco en oscuro (ServiceBoxConfiguration): el texto «sin dato» y la lectura guardada deben ser oscuros. */
+.mr-cli .potencia-cliente { color: #1f1f1f; }
+[data-layout-mode="dark"] .mr-cli .potencia-cliente:not(#_) { color: #1f1f1f !important; }
 .mr-cli .potencia-cliente .text-warning { color: #8a5300 !important; }
 .mr-cli .potencia-cliente .text-negative { color: #a3000f !important; }
 .mr-cli .potencia-cliente .text-positive { color: #1b6b22 !important; }
-[data-layout-mode="dark"] .mr-cli .potencia-cliente .text-warning:not(#_) { color: #ffc14d !important; }
-[data-layout-mode="dark"] .mr-cli .potencia-cliente .text-negative:not(#_) { color: #ff8a80 !important; }
-[data-layout-mode="dark"] .mr-cli .potencia-cliente .text-positive:not(#_) { color: #7ee08a !important; }
-[data-layout-mode="dark"] .mr-cli .potencia-cliente .text-grey-7:not(#_) { color: var(--ban-sub) !important; }
+[data-layout-mode="dark"] .mr-cli .potencia-cliente .text-grey-7:not(#_) { color: #4a4a4a !important; }
 </style>

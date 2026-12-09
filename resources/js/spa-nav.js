@@ -152,7 +152,8 @@ function reexecuteSpaScripts(doc) {
     const source = doc.querySelector('#__spa-scripts');
     if (!source) return;
 
-    const scripts = source.querySelectorAll('script');
+    // #2575: también los <style> de la vista (en #init-vue Vue los descartaba).
+    const scripts = source.querySelectorAll('script, style');
     if (!scripts.length) return;
 
     const container = document.createElement('div');
@@ -161,7 +162,7 @@ function reexecuteSpaScripts(doc) {
     document.body.appendChild(container);
 
     scripts.forEach((old) => {
-        const fresh = document.createElement('script');
+        const fresh = document.createElement(old.tagName.toLowerCase());
         Array.from(old.attributes).forEach((attr) => fresh.setAttribute(attr.name, attr.value));
         fresh.textContent = old.textContent;
         container.appendChild(fresh);

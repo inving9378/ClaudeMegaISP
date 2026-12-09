@@ -28,5 +28,7 @@ class TalentoWorkOrderChecklistItem extends BaseModel
         'custodia_user_id'       => 'integer',
         'custodia_movimiento_id' => 'integer',
         'custodia_at'            => 'datetime',
+        'consumo_sugerido'       => 'float',
+        'consumo_sin_medir'      => 'boolean',
     ];
 }

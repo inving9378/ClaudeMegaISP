@@ -1,3 +1,7 @@
+{{-- #2517: con inventario.tablero_habilitado encendida, menú ordenado (inventario-ordenado); apagada, el de siempre. --}}
+@if(config('inventario.tablero_habilitado'))
+@include('module-sidebar.inventario-ordenado')
+@else
 @if(auth()->user()->canAny(['inventory_view_inventory', 'inventory_item_view_inventory_item',
          'inventory_item_type_view_inventory_item_type', 'inventory_movement_view_inventory_movement',
          'inventory_store_view_inventory_store', 'inventory_item_custom_model_view_inventory_item_custom_model',
@@ -80,6 +84,10 @@
                             <span data-key="t-movimientos-listar"><small><i class="fa fa-fw fa-list"></i></small> Listar</span>
                         </a>
                     </li>
+                    @if(config('inventario.conteos.activo'))
+                    <li><a href="{{ url('/inventory/conteos') }}"><span><small><i class="fa fa-fw fa-clipboard-check"></i></small> Conteos físicos</span></a></li>
+                    @endif
+                    <li><a href="{{ url('/inventory/consumo_plantilla') }}"><span><small><i class="fa fa-fw fa-clipboard-list"></i></small> Plantillas de consumo</span></a></li>
                 @endif
             </ul>
         </li>
@@ -130,6 +138,22 @@
             </ul>
         </li>
         @endif
+        @if(auth()->user()->can('inventory_movement_view_inventory_movement') && config('inventario.entregas_habilitado'))
+            <li>
+                <a href="{{ url('/inventory/entregas') }}">
+                    <i data-feather="user-check"></i>
+                    <span data-key="t-inv-entregas">Entregas y custodia</span>
+                </a>
+            </li>
+        @endif
+        @if(auth()->user()->can('inventory_movement_view_inventory_movement') && config('inventario.alertas_minimo.activo'))
+            <li>
+                <a href="{{ url('/inventory/por_reabastecer') }}">
+                    <i data-feather="alert-triangle"></i>
+                    <span data-key="t-inv-reabastecer">Por reabastecer</span>
+                </a>
+            </li>
+        @endif
         @if(auth()->user()->can('inventory_valuation_view_inventory_valuation'))
             <li>
                 <a href="{{ url('/inventory/inventory-valuation') }}">
@@ -152,4 +176,5 @@
         @endforeach
     </ul>
 </li>
+@endif
 @endif

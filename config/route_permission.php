@@ -434,6 +434,13 @@ return [
         '/inventory/inventory_item_stock/get_items_by_user/{id}',
         '/inventory/inventory_item_stock/accept_item_by_movement/{id}',
         '/inventory/inventory_item_stock/reject_item_by_movement/{id}',
+        '/inventory/entregas/{id}/aceptar',
+        '/inventory/entregas/{id}/diferencia',
+        '/inventory/entregas_colaborador/mias',
+        '/inventory/entregas_colaborador/{id}/aceptar',
+        '/inventory/entregas_colaborador/{id}/rechazar',
+        '/inventory/cambios_desgaste/mias',
+        '/inventory/cambios_desgaste/solicitar',
         '/inventory/inventory_item_stock/get_items_by_store/{id}'
     ],
     'selleritems_add_selleritems' => [],
@@ -1189,28 +1196,47 @@ return [
     'colony_delete_colony' => ['/administracion/colonia/destroy/{id}'],
 
     //inventario
+    'inventario.ver_costos' => ['/inventory/costos/{id}', '/inventory/merma_tecnico/valor', '/inventory/costos/instalacion/{tareaId}'],
     'inventory_view_inventory' => [
         '/inventory',
+        '/inventory/tablero', // #2517
+        '/inventory/tablero/datos', // #2517
         '/inventory/inventory_store/get-all',
         '/inventory/store_zone/get-store-zones-by-store/{id}',
         '/inventory/inventory_item_stock/change_stock',
         '/inventory/inventory_item/add_movement'
     ],
     'inventory_item_view_inventory_item' => [
+        '/inventory/consumo_plantilla/{tipo}',
         '/inventory/inventory_item',
         '/inventory/inventory_item/table',
         '/inventory/inventory_item_stock',
         '/inventory/inventory_item_stock/table',
         '/inventory/inventory_item_stock/get_media_by_item/{id}',
+        '/inventory/inventory_item_stock/catalogo',
+        '/inventory/inventory_item_stock/catalogo/{id}',
         '/inventory/inventory_item_custom/items/{id}',
         '/inventory/inventory_item_custom/table',
+        '/inventory/articulo/{id}', // #2518
+        '/inventory/articulo/opciones', // #2518
+        '/inventory/articulo/zonas/{almacenId}', // #2518
+        '/inventory/articulo/{id}/general', // #2518
+        '/inventory/articulo/{id}/fotos', // #2518
+        '/inventory/articulo/{id}/existencias', // #2518
+        '/inventory/articulo/{id}/ingresos', // #2518
+        '/inventory/articulo/ingreso/{movId}/adjunto', // #2605
+        '/inventory/articulo/{id}/proveedores', // #2518
+        '/inventory/articulo/{id}/caracteristicas', // #2540
     ],
     'inventory_item_add_inventory_item' => [
         '/inventory/inventory_item/add',
         '/inventory/inventory_item_stock/add',
-        'inventory/inventory_item/add-custom'
+        'inventory/inventory_item/add-custom',
+        '/inventory/articulo/nuevo', // #2518
+        '/inventory/articulo/guardar', // #2518
     ],
     'inventory_item_edit_inventory_item' => [
+        '/inventory/consumo_plantilla/guardar/{tipo}',
         '/inventory/inventory_item/editar/{id}',
         '/inventory/inventory_item/update/{id}',
         '/inventory/inventory_item_stock/editar/{id}',
@@ -1219,7 +1245,17 @@ return [
         '/inventory/inventory_item_stock/delete_media/{id}',
         '/inventory/store_zone/search',
         '/inventory/store_zone/get-by-id/{id}',
-        '/inventory/store_zone/update-zone'
+        '/inventory/store_zone/update-zone',
+        '/inventory/articulo/{id}/guardar', // #2518
+        '/inventory/articulo/ingreso', // #2518
+        '/inventory/articulo/ingreso/{movId}/adjunto/cambiar', // #2605
+        '/inventory/articulo/ingreso/{movId}/adjunto/quitar', // #2605
+        '/inventory/articulo/{id}/fotos/subir', // #2518
+        '/inventory/articulo/{id}/fotos/ordenar', // #2518
+        '/inventory/articulo/{id}/caracteristicas/agregar', // #2540
+        '/inventory/articulo/{id}/caracteristicas/ordenar', // #2540
+        '/inventory/articulo/{id}/caracteristicas/{carId}/guardar', // #2540
+        '/inventory/articulo/{id}/caracteristicas/{carId}/quitar', // #2540
 
     ],
     'inventory_item_delete_inventory_item' => [
@@ -1245,15 +1281,70 @@ return [
 
     'inventory_movement_view_inventory_movement' => [
         '/inventory/inventory_movement',
-        '/inventory/inventory_movement/table'
-
+        '/inventory/inventory_movement/table',
+        '/inventory/inventory_movement/ver/{id}',
+        '/inventory/consumo_plantilla', // #2495
+        '/inventory/consumo_plantilla/opciones', // #2495
+        '/inventory/consumo_plantilla/{tipo}', // #2495: lectura para la pantalla (guardar sigue en inventory_item_edit_inventory_item)
+        '/inventory/merma_tecnico',
+        '/inventory/merma_tecnico/datos',
+        '/inventory/merma_tecnico/opciones',
+        '/inventory/merma_tecnico/exportar',
+        '/inventory/reporte_semanal',
+        '/inventory/reporte_semanal/datos',
+        '/inventory/conteos',
+        '/inventory/conteos/datos',
+        '/inventory/conteos/opciones',
+        '/inventory/conteos/sugerencias',
+        '/inventory/conteos/{id}',
+        '/inventory/por_reabastecer',
+        '/inventory/por_reabastecer/datos',
+        '/inventory/por_reabastecer/exportar',
+        '/inventory/entregas',
+        '/inventory/entregas/datos',
+        '/inventory/entregas/{id}/comprobante',
+        '/inventory/entregas_colaborador',
+        '/inventory/entregas_colaborador/datos',
+        '/inventory/cambios_desgaste',
+        '/inventory/cambios_desgaste/datos'
+    ],
+    // #2537 — el colaborador confirma o rechaza lo que se le entrega (panel del portal de Talento)
+    'portal.colaborador' => [
+        '/inventory/entregas_colaborador/mias',
+        '/inventory/entregas_colaborador/{id}/aceptar',
+        '/inventory/entregas_colaborador/{id}/rechazar',
+        // #2538 — «Mi inventario» del colaborador (self-scoped)
+        '/inventory/mi_inventario/datos',
+        '/inventory/mi_inventario/devolver/{lineaId}',
+        '/inventory/mi_inventario/cambio/{itemId}',
+        // #2542 — cambio por desgaste del colaborador
+        '/inventory/cambios_desgaste/mias',
+        '/inventory/cambios_desgaste/solicitar'
     ],
     'inventory_movement_add_inventory_movement' => [
-        '/inventory/inventory_movement/add'
+        '/inventory/inventory_movement/add',
+        '/inventory/conteos/crear',
+        '/inventory/conteos/{id}/capturar',
+        '/inventory/conteos/{id}/cerrar',
+        '/inventory/conteos/{id}/cancelar',
+        '/inventory/conteos/{id}/aprobar',
+        '/inventory/conteos/{id}/revertir',
+        '/inventory/entregas/opciones',
+        '/inventory/entregas/disponibles', // #2616
+        '/inventory/entregas/{id}/cancelar',
+        '/inventory/entregas_colaborador/opciones',
+        '/inventory/entregas_colaborador/{id}/codigo',
+        '/inventory/entregas_colaborador/{id}/excepcion',
+        '/inventory/entregas_colaborador/{id}/cancelar',
+        '/inventory/cambios_desgaste/opciones',
+        '/inventory/cambios_desgaste/custodia',
+        '/inventory/cambios_desgaste/{id}/procesar',
+        '/inventory/cambios_desgaste/{id}/rechazar'
     ],
     'inventory_movement_edit_inventory_movement' => [
         '/inventory/inventory_movement/editar/{id}',
-        '/inventory/inventory_movement/update/{id}'
+        '/inventory/inventory_movement/update/{id}',
+        '/inventory/inventory_movement/corregir/{id}'
     ],
     'inventory_movement_delete_inventory_movement' => [
         '/inventory/inventory_movement/destroy/{id}'
@@ -1262,9 +1353,10 @@ return [
 
     // 2-dic-2026: scope-status no estaba en el mapa y le daba 403 a todo el que no es súper administrador (la lista
     // de almacenes salía vacía).
-    'inventory_store_view_inventory_store' => ['/inventory/inventory_store', '/inventory/inventory_store/table', '/inventory/inventory_store/scope-status'],
-    'inventory_store_add_inventory_store' => ['/inventory/inventory_store/add'],
-    'inventory_store_edit_inventory_store' => ['/inventory/inventory_store/editar/{id}', '/inventory_store/update/{id}'],
+    'inventory_store_view_inventory_store' => ['/inventory/inventory_store', '/inventory/almacenes/{id}/zonas', '/inventory/almacenes/{id}/zonas/datos', '/inventory/inventory_store/table', '/inventory/inventory_store/scope-status', '/inventory/inventory_store/{id}/members', '/inventory/inventory_store/{id}/members/{userId}/remove', '/inventory/inventory_store/{id}/member-candidates', '/inventory/inventory_store/{id}/mi-nivel'],
+    'inventory_store_add_inventory_store' => ['/inventory/inventory_store/add', '/inventory/almacenes/nuevo', '/inventory/almacenes/personas'],
+    'inventory_store_edit_inventory_store' => [
+        '/inventory/reporte_semanal/ajustes','/inventory/por_reabastecer/nivel','/inventory/inventory_store/editar/{id}', '/inventory_store/update/{id}', '/inventory/inventory_store/update/{id}', '/inventory/almacenes/{id}/editar', '/inventory/almacenes/{id}/datos', '/inventory/almacenes/personas'],
     'inventory_store_delete_inventory_store' => ['/inventory/inventory_store/destroy/{id}'],
 
     //inventario
@@ -1346,6 +1438,8 @@ return [
 
     // Suppliers
     'inventory_supplier_view_supplier' => [
+        '/inventory/proveedores/ficha/{id}', // #2539
+        '/inventory/proveedores/ficha/{id}/{seccion}', // #2539
         '/inventory/supplier',
         '/inventory/supplier/show/{id}',
         '/inventory/supplier/get-all',
@@ -1362,6 +1456,7 @@ return [
         '/inventory/supplier/{supplierId}/product-prices/add',
     ],
     'inventory_supplier_edit_supplier' => [
+        '/inventory/proveedores/ficha/{id}/ubicacion', // #2541
         '/inventory/supplier/update/{id}',
         '/inventory/supplier/{supplierId}/vendors/update/{vendorId}',
         '/inventory/supplier/{supplierId}/product-prices/update/{priceId}',
@@ -1374,6 +1469,10 @@ return [
 
     // Supplier Invoices
     'inventory_supplier_invoice_view_supplier_invoice' => [
+        '/inventory/compras', // #2612
+        '/inventory/compras/datos', // #2612
+        '/inventory/compras/{id}', // #2612
+        '/inventory/compras/{id}/datos', // #2612
         '/inventory/supplier-invoice',
         '/inventory/supplier-invoice/create',
         '/inventory/supplier-invoice/show/{id}',
@@ -1384,8 +1483,21 @@ return [
         '/inventory/supplier-invoice/add',
     ],
     'inventory_supplier_invoice_edit_supplier_invoice' => [
+        '/inventory/compras/{id}/recepcion', // #2612
+        '/inventory/compras/{id}/abono', // #2612
+        '/inventory/compras/{id}/renglon/{renglon}/cerrar-pendiente', // #2612
+        '/inventory/proveedores/ingreso', // #2539 (GET pantalla y POST registrar)
+        '/inventory/proveedores/ingreso/opciones', // #2539
+        '/inventory/proveedores/ingreso/articulos', // #2539
+        '/inventory/proveedores/renglon/{renglon}/pagado', // #2541 (solo informativo)
+        '/inventory/proveedores/renglon/{renglon}/recogido', // #2541
         '/inventory/supplier-invoice/update/{id}',
         '/inventory/supplier-invoice/receive/{id}',
+    ],
+    // #2612 — cancelar abono o recepción (permiso propio; solo super-administrator y DESARROLLADOR al crearse).
+    'inventory_supplier_invoice_cancelar_movimiento' => [
+        '/inventory/compras/{id}/recepcion/{recepcion}/cancelar',
+        '/inventory/compras/{id}/abono/{abono}/cancelar',
     ],
     'inventory_supplier_invoice_delete_supplier_invoice' => [
         '/inventory/supplier-invoice/destroy/{id}',

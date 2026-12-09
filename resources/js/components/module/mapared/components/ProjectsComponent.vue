@@ -179,6 +179,20 @@
         </q-btn>
     </div>
 
+    <div v-if="caminoDestino" class="mapared-migaja" :class="{ 'mapared-migaja--oscuro': darkMode }">
+        <template v-for="(m, i) in caminoMigas" :key="m.key">
+            <span v-if="i > 0" class="mapared-migaja__sep">›</span>
+            <a
+                v-if="i < caminoMigas.length - 1"
+                href="#"
+                class="mapared-migaja__tramo"
+                @click.prevent="irATramo(m.key)"
+                >{{ m.name }}</a
+            >
+            <span v-else class="mapared-migaja__actual">{{ m.name }}</span>
+        </template>
+    </div>
+
     <q-virtual-scroll
         style="max-height: 76vh"
         :items="treeData"
@@ -217,6 +231,9 @@
                     :class="{
                         'is-dragging':
                             isDragging && draggedNode?.id === prop.node.id,
+                        'mapared-camino-ancestro': caminoSet.has(prop.node.key) && prop.node.key !== caminoDestino,
+                        'mapared-camino-destino': prop.node.key === caminoDestino,
+                        'mapared-camino-animado': caminoAnimado && caminoSet.has(prop.node.key),
                     }"
                 >
                     <div
@@ -851,16 +868,59 @@ const onElegirResultado = (resultado) => {
 
 onBeforeUnmount(() => filtrarConEspera.cancel());
 
+// #2764: camino resaltado hasta el elemento localizado (mapa, buscador, «Ver en el árbol»).
+const caminoDestino = ref(null);
+const caminoAnimado = ref(false);
+let caminoTimer = null;
+const caminoClaves = computed(() => {
+    if (!caminoDestino.value) return [];
+    const nodo = nodeMap.value[caminoDestino.value];
+    if (!nodo) return [];
+    return [...getParentNodes(nodo).reverse(), caminoDestino.value];
+});
+const caminoSet = computed(() => new Set(caminoClaves.value));
+const caminoMigas = computed(() => [
+    { key: "__raiz", name: "Proyectos" },
+    ...caminoClaves.value
+        .map((k) => nodeMap.value[k])
+        .filter(Boolean)
+        .map((n) => ({ key: n.key, name: n.name ?? n.text_node ?? String(n.key) })),
+]);
+const resaltarCamino = async (key) => {
+    const nodo = nodeMap.value[key];
+    if (!nodo) return;
+    getParentNodes(nodo).forEach((k) => {
+        if (!expandedNodes.value.includes(k)) expandedNodes.value.push(k);
+    });
+    caminoDestino.value = key;
+    // Hormigas ~3 s, y nada si la persona pide menos movimiento.
+    clearTimeout(caminoTimer);
+    const reducido = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    caminoAnimado.value = !reducido;
+    caminoTimer = setTimeout(() => (caminoAnimado.value = false), 3000);
+    await nextTick();
+    setTimeout(
+        () => document.getElementById(`node-${key}`)?.scrollIntoView({ block: "center" }),
+        100
+    );
+};
+const irATramo = (key) => {
+    if (key === "__raiz") return;
+    selected.value = key;
+    resaltarCamino(key);
+};
+onBeforeUnmount(() => clearTimeout(caminoTimer));
+// Al elegir otro nodo a mano, el camino deja de marcar el anterior.
+watch(selected, (n) => {
+    if (n !== caminoDestino.value) caminoDestino.value = null;
+});
+
 // #2057: el resultado elegido en el buscador queda resaltado y a la vista.
 watch(nodoEncontrado, async (n) => {
     if (!n) return;
     selected.value = n.key;
     guardarRamas(expandedNodes.value);
-    await nextTick();
-    setTimeout(
-        () => document.getElementById(`node-${n.key}`)?.scrollIntoView({ block: "center" }),
-        100
-    );
+    resaltarCamino(n.key);
 });
 
 watch(
@@ -912,18 +972,20 @@ watch(currentMarker, async (n) => {
             }
         });
         currentMarker.value = null;
+        selected.value = n.key;
+        resaltarCamino(n.key);
         nextTick(() => {
             const el = document.getElementById(`node-${n.key}`);
             if (!el) return;
             el.scrollIntoView({
                 behavior: "smooth",
-                block: "center",
+                block: "nearest", // #2703: sin saltos si ya está a la vista
             });
             const item = el.closest(".q-tree__node-header");
             item.classList.add("highlighted-node");
             setTimeout(() => {
                 item.classList.remove("highlighted-node");
-            }, 2000);
+            }, 3500);
         });
     }
 });
@@ -1683,6 +1745,43 @@ i.q-tree__arrow {
     background-color: rgba(25, 118, 210, 0.1);
 }
 
+/* #2764: camino resaltado hasta el elemento. */
+.q-tree__node:has(> .q-tree__node-header .mapared-camino-ancestro) > .q-tree__node-collapsible > .q-tree__children {
+    border-left: 2px solid #1e88e5;
+}
+.mapared-camino-ancestro {
+    font-weight: 600;
+}
+.mapared-camino-destino {
+    background: #e3f2fd;
+}
+.mapared-camino-animado.mapared-camino-ancestro {
+    background-image: repeating-linear-gradient(90deg, #1e88e5 0 6px, transparent 6px 12px);
+    background-size: 100% 2px;
+    background-repeat: no-repeat;
+    background-position: 0 100%;
+    animation: mapared-hormigas 0.6s linear infinite;
+}
+@keyframes mapared-hormigas {
+    to { background-position: 12px 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .mapared-camino-animado.mapared-camino-ancestro { animation: none; background-image: none; }
+}
+.mapared-migaja {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    padding: 4px 12px;
+    font-size: 12px;
+    background: #e3f2fd;
+    border-bottom: 1px solid #90caf9;
+    overflow-wrap: anywhere;
+}
+.mapared-migaja--oscuro { background: #0d2740; border-color: #1e88e5; color: #e3f2fd; }
+.mapared-migaja__sep { margin: 0 4px; opacity: 0.6; }
+.mapared-migaja__tramo { color: #1e88e5; text-decoration: underline; }
+.mapared-migaja__actual { font-weight: 700; }
 .highlighted-node {
     background-color: rgba(0, 150, 255, 0.2);
     box-shadow: 0 0 0 2px rgba(0, 150, 255, 0.5);

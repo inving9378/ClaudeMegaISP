@@ -95,6 +95,10 @@ class CajaEmpalmeDiagramaTest extends TestCase
         // «Deshacer» de la fusión del buffer: quedan solo las tres delgadas.
         $ids = array_column(array_slice($config['connections'], 0, 24), 'id');
         $despues = $this->postJson("/mapa-red/api/layers/{$this->caja}/connections/quitar-varias", ['ids' => $ids])->assertOk()->json();
-        $this->assertEquals(['hilo' => 3, 'libre' => 3], $this->dibujo($despues)['niveles']);
+        // #2452 — la respuesta es un delta (`removed`), no la capa completa: se aplica como la pantalla.
+        $this->assertTrue($despues['delta']);
+        $this->assertEqualsCanonicalizing($ids, $despues['removed']);
+        $config['connections'] = array_values(array_filter($config['connections'], fn ($c) => !in_array($c['id'], $despues['removed'])));
+        $this->assertEquals(['hilo' => 3, 'libre' => 3], $this->dibujo($config)['niveles']);
     }
 }

@@ -160,6 +160,7 @@ export const updateCoordinates = async (id, layer) => {
 
 export const saveObject = async (object) => {
     let data = null;
+    saveObject.ultimoError = null;
     await axios[object.id ? "put" : "post"](
         `/mapa-red/api/layers${object.id ? `/${object.id}` : ""}`,
         object
@@ -169,6 +170,10 @@ export const saveObject = async (object) => {
         })
         .catch((e) => {
             data = null;
+            // #2695: motivo real del servidor (validación o mensaje), no el genérico.
+            const r = e?.response?.data;
+            const errores = r?.errors ? Object.values(r.errors).flat() : [];
+            saveObject.ultimoError = errores[0] || r?.message || null;
         });
     return data;
 };

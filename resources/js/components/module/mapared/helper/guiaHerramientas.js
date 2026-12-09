@@ -2,6 +2,8 @@
 // UN SOLO LUGAR para corregir textos: cada entrada describe lo que el código REALMENTE hace (inventario
 // hecho sobre LeafletMapRed.vue). `sel` es el selector del botón real de la barra actual: la barra nueva
 // no reimplementa nada, solo le hace clic al botón de siempre (ninguna función se pierde ni se duplica).
+// #2667: `activo` = selector que existe en el mapa mientras la herramienta está encendida (clase «<estado>-active»
+// que Leaflet.EasyButton pone a su botón); la barra lo usa para marcarla como activa y que se vea cómo apagarla.
 export const GRUPOS = [
     { clave: "ver", nombre: "Ver" },
     { clave: "rutas", nombre: "Rutas" },
@@ -39,11 +41,11 @@ export const HERRAMIENTAS = [
     { id: "linea", grupo: "dibujar", icono: "show_chart", nombre: "Línea", sel: ".leaflet-draw-draw-polyline",
       texto: "Dibuja una línea con varios puntos; termina con doble clic o con «Terminar»." },
     // ── Datos
-    { id: "filtrar", grupo: "datos", icono: "filter_alt", nombre: "Filtrar cajas de servicio con puertos libres", sel: ".fa-filter",
+    { id: "filtrar", grupo: "datos", icono: "filter_alt", nombre: "Filtrar cajas de servicio con puertos libres", sel: ".fa-filter", activo: ".solo-naps-libres-on-active",
       texto: "Muestra solo las cajas de servicio que tienen puertos libres. Vuelve a usarlo para mostrar todas." },
-    { id: "salud", grupo: "datos", icono: "monitor_heart", nombre: "Ocupación / salud de cajas de servicio", sel: ".fa-signal, .fa-heartbeat",
+    { id: "salud", grupo: "datos", icono: "monitor_heart", nombre: "Ocupación / salud de cajas de servicio", sel: ".fa-signal, .fa-heartbeat", activo: ".vista-salud-active",
       texto: "Cambia el color de las cajas de servicio entre ocupación de puertos y salud (señal) de la caja." },
-    { id: "jerarquia", grupo: "datos", icono: "account_tree", nombre: "Árbol derivado del nodo", sel: ".fa-sitemap",
+    { id: "jerarquia", grupo: "datos", icono: "account_tree", nombre: "Árbol derivado del nodo", sel: ".fa-sitemap", activo: ".arbol-derivado-visible-active",
       texto: "Muestra u oculta, sobre el mapa, la red que cuelga del nodo seleccionado." },
     { id: "exportar", grupo: "datos", icono: "download", nombre: "Exportar mapa", sel: ".fa-download",
       texto: "Abre las opciones para exportar el mapa: KML, KMZ, PDF o imagen." },

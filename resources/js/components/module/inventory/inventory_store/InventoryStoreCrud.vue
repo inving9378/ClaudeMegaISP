@@ -20,6 +20,7 @@
             </template>
 
         </div>
+        <PersonasConAcceso v-if="id" :store-id="id" :key="id" />
         <div class="modal-footer">
             <a
                 class="btn btn-secondary mr-3"
@@ -52,6 +53,7 @@ import {
 } from "../../../../hook/crudHook";
 import ComponentFormDefault from "../../../ComponentFormDefault";
 import Swal from "sweetalert2";
+import PersonasConAcceso from "./PersonasConAcceso.vue";
 
 export default {
     name: "InventoryStoreCrud",
@@ -59,7 +61,8 @@ export default {
         action: String
     },
     components: {
-        ComponentFormDefault
+        ComponentFormDefault,
+        PersonasConAcceso
     },
     setup(props, {emit}) {
         const id = ref(null);

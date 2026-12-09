@@ -395,6 +395,8 @@ import InventoryItemTypeListar from "./components/module/inventory/inventory_ite
 import InventoryMovementListar from "./components/module/inventory/inventory_movement/InventoryMovementListar.vue";
 import InventoryStoreListar from "./components/module/inventory/inventory_store/InventoryStoreListar.vue";
 import InventoryItemStockListar from "./components/module/inventory/inventory_item_stock/InventoryItemStockListar.vue";
+import FichaArticulo from "./components/module/inventory/ficha_articulo/FichaArticulo.vue"; // #2518
+import * as adjuntoIngreso from "./components/module/inventory/ficha_articulo/helper/adjuntoIngreso.js"; // #2619
 import SellerListar from "./components/module/sellers/seller/SellerListar.vue";
 import RulesListar from "./components/module/setting/rules/RulesListar.vue";
 import FormRule from "./components/module/setting/rules/FormRule.vue";
@@ -783,6 +785,7 @@ const app = createApp({
         InventoryStoreListar,
         Store,
         InventoryItemStockListar,
+        FichaArticulo, // #2518
         StoreZoneListar,
         MediaItem,
         InventoryItemCustomModelListar,
@@ -1050,12 +1053,18 @@ return app;
 }
 
 window.createMainApp = createMainApp;
+// #2619: la pantalla Blade «Registrar ingreso» de proveedor reusa las reglas del archivo de #2605 (tipo, 10 MB, texto de error, icono).
+window.InvAdjuntoIngreso = adjuntoIngreso;
 Quasar.iconSet = Quasar.iconSet.fontawesomeV5;
 
 store
     .dispatch("fetchPermissions")
     .then(() => {
         createMainApp();
+        // #2575: aviso de "Vue ya montó #init-vue" para los scripts de vista en
+        // @push('scripts-spa'), que en carga directa corren antes del montaje.
+        window.__vueMontado = true;
+        document.dispatchEvent(new Event('megaisp:vue-montado'));
 
         const topbarEl = document.querySelector('#topbar-vue-root');
         if (topbarEl) {

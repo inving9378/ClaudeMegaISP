@@ -4,6 +4,7 @@ namespace App\Modules\Addons\MapaRed\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Modules\Addons\MapaRed\Models\MapaRedDrop;
+use App\Modules\Addons\MapaRed\Services\MetrosSugeridosDropService;
 use Illuminate\Http\JsonResponse;
 
 /**
@@ -15,9 +16,12 @@ class DropFibraComparativoController extends Controller
 {
     public function index(): JsonResponse
     {
-        $drops = MapaRedDrop::query()->orderBy('id')->get()->map(function (MapaRedDrop $d) {
+        $svc = new MetrosSugeridosDropService;
+        $drops = MapaRedDrop::query()->orderBy('id')->get()->map(function (MapaRedDrop $d) use ($svc) {
             $usada = $d->longitud_m !== null ? round((float) $d->longitud_m, 2) : null;
             $hab = $d->fibra_descontada_m !== null ? (int) $d->fibra_descontada_m : null;
+
+            $sug = $svc->paraDrop($d);
 
             return [
                 'drop_id' => $d->id,
@@ -25,6 +29,8 @@ class DropFibraComparativoController extends Controller
                 'habilitada_m' => $hab,
                 'usada_m' => $usada,
                 'diferencia_m' => ($hab !== null && $usada !== null) ? round($hab - $usada, 2) : null,
+                'sugerida_m' => $sug,
+                'diferencia_sugerida_m' => ($hab !== null && $sug !== null) ? round($hab - $sug, 2) : null,
             ];
         })->values();
 

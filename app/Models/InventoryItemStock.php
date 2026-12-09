@@ -24,6 +24,13 @@ class InventoryItemStock extends Model
 
     protected $appends = ['name_item', 'type_item', 'zone', 'first_image_url'];
 
+    /**
+     * #2528: la tabla de Artículos precarga la zona y lo reservado de toda la página en una consulta; null = se
+     * consulta como antes (fila por fila). No son columnas: no se guardan ni salen en toArray().
+     */
+    public ?array $zonaPrecargada = null;
+    public $reservadoPrecargado = null;
+
     public function inventory_item()
     {
         return $this->belongsTo(InventoryItem::class);
@@ -55,6 +62,10 @@ class InventoryItemStock extends Model
             return '';
         }
 
+        if ($this->zonaPrecargada !== null) {
+            return $this->zonaPrecargada['zone_name'];
+        }
+
         try {
             $inventoryStoreZone = InventoryItemStoreZone::where([
                 'inventory_item_id' => $this->inventory_item_id,
@@ -75,7 +86,9 @@ class InventoryItemStock extends Model
 
     public function getFirstImageUrlAttribute()
     {
-        $firstImage = $this->medias()->orderBy('order', 'asc')->first();
+        $firstImage = $this->relationLoaded('medias')
+            ? $this->medias->sortBy('order')->first()
+            : $this->medias()->orderBy('order', 'asc')->first();
         if ($firstImage) {
             return $firstImage->url;
         }
@@ -84,6 +97,9 @@ class InventoryItemStock extends Model
 
     public function getReservedStockAttribute()
     {
+        if ($this->reservadoPrecargado !== null) {
+            return $this->reservadoPrecargado;
+        }
         $reservedQty = InventoryReservation::where('inventory_item_id', $this->inventory_item_id)
             ->where('modelable_id', $this->modelable_id)
             ->where('modelable_type', $this->modelable_type)
