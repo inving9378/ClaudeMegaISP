@@ -93,6 +93,9 @@ export default {
                 window.bootstrap.Modal.getInstance(document.getElementById('modaleChangeClientNomenclature'))?.hide();
                 errorEditId.value = false; // Maneja la salida del comando
                 toastr.success(`Cliente Cambiado correctamente`, "Cliente");
+                if (response?.data?.aviso_nomenclatura) {
+                    toastr.warning(response.data.aviso_nomenclatura, "Nomenclatura", { timeOut: 10000 });
+                }
                 cleanForm();
                 hideLoading();
             } catch (error) {

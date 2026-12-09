@@ -98,14 +98,28 @@ export const DIALOGS_DE_CAJA = ["service_box", "junction_box"];
 /** Filtro de cajas: null = sin filtro; si no, las claves de los elementos de las rutas encendidas. */
 export const filtroDeCajas = ({ activo, hayRutas, elementos = [] }) => (activo && hayRutas ? new Set(elementos) : null);
 
+// #2500 — con rutas encendidas, la capa Troncales dibuja solo las troncales de esas rutas más las marcadas a mano en el árbol.
+export const DIALOG_TRONCAL = "route";
+
+/** Filtro de troncales: null = sin filtro («Mostrar todas las troncales», sin rutas o interruptor apagado). */
+export const filtroDeTroncales = ({ activo, hayRutas, mostrarTodas = false, elementos = [] }) =>
+    activo && hayRutas && !mostrarTodas ? new Set(elementos) : null;
+
 /**
  * Filtro común de «Solo de rutas encendidas» para una capa dibujada ({ dialog, key }). Lo demás nunca se filtra.
- * filtros: { clientes, cajas } · elegidos: lo recién buscado, abierto o creado, que se ve aunque no sea de una ruta.
+ * filtros: { clientes, cajas, troncales } · elegidos: lo recién buscado, abierto o creado, que se ve aunque no sea de una ruta.
+ * marcados (#2500): lo marcado a mano en el árbol se dibuja siempre; la casilla solo filtra lo no marcado.
  */
-export const visiblePorRutas = (props, { clientes = null, cajas = null } = {}, elegidos = new Set()) => {
-    const filtro = props?.dialog === "client" ? clientes : DIALOGS_DE_CAJA.includes(props?.dialog) ? cajas : null;
-    return elegidos.has(props?.key) || clienteVisible(props?.key, filtro);
+export const visiblePorRutas = (props, { clientes = null, cajas = null, troncales = null } = {}, elegidos = new Set(), marcados = new Set()) => {
+    const filtro = props?.dialog === "client" ? clientes : DIALOGS_DE_CAJA.includes(props?.dialog) ? cajas : props?.dialog === DIALOG_TRONCAL ? troncales : null;
+    return elegidos.has(props?.key) || marcados.has(props?.key) || clienteVisible(props?.key, filtro);
 };
+
+// #2508 — con rutas encendidas, lo que se ve fuera de la ruta por estar marcado a mano (quizá de una sesión anterior:
+// las marcas se recuerdan) lleva en el árbol el rótulo «marcada a mano», para que se note por qué se dibuja.
+export const DIALOGS_FILTRADOS_POR_RUTA = ["client", DIALOG_TRONCAL, ...DIALOGS_DE_CAJA];
+export const marcadaAMano = (nodo, { marcados = new Set(), porRuta = new Set(), hayRutas = false } = {}) =>
+    !!hayRutas && !!nodo?.key && DIALOGS_FILTRADOS_POR_RUTA.includes(nodo.dialog) && marcados.has(nodo.key) && !porRuta.has(nodo.key);
 
 /**
  * Nuevo conjunto de elegidos tras buscar, abrir o crear `nodo`. Sin rutas solo se guarda el último; con rutas las

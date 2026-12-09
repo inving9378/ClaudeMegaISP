@@ -193,7 +193,8 @@ class NomenclatureController extends CrudModalController
             return response()->json(['errors' => $result['errors']], 422);
         }
 
-        return response()->json(['status' => 'success'], 200);
+        // #2384: mismo aviso que la ficha si el cliente sigue conectado al puerto anterior.
+        return response()->json(array_filter(['status' => 'success', 'aviso_nomenclatura' => $result['aviso'] ?? null]), 200);
     }
 
 
@@ -409,7 +410,9 @@ class NomenclatureController extends CrudModalController
 
         $clientOld = (new ClientRepository())->getClientById($nomenclature->client_id);
         $logService = new LogService();
+        $aviso = null;
         if ($clientOld) {
+            $aviso = app(\App\Modules\Addons\MapaRed\Services\PuertoClienteService::class)->alQuitarNomenclatura($nomenclature, (int) $clientOld->id);
             $logService->log($clientOld, 'Se le elimina la nomenclatura ' . $nomenclature->name . ' por ' . auth()->user()?->name . ' desde el NomenclatureController::changeClient');
             $clientAditionalInformationRepository = new ClientAdditionalInformationRepository();
             $clientAditionalInformationRepository->setNomenclatureByClient($clientOld->id, null);
@@ -426,6 +429,6 @@ class NomenclatureController extends CrudModalController
         $clientAditionalInformationRepository = new ClientAdditionalInformationRepository();
         $clientAditionalInformationRepository->setNomenclatureByClient($clientNew->id, $nomenclature->id);
 
-        return response()->json(['success' => true]);
+        return response()->json(array_filter(['success' => true, 'aviso_nomenclatura' => $aviso]));
     }
 }

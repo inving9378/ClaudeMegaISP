@@ -6,12 +6,12 @@
         :size="object ? '13px' : null"
         color="primary"
         @click="dialog = true"
-        v-if="btn || object"
+        v-if="!sinBoton && (btn || object)"
         ><icono-splitter v-if="!object" hereda-color /><q-tooltip>
             {{ object ? "Editar" : "Agregar splitter" }}
         </q-tooltip></q-btn
     >
-    <q-item clickable style="padding: 5px" @click="dialog = true" v-else>
+    <q-item clickable style="padding: 5px" @click="dialog = true" v-else-if="!sinBoton">
         <q-item-section avatar>
             <icono-splitter />
         </q-item-section>
@@ -149,6 +149,8 @@ const props = defineProps({
         type: Boolean,
         default: false,
     },
+    // #2333: sin botón propio; quien lo usa abre el diálogo con `abrir()` (menú del splitter en «Banderas»).
+    sinBoton: Boolean,
 });
 
 const emits = defineEmits(["created", "updated", "cancel", "hide"]);
@@ -156,6 +158,7 @@ const emits = defineEmits(["created", "updated", "cancel", "hide"]);
 const dialog = ref(false);
 const currentObject = ref(null);
 const form = ref(null);
+defineExpose({ abrir: () => (dialog.value = true) });
 
 const defaultOptions = [
     {

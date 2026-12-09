@@ -126,6 +126,43 @@ class RutaEncendidaTest extends TestCase
         $this->assertSame([], $this->getJson('/mapa-red/api/rutas-encendidas/caja/'.$sola.'/pasos')->assertOk()->json('pasos'));
     }
 
+    public function test_pasos_de_una_caja_se_limitan_a_las_pon_de_las_rutas_encendidas(): void
+    {
+        $site = $this->caja('site', 0, 0);
+        $mufa = $this->caja('junction_box', 0, 4);
+        $olt = $this->dev('olt', $site);
+        $odf = $this->dev('odf', $site);
+        $pons = [];
+        $fb = [];
+        foreach ([1, 2] as $n) {
+            $pon = $this->port($olt, 'out', (string) $n);
+            $odfIn = $this->port($odf, 'in', (string) $n);
+            $this->une(P::class, $pon, P::class, $odfIn, $site);
+            [, $fa] = $this->cable([[0, 0], [0, 4]], 1000);
+            $this->une(P::class, $odfIn, F::class, $fa, $site);
+            [, $fx] = $this->cable([[0, 4], [0, 8]], 1000);
+            $this->une(F::class, $fa, F::class, $fx, $mufa);
+            $pons[$n] = $pon;
+            $fb[$n] = $fx;
+        }
+        $url = '/mapa-red/api/rutas-encendidas/caja/'.$mufa.'/pasos';
+        $texto = fn (array $r) => implode(' ', array_map(fn ($p) => $p['de'].'>'.$p['a'], $r['pasos']));
+
+        // Sin rutas encendidas: se mantiene el comportamiento de antes (las dos fusiones con luz).
+        $todo = $this->getJson($url)->assertOk()->json();
+        $this->assertCount(2, $todo['pasos']);
+
+        // Un puerto encendido: solo su hilo.
+        $uno = $this->getJson($url.'?rutas[]=olt-port-out-'.$pons[1])->assertOk()->json();
+        $this->assertCount(1, $uno['pasos']);
+        $this->assertStringContainsString('F'.$fb[1].'@', $texto($uno));
+        $this->assertStringNotContainsString('F'.$fb[2].'@', $texto($uno));
+
+        // Dos puertos: solo esos dos.
+        $dos = $this->getJson($url.'?rutas[]=olt-port-out-'.$pons[1].'&rutas[]=olt-port-out-'.$pons[2])->assertOk()->json();
+        $this->assertCount(2, $dos['pasos']);
+    }
+
     public function test_sube_hasta_el_origen_y_baja_hasta_la_ultima_caja(): void
     {
         $c = $this->cadena();

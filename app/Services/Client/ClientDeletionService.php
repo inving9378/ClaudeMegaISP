@@ -4,6 +4,7 @@ namespace App\Services\Client;
 
 use App\Http\Controllers\Utils\ComunConstantsController;
 use App\Jobs\DeletedClientWithServiceJob;
+use App\Modules\Addons\MapaRed\Services\PuertoClienteService;
 use App\Modules\Core\Clientes\Models\Client;
 use Illuminate\Support\Facades\DB;
 
@@ -22,7 +23,13 @@ use Illuminate\Support\Facades\DB;
  */
 class ClientDeletionService
 {
-    public function __construct(private ClientReferenceResolver $resolver)
+    /**
+     * #2331 — su `client_id` es `client_main_information.id`, no `clients.id`: las atiende
+     * PuertoClienteService; el barrido genérico borraría puertos de OTRO cliente.
+     */
+    private const DEL_MAPA = ['mapared_devices_ports', 'mapared_ports'];
+
+    public function __construct(private ClientReferenceResolver $resolver, private PuertoClienteService $mapa)
     {
     }
 
@@ -62,6 +69,9 @@ class ClientDeletionService
         DB::transaction(function () use ($clientId, $free, &$summary) {
             DB::statement('SET FOREIGN_KEY_CHECKS=0');
             try {
+                // 0. Sacarlo del Mapa de Red (necesita su client_main_information, que se borra en el paso 2).
+                $summary += $this->mapa->retirarCliente($clientId);
+
                 // 1. Liberar infraestructura (client_id = null, sin borrar la fila).
                 foreach ($free as $table => $extra) {
                     $affected = DB::table($table)
@@ -74,8 +84,8 @@ class ClientDeletionService
 
                 // 2. Borrar el resto de referencias directas.
                 foreach ($this->resolver->directReferences() as $ref) {
-                    if (array_key_exists($ref['table'], $free)) {
-                        continue; // ya se liberó arriba
+                    if (array_key_exists($ref['table'], $free) || in_array($ref['table'], self::DEL_MAPA, true)) {
+                        continue; // ya se atendió arriba
                     }
                     $affected = DB::table($ref['table'])
                         ->where($ref['column'], $clientId)

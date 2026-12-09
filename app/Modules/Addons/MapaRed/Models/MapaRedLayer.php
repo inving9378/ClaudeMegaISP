@@ -68,9 +68,6 @@ class MapaRedLayer extends Model
         static::created(function ($l) {
             if ($l->dialog === 'service_box' || $l->dialog === 'junction_box') {
                 $l->createCharolas();
-                if ($l->dialog === 'service_box') {
-                    app(\App\Modules\Addons\MapaRed\Services\NomenclaturaCajaServicioService::class)->generar($l);
-                }
             } elseif ($l->dialog === 'route') {
                 $l->createFibers();
             }

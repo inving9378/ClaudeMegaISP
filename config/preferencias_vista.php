@@ -35,7 +35,7 @@ return [
 
         // Mapa de red › «Configurar site» (#2301): última pestaña que dejó abierta el usuario.
         'mapared_site' => [
-            'pestana' => ['required', 'string', 'in:marker-information,marker-config,material'],
+            'pestana' => ['required', 'string', 'in:marker-information,marker-config,material,evidencias'], // #2417: + Evidencias (#2360),
         ],
 
         // Vendedores › Listado de vendedores.

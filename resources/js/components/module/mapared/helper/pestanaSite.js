@@ -1,6 +1,6 @@
 // #2301 — «Configurar site» abre en la última pestaña que dejó abierta el usuario. Sin Vue ni DOM:
 // lo usa SiteConfiguration.vue y lo corre tests/js/mapaRedPestanaSite.test.mjs.
-export const PESTANAS_SITE = ["marker-information", "marker-config", "material"];
+export const PESTANAS_SITE = ["marker-information", "marker-config", "material", "evidencias"]; // #2417: + Evidencias (#2360)
 export const PESTANA_INICIAL = "marker-information";
 
 /**

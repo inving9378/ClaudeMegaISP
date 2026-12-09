@@ -4,6 +4,7 @@ namespace App\Modules\Addons\MapaRed;
 
 use App\Modules\Addons\MapaRed\Console\BackfillCommand;
 use App\Modules\Addons\MapaRed\Console\CapturarPotenciaCommand;
+use App\Modules\Addons\MapaRed\Console\LigarNomenclaturaCommand;
 use App\Modules\Addons\MapaRed\Console\ClientesFicticiosCommand;
 use App\Modules\Addons\MapaRed\Console\CajaPruebaCadenaCommand;
 use App\Modules\Addons\MapaRed\Console\ImportarLegacyCommand;
@@ -17,6 +18,10 @@ use App\Modules\Addons\MapaRed\Console\DiagnosticoRacksCommand;
 use App\Modules\Addons\MapaRed\Console\EntradasCablesBackfillCommand;
 use App\Modules\Addons\MapaRed\Console\EntradasUnirCommand;
 use App\Modules\Addons\MapaRed\Console\LigarNomenclaturaCajasCommand;
+use App\Modules\Addons\MapaRed\Console\LigarClientesLotesCommand;
+use App\Modules\Addons\MapaRed\Console\RespaldarTablasCommand;
+use App\Modules\Addons\MapaRed\Console\RevertirLigadoClientesCommand;
+use App\Modules\Addons\MapaRed\Console\AnotarDuenoCatalogoCommand;
 use App\Modules\Addons\MapaRed\Console\ReclasificarProyectosARedCommand;
 use App\Modules\Addons\MapaRed\Console\SoloProyectosARedPlanCommand;
 use App\Modules\Addons\MapaRed\Console\NomenclaturaAuditarCommand;
@@ -91,17 +96,25 @@ class ModuleServiceProvider extends BaseModuleServiceProvider
         if ($this->app->runningInConsole()) {
             $this->commands([
                 BackfillCommand::class,
+                \App\Modules\Addons\MapaRed\Console\DeshacerLigadosAutomaticosCommand::class, // #2345
                 CapturarPotenciaCommand::class,
+                LigarNomenclaturaCommand::class,
                 ClientesFicticiosCommand::class,
                 CajaPruebaCadenaCommand::class,
                 ImportarLegacyCommand::class,
                 NomenclaturaAuditarCommand::class,
                 CajasAuditarCommand::class,
                 ConciliarNomenclaturaCommand::class, // #1932
+                \App\Modules\Addons\MapaRed\Console\AnotarDuenoNomenclaturaCommand::class, // #2402
                 CajasQrCommand::class,
                 ReclasificarProyectosARedCommand::class,
                 SoloProyectosARedPlanCommand::class, // #1972
+                \App\Modules\Addons\MapaRed\Console\ZonasCoberturaCopiarCommand::class, // #2529
                 LigarNomenclaturaCajasCommand::class, // #2072
+                LigarClientesLotesCommand::class, // #2390
+                RespaldarTablasCommand::class, // #2461
+                RevertirLigadoClientesCommand::class, // #2391
+                AnotarDuenoCatalogoCommand::class, // #2392
                 DisposicionReconfigurarCommand::class,
                 DisposicionInventarioCommand::class, // #1667
                 DiagnosticoRacksCommand::class, // #1714

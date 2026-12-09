@@ -20,6 +20,8 @@
                     <q-toolbar-title>Configurar site · {{ nombreSite }}</q-toolbar-title>
                     <q-btn icon="close" flat round dense @click="cerrar" />
                 </q-toolbar>
+                <!-- #2455: ruta de cajas recorridas con «Ir al otro extremo» (un clic vuelve a una caja). -->
+                <ruta-cajas :actual-id="object?.id ?? null" />
                 <q-tabs
                     v-model="tabDevice"
                     dense
@@ -33,6 +35,7 @@
                     <q-tab no-caps name="marker-config" label="Dispositivos y conexiones" />
                     <!-- #1402 (M-S6) -->
                     <q-tab no-caps name="material" label="Material" />
+                    <q-tab no-caps name="evidencias" icon="photo_camera" :label="contadorEvidencias ? `Evidencias · ${contadorEvidencias}` : 'Evidencias'" />
                 </q-tabs>
                 <!-- #2035: v-show y no v-if: `#mr-barra-ducto` debe existir siempre que SiteRejillas (Teleport) esté montado -->
                 <q-toolbar v-show="tabDevice === 'marker-config'" class="mr-herramientas">
@@ -176,6 +179,13 @@
 
             <q-page-container>
                 <q-page>
+                    <evidencias-tab
+                        v-if="tabDevice === 'evidencias'"
+                        tipo="site"
+                        :objeto-id="object.id"
+                        :puede-editar="hasEdit"
+                        @contador="(n) => (contadorEvidencias = n)"
+                    />
                     <div
                         class="column marker-information"
                         style="margin-right: 0px"
@@ -195,6 +205,7 @@
                         v-if="tabDevice === 'material'"
                         :site-id="object.id"
                         :has-edit="hasEdit"
+                        @completar-conectores="irADispositivos"
                     />
                     <!-- #2050: el lienzo no se monta hasta la primera entrada a «Dispositivos y conexiones»; después, v-show -->
                     <div v-if="cargandoEstructura && tabDevice === 'marker-config'" class="mr-cargando-lienzo" role="status">
@@ -205,6 +216,7 @@
                         v-if="lienzoMontado"
                         class="mr-zoom-caja"
                         ref="zoomCaja"
+                        @pointerdown.capture="iniciarPanMedio"
                         @pointerdown="iniciarPan"
                         @wheel="alRueda"
                         @dblclick.prevent
@@ -579,6 +591,7 @@
                         />
                         <svg-connections
                             :has-edit="hasEdit"
+                            :site-id="object.id"
                             rejilla
                             pasillos
                             @removed="update"
@@ -801,6 +814,7 @@
 </template>
 
 <script setup>
+import EvidenciasTab from "../others/EvidenciasTab.vue";
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, watchEffect } from "vue";
 import { message } from "../../../../../helpers/toastMsg";
 import { showLoading, hideLoading } from "../../../../../helpers/loading";
@@ -822,6 +836,8 @@ import { troncalesConColor, troncalesDePlan } from "../../helper/entradasOdf.js"
 import FormJunction from "../devices/FormJunction.vue";
 import FormZone from "../devices/FormZone.vue";
 import SiteInformacion from "./SiteInformacion.vue";
+import RutaCajas from "../others/RutaCajas.vue";
+import { registrarCambios } from "../../helper/cambiosPendientes";
 import MaterialSite from "./MaterialSite.vue";
 import ReconfigurarDisposicion from "../ReconfigurarDisposicion.vue";
 import MoverEquipoRack from "./MoverEquipoRack.vue";
@@ -886,6 +902,7 @@ import {
     setDefaultConnections,
     agregarConexionOptimista,
     revertirConexionOptimista,
+    changePortState,
     confirmarConexionOptimista,
     usarCargadorConexiones,
     racks,
@@ -935,6 +952,7 @@ const workspace = ref(null);
 const menuOptionsRack = ref(null);
 
 const tabDevice = ref("marker-information");
+const contadorEvidencias = ref(0); // #2360
 // #2301: «Configurar site» abre en la última pestaña que dejó el usuario (sin preferencia, Información).
 const recuerdoPestana = recuerdoDePestana({
     preferencias: usePreferenciasVista("mapared_site"),
@@ -1162,6 +1180,15 @@ const removeDevice = async () => {
         message("No se ha podido eliminar este rack", "error");
     }
     showConfirm.value = false;
+};
+
+/** #2337 — tras un conflicto: pinta la conexión que ocupa el lugar y marca sus puertos como ocupados. */
+const ponerAlDia = async (cambio) => {
+    await update(cambio);
+    (cambio.connections ?? []).forEach((c) => {
+        changePortState(c.from, true);
+        changePortState(c.to, true);
+    });
 };
 
 const update = async (data) => {
@@ -1513,6 +1540,9 @@ onBeforeUnmount(() => {
 const createConnection = async (data = null) => {
     showLoading();
     let result;
+    // #2337 — conflicto «un puerto, un cliente» que responda el servidor.
+    let conflicto = null;
+    const alFallar = (aviso, cambio) => (conflicto = { aviso, cambio });
     const multiple = isLayerModel(fromSelected.value);
     if (enableMultiConnections.value) {
         const avaiables = getAvaiablesConnectionsPerRange(
@@ -1523,7 +1553,7 @@ const createConnection = async (data = null) => {
             hideLoading();
             return;
         }
-        result = await saveConnectionMultiple(props.object.id, avaiables);
+        result = await saveConnectionMultiple(props.object.id, avaiables, alFallar);
     } else if (multiple) {
         const avaiables = getAvaiablesConnections(props.object.id, data);
         if (avaiables.length === 0) {
@@ -1531,7 +1561,7 @@ const createConnection = async (data = null) => {
             hideLoading();
             return;
         }
-        result = await saveConnectionMultiple(props.object.id, avaiables);
+        result = await saveConnectionMultiple(props.object.id, avaiables, alFallar);
     } else {
         // #1469 — latiguillo rápido: la línea aparece al instante y se revierte con aviso si falla.
         hideLoading();
@@ -1544,12 +1574,13 @@ const createConnection = async (data = null) => {
         cancelarSeleccion();
         await nextTick();
         redrawConnections(workspace);
-        const guardada = await saveConnection(attrs);
+        const guardada = await saveConnection(attrs, alFallar);
         if (!guardada) {
             revertirConexionOptimista(optimista);
             await nextTick();
             redrawConnections(workspace);
-            message("Error al tratar de crear esta conexión; se deshizo la línea", "error");
+            if (conflicto?.cambio) await ponerAlDia(conflicto.cambio);
+            message(conflicto?.aviso ?? "Error al tratar de crear esta conexión; se deshizo la línea", "error");
             return;
         }
         if (guardada.connections || guardada.conexiones_ligeras) {
@@ -1572,6 +1603,9 @@ const createConnection = async (data = null) => {
         );
         showJunction.value = false;
         showZone.value = false;
+    } else if (conflicto) {
+        if (conflicto.cambio) await ponerAlDia(conflicto.cambio);
+        message(conflicto.aviso, "error");
     } else {
         message(
             multiple
@@ -1608,6 +1642,8 @@ const onChangeStateMenu = async () => {
 
 // #1397 — la pestaña Información avisa si hay cambios sin guardar.
 const infoSinGuardar = ref(false);
+// #2455 — «volver» desde el site a una caja pregunta antes si Información tiene cambios (aquí solo se puede descartar).
+onBeforeUnmount(registrarCambios("site-informacion", { hayCambios: () => infoSinGuardar.value, descartar: () => (infoSinGuardar.value = false) }));
 const cerrar = () => {
     if (infoSinGuardar.value && !window.confirm("Hay cambios sin guardar en Información. ¿Salir sin guardarlos?")) return;
     infoSinGuardar.value = false;
@@ -1663,8 +1699,8 @@ watch(cara, () => {
 const xRack = (r) => {
     const x = Number(r.position_x) || 0;
     if (cara.value !== "atras" || !cuarto.value) return x;
-    const el = workspace.value?.querySelector(`[data-mr-caja="rack-${r.id}"]`);
-    return xEspejo(x, el?.offsetWidth ?? 0, cuarto.value.ancho_px);
+    // #2501: todos los racks miden anchoRack (computed); no se lee offsetWidth del DOM por rack en cada redibujo.
+    return xEspejo(x, anchoRack.value, cuarto.value.ancho_px);
 };
 
 const equiposDe = (rack) =>
@@ -3187,6 +3223,16 @@ watch(zoom, (z) => {
 const limitarZoom = (z) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(z * 1000) / 1000));
 // #1984: pan propio (variables CSS --mr-pan-x/y sobre la caja del lienzo): sin topes y sin re-render de Vue al arrastrar.
 let pan = { x: 0, y: 0 };
+// #2501: las hormigas (stroke-dashoffset) repintan el SVG en cada cuadro; se pausan mientras se mueve o se acerca la
+// vista (clase puesta por DOM, sin reactividad) y siguen al soltar. Reversa: quitar la regla .mr-paneando del <style>.
+let finPaneo = null;
+const marcarPaneo = (ms = 0) => {
+    workspace.value?.classList.add("mr-paneando");
+    clearTimeout(finPaneo);
+    if (ms) finPaneo = setTimeout(() => workspace.value?.classList.remove("mr-paneando"), ms);
+};
+const quitarPaneo = () => { clearTimeout(finPaneo); workspace.value?.classList.remove("mr-paneando"); };
+onBeforeUnmount(() => clearTimeout(finPaneo));
 const aplicarPan = (p) => {
     pan = p;
     // #2166: las variables no se heredan (@property, abajo): se ponen en los dos elementos que las usan y así
@@ -3231,6 +3277,9 @@ let rueda = null;
 const alRueda = (e) => {
     if (e.ctrlKey || tabDevice.value !== "marker-config") return;
     e.preventDefault();
+    // #2600: la marca va en cada evento y no dentro del cuadro: la bandeja de llegada escucha la rueda antes (captura)
+    // y medía todos los puertos sin ella; con cuadros de >200 ms la marca además caducaba a mitad del gesto.
+    marcarPaneo(250);
     if (!rueda) {
         rueda = { delta: 0, x: e.clientX, y: e.clientY };
         requestAnimationFrame(() => {
@@ -3245,11 +3294,14 @@ const alRueda = (e) => {
 };
 // Pan: fondo vacío con botón izquierdo, o botón medio donde sea.
 const esFondo = (t) => t === zoomCaja.value || t === workspace.value || t?.classList?.contains("mr-cuarto") || t?.tagName === "svg";
-const iniciarPan = (e) => {
-    const medio = e.button === 1;
-    if (!(medio || (e.button === 0 && esFondo(e.target)))) return;
+// #2597: el botón medio se toma en captura; varios hijos (placas, cabeceras, paneles) cortan pointerdown con .stop
+// y en Atrás el pan nunca arrancaba: sin mr-paneando, BandejaLlegada volvía a medir con elementsFromPoint cada cuadro.
+const iniciarPanMedio = (e) => { if (e.button === 1) arrancarPan(e); };
+const iniciarPan = (e) => { if (e.button === 0 && esFondo(e.target)) arrancarPan(e); };
+const arrancarPan = (e) => {
     e.preventDefault();
     let x = e.clientX, y = e.clientY;
+    marcarPaneo();
     const mover = (m) => {
         aplicarPan(panLienzo.mover(pan, m.clientX - x, m.clientY - y));
         x = m.clientX;
@@ -3259,6 +3311,7 @@ const iniciarPan = (e) => {
         window.removeEventListener("pointermove", mover);
         window.removeEventListener("pointerup", soltar);
         window.removeEventListener("pointercancel", soltar);
+        quitarPaneo();
         document.body.style.cursor = "";
     };
     document.body.style.cursor = "grabbing";
@@ -3613,6 +3666,8 @@ body.mr-arrastrando * {
 [data-layout-mode="dark"] .mr-herramientas,
 [data-layout-mode="dark"] .mr-pestanas { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
 [data-layout-mode="dark"] .mr-herramientas .q-btn-toggle .q-btn:not(.bg-primary) { background: var(--bg-hover); color: var(--text-primary); }
+/* #2635: la pestaña Evidencias se monta sobre el q-layout bg-white; en oscuro su q-page toma el fondo del tema */
+[data-layout-mode="dark"] .q-page:has(> .mr-evid) { background: var(--bg-surface); }
 .mr-grupo { display: inline-flex; align-items: center; gap: 4px; flex-wrap: nowrap; }
 /* #2221: ancla sin alto bajo el renglón del equipo; su rack queda encima de lo demás. */
 .mr-desplegado { position: relative; height: 0; z-index: 2; }
@@ -3662,6 +3717,8 @@ body.mr-arrastrando * {
 .mr-zoom-caja { position: relative; width: 100%; background-color: #f1f2f6; background-image: radial-gradient(#c9ccd8 1px, transparent 1px); background-size: var(--mr-paso, 20px) var(--mr-paso, 20px); background-position: calc(var(--mr-mx, 0px) + var(--mr-pan-x, 0px)) calc(var(--mr-my, 0px) + var(--mr-pan-y, 0px)); }
 [data-layout-mode="dark"] .mr-zoom-caja { background-color: var(--bg-base, #14161c); background-image: radial-gradient(#3a3f4f 1px, transparent 1px); }
 /* #1571 — nivel de detalle: alejado, sin números de puerto ni lámparas (más fluido). */
+.mr-paneando .mr-cable__hormigas,
+.mr-paneando .mr-bll-lineas__hormigas { animation-play-state: paused; }
 .mr-detalle-bajo .mr-placa text,
 .mr-detalle-bajo .mr-placa circle:not(.mr-puerto__lampara-svg--on),
 .mr-detalle-bajo .mr-puerto__num,

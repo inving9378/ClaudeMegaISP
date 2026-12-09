@@ -10,23 +10,24 @@
         <q-layout
             view="hHh LpR lFr"
             container
-            class="bg-white"
+            class="bg-white mr-empalme-layout"
             style="height: 500px"
         >
             <q-header>
                 <q-toolbar>
                     <q-toolbar-title
                         >Configurar caja de empalme
-                        {{ object.name }}</q-toolbar-title
+                        {{ object?.name }}</q-toolbar-title
                     >
                     <q-btn
+                        v-if="mostrarBotonEmpalmes"
                         no-caps
                         flat
                         dense
                         icon="link"
                         label="Empalmes"
                         @click="showEmpalmes = true"
-                        ><q-tooltip>Uniones de hilos de esta mufa</q-tooltip></q-btn
+                        ><q-tooltip>Uniones de hilos de esta caja de empalme</q-tooltip></q-btn
                     >
                     <q-btn
                         icon="close"
@@ -36,6 +37,8 @@
                         @click="dialog = false"
                     />
                 </q-toolbar>
+                <!-- #2455: ruta de cajas recorridas con «Ir al otro extremo» (un clic vuelve). -->
+                <ruta-cajas :actual-id="object?.id ?? null" />
 
                 <q-toolbar class="text-primary bg-grey-3 q-gutter-xs">
                     <q-btn
@@ -44,7 +47,7 @@
                         icon="menu"
                         color="primary"
                         @click="drawerLeft = !drawerLeft"
-                        v-if="tabCharoles !== 'marker-information'"
+                        v-if="ajustes.mostrar_paneles_entrada && !esPestanaFicha"
                         ><q-tooltip>{{
                             drawerLeft
                                 ? "Ocultar entradas de la izquierda"
@@ -53,7 +56,7 @@
                     >
                     <q-btn-toggle
                         v-model="vista"
-                        :options="VISTAS"
+                        :options="vistas"
                         dense
                         no-caps
                         unelevated
@@ -63,31 +66,21 @@
                         padding="2px 10px"
                         style="width: auto"
                         class="mr-vistas"
-                        v-if="tabCharoles !== 'marker-information'"
+                        v-if="!esPestanaFicha && vistas.length > 1"
                     />
-                    <q-btn
-                        @click="loadConfig"
-                        color="primary"
-                        icon="mdi-sync"
-                        round
-                        style="font-size: 11px"
-                        v-if="tabCharoles !== 'marker-information'"
-                        ><q-tooltip>Actualizar</q-tooltip></q-btn
-                    >
-
                     <form-splitter-component
                         :box="object"
                         :parent_id="currentCharole?.id ?? null"
                         :btn="true"
                         @created="alCrearSplitter"
-                        v-if="hasEdit && tabCharoles !== 'marker-information'"
+                        v-if="hasEdit && !esPestanaFicha"
                     />
 
                     <client-to-service-box-component
                         :object="object"
                         :parent_id="currentCharole?.id ?? null"
                         @change="onChangeClients"
-                        v-if="hasEdit && tabCharoles !== 'marker-information'"
+                        v-if="hasEdit && !esPestanaFicha"
                     />
 
                     <q-btn
@@ -102,7 +95,7 @@
                                     !enableMultiConnections;
                             }
                         "
-                        v-if="hasEdit && vista === 'equipos' && tabCharoles !== 'marker-information'"
+                        v-if="hasEdit && vista === 'equipos' && !esPestanaFicha"
                         ><q-tooltip
                             >{{
                                 enableMultiConnections
@@ -146,6 +139,7 @@
                         >
                             <q-tooltip>Adicionar charola</q-tooltip>
                         </q-btn>
+                        <q-tab no-caps name="evidencias" icon="photo_camera" :label="contadorEvidencias ? `Evidencias · ${contadorEvidencias}` : 'Evidencias'" style="width: auto" />
                     </q-tabs>
                     <q-btn
                         round
@@ -153,7 +147,7 @@
                         icon="menu"
                         color="primary"
                         @click="drawerRight = !drawerRight"
-                        v-if="tabCharoles !== 'marker-information'"
+                        v-if="ajustes.mostrar_paneles_entrada && !esPestanaFicha"
                     >
                         <q-tooltip>{{
                             drawerRight
@@ -168,7 +162,8 @@
                 v-model="drawerLeft"
                 :width="200"
                 class="bg-grey-3"
-                v-show="tabCharoles !== 'marker-information'"
+                v-if="ajustes.mostrar_paneles_entrada"
+                v-show="!esPestanaFicha"
             >
                 <q-scroll-area class="fit">
                     <div class="q-pa-sm">
@@ -187,7 +182,8 @@
                 side="right"
                 :width="200"
                 class="bg-grey-3"
-                v-show="tabCharoles !== 'marker-information'"
+                v-if="ajustes.mostrar_paneles_entrada"
+                v-show="!esPestanaFicha"
             >
                 <q-scroll-area class="fit">
                     <div class="q-pa-sm">
@@ -210,15 +206,15 @@
                     >
                         <caja-informacion-form :object="object" :has-edit="hasEdit" />
                     </div>
-                    <charola-fusiones
-                        v-if="vista === 'fusiones' && tabCharoles !== 'marker-information'"
-                        :layer="object"
-                        :has-edit="hasEdit"
-                        :completa="completa"
-                        @update="update"
+                    <evidencias-tab
+                        v-if="tabCharoles === 'evidencias'"
+                        tipo="caja_empalme"
+                        :objeto-id="object.id"
+                        :puede-editar="hasEdit"
+                        @contador="(n) => (contadorEvidencias = n)"
                     />
                     <charola-banderas
-                        v-if="vista === 'banderas' && tabCharoles !== 'marker-information'"
+                        v-if="vista === 'banderas' && !esPestanaFicha"
                         v-model:abiertas="desplegado"
                         :layer="object"
                         :has-edit="hasEdit"
@@ -230,7 +226,7 @@
                         class="map-workspace-container"
                         ref="workspace"
                         :class="{ 'mr-moviendo': !!arrastrando }"
-                        v-show="vista === 'equipos' && tabCharoles !== 'marker-information'"
+                        v-show="vista === 'equipos' && !esPestanaFicha"
                     >
                         <template
                             v-for="device in routes"
@@ -324,11 +320,13 @@
             <q-footer
                 elevated
                 class="bg-grey-3 text-black"
-                v-if="dropOut && tabCharoles !== 'marker-information'"
+                v-if="dropOut && !esPestanaFicha && vista !== 'banderas'"
             >
                 <drop-out
                     :device="dropOut"
                     :has-edit="hasEdit"
+                    :arrastrable="vista === 'banderas'"
+                    :charola-id="currentCharole?.id ?? null"
                     @update="update"
                 />
             </q-footer>
@@ -350,21 +348,22 @@
 </template>
 
 <script setup>
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, inject, nextTick, ref, watch } from "vue";
 import RouteComponent from "../devices/RouteComponent.vue";
 import SvgConnections from "../others/SvgConnections.vue";
 import FormJunction from "../devices/FormJunction.vue";
 import SplitterComponent from "../devices/SplitterComponent.vue";
 import CajaInformacionForm from "./CajaInformacionForm.vue";
+import EvidenciasTab from "../others/EvidenciasTab.vue";
 import FormSplitterComponent from "../devices/FormSplitterComponent.vue";
 import TroncalInput from "../others/TroncalInput.vue";
 import ClientToServiceBoxComponent from "../ClientToServiceBoxComponent.vue";
 import DropOut from "../devices/DropOut.vue";
 import ClientComponent from "../devices/ClientComponent.vue";
 import EmpalmeConfigDialog from "./EmpalmeConfigDialog.vue";
-import CharolaFusiones from "./CharolaFusiones.vue";
 import { claveAbiertas, guardarAbiertas, leerAbiertas } from "../../helper/banderasCaja";
 import CharolaBanderas from "./CharolaBanderas.vue";
+import RutaCajas from "../others/RutaCajas.vue";
 import { hideLoading, showLoading } from "../../../../../helpers/loading";
 import { message } from "../../../../../helpers/toastMsg";
 import { getLayerConfig, saveDisposicion } from "../../helper/layers-request";
@@ -424,19 +423,28 @@ const workspace = ref(null);
 
 const showJunction = ref(false);
 const tabCharoles = ref("marker-information");
+const contadorEvidencias = ref(0);
+// #2360: «Información» y «Evidencias» son pestañas de ficha, sin la interfaz de charolas.
+const rutaCajas = inject("rutaCajas", null); // #2455
+const esPestanaFicha = computed(() => tabCharoles.value === "marker-information" || tabCharoles.value === "evidencias");
 const currentCharole = ref(null);
 let totalSelected = 0;
 const drawerLeft = ref(true);
 const drawerRight = ref(true);
 const showEmpalmes = ref(false);
+// #2422: el botón usa el modelo antiguo (vacío); la clave la publica index.blade en una <meta>.
+const mostrarBotonEmpalmes = document.querySelector('meta[name="mapared-boton-empalmes"]')?.content === "1";
 
-// #2063 — «Fusiones» (diagrama ordenado entre cables) o «Equipos y puertos» (lienzo libre con splitters y clientes).
-const VISTAS = [
-    { label: "Fusiones", value: "fusiones" },
+// «Banderas» (vista inicial, #2318) o «Equipos y puertos» (lienzo libre con splitters y clientes). La vista «Fusiones»
+// (#2063) y el botón de actualizar se retiraron en #2458 (estaban ocultos por clave desde #2318).
+const ajustes = computed(() => completa.value?.caja_empalme ?? {});
+const vistas = computed(() => [
     { label: "Banderas (nueva)", value: "banderas" },
-    { label: "Equipos y puertos", value: "equipos" },
-];
-const vista = ref("fusiones");
+    ...(ajustes.value.mostrar_equipos ? [{ label: "Equipos y puertos", value: "equipos" }] : []),
+]);
+const vista = ref("banderas");
+// #2423: con la franja de drops encendida, «Banderas» ya no lleva la tira vieja del pie.
+const franjaDrops = inject("franjaDropsEnabled", false);
 // #2151 / #2176 — banderas desplegadas: se recuerdan por usuario y por caja (localStorage) y vuelven al reabrirla.
 const desplegado = ref([]);
 const claveDesplegado = () => claveAbiertas(document.querySelector('meta[name="user-id"]')?.content, props.object?.id);
@@ -469,10 +477,9 @@ const cargarCompleta = async () => {
 
 watch(
     () => props.show,
+    // #2334: también se cierra cuando el mapa apaga `show` (iluminar la ruta deja ver el mapa).
     (n) => {
-        if (n) {
-            dialog.value = true;
-        }
+        dialog.value = !!n;
     }
 );
 
@@ -511,13 +518,18 @@ const onShowDialog = async () => {
     setToLocalStorage("dialog-config", "junction_box_config");
     setToLocalStorage("layer-config", JSON.stringify(props.object));
     currentNode.value = props.object;
-    vista.value = "fusiones";
+    vista.value = "banderas";
     desplegado.value = leerAbiertas(almacen(), claveDesplegado());
     sinAcomodar.clear();
     cargarCompleta();
     await loadConfig();
     drawerLeft.value = drawerRight.value = !routes.value.length;
     if (!hasStoredTab && charoles.value.length > 0) {
+        tabCharoles.value = `charole-${charoles.value[0].id}`;
+    }
+    // #2455 — llegando con «Ir al otro extremo», abre en la primera charola para que se vea el cable resaltado.
+    if (rutaCajas?.estado.resaltar?.layerId === props.object?.id && charoles.value.length && !String(tabCharoles.value).startsWith("charole-")) {
+        currentCharole.value = charoles.value[0];
         tabCharoles.value = `charole-${charoles.value[0].id}`;
     }
 };
@@ -773,6 +785,9 @@ const onHideJunction = () => {
 const createConnection = async (data = null) => {
     showLoading();
     let result;
+    // #2337 — conflicto «un puerto, un cliente» que responda el servidor.
+    let conflicto = null;
+    const alFallar = (aviso, cambio) => (conflicto = { aviso, cambio });
     const multiple = isLayerModel(fromSelected.value);
     if (enableMultiConnections.value) {
         const avaiables = getAvaiablesConnectionsPerRange(
@@ -783,7 +798,7 @@ const createConnection = async (data = null) => {
             hideLoading();
             return;
         }
-        result = await saveConnectionMultiple(props.object.id, avaiables);
+        result = await saveConnectionMultiple(props.object.id, avaiables, alFallar);
     } else if (multiple) {
         const avaiables = getAvaiablesConnections(props.object.id, data);
         if (avaiables.length === 0) {
@@ -791,7 +806,7 @@ const createConnection = async (data = null) => {
             hideLoading();
             return;
         }
-        result = await saveConnectionMultiple(props.object.id, avaiables);
+        result = await saveConnectionMultiple(props.object.id, avaiables, alFallar);
     } else {
         result = await saveConnection(
             getAttributesConnection(
@@ -799,7 +814,8 @@ const createConnection = async (data = null) => {
                 toSelected.value,
                 props.object.id,
                 data
-            )
+            ),
+            alFallar
         );
     }
     hideLoading();
@@ -811,6 +827,9 @@ const createConnection = async (data = null) => {
                 : "Conexión guardada correctamente"
         );
         showJunction.value = false;
+    } else if (conflicto) {
+        if (conflicto.cambio) update(conflicto.cambio);
+        message(conflicto.aviso, "error");
     } else {
         message(
             multiple
@@ -1006,6 +1025,13 @@ const alCrearSplitter = async (d) => {
 
 <style>
 /* #2151 — en oscuro las vistas no elegidas quedaban en blanco (regla global de span). */
+/* #2356 — en oscuro el marco, la página y la franja inferior (bandeja de clientes) quedaban en blanco fijo. */
+[data-layout-mode="dark"] .mr-empalme-layout,
+[data-layout-mode="dark"] .mr-empalme-layout .q-page-container,
+[data-layout-mode="dark"] .mr-empalme-layout .q-page,
+[data-layout-mode="dark"] .mr-empalme-layout .q-drawer,
+[data-layout-mode="dark"] .mr-empalme-layout .q-drawer__content,
+[data-layout-mode="dark"] .mr-empalme-layout .q-footer { background: var(--bg-surface) !important; color: var(--text-primary) !important; }
 [data-layout-mode="dark"] .mr-vistas .q-btn.bg-white *:not(#_) { color: var(--mn-principal, #1e88e5) !important; }
 [data-layout-mode="dark"] .mr-vistas .q-btn.bg-primary *:not(#_) { color: #fff !important; }
 .q-field.row,

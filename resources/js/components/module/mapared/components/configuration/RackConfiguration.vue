@@ -19,6 +19,7 @@
                         >Configurar rack {{ object.name }}</q-toolbar-title
                     >
                     <q-btn
+                        v-if="mostrarBotonEmpalmes"
                         no-caps
                         flat
                         dense
@@ -436,6 +437,8 @@ const minY = 20;
 const showJunction = ref(false);
 const showZone = ref(false);
 const showEmpalmes = ref(false);
+// #2422: el botón usa el modelo antiguo (vacío); la clave la publica index.blade en una <meta>.
+const mostrarBotonEmpalmes = document.querySelector('meta[name="mapared-boton-empalmes"]')?.content === "1";
 let totalSelected = 0;
 const drawerLeft = ref(true);
 const drawerRight = ref(true);
@@ -739,6 +742,9 @@ const onHideZone = () => {
 const createConnection = async (data = null) => {
     showLoading();
     let result;
+    // #2337 — conflicto «un puerto, un cliente» que responda el servidor.
+    let conflicto = null;
+    const alFallar = (aviso, cambio) => (conflicto = { aviso, cambio });
     const multiple = isLayerModel(fromSelected.value);
     if (enableMultiConnections.value) {
         const avaiables = getAvaiablesConnectionsPerRange(
@@ -749,7 +755,7 @@ const createConnection = async (data = null) => {
             hideLoading();
             return;
         }
-        result = await saveConnectionMultiple(props.object.id, avaiables);
+        result = await saveConnectionMultiple(props.object.id, avaiables, alFallar);
     } else if (multiple) {
         const avaiables = getAvaiablesConnections(props.object.id, data);
         if (avaiables.length === 0) {
@@ -757,7 +763,7 @@ const createConnection = async (data = null) => {
             hideLoading();
             return;
         }
-        result = await saveConnectionMultiple(props.object.id, avaiables);
+        result = await saveConnectionMultiple(props.object.id, avaiables, alFallar);
     } else {
         result = await saveConnection(
             getAttributesConnection(
@@ -765,7 +771,8 @@ const createConnection = async (data = null) => {
                 toSelected.value,
                 props.object.id,
                 data
-            )
+            ),
+            alFallar
         );
     }
     hideLoading();
@@ -778,6 +785,9 @@ const createConnection = async (data = null) => {
         );
         showJunction.value = false;
         showZone.value = false;
+    } else if (conflicto) {
+        if (conflicto.cambio) update(conflicto.cambio);
+        message(conflicto.aviso, "error");
     } else {
         message(
             multiple

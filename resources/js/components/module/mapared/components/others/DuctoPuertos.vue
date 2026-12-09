@@ -1,10 +1,10 @@
 <template>
     <!-- #2067: tramo ducto → puerto trasero (solo dibujo) y punta «sin ligar» arrastrable. -->
     <svg ref="raiz" class="mr-dp" :width="ancho" :height="alto">
-        <g v-for="l in dibujo.lineas" :key="l.clave" class="mr-dp__linea" :class="{ 'mr-dp--atenuada': atenuado(l.cable_id), 'mr-dp__linea--aviso': l.aviso }" :data-linea="l.clave" :data-cable="l.cable_id">
-            <polyline :points="l.puntos" class="mr-dp__funda" />
-            <polyline :points="l.puntos" fill="none" :stroke="l.aviso ? ROJO_AVISO : l.color" :stroke-width="l.agrupada ? 3 : 1.8" :stroke-dasharray="l.aviso || l.sinPuerto ? '6 4' : null" stroke-linejoin="miter" />
-        </g>
+        <!-- #2590: un <path> por grupo (estilo + atenuación) en vez de un <g> con dos <polyline> por línea: Atrás pasaba
+             de ~1,700 nodos SVG y el pan/zoom repintaba cada uno. Mismo trazo, mismos colores. -->
+        <path v-for="f in trazos.fundas" :key="f.clave" :d="f.d" class="mr-dp__funda" :class="{ 'mr-dp--atenuada': f.atenuada, 'mr-dp__funda--aviso': f.aviso }" />
+        <path v-for="t in trazos.lineas" :key="t.clave" :d="t.d" fill="none" :stroke="t.stroke" :stroke-width="t.ancho" :stroke-dasharray="t.dash" stroke-linejoin="miter" :class="{ 'mr-dp--atenuada': t.atenuada }" />
         <!-- #2218: ruta encendida, de la salida del ducto al puerto. Verde APC, azul UPC, con su texto. -->
         <g v-for="l in encendidas" :key="`on-${l.clave}`" class="mr-dp__encendida" :data-encendida="l.clave">
             <polyline :points="l.puntos" class="mr-dp__ruta" :style="{ stroke: l.tono }" />
@@ -12,8 +12,8 @@
             <polyline :points="l.puntos" class="mr-dp__hormigas" />
             <text v-if="l.texto" :x="l.fin.x" :y="l.fin.y - 4" class="mr-dp__conector" :style="{ fill: l.tono }">{{ l.texto }}</text>
         </g>
-        <rect v-for="(r, i) in dibujo.rombos" :key="`r${i}`" :x="r.x - 3" :y="r.y - 3" width="6" height="6" :transform="`rotate(45 ${r.x} ${r.y})`" :fill="r.color" class="mr-dp__rombo" :class="{ 'mr-dp--atenuada': atenuado(r.cable_id) }" />
-        <circle v-for="p in dibujo.llegadas" :key="`p${p.puerto_id}`" :cx="p.x" :cy="p.y" :r="RADIO_PUNTO - 1" class="mr-dp__punto" :class="p.lleno ? 'mr-dp__punto--lleno' : 'mr-dp__punto--vacio'" :style="p.color ? { fill: p.color } : null" :data-puerto="p.puerto_id" />
+        <path v-for="r in trazos.rombos" :key="r.clave" :d="r.d" :fill="r.color" class="mr-dp__rombo" :class="{ 'mr-dp--atenuada': r.atenuada }" />
+        <path v-for="p in trazos.puntos" :key="p.clave" :d="p.d" class="mr-dp__punto" :class="p.lleno ? 'mr-dp__punto--lleno' : 'mr-dp__punto--vacio'" :style="p.color ? { fill: p.color } : null" />
         <text v-for="e in dibujo.etiquetas" :key="`e${e.clave}`" :x="e.x" :y="e.y" text-anchor="middle" class="mr-dp__etiqueta" :class="{ 'mr-dp__etiqueta--aviso': e.aviso, 'mr-dp--atenuada': atenuado(e.cable_id) }">{{ e.texto }}</text>
         <g v-for="s in dibujo.sueltas" :key="`s${s.cable_id}`" class="mr-dp__suelta" :class="{ 'mr-dp__suelta--jalable': editable }" :data-suelta="s.cable_id" @pointerdown.stop.prevent="(ev) => editable && emit('jalar', ev, s)">
             <circle :cx="s.x" :cy="s.y" r="7">
@@ -66,15 +66,45 @@ const encendidas = computed(() =>
     })
 );
 
+// #2590: agrupa los trazos por estilo para pintar un <path> por grupo. El orden se conserva dentro de cada grupo.
+const agrupar = (lista, claveDe, armar, segmento) => {
+    const grupos = new Map();
+    for (const x of lista) {
+        const clave = claveDe(x);
+        if (!grupos.has(clave)) grupos.set(clave, { ...armar(x), clave, d: "" });
+        grupos.get(clave).d += segmento(x);
+    }
+    return [...grupos.values()];
+};
+const trazos = computed(() => {
+    const d = dibujo.value;
+    const at = (c) => atenuado(c);
+    const linea = (l) => `M${l.puntos}`;
+    const fundas = agrupar(d.lineas, (l) => `f${at(l.cable_id)}|${!!l.aviso}`, (l) => ({ atenuada: at(l.cable_id), aviso: !!l.aviso }), linea);
+    const ficha = (l) => ({ stroke: l.aviso ? ROJO_AVISO : l.color, ancho: l.agrupada ? 3 : 1.8, dash: l.aviso || l.sinPuerto ? "6 4" : null, atenuada: at(l.cable_id) });
+    const lineas = agrupar(d.lineas, (l) => JSON.stringify(ficha(l)), ficha, linea);
+    // Rombo de 6x6 girado 45°: media diagonal 3·√2.
+    const h = 3 * Math.SQRT2;
+    const rombo = (r) => `M${r.x},${r.y - h}L${r.x + h},${r.y}L${r.x},${r.y + h}L${r.x - h},${r.y}Z`;
+    const rombos = agrupar(d.rombos, (r) => `${r.color}|${at(r.cable_id)}`, (r) => ({ color: r.color, atenuada: at(r.cable_id) }), rombo);
+    const rp = RADIO_PUNTO - 1;
+    const punto = (p) => `M${p.x - rp},${p.y}a${rp},${rp} 0 1,0 ${2 * rp},0a${rp},${rp} 0 1,0 ${-2 * rp},0Z`;
+    const puntos = agrupar(d.llegadas, (p) => `${!!p.lleno}|${p.color ?? ""}`, (p) => ({ lleno: !!p.lleno, color: p.color ?? null }), punto);
+    return { fundas, lineas, rombos, puntos };
+});
+
 /** Mide en el DOM los puertos, equipos y racks, en coordenadas del lienzo (sin el zoom). */
 const medir = () => {
     const lienzo = raiz.value?.closest(".map-workspace-container");
     if (!lienzo || !lienzo.offsetWidth) return null;
     const base = raiz.value.getBoundingClientRect();
     const k = base.width && props.ancho ? base.width / props.ancho : 1;
+    // #2590: redondeo a 0.1 px del lienzo: tras un zoom la medida trae ruido de punto flotante que cambiaba todos los
+    // atributos del SVG (miles de mutaciones) sin mover nada a la vista.
+    const r1 = (v) => Math.round(v * 10) / 10;
     const caja = (el) => {
         const r = el.getBoundingClientRect();
-        return r.width ? { left: (r.left - base.left) / k, right: (r.right - base.left) / k, top: (r.top - base.top) / k, bottom: (r.bottom - base.top) / k } : null;
+        return r.width ? { left: r1((r.left - base.left) / k), right: r1((r.right - base.left) / k), top: r1((r.top - base.top) / k), bottom: r1((r.bottom - base.top) / k) } : null;
     };
     const puertos = {};
     for (const el of lienzo.querySelectorAll(".mr-puerto[id]")) {
@@ -101,7 +131,15 @@ const redibujar = () => {
     dibujo.value = armarLineas({ ...datos.value, ...m, inicios, metrosPorPx: props.metrosPorPx, color: (n) => colorPorNumero(n).hex });
 };
 let cuadro = 0;
+// #2590: mientras se arrastra o se acerca la vista (clase mr-paneando del lienzo) no se vuelve a medir: las medidas
+// están en coordenadas del lienzo (sin pan ni zoom), así que el dibujo no cambia; se redibuja una vez al soltar.
+let pendiente = false;
+const enGesto = () => !!raiz.value?.closest(".map-workspace-container")?.classList.contains("mr-paneando");
 const pedirDibujo = () => {
+    if (enGesto()) {
+        pendiente = true;
+        return;
+    }
     if (!cuadro) cuadro = requestAnimationFrame(() => ((cuadro = 0), redibujar()));
 };
 const cargar = async () => {
@@ -119,11 +157,31 @@ watch(() => [props.ductos, props.metrosPorPx, props.cara, props.ancho], () => ne
 
 // Los equipos se mueven, cambian de alto o de cara sin avisar: se vuelve a medir. El pan (estilo del lienzo) no cuenta.
 let mutaciones = null;
+let reposo = 0;
+let ultimoGesto = 0;
 let tamano = null;
 onMounted(() => {
     const lienzo = raiz.value?.closest(".map-workspace-container");
     if (!lienzo) return;
     mutaciones = new MutationObserver((lista) => {
+        // #2590: al soltar el gesto (se quita mr-paneando del lienzo) se hace el redibujo que quedó pendiente.
+        // #2590: se espera a que la vista quede quieta (la rueda quita y pone mr-paneando entre golpes); remedir a media
+        // ráfaga de zoom costaba cientos de ms por golpe y no cambia nada a la vista.
+        if (pendiente && !enGesto()) {
+            clearTimeout(reposo);
+            reposo = setTimeout(() => {
+                if (!pendiente || enGesto()) return;
+                pendiente = false;
+                pedirDibujo();
+            }, 400);
+            return;
+        }
+        // #2590: a media pan/zoom las mutaciones del lienzo son de otras capas que siguen la vista (bandeja, rejillas,
+        // conexiones), no equipos que se movieron; contarlas dejaba un redibujo completo (~1,400 medidas) tras cada gesto.
+        if (enGesto()) { ultimoGesto = performance.now(); return; }
+        // #2590: con la rueda mr-paneando se quita entre golpes y las capas que siguen la vista vuelven a medir justo
+        // después (bandeja a 350 ms); esas mutaciones tampoco son equipos que cambiaron: no redibujar a media ráfaga.
+        if (performance.now() - ultimoGesto < 800) return;
         if (lista.some((m) => m.target !== lienzo && !(raiz.value && raiz.value.contains(m.target)))) pedirDibujo();
     });
     mutaciones.observe(lienzo, { subtree: true, childList: true, attributes: true, attributeFilter: ["style", "class", "id"] });
@@ -135,6 +193,7 @@ onBeforeUnmount(() => {
     mutaciones?.disconnect();
     tamano?.disconnect();
     cancelAnimationFrame(cuadro);
+    clearTimeout(reposo);
     olvidarHilos();
 });
 </script>
@@ -143,12 +202,14 @@ onBeforeUnmount(() => {
 .mr-dp { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 7; overflow: visible; }
 .mr-dp__ruta { fill: none; stroke-width: 7; stroke-linejoin: miter; }
 .mr-dp__hormigas { fill: none; stroke: #111; stroke-width: 2; stroke-dasharray: 6 10; animation: mr-hormigas 0.8s linear infinite; }
+/* #2590: como las demás hormigas (#2501), se pausan mientras se mueve o se acerca la vista. */
+:global(.mr-paneando) .mr-dp__hormigas { animation-play-state: paused; }
 .mr-dp__conector { font: 700 11px Inter, sans-serif; paint-order: stroke; stroke: #fff; stroke-width: 3px; }
 [data-layout-mode="dark"] .mr-dp__hormigas { stroke: #fff; }
 [data-layout-mode="dark"] .mr-dp__conector { stroke: #111; }
 @media (prefers-reduced-motion: reduce) { .mr-dp__hormigas { animation: none; } }
 .mr-dp__funda { fill: none; stroke: rgba(55, 65, 81, 0.55); stroke-width: 3.2; }
-.mr-dp__linea--aviso .mr-dp__funda { stroke: rgba(255, 255, 255, 0.8); }
+.mr-dp__funda--aviso { stroke: rgba(255, 255, 255, 0.8); }
 .mr-dp__rombo { stroke: #374151; stroke-width: 1; }
 .mr-dp__punto { stroke: #1f2937; stroke-width: 1.4; }
 .mr-dp__punto--lleno { fill: #374151; }

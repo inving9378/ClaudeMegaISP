@@ -232,8 +232,9 @@ class CajaEmpalmesService
             }
             MapaRedHistorial::registrarCreacion(self::SPL, $spl->id);
             MapaRedHistorial::registrarCreacion(self::DEV, $dev);
+            $nomenclatura = app(NomenclaturaCajaServicioService::class)->alCambiarSplitter($layerId);
 
-            return ['splitter_id' => $dev, 'caja_splitter_id' => $spl->id, 'puertos' => $spl->puertos()];
+            return ['splitter_id' => $dev, 'caja_splitter_id' => $spl->id, 'puertos' => $spl->puertos(), 'avisos' => $nomenclatura['avisos'] ?? []];
         });
     }
 

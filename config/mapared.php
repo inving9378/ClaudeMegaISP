@@ -3,11 +3,39 @@
 return [
 
     /*
+    | #2397 — bandera de visibilidad (no es permiso): oculta el botón de la persona («Administrar clientes»)
+    | de las cajas del mapa. Por defecto visible. MAPARED_OCULTAR_ADMINISTRAR_CLIENTES=true lo oculta.
+    */
+    'ocultar_administrar_clientes' => filter_var(env('MAPARED_OCULTAR_ADMINISTRAR_CLIENTES', false), FILTER_VALIDATE_BOOLEAN),
+
+    /*
     | #1608 — fuente de los datos de OLT que ve el mapa (tarjetas, puertos PON, ONUs) a través del contrato
     | FuenteDatosOlt. Hoy «smartolt» (lee lo que sincroniza el módulo OLTs); al llegar el módulo OLT nativo
     | se cambia aquí y el mapa no se toca.
     */
     'fuente_olt' => env('MAPARED_FUENTE_OLT', 'smartolt'),
+
+    /*
+    | #2434 — barra de herramientas nueva del mapa (iconos agrupados en menús), EN PARALELO a la actual.
+    | Apagada por defecto: con ella apagada el mapa se ve exactamente como siempre. Encendida, aparece un
+    | interruptor «Probar nueva barra» (solo con mapa_red_trazar) que recuerda la elección por usuario.
+    */
+    'barra_nueva' => filter_var(env('MAPARED_BARRA_NUEVA', false), FILTER_VALIDATE_BOOLEAN),
+
+    /*
+    | #2345 — al asignar al cliente un puerto de caja NAP (alta o ficha), ligarlo solo en el mapa a ese puerto del
+    | splitter. APAGADO por defecto; encendido solo afecta altas y cambios nuevos. Pide la migración de
+    | `mapared_ligados_automaticos`. Deshacer: `php artisan mapared:deshacer-ligados-automaticos`.
+    */
+    'ligado_automatico_nomenclatura' => filter_var(env('MAPARED_LIGADO_AUTOMATICO_NOMENCLATURA', false), FILTER_VALIDATE_BOOLEAN),
+
+    /*
+    | #2463 — al ligar al cliente con nomenclatura a una caja NAP, crea solo su drop (caja → domicilio) en
+    | `mapared_drops`. APAGADO por defecto (MAPARED_DROP_AUTOMATICO). El umbral marca «revisar» si la distancia
+    | caja→domicilio lo supera (no bloquea nada). Pide la migración 2026_12_05_240000.
+    */
+    'drop_automatico' => filter_var(env('MAPARED_DROP_AUTOMATICO', false), FILTER_VALIDATE_BOOLEAN),
+    'drop_umbral_revision_m' => (float) env('MAPARED_DROP_UMBRAL_REVISION_M', 300),
 
     /*
     | #2225 — árbol del mapa más ligero (opción B de #2196). 'esqueleto' es el interruptor que consulta la
@@ -37,7 +65,7 @@ return [
     | Radio (en metros) del círculo de cobertura dibujado alrededor de cada NAP
     | con >=1 puerto libre. Consumido por
     | App\Modules\Addons\MapaRed\Services\MapaRedCoberturaService.
-    | Override por entorno: MAPARED_COBERTURA_RADIO_METROS.
+    | Default 300 m (#2735, antes 200). Override por entorno: MAPARED_COBERTURA_RADIO_METROS.
     */
 
     /*
@@ -48,11 +76,44 @@ return [
     'rejillas_visibles' => filter_var(env('MAPARED_REJILLAS_VISIBLES', false), FILTER_VALIDATE_BOOLEAN),
 
     /*
-    | #1929 — nomenclatura automática de cajas de segundo nivel. Formato fijo D<distrito>Z<zona>C<caja>:<puerto>
-    | (Support\NomenclaturaCaja). Si la caja no trae `inputs` se generan estos puertos.
+    | #2422 — botón «Empalmes» de mufa, NAP y rack (modelo antiguo mapared_empalmes, vacío; la carta sale vacía).
+    | Oculto por defecto. Volver a mostrarlo: MAPARED_BOTON_EMPALMES_ANTIGUO=true. El trazado óptico no se afecta.
     */
-    'nomenclatura_caja' => [
-        'puertos_por_defecto' => (int) env('MAPARED_NOMENCLATURA_PUERTOS', 8),
+    'boton_empalmes_antiguo' => filter_var(env('MAPARED_BOTON_EMPALMES_ANTIGUO', false), FILTER_VALIDATE_BOOLEAN),
+
+    /*
+    | #2366 — rutas encendidas en dos colores por tramo (hilo continuo + rayas del buffer, gris punteado sin dato).
+    | Apagada por defecto; MAPARED_RUTAS_DOS_COLORES=true la enciende. Apagada, cada ruta va de un solo color como antes.
+    */
+    'rutas_dos_colores' => filter_var(env('MAPARED_RUTAS_DOS_COLORES', false), FILTER_VALIDATE_BOOLEAN),
+
+    /*
+    | #2318 — caja de empalme: «Banderas» es la vista inicial. La vista «Fusiones» y el botón de sincronizar (ocultos por
+    | clave desde #2322) se retiraron del código en #2458; sus claves MAPARED_CAJA_MOSTRAR_FUSIONES / _SINCRONIZAR ya no existen.
+    | La pantalla recibe estos ajustes en la lectura `completa` de la caja.
+    */
+    /*
+    | #2455 — botón «Ir al otro extremo» en cada entrada de la caja (empalme y servicio, vista Banderas): abre la caja
+    | vecina sobre el mismo cable en lugar de la actual, resalta el cable y deja arriba la ruta para volver. Apagado por
+    | defecto; encender con MAPARED_CAJA_IR_OTRO_EXTREMO=true. La pantalla lo recibe en la lectura `completa`.
+    */
+    'ir_otro_extremo' => filter_var(env('MAPARED_CAJA_IR_OTRO_EXTREMO', false), FILTER_VALIDATE_BOOLEAN),
+
+    /*
+    | #2456 — acercar/alejar en la charola de las cajas de empalme y de servicio (vista Banderas), con la misma lógica del
+    | site: rueda o pinza, botones −/+, «Ajustar a pantalla» y mover arrastrando desde el fondo. El zoom no se guarda.
+    | Apagado por defecto; encender con MAPARED_CAJA_ZOOM=true. La pantalla lo recibe en la lectura `completa`.
+    */
+    'caja_zoom' => filter_var(env('MAPARED_CAJA_ZOOM', false), FILTER_VALIDATE_BOOLEAN),
+
+    'caja_empalme' => [
+        // #2460 (pedido de Irving 5-dic) — la pestaña «Equipos y puertos» se puede ocultar: sus funciones viven en Banderas.
+        // Visible por defecto (producción no cambia: la clave nace apagada); el 80 la oculta con MAPARED_CAJA_MOSTRAR_EQUIPOS=false.
+        // No se borró código.
+        'mostrar_equipos' => filter_var(env('MAPARED_CAJA_MOSTRAR_EQUIPOS', true), FILTER_VALIDATE_BOOLEAN),
+        // #2418: los paneles laterales «Entrada» (izq./der.) y sus botones de tres rayas quedan ocultos: sus funciones
+        // (distancias, quitar cable, agregar cable) ya están en el lienzo. Revertir: MAPARED_CAJA_MOSTRAR_PANELES_ENTRADA=true.
+        'mostrar_paneles_entrada' => filter_var(env('MAPARED_CAJA_MOSTRAR_PANELES_ENTRADA', false), FILTER_VALIDATE_BOOLEAN),
     ],
 
     /*
@@ -60,6 +121,12 @@ return [
     | medida real y se marca «estimado». Ver docs/mapared/contrato-caja-servicio.md.
     */
     'caja_servicio' => [
+        // #2432 — la ventana de la caja de servicio usa la vista de la caja de empalme (Banderas, sin paneles laterales)
+        // más el chip de potencia. Apagado por default: validar en el 8081 antes de activarlo (MAPARED_CAJA_SERVICIO_VISTA_BANDERAS=true).
+        'vista_banderas' => filter_var(env('MAPARED_CAJA_SERVICIO_VISTA_BANDERAS', false), FILTER_VALIDATE_BOOLEAN),
+        // #2454 (pedido de Irving 5-dic) — la pestaña «Derivación» se oculta: enseña lo mismo que la charola. Apagada por
+        // default (pestaña oculta); MAPARED_CAJA_SERVICIO_MOSTRAR_DERIVACION=true la regresa. No se borró código.
+        'mostrar_derivacion' => filter_var(env('MAPARED_CAJA_SERVICIO_MOSTRAR_DERIVACION', false), FILTER_VALIDATE_BOOLEAN),
         'perdida_empalme_db' => [
             'fusion' => (float) env('MAPARED_CAJA_PERDIDA_FUSION', 0.1),
             'mecanico' => (float) env('MAPARED_CAJA_PERDIDA_MECANICO', 0.3),
@@ -101,7 +168,7 @@ return [
     ],
 
     'cobertura' => [
-        'radio_metros' => (int) env('MAPARED_COBERTURA_RADIO_METROS', 200),
+        'radio_metros' => (int) env('MAPARED_COBERTURA_RADIO_METROS', 300),
     ],
 
     /*
@@ -176,6 +243,29 @@ return [
         // Ajuste a cuadrícula al soltar y orilla mínima (arriba/izquierda) del lienzo.
         'cuadricula_px' => 10,
         'min_px' => 20,
+    ],
+
+    /*
+    | #2423 — franja de drops en la parte baja de «Configurar caja de empalme» (vista Banderas): una banderita por
+    | cable drop con el ID del cliente, su estado y el domicilio del cable que queda suelto. Apagada por defecto;
+    | MAPARED_FRANJA_DROPS_ENABLED=true la enciende (la tira vieja del pie de «Banderas» se oculta mientras tanto).
+    */
+    'franja_drops_enabled' => filter_var(env('MAPARED_FRANJA_DROPS_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
+
+    // #2391 — carpeta (fuera del repo) del respaldo previo al ligado por lotes de nomenclatura.
+    'nomenclatura_respaldo_dir' => env('MAPARED_NOMENCLATURA_RESPALDO_DIR', '/var/backups/megaisp-nomenclatura'),
+
+    /*
+    | #2461 — candado doble para escribir con los comandos de datos del mapa fuera de dev (Support\CandadoAplicarProduccion).
+    | En dev no aplica. En producción `--aplicar` exige: la variable TEMPORAL de abajo, la frase escrita en el comando y un
+    | respaldo verificado (mapared:respaldar-tablas) con menos de `respaldo_minutos`. No se cambia APP_ENV de producción.
+    | Al cerrar la ventana se quita MAPARED_PERMITIR_APLICAR_PRODUCCION del .env y los comandos vuelven a negarse.
+    */
+    'aplicar_produccion' => [
+        'permitir' => filter_var(env('MAPARED_PERMITIR_APLICAR_PRODUCCION', false), FILTER_VALIDATE_BOOLEAN),
+        'respaldo_minutos' => (int) env('MAPARED_APLICAR_RESPALDO_MINUTOS', 60),
+        'respaldo_dir' => env('MAPARED_APLICAR_RESPALDO_DIR', env('MAPARED_NOMENCLATURA_RESPALDO_DIR', '/var/backups/megaisp-nomenclatura')),
+        'bitacora' => storage_path('logs/mapared-aplicar-produccion.log'),
     ],
 
 ];

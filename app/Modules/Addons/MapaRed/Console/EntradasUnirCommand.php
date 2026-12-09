@@ -108,6 +108,11 @@ class EntradasUnirCommand extends Command
             return self::FAILURE;
         }
         $r = json_decode(file_get_contents($archivo), true);
+        if (! is_array($r) || ! isset($r['entradas'], $r['puente'], $r['asignaciones'])) {
+            $this->error('El respaldo está dañado o incompleto: '.basename($archivo));
+
+            return self::FAILURE;
+        }
         $antes = $this->conteos($site, $lado);
         DB::transaction(function () use ($r, $site) {
             foreach ($r['entradas'] as $e) {

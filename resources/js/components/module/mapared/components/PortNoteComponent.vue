@@ -10,7 +10,7 @@
         ></q-btn
     >
     <q-dialog v-model="dialog" persistent @before-show="onShowDialog">
-        <q-card>
+        <q-card class="mr-nota-card">
             <q-card-section class="q-pa-none">
                 <q-item>
                     <q-item-section
@@ -162,4 +162,12 @@ const save = async (n = null) => {
 .q-item__section.column {
     min-width: 10px !important;
 }
+[data-layout-mode="dark"] .mr-nota-card { background: var(--bg-surface); color: var(--text-primary); }
+[data-layout-mode="dark"] .mr-nota-card .q-field--outlined .q-field__control { background: var(--bg-hover); color: var(--text-primary); }
+[data-layout-mode="dark"] .mr-nota-card .q-field__native,
+[data-layout-mode="dark"] .mr-nota-card .q-field__control,
+[data-layout-mode="dark"] .mr-nota-card textarea { color: var(--text-primary); }
+[data-layout-mode="dark"] .mr-nota-card .q-field--outlined .q-field__control:before { border-color: var(--border-default); }
+[data-layout-mode="dark"] .mr-nota-card h6,
+[data-layout-mode="dark"] .mr-nota-card .q-item__section { color: var(--text-primary); }
 </style>

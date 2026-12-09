@@ -52,3 +52,43 @@ test('#2186: lista y CSV solo si hay alguien sin ubicación; el nombre va escapa
     assert.ok(!bloqueSinUbicacion('caja-1', { total_clientes: 1, sin_ubicacion: 0, clientes: [] }, true).includes('CSV'));
     assert.equal(bloqueSinUbicacion('caja-1', undefined, false), '');
 });
+
+const { cortesDeRuta, bloqueCortes, letreroCorte, textoCorte, motivoCorto } = await import('../../resources/js/components/module/mapared/helper/rutasEncendidasMapa.js');
+const MOTIVO = 'Unión sin corte registrado: el cable pasa por la caja y el hilo no tiene corte ahí';
+const conCortes = (n) => ({
+    total_clientes: 0,
+    avisos: [{ motivo: MOTIVO, ramas: n, detalle: Array.from({ length: n }, (_, i) => ({ caja: `C${i}` })) }],
+    cajas: Array.from({ length: n }, (_, i) => ({ id: 100 + i, etiqueta: `C${i}`, corte_motivo: MOTIVO, posicion: { lat: 19 + i, lng: -99 } })),
+});
+
+test('#2509: motivo corto y letrero del corte sin el texto largo', () => {
+    assert.equal(motivoCorto(MOTIVO), 'unión sin corte registrado');
+    const c = cortesDeRuta(conCortes(1))[0];
+    assert.deepEqual(c.pos, [19, -99]);
+    assert.equal(textoCorte(c, 'Zona Z1'), 'Ruta cortada en esta caja: unión sin corte registrado · C0 · Zona Z1');
+    assert.ok(!letreroCorte(c, '<x>').includes('el cable pasa'));
+    assert.ok(letreroCorte(c, '<x>').includes('&lt;x&gt;'));
+});
+
+test('#2511: los 4 motivos del backend dan un texto corto legible', () => {
+    assert.equal(motivoCorto('Entrada desconocida: la unión no indica una entrada de este cable en la caja.'), 'entrada desconocida');
+    assert.equal(motivoCorto('No se puede saber a qué tramo del hilo pertenece la unión (falta el trazo o la posición de las cajas).'), 'no se sabe a qué tramo del hilo va la unión');
+    assert.equal(motivoCorto('La unión está a medio segmento, en una caja sin corte de este hilo.'), 'unión a medio tramo, sin corte del hilo');
+    assert.equal(motivoCorto(null), 'motivo sin registrar');
+});
+
+test('#2509: el panel muestra el total y máximo 5 renglones; «ver todos» abre el resto', () => {
+    const cortes = cortesDeRuta(conCortes(13));
+    const corto = bloqueCortes('zona-7', cortes, false);
+    assert.match(corto, /13 cortes/);
+    assert.equal((corto.match(/data-ir-corte/g) || []).length, 5);
+    assert.match(corto, /ver todos \(\+8 más\)/);
+    assert.equal((bloqueCortes('zona-7', cortes, true).match(/data-ir-corte/g) || []).length, 13);
+    assert.doesNotMatch(bloqueCortes('zona-7', cortesDeRuta(conCortes(1)), false), /ver todos/);
+    assert.equal(bloqueCortes('zona-7', [], false), '');
+});
+
+test('#2509: con la lista en el panel la nota no repite «(+N más)»', () => {
+    assert.match(notaDeRuta(conCortes(9)), /\(\+8 más\)/);
+    assert.equal(notaDeRuta(conCortes(9), { sinDetalle: true }), 'No se sabe cuántos clientes: 9 ramas cortadas por falta de datos');
+});

@@ -32,7 +32,7 @@
                         <div class="si-titulo">Identificación</div>
                         <q-form ref="form" greedy>
                             <div class="row q-col-gutter-md">
-                                <div class="col-12 col-md-6">
+                                <div class="col-12 col-md-5">
                                     <q-input v-model="f.name" label="Nombre" outlined dense :readonly="!hasEdit"
                                         :rules="[(v) => !!v || 'Requerido']" />
                                 </div>
@@ -40,10 +40,10 @@
                                     <q-select v-model="f.estado" :options="ESTADOS" emit-value map-options label="Estado"
                                         outlined dense :readonly="!hasEdit" />
                                 </div>
-                                <div class="col-12 col-md-3">
+                                <div class="col-12 col-md-4">
                                     <q-select v-model="f.tipo_id" :options="tipos" option-value="id" option-label="nombre"
-                                        emit-value map-options clearable label="Tipo de site" outlined dense
-                                        :readonly="!hasEdit">
+                                        emit-value map-options clearable stack-label label="Tipo de site" outlined dense
+                                        class="si-tipo" :readonly="!hasEdit">
                                         <template v-slot:no-option>
                                             <q-item><q-item-section class="text-grey-7">No hay tipos de site cargados.</q-item-section></q-item>
                                         </template>
@@ -111,9 +111,9 @@
                     <q-card-section>
                         <div class="si-titulo">Ocupación de racks</div>
                         <div v-if="!f.racks.length" class="text-grey-7 text-caption">Este site aún no tiene racks.</div>
-                        <div v-for="r in f.racks" :key="r.id" class="q-mb-sm">
+                        <div v-for="(r, i) in f.racks" :key="r.id" class="q-mb-sm">
                             <div class="row justify-between text-caption">
-                                <span>{{ r.nombre || `Rack ${r.id}` }}</span>
+                                <span>{{ nombreRack(r, i) }}</span>
                                 <span>{{ r.usadas_u }} de {{ r.total_u }} U</span>
                             </div>
                             <q-linear-progress rounded size="10px" color="primary" track-color="grey-3"
@@ -185,6 +185,11 @@ const tipoNombre = computed(() => tipos.value.find((t) => t.id === f.value?.tipo
 const estadoTexto = computed(() => ESTADOS.find((e) => e.value === f.value?.estado)?.label);
 const estadoColor = computed(() => ({ activo: "positive", en_construccion: "warning", inactivo: "grey-6" })[f.value?.estado] || "grey");
 
+// Rack sin nombre propio (vacío o el genérico «Rack») se numera por orden: «Rack 1», «Rack 2»…
+const nombreRack = (r, i) => {
+    const n = String(r.nombre ?? "").trim();
+    return !n || n.toLowerCase() === "rack" ? `Rack ${i + 1}` : n;
+};
 const vacio = (v) => v === null || v === undefined || v === "";
 const reglaLat = (v) => vacio(v) || (v >= -90 && v <= 90) || "Entre -90 y 90";
 const reglaLng = (v) => vacio(v) || (v >= -180 && v <= 180) || "Entre -180 y 180";
@@ -282,3 +287,10 @@ defineExpose({ hayCambios });
 </script>
 
 <style src="../formulario/formulario.css"></style>
+
+<style>
+/* #1874 — «Tipo de site» sin recortar, y muestras de color visibles en modo oscuro (anillo claro y marca fuerte en la elegida). */
+.si-pagina .si-tipo { min-width: 0; }
+[data-layout-mode="dark"] .si-pagina .si-muestra { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .55); }
+[data-layout-mode="dark"] .si-pagina .si-muestra--elegida { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .55), 0 0 0 2px var(--bg-surface), 0 0 0 4px var(--mn-principal); }
+</style>

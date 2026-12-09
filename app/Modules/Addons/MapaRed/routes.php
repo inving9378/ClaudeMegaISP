@@ -13,12 +13,15 @@ use App\Modules\Addons\MapaRed\Controllers\DevicesController;
 use App\Modules\Addons\MapaRed\Controllers\DisposicionController;
 use App\Modules\Addons\MapaRed\Controllers\ReconfigurarDisposicionController;
 use App\Modules\Addons\MapaRed\Controllers\UnidadesLibresController;
+use App\Modules\Addons\MapaRed\Controllers\CajaInfoController;
 use App\Modules\Addons\MapaRed\Controllers\SiteInfoController;
 use App\Modules\Addons\MapaRed\Controllers\SiteRejillasController;
 use App\Modules\Addons\MapaRed\Controllers\SiteAsignacionesController;
 use App\Modules\Addons\MapaRed\Controllers\SiteTroncalesController;
 use App\Modules\Addons\MapaRed\Controllers\EntradasOdfController;
 use App\Modules\Addons\MapaRed\Controllers\DropAltaRapidaController;
+use App\Modules\Addons\MapaRed\Controllers\DropFibraComparativoController;
+use App\Modules\Addons\MapaRed\Controllers\DuctoTunelAltaRapidaController;
 use App\Modules\Addons\MapaRed\Controllers\EmpalmesController;
 use App\Modules\Addons\MapaRed\Controllers\EnlacesController;
 use App\Modules\Addons\MapaRed\Controllers\EnlacesServicioController;
@@ -52,6 +55,14 @@ Route::middleware(['web', 'auth', 'check_route_permission'])
 Route::middleware(['web', 'auth', 'check_route_permission'])
     ->get('/mapa-red/cajas/etiquetas', [\App\Modules\Addons\MapaRed\Controllers\CajaQrController::class, 'etiquetas'])
     ->name('mapa-red.cajas-etiquetas');
+
+// #2530 (Z2) — vista de SOLO zonas de cobertura publicadas (rol Vendedor), separada del mapa de red:
+// fuera de /mapa-red/** a propósito, con su propio permiso `mapared.zona_cobertura.view`.
+Route::middleware(['web', 'auth', 'check_route_permission'])->prefix('zonas-cobertura')->group(function () {
+    Route::get('/', [\App\Modules\Addons\MapaRed\Controllers\ZonasCoberturaVistaController::class, 'index'])->name('zonas-cobertura.index');
+    Route::get('/api/zonas', [\App\Modules\Addons\MapaRed\Controllers\ZonasCoberturaVistaController::class, 'zonas'])->name('zonas-cobertura.api.zonas');
+    Route::get('/api/consultar', [\App\Modules\Addons\MapaRed\Controllers\ZonasCoberturaVistaController::class, 'consultar'])->name('zonas-cobertura.api.consultar');
+});
 
 // MR-08 Fase 3 (item #9990534) — página dedicada de administración de catálogos,
 // separada del mapa (decisión ya tomada por Irving en el item padre #9990505, q1).
@@ -147,6 +158,9 @@ Route::middleware(['web', 'auth', 'check_route_permission'])->prefix('mapa-red/a
     });
 
     Route::get('/layers', [LayersController::class, 'index']);
+    // #2534 — proyecto activo del usuario (destino por defecto de lo que dibuja). Cada quien el suyo.
+    Route::get('/proyecto-activo', [\App\Modules\Addons\MapaRed\Controllers\ProyectoActivoController::class, 'show'])->name('mapa-red.api.proyecto-activo');
+    Route::put('/proyecto-activo', [\App\Modules\Addons\MapaRed\Controllers\ProyectoActivoController::class, 'update'])->name('mapa-red.api.proyecto-activo.update');
     Route::post('/layers', [LayersController::class, 'store'])->middleware('mapa_red.escribe:elemento-add');
     Route::put('/layers/{id}', [LayersController::class, 'update'])->middleware('mapa_red.escribe:elemento-edit');
     Route::patch('/layers/{id}', [LayersController::class, 'update'])->middleware('mapa_red.escribe:elemento-edit');
@@ -167,6 +181,9 @@ Route::middleware(['web', 'auth', 'check_route_permission'])->prefix('mapa-red/a
     // #1397 — pestaña «Información» del site.
     Route::get('/layers/{site}/info', [SiteInfoController::class, 'show'])->whereNumber('site')->name('mapa-red.api.layers.info');
     Route::put('/layers/{site}/info', [SiteInfoController::class, 'update'])->whereNumber('site')->middleware('mapa_red.escribe:elemento-edit')->name('mapa-red.api.layers.info.update');
+    // #2410 — ficha de la caja de empalme (junction_box).
+    Route::get('/layers/{caja}/caja-info', [CajaInfoController::class, 'show'])->whereNumber('caja')->name('mapa-red.api.layers.caja-info');
+    Route::put('/layers/{caja}/caja-info', [CajaInfoController::class, 'update'])->whereNumber('caja')->middleware('mapa_red.escribe:caja-info')->name('mapa-red.api.layers.caja-info.update');
     // #1398 (M-S2) — entradas de fibra, rejillas y rutas de cable del site.
     Route::get('/layers/{site}/rejillas', [SiteRejillasController::class, 'index'])->whereNumber('site')->name('mapa-red.api.site.rejillas');
     Route::middleware('mapa_red.escribe:contenido-site')->whereNumber(['site', 'entrada', 'rejilla'])->group(function () {
@@ -439,6 +456,12 @@ Route::middleware(['web', 'auth', 'check_route_permission'])->prefix('mapa-red/a
     // MR-22 — Drop (acometida NAP->cliente): alta rápida, mismo patrón que cable/nap.
     Route::post('/elementos/drop', [DropAltaRapidaController::class, 'store'])->middleware('mapa_red.escribe:ruta-alta')->name('mapa-red.api.elementos.drop');
 
+    // #2431 — comparativo de fibra habilitada vs usada por drop (solo lectura).
+    Route::get('/drops/fibra-comparativo', [DropFibraComparativoController::class, 'index'])->name('mapa-red.api.drops.fibra-comparativo');
+
+    // #2439 — «Ducto y túnel» de la barra nueva: polilínea en mapared_layers (sin tabla nueva).
+    Route::post('/elementos/ducto-tunel', [DuctoTunelAltaRapidaController::class, 'store'])->middleware('mapa_red.escribe:ruta-alta')->name('mapa-red.api.elementos.ducto-tunel');
+
     // #2057 — buscador único del árbol (nodos, equipos, carpetas y, con su permiso, clientes).
     Route::get('/buscar', [BusquedaController::class, 'buscar'])->name('mapa-red.api.buscar');
 
@@ -456,6 +479,7 @@ Route::middleware(['web', 'auth', 'check_route_permission'])->prefix('mapa-red/a
     // mapared.cobertura_declarada.manage (verificado inline en el controller).
     Route::get('/cobertura-declarada', [CoberturaDeclaradaController::class, 'index'])->name('mapa-red.api.cobertura-declarada.index');
     Route::get('/cobertura-declarada/{id}', [CoberturaDeclaradaController::class, 'show'])->name('mapa-red.api.cobertura-declarada.show');
+    Route::post('/cobertura-declarada/unir', [CoberturaDeclaradaController::class, 'unir'])->name('mapa-red.api.cobertura-declarada.unir'); // #2529
     Route::post('/cobertura-declarada', [CoberturaDeclaradaController::class, 'store'])->name('mapa-red.api.cobertura-declarada.store');
     Route::put('/cobertura-declarada/{id}', [CoberturaDeclaradaController::class, 'update'])->name('mapa-red.api.cobertura-declarada.update');
     Route::delete('/cobertura-declarada/{id}', [CoberturaDeclaradaController::class, 'destroy'])->name('mapa-red.api.cobertura-declarada.destroy');
@@ -467,6 +491,13 @@ Route::middleware(['web', 'auth', 'check_route_permission'])->prefix('mapa-red/a
     Route::get('/fotos/{tipo}/{id}', [FotosController::class, 'index'])->name('mapa-red.api.fotos.index');
     Route::post('/fotos/{tipo}/{id}', [FotosController::class, 'store'])->name('mapa-red.api.fotos.store');
     Route::delete('/fotos/{id}', [FotosController::class, 'destroy'])->name('mapa-red.api.fotos.destroy');
+
+    // Item #2360 — pestaña «Evidencias» (ver = mapa_red_view; escribir = mapa_red.escribe).
+    Route::get('/evidencias/{evidencia}/archivo', [\App\Modules\Addons\MapaRed\Controllers\EvidenciasController::class, 'archivo'])->whereNumber('evidencia')->name('mapa-red.api.evidencias.archivo');
+    Route::get('/evidencias/{tipo}/{id}', [\App\Modules\Addons\MapaRed\Controllers\EvidenciasController::class, 'index'])->whereNumber('id')->name('mapa-red.api.evidencias.index');
+    Route::post('/evidencias/{tipo}/{id}', [\App\Modules\Addons\MapaRed\Controllers\EvidenciasController::class, 'store'])->whereNumber('id')->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.evidencias.store');
+    Route::put('/evidencias/{evidencia}', [\App\Modules\Addons\MapaRed\Controllers\EvidenciasController::class, 'update'])->whereNumber('evidencia')->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.evidencias.update');
+    Route::delete('/evidencias/{evidencia}', [\App\Modules\Addons\MapaRed\Controllers\EvidenciasController::class, 'destroy'])->whereNumber('evidencia')->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.evidencias.destroy');
     // #1402 (M-S6) — Material del site: cálculo, precios, ajustes y exportaciones.
     Route::get('/layers/{site}/material', [MaterialSiteController::class, 'show'])->whereNumber('site')->name('mapa-red.api.layers.material');
     Route::put('/layers/{site}/material', [MaterialSiteController::class, 'update'])->whereNumber('site')->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.layers.material.update');
@@ -481,6 +512,9 @@ Route::middleware(['web', 'auth', 'check_route_permission'])->prefix('mapa-red/a
 
     // #1696 (Caja de servicio · S1) — modelo de vista y una escritura por acción. El permiso de cada acción está en
     // Support\PermisoCaja y en config/route_permission.php (mapa_red.caja.*); el candado de escritura es el de siempre.
+    // #2332 — distrito, zona y número de la caja de clientes; al guardar genera/liga los puertos de nomenclatura.
+    Route::get('/cajas/{layerId}/nomenclatura', [\App\Modules\Addons\MapaRed\Controllers\NomenclaturaCajaController::class, 'show'])->whereNumber('layerId')->name('mapa-red.api.cajas.nomenclatura');
+    Route::put('/cajas/{layerId}/nomenclatura', [\App\Modules\Addons\MapaRed\Controllers\NomenclaturaCajaController::class, 'update'])->whereNumber('layerId')->middleware('mapa_red.escribe:caja-servicio')->name('mapa-red.api.cajas.nomenclatura.guardar');
     Route::get('/cajas/{layerId}/modelo', [\App\Modules\Addons\MapaRed\Controllers\CajaServicioController::class, 'modelo'])->whereNumber('layerId')->name('mapa-red.api.cajas.modelo');
     Route::get('/cajas/{layerId}/troncales-cercanas', [\App\Modules\Addons\MapaRed\Controllers\CajaServicioController::class, 'troncalesCercanas'])->whereNumber('layerId')->name('mapa-red.api.cajas.troncales-cercanas');
     Route::post('/cajas/{layerId}/acciones/{accion}', [\App\Modules\Addons\MapaRed\Controllers\CajaServicioController::class, 'accion'])->whereNumber('layerId')
@@ -490,6 +524,8 @@ Route::middleware(['web', 'auth', 'check_route_permission'])->prefix('mapa-red/a
     // #2013 (tramo c de #2010) — Caja de servicio: empalmes con pérdida, charolas, splitters, corte con distancia y lectura completa.
     // Permisos por acción en el controlador (PermisoCaja); escritura bajo el candado `caja-servicio`; todo en transacción con historial.
     Route::get('/cajas/{layerId}/completa', [\App\Modules\Addons\MapaRed\Controllers\CajaEmpalmesController::class, 'completa'])->whereNumber('layerId')->name('mapa-red.api.cajas.completa');
+    // #2455 — «Ir al otro extremo»: cajas vecinas de cada entrada sobre su cable (solo lectura, detrás de MAPARED_CAJA_IR_OTRO_EXTREMO).
+    Route::get('/cajas/{layerId}/otros-extremos', [\App\Modules\Addons\MapaRed\Controllers\CajaEmpalmesController::class, 'otrosExtremos'])->whereNumber('layerId')->name('mapa-red.api.cajas.otros-extremos');
     Route::get('/cajas/{layerId}/sugerir-libre', [\App\Modules\Addons\MapaRed\Controllers\CajaEmpalmesController::class, 'sugerir'])->whereNumber('layerId')->name('mapa-red.api.cajas.sugerir-libre');
     Route::middleware('mapa_red.escribe:caja-servicio')->group(function () {
         Route::post('/cajas/{layerId}/empalmes', [\App\Modules\Addons\MapaRed\Controllers\CajaEmpalmesController::class, 'crear'])->whereNumber('layerId')->name('mapa-red.api.cajas.empalmes.crear');

@@ -5,7 +5,7 @@
         viewBox="0 0 64 64"
         :width="size"
         :height="size"
-        :style="{ color: heredaColor ? null : '#1E88E5', width: size + 'px', height: size + 'px', flex: 'none' }"
+        :style="{ color: heredaColor ? null : '#1E88E5', width: size + 'px', height: size + 'px', flex: 'none', padding: 0 }"
         overflow="visible"
         aria-hidden="true"
         focusable="false"

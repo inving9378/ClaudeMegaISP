@@ -133,3 +133,10 @@ export const conexionesFijas = (conexiones, lista) => {
     const s = new Set(lista);
     return (conexiones ?? []).filter((c) => c && c.visible && c.pathPasillo && (s.has(c.from_element) || s.has(c.to_element)));
 };
+
+/** #2412 — puertos (id numérico) que toca una ruta encendida: el propio de la ruta y los que devolvió el servidor. */
+export const puertosDeRuta = (r) => {
+    const ref_ = refDeRuta(r?.id);
+    const propio = ref_?.tipo === "puerto" ? [Number(ref_.ref)] : [];
+    return [...propio, ...(r?.datos?.puertos ?? []).map((p) => Number(p.id))];
+};

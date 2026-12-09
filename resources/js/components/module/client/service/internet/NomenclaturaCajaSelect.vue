@@ -1,5 +1,5 @@
 <template>
-    <div class="row mb-3 align-items-start">
+    <div class="row mb-3 align-items-start nomen-caja">
         <label class="col-sm-12 col-md-3 col-form-label text-md-end pr-2 text-sm-center">Nomenclatura</label>
         <div class="col-sm-12 col-md-9">
             <q-select
@@ -8,7 +8,8 @@
                 option-value="layer_id"
                 option-label="etiqueta"
                 option-disable="disabled"
-                label="Busca la caja (nomenclatura)"
+                label="Caja"
+                popup-content-class="nomen-caja-menu"
                 outlined
                 dense
                 clearable
@@ -32,7 +33,7 @@
                             <q-item-label caption>{{ scope.opt.ubicacion }}</q-item-label>
                         </q-item-section>
                         <q-item-section side>
-                            <q-badge :color="scope.opt.disabled ? 'grey' : 'positive'" :label="scope.opt.disabled ? 'sin puertos libres' : scope.opt.libres + ' de ' + scope.opt.total + ' libres'" />
+                            <q-badge :color="scope.opt.disabled ? 'grey' : 'positive'" :label="scope.opt.aviso || scope.opt.libres + ' de ' + scope.opt.total + ' libres'" />
                         </q-item-section>
                     </q-item>
                 </template>
@@ -40,6 +41,22 @@
                     <q-item><q-item-section class="text-grey">{{ mensaje || "Sin cajas en Red con esa nomenclatura" }}</q-item-section></q-item>
                 </template>
             </q-select>
+            <q-select
+                v-if="seleccion"
+                class="q-mt-sm"
+                :model-value="puerto"
+                :options="seleccion.puertos"
+                option-value="id"
+                option-label="etiqueta"
+                label="Puerto"
+                popup-content-class="nomen-caja-menu"
+                outlined
+                dense
+                clearable
+                :hint="puerto ? puerto.nombre : 'Elige el puerto para asignar la nomenclatura'"
+                persistent-hint
+                @update:model-value="elegirPuerto"
+            />
         </div>
     </div>
 </template>
@@ -47,7 +64,10 @@
 <script>
 import { ref, onMounted } from "vue";
 
-/** #1931 — buscador remoto de cajas en Red con puertos libres; emite el id de la caja elegida. */
+/**
+ * #1931 — buscador remoto de cajas en Red con puertos libres. #2331: la persona elige el puerto (solo los que
+ * existen en el splitter y están libres) y se emite { cajaId, puertoId }; sin puerto elegido van ambos en null.
+ */
 export default {
     name: "NomenclaturaCajaSelect",
     props: { error: { type: String, default: "" }, clientId: { type: [Number, String], default: null } },
@@ -55,6 +75,7 @@ export default {
     setup(props, { emit }) {
         const opciones = ref([]);
         const seleccion = ref(null);
+        const puerto = ref(null);
         const cargando = ref(false);
         const actual = ref(null);
         const mensaje = ref("");
@@ -97,14 +118,30 @@ export default {
             }
         };
 
+        const elegirPuerto = (opt) => {
+            puerto.value = opt;
+            emit("update:modelValue", { cajaId: opt ? seleccion.value.layer_id : null, puertoId: opt ? opt.id : null });
+        };
+
         const elegir = (opt) => {
             seleccion.value = opt;
-            emit("update:modelValue", opt ? opt.layer_id : null);
+            elegirPuerto(null);
         };
 
         onMounted(() => props.clientId && cargar(true));
 
-        return { opciones, seleccion, cargando, actual, mensaje, filtrar, alScroll, elegir };
+        return { opciones, seleccion, puerto, cargando, actual, mensaje, filtrar, alScroll, elegir, elegirPuerto };
     },
 };
 </script>
+
+<!-- Sin scoped porque el menú se monta fuera del componente; todo va prefijado con sus clases propias. -->
+<style>
+[data-layout-mode="dark"] .nomen-caja .q-field__label,
+[data-layout-mode="dark"] .nomen-caja .q-field__bottom,
+[data-layout-mode="dark"] .nomen-caja .q-field__marginal,
+[data-layout-mode="dark"] .nomen-caja-menu .q-item__label--caption { color: var(--text-secondary) !important; }
+[data-layout-mode="dark"] .nomen-caja .q-field__native,
+[data-layout-mode="dark"] .nomen-caja .q-field__input { color: var(--text-primary) !important; }
+[data-layout-mode="dark"] .nomen-caja .q-field--outlined:not(.q-field--focused):not(.q-field--error) .q-field__control::before { border-color: var(--border-default); }
+</style>

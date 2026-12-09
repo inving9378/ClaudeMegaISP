@@ -91,8 +91,8 @@ class PreferenciasVistaTest extends TestCase
     {
         $user = $this->usuario('reglas');
 
-        $this->guardar($user, 'estado', 'todos', 'clientes')->assertNotFound();
-        $this->actingAs($user)->getJson('/preferencias-vista/clientes')->assertNotFound();
+        $this->guardar($user, 'estado', 'todos', 'vista-inexistente')->assertNotFound();
+        $this->actingAs($user)->getJson('/preferencias-vista/vista-inexistente')->assertNotFound();
         $this->guardar($user, 'columnas', ['id'])->assertNotFound();
         $this->guardar($user, 'estado', 'archivado')->assertStatus(422);
         $this->guardar($user, 'estado', ['activo'])->assertStatus(422);

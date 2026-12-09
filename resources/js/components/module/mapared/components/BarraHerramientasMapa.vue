@@ -1,0 +1,500 @@
+<template>
+    <div ref="raiz" class="mrb-raiz" :class="{ 'mrb-oscuro': dark, 'mrb-solo-iconos': activa && nivel >= 1, 'mrb-capas-icono': activa && nivel >= 2 }" @keydown.esc="cerrarMenus">
+        <!-- #2510: arriba, la tira «Probar nueva barra» y debajo UNA sola barra con todo (nada flotante abajo ni en la esquina de arriba a la derecha). -->
+        <div v-if="activa" ref="arriba" class="mrb-arriba" :class="{ 'mrb-arriba--rutas': rutasAbiertas }">
+            <label v-if="habilitada && puedeAdministrar" class="mrb-tira" title="Alterna entre la barra actual y la nueva">
+                <input type="checkbox" :checked="activa" @change="$emit('cambiar', $event.target.checked)" />
+                <span>Probar nueva barra (temporal, se quitará)</span>
+            </label>
+        <!-- #2434: barra nueva (en paralelo a la actual). Cada botón le hace clic al botón real de siempre. -->
+        <div ref="barra" class="mrb-barra" role="toolbar" aria-label="Herramientas del mapa">
+            <button type="button" class="mrb-btn" :class="{ 'mrb-on': arbolAbierto }" aria-label="Árbol de la red"
+                :aria-pressed="arbolAbierto ? 'true' : 'false'" title="Mostrar u ocultar el árbol de la red" @click="$emit('arbol')">
+                <q-icon name="view_sidebar" size="18px" /><span>Árbol</span>
+            </button>
+            <!-- #2535: chip «Dibujando en: <proyecto>» -->
+            <slot name="proyecto" />
+            <buscador-unico-mapa en-barra :compacto="activa && nivel >= 3" :dark="dark" :geocodificar="geocodificar" @elegir-red="(r) => $emit('elegir-red', r)" @elegir-direccion="(d) => $emit('elegir-direccion', d)" />
+            <ruta-cliente-barra />
+            <template v-for="g in MENUS" :key="g">
+            <div class="mrb-menu">
+                <button type="button" class="mrb-btn" :aria-label="nombreGrupo(g)" :title="nombreGrupo(g)" :aria-expanded="abierto === g ? 'true' : 'false'"
+                    aria-haspopup="menu" @click.stop="alternar(g)" @keydown.down.prevent="abrirYEnfocar(g)">
+                    <q-icon :name="ICONOS_MENU[g]" size="18px" class="mrb-gicono" /><span>{{ nombreGrupo(g) }}</span><q-icon name="expand_more" size="16px" class="mrb-chev" />
+                </button>
+                <div v-if="abierto === g" class="mrb-lista" role="menu" @keydown="teclasMenu">
+                    <button v-for="h in itemsDe(g)" :key="h.id" type="button" role="menuitem" class="mrb-item"
+                        :title="h.texto" :aria-label="h.nombre" @click="usar(h)">
+                        <q-icon :name="h.icono" size="18px" /><span>{{ h.nombre }}</span>
+                    </button>
+                    <div v-if="g === 'alta' && !itemsDe(g).length" class="mrb-nota">No tienes permiso para agregar elementos.</div>
+                    <div v-if="g === 'ver'" class="mrb-capas" role="group" aria-label="Capas">
+                        <div class="mrb-capas-tit">Mapa base</div>
+                        <label class="mrb-op"><input type="radio" name="mrb-base" value="calles" :checked="capas.base === 'calles'" @change="$emit('capas', { base: 'calles' })" /><span>Calles</span></label>
+                        <label class="mrb-op"><input type="radio" name="mrb-base" value="satelite" :checked="capas.base === 'satelite'" @change="$emit('capas', { base: 'satelite' })" /><span>Satélite</span></label>
+                        <div class="mrb-capas-tit">Sobre el mapa</div>
+                        <label v-if="capas.base === 'satelite'" class="mrb-op">
+                            <input type="checkbox" role="switch" :checked="capas.lugares || capas.nombres" aria-label="Lugares y nombres de calles" @change="$emit('capas', { lugares: $event.target.checked, nombres: $event.target.checked })" />
+                            <span>Lugares y nombres de calles</span>
+                        </label>
+                        <label class="mrb-op">
+                            <input type="checkbox" role="switch" :checked="capas.red" aria-label="Mi red (cajas, cables, rutas)" @change="$emit('capas', { red: $event.target.checked })" />
+                            <span>Mi red (cajas, cables, rutas)</span>
+                        </label>
+                    </div>
+                    <button v-if="g === 'mas'" type="button" role="menuitem" class="mrb-item mrb-guia" aria-label="Guía de herramientas" @click="abrirGuia">
+                        <q-icon name="menu_book" size="18px" /><span>Guía de herramientas</span>
+                    </button>
+                </div>
+            </div>
+            <!-- #2497: «Zonas» va entre Datos y Agregar elemento -->
+            <slot v-if="g === 'datos'" name="zonas" />
+            </template>
+            <div class="mrb-menu mrb-rutasayuda">
+                <button type="button" class="mrb-btn" :class="{ 'mrb-on': rutasAyuda || rutasAbiertas }" aria-label="Rutas" title="Rutas"
+                    :aria-expanded="rutasAyuda || rutasAbiertas ? 'true' : 'false'" @click="clicRutas">
+                    <q-icon name="alt_route" size="18px" /><span>Rutas</span>
+                </button>
+                <div v-if="rutasAyuda" class="mrb-lista mrb-ptexto">{{ AYUDA_RUTAS }}</div>
+            </div>
+            <span class="mrb-sep" aria-hidden="true"></span>
+            <!-- #2510: rutas encendidas = icono con globito; su lista es el mismo panel de siempre (conteos, Apagar, cortes, Ver lista, CSV), traído aquí. -->
+            <div v-show="globito" class="mrb-menu mrb-rutasenc">
+                <button type="button" class="mrb-btn mrb-solo" :class="{ 'mrb-on': rutasAbiertas }" :aria-label="'Rutas encendidas: ' + rutas"
+                    title="Rutas encendidas" :aria-expanded="rutasAbiertas ? 'true' : 'false'" @click="alternarRutas">
+                    <q-icon name="lightbulb" size="18px" /><span class="mrb-globito" aria-hidden="true">{{ globito }}</span>
+                </button>
+                <div v-show="rutasAbiertas" ref="listaRutas" class="mrb-lista mrb-rutasenc__lista" :class="{ 'mrb-rutasenc__lista--izq': ladoRutas === 'izq' }" :style="anchoRutas ? { width: anchoRutas + 'px' } : null" role="dialog" aria-label="Rutas encendidas">
+                    <div class="mrb-rutasenc__tit">{{ tituloRutasEncendidas(rutas) }}</div>
+                    <div ref="ranuraRutas" class="mrb-ranura mrb-ranura--rutas"></div>
+                    <div v-if="dosColores" class="mrb-nota mrb-rutasenc__ley">{{ LEYENDA_LINEA }}</div>
+                </div>
+            </div>
+            <!-- #2642: sin el ícono suelto de mapa base (duplicaba «Ver > Mapa base»); «Capas» y «Rutas» siempre en el renglón. -->
+            <div class="mrb-menu mrb-capasmenu">
+                <button type="button" class="mrb-capas-btn" :aria-pressed="capasPanelAbierto ? 'true' : 'false'" aria-label="Capas" title="Capas del mapa" @click.stop="alternarCapasPanel">
+                    <q-icon name="layers" size="18px" /><span>Capas</span>
+                </button>
+                <div ref="ranuraCapas" class="mrb-ranura mrb-ranura--capas"></div>
+            </div>
+        </div>
+        </div>
+
+        <div v-if="activa" class="mrb-zoom" role="toolbar" aria-label="Zoom">
+            <button v-for="h in porGrupo('zoom')" :key="h.id" type="button" class="mrb-zbtn" :aria-label="h.nombre" :title="h.nombre" @click="usar(h)">
+                <q-icon :name="h.icono" size="20px" />
+            </button>
+        </div>
+
+        <!-- Con la barra de siempre: interruptor y acceso discreto a la guía abajo a la izquierda (sin cambios). -->
+        <div v-if="!activa" ref="abajo" class="mrb-abajo">
+            <div class="mrb-esquina">
+                <label v-if="habilitada && puedeAdministrar" class="mrb-interruptor" title="Alterna entre la barra actual y la nueva">
+                    <input type="checkbox" :checked="activa" @change="$emit('cambiar', $event.target.checked)" />
+                    <span>Probar nueva barra</span>
+                </label>
+                <button type="button" class="mrb-enlace" aria-label="Guía de herramientas" @click="abrirGuia">
+                    <q-icon name="menu_book" size="14px" /> Guía de herramientas
+                </button>
+            </div>
+        </div>
+
+        <q-dialog v-model="guiaAbierta">
+            <q-card class="mrb-guia-card" :class="{ 'mrb-oscuro': dark }">
+                <q-card-section class="row items-center no-wrap">
+                    <div class="text-h6 col">Guía de herramientas</div>
+                    <q-btn flat round dense icon="close" aria-label="Cerrar guía" v-close-popup />
+                </q-card-section>
+                <q-card-section class="q-pt-none">
+                    <q-input v-model="filtro" dense outlined clearable placeholder="Buscar en la guía…" aria-label="Buscar en la guía" />
+                </q-card-section>
+                <q-card-section class="mrb-guia-cuerpo">
+                    <template v-for="g in GRUPOS" :key="g.clave">
+                        <div v-if="filtradas(g.clave).length" class="mrb-guia-grupo">{{ g.nombre }}</div>
+                        <div v-for="h in filtradas(g.clave)" :key="h.id" class="mrb-guia-fila">
+                            <q-icon :name="h.icono" size="22px" class="mrb-guia-icono" />
+                            <div>
+                                <div class="mrb-guia-nombre">{{ h.nombre }} <small>· {{ g.nombre }}</small></div>
+                                <div class="mrb-guia-texto">{{ h.texto }}</div>
+                            </div>
+                        </div>
+                    </template>
+                    <div v-if="!hay" class="text-grey">Sin resultados.</div>
+                </q-card-section>
+            </q-card>
+        </q-dialog>
+    </div>
+</template>
+
+<script setup>
+import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from "vue";
+import RutaClienteBarra from "./RutaClienteBarra.vue";
+import BuscadorUnicoMapa from "./BuscadorUnicoMapa.vue";
+import { GRUPOS, HERRAMIENTAS, MENUS, porGrupo } from "../helper/guiaHerramientas";
+import { siguienteNivel, ICONOS_MENU, tituloRutasEncendidas, globitoRutas, LEYENDA_LINEA, ladoListaRutas, anchoListaRutas } from "../helper/barraUnica";
+import { rutasDosColores } from "../helper/rutasEncendidasMapa";
+import { avisarMenu, cerrarMenus, alAbrirOtroMenu } from "../helper/menuBarra";
+
+const AYUDA_RUTAS = "No hay rutas encendidas. Enciéndelas con sus casillas en el árbol de la izquierda.";
+
+const props = defineProps({
+    habilitada: { type: Boolean, default: false },
+    activa: { type: Boolean, default: false },
+    puedeAdministrar: { type: Boolean, default: false },
+    rutas: { type: Number, default: 0 },
+    dark: { type: Boolean, default: false },
+    arbolAbierto: { type: Boolean, default: true },
+    capas: { type: Object, default: () => ({ base: "calles", lugares: false, nombres: false, red: true }) },
+    geocodificar: { type: Function, default: null },
+});
+defineEmits(["cambiar", "buscar", "arbol", "capas", "elegir-red", "elegir-direccion"]);
+
+// #2478: «Capas» muestra u oculta el panel de capas de la red (el de siempre, que con la barra nueva queda recogido).
+const capasPanelAbierto = ref(false);
+const ponerCapasPanel = (on) => {
+    if (capasPanelAbierto.value === on) return;
+    capasPanelAbierto.value = on;
+    document.querySelector(".mapared-map-container")?.classList.toggle("mapared-capas-abiertas", on);
+    publicarAlto();
+};
+const alternarCapasPanel = () => {
+    ponerCapasPanel(!capasPanelAbierto.value);
+    if (capasPanelAbierto.value) avisarMenu("capas");
+};
+
+const abierto = ref(null);
+const guiaAbierta = ref(false);
+const filtro = ref("");
+const barra = ref(null);
+const raiz = ref(null);
+const arriba = ref(null);
+
+// #2510: rutas encendidas como icono con globito (oculto con 0) y su lista desplegable; «Rutas» abre su ayuda.
+const rutasAbiertas = ref(false);
+const rutasAyuda = ref(false);
+const globito = computed(() => globitoRutas(props.rutas));
+const dosColores = computed(() => props.rutas > 0 && rutasDosColores());
+watch(() => props.rutas, (n) => { if (!n) rutasAbiertas.value = false; });
+// #2587: la lista se abre hacia donde haya espacio dentro del mapa (por omisión a la derecha), no hacia fuera.
+const listaRutas = ref(null);
+const ladoRutas = ref("der");
+// #2698: además del lado, el ancho se topa al espacio que queda dentro del mapa (con el árbol abierto o pantalla angosta
+// la lista se salía del mapa y quedaba recortada/bajo el árbol). Se recalcula al abrir y cuando el mapa cambia de tamaño.
+const anchoRutas = ref(null);
+const ubicarRutas = () => {
+    const cont = contenedorMapa();
+    const boton = listaRutas.value?.parentElement?.querySelector(".mrb-btn");
+    if (!cont || !boton) return;
+    const ancho = Math.min(340, window.innerWidth * 0.9);
+    const b = boton.getBoundingClientRect(), m = cont.getBoundingClientRect();
+    ladoRutas.value = ladoListaRutas(b, m, ancho);
+    anchoRutas.value = anchoListaRutas(b, m, ancho);
+};
+const alternarRutas = () => {
+    rutasAbiertas.value = !rutasAbiertas.value;
+    if (!rutasAbiertas.value) return;
+    avisarMenu("rutas-encendidas");
+    ubicarRutas();
+};
+
+// #2642: nivel de compactado (ver siguienteNivel): 0 con texto … 3 con el buscador como lupa.
+const nivel = ref(0);
+let anchosNivel = {};
+
+const nombreGrupo = (g) => GRUPOS.find((x) => x.clave === g)?.nombre ?? g;
+// #2642: un solo menú abierto a la vez en toda la barra (también Ruta de un cliente, Zonas, proyecto y Capas).
+const alternar = (g) => { abierto.value = abierto.value === g ? null : g; if (abierto.value) avisarMenu("grupo:" + g); };
+const alternarRutasAyuda = () => { rutasAyuda.value = !rutasAyuda.value; if (rutasAyuda.value) avisarMenu("rutas-ayuda"); };
+// #2697: «Rutas» cierra los demás menús y abre la lista de rutas encendidas (la misma del globito) o, sin rutas, su ayuda.
+const clicRutas = (e) => {
+    abierto.value = null;
+    if (props.rutas > 0) { rutasAyuda.value = false; alternarRutas(e); }
+    else { rutasAbiertas.value = false; alternarRutasAyuda(); }
+};
+const cerrar = () => { abierto.value = null; rutasAbiertas.value = false; rutasAyuda.value = false; };
+const cerrarPorOtro = (id) => {
+    if (id !== "grupo:" + abierto.value) abierto.value = null;
+    if (id !== "rutas-encendidas") rutasAbiertas.value = false;
+    if (id !== "rutas-ayuda") rutasAyuda.value = false;
+    if (id !== "capas") ponerCapasPanel(false);
+};
+// «Agregar elemento» (y las herramientas con soloSiExiste): solo los botones que la barra actual dibujó (según permisos).
+const itemsDe = (g) => {
+    const raizMapa = document.getElementById("fullscreen-map");
+    return porGrupo(g).filter((h) => (g !== "alta" && !h.soloSiExiste) || raizMapa?.querySelector(h.sel));
+};
+const abrirGuia = () => { cerrar(); guiaAbierta.value = true; };
+
+const norm = (t) => (t ?? "").toString().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+const filtradas = (g) => {
+    const q = norm(filtro.value);
+    return porGrupo(g).filter((h) => !q || norm(h.nombre + " " + h.texto).includes(q));
+};
+const hay = computed(() => GRUPOS.some((g) => filtradas(g.clave).length));
+
+// Le hace clic al botón real de la barra actual (sigue existiendo, solo oculto con CSS).
+const usar = (h) => {
+    cerrar();
+    const raizMapa = document.getElementById("fullscreen-map");
+    const el = h.sel ? raizMapa?.querySelector(h.sel) : null;
+    if (!el) {
+        window.dispatchEvent(new CustomEvent("mapared:herramienta-no-disponible", { detail: h.id }));
+        return;
+    }
+    (el.closest("button, a") || el).click();
+};
+
+const abrirYEnfocar = (g) => {
+    abierto.value = g;
+    avisarMenu("grupo:" + g);
+    setTimeout(() => barra.value?.querySelector(".mrb-lista .mrb-item")?.focus(), 0);
+};
+const teclasMenu = (e) => {
+    const items = [...e.currentTarget.querySelectorAll(".mrb-item")];
+    const i = items.indexOf(document.activeElement);
+    if (e.key === "ArrowDown") { e.preventDefault(); items[(i + 1) % items.length]?.focus(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); items[(i - 1 + items.length) % items.length]?.focus(); }
+    else if (e.key === "Escape") { cerrarMenus(); }
+};
+
+// composedPath: «Apagar» repinta la lista y el elemento pulsado ya no está en la página cuando llega aquí.
+const dentroDe = (e, sel) => (e.composedPath?.() ?? []).some((n) => n?.nodeType === 1 && n.matches(sel));
+// #2642: clic fuera de la barra (en el mapa, el árbol…) cierra lo que esté abierto; los desplegables de Quasar
+// (selectores, diálogos) viven fuera de la barra en el DOM y no cuentan como «fuera».
+// #2722: se escucha `pointerdown` en captura y no `click` en burbuja: Leaflet filtra/detiene parte de los clics del
+// mapa (arrastre, doble clic) y el `click` no siempre llegaba a document, así que el menú se cerraba solo a veces.
+const fueraClic = (e) => {
+    if (props.activa && !dentroDe(e, ".mrb-arriba, .q-menu, .q-dialog, .q-notification")) { cerrarMenus(); return; }
+    if (abierto.value && !dentroDe(e, ".mrb-menu")) abierto.value = null;
+    if (rutasAbiertas.value && !dentroDe(e, ".mrb-rutasenc, .mrb-rutasayuda")) rutasAbiertas.value = false;
+    if (rutasAyuda.value && !dentroDe(e, ".mrb-rutasayuda")) rutasAyuda.value = false;
+};
+const esc = (e) => { if (e.key === "Escape" && props.activa) cerrarMenus(); };
+let quitarEscucha = () => {};
+
+// #2510: piezas de Leaflet que se traen a la barra tal cual (misma lógica, mismos clics). Se devuelven a su
+// esquina al apagar la barra nueva, antes de que Vue quite las ranuras.
+const ranuraRutas = ref(null);
+const ranuraCapas = ref(null);
+const PIEZAS = [
+    { sel: ".leaflet-control.mapared-rutas-enc", ranura: ranuraRutas },
+    { sel: ".capas-panel", ranura: ranuraCapas },
+];
+let traidas = [];
+const contenedorMapa = () => raiz.value?.closest(".mapared-map-container");
+const traer = () => {
+    const cont = contenedorMapa();
+    if (!props.activa || !cont) return;
+    for (const { sel, ranura } of PIEZAS) {
+        const dest = ranura.value;
+        const el = dest ? cont.querySelector(".leaflet-control-container " + sel) : null;
+        if (!el) continue;
+        traidas.push({ el, padre: el.parentNode, sig: el.nextSibling });
+        dest.appendChild(el);
+    }
+};
+const devolver = () => {
+    traidas.forEach(({ el, padre, sig }) => {
+        if (!el.isConnected || !padre?.isConnected) return; // el mapa se rehízo: Leaflet ya la quitó
+        padre.insertBefore(el, sig && sig.parentNode === padre ? sig : null);
+    });
+    traidas = [];
+};
+// Leaflet monta sus controles después que la barra (y la capa de rutas los rehace con el mapa): se revisa cada poco.
+let reloj = null;
+const vigilar = (on) => {
+    clearInterval(reloj); reloj = null;
+    if (on) { nextTick(traer); reloj = setInterval(traer, 700); }
+};
+watch(() => props.activa, (on) => { if (!on) { devolver(); cerrarMenus(); ponerCapasPanel(false); nivel.value = 0; anchosNivel = {}; } vigilar(on); }); // flush «pre»: antes de quitar las ranuras
+
+// #2497: la altura real de la franja de arriba se publica como variable CSS en el contenedor del mapa
+// (los controles de arriba a la izquierda y el zoom bajan lo mismo si la barra se parte en dos renglones).
+const abajo = ref(null);
+let observador = null;
+const publicarAlto = () => {
+    const cont = contenedorMapa();
+    if (!cont) return;
+    cont.style.setProperty("--mrb-abajo-alto", (abajo.value ? Math.ceil(abajo.value.getBoundingClientRect().height) : 0) + "px");
+    const caja = cont.getBoundingClientRect();
+    if (arriba.value) cont.style.setProperty("--mrb-barra-alto", Math.max(0, Math.ceil(arriba.value.getBoundingClientRect().bottom - caja.top) - 10) + "px");
+    cont.style.setProperty("--mrb-mapa-alto", Math.ceil(caja.height) + "px");
+    // #2555: «Capas» crece hacia la izquierda desde su botón; su ancho se topa con el borde izquierdo del mapa (no de la
+    // pantalla), y si ahí no caben dos columnas pasa a una sola con desplazamiento (a 1366 con el Árbol abierto se cortaba).
+    const menuCapas = ranuraCapas.value?.parentElement;
+    if (menuCapas) {
+        const ancho = Math.max(200, Math.floor(menuCapas.getBoundingClientRect().right - caja.left) - 10);
+        cont.style.setProperty("--mrb-capas-ancho", ancho + "px");
+        cont.classList.toggle("mapared-capas-angosto", ancho < 480);
+    }
+    if (rutasAbiertas.value) ubicarRutas();
+    ajustarNivel();
+};
+// #2642: se mide la barra contra la franja del mapa (ResizeObserver: solo cuando cambia de tamaño, nunca al mover el mapa).
+// Cada cambio de nivel cambia el ancho de la barra y el observador vuelve a llamar aquí hasta que se estabiliza.
+// Ancho que ocupan los botones en fila (no scrollWidth: un menú desplegado a la derecha lo inflaría).
+const anchoNatural = (el) => {
+    let fin = 0;
+    for (const c of el.children) fin = Math.max(fin, c.offsetLeft + c.offsetWidth);
+    const cs = getComputedStyle(el);
+    return Math.ceil(fin + parseFloat(cs.paddingRight || 0) + parseFloat(cs.borderRightWidth || 0));
+};
+const ajustarNivel = () => {
+    if (!props.activa || !barra.value || !arriba.value) return;
+    const disponible = arriba.value.clientWidth;
+    const necesario = anchoNatural(barra.value);
+    const sig = siguienteNivel({ nivel: nivel.value, disponible, necesario, anchos: anchosNivel });
+    if (sig === nivel.value) return;
+    if (sig > nivel.value) anchosNivel[nivel.value] = necesario;
+    nivel.value = sig;
+    nextTick(ajustarNivel);
+};
+const observar = (el) => { if (el && observador) observador.observe(el); };
+onMounted(() => {
+    document.addEventListener("pointerdown", fueraClic, true); document.addEventListener("keydown", esc);
+    quitarEscucha = alAbrirOtroMenu(null, cerrarPorOtro);
+    if (typeof ResizeObserver !== "undefined") {
+        observador = new ResizeObserver(publicarAlto);
+        [contenedorMapa(), abajo.value, arriba.value, barra.value].forEach(observar);
+    }
+    publicarAlto();
+    vigilar(props.activa);
+});
+// La barra y la columna de abajo aparecen y desaparecen con la casilla: se observan cuando existen.
+watch([arriba, abajo], ([a, b]) => { observar(a); observar(b); observar(barra.value); publicarAlto(); });
+onBeforeUnmount(() => {
+    document.removeEventListener("pointerdown", fueraClic, true); document.removeEventListener("keydown", esc);
+    quitarEscucha();
+    if (observador) observador.disconnect();
+    clearInterval(reloj);
+    devolver();
+});
+</script>
+
+<style>
+.mrb-raiz { --mrb-bg: #fff; --mrb-fg: #1f2937; --mrb-borde: #cbd5e1; --mrb-on: #1e88e5; }
+.mrb-raiz.mrb-oscuro, .mrb-guia-card.mrb-oscuro { --mrb-bg: #1f2937; --mrb-fg: #f1f5f9; --mrb-borde: #475569; }
+/* #2510: franja de arriba = tira «Probar nueva barra» + la barra única (ya no hay nada en la esquina de arriba a la derecha). */
+.mrb-arriba { position: absolute; top: 6px; left: 56px; right: 10px; z-index: 1002; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; pointer-events: none; }
+.mrb-arriba > * { pointer-events: auto; }
+.mrb-tira { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; line-height: 1.2; padding: 1px 8px; background: var(--mrb-bg); color: var(--mrb-fg); border: 1px solid var(--mrb-borde); border-radius: 6px; cursor: pointer; box-shadow: 0 1px 3px rgba(0,0,0,.25); }
+.mrb-tira input { accent-color: var(--mrb-on); margin: 0; }
+.mrb-barra { position: relative; max-width: 100%; flex-wrap: nowrap; display: flex; gap: 4px; align-items: center;
+    background: var(--mrb-bg); color: var(--mrb-fg); border: 1px solid var(--mrb-borde); border-radius: 10px; padding: 3px; box-shadow: 0 1px 5px rgba(0,0,0,.35); }
+/* #2642: un solo renglón: nada se encoge ni se parte; si no cabe, sube el nivel de compactado. */
+.mrb-barra > * { flex-shrink: 0; }
+.mrb-btn { display: inline-flex; align-items: center; gap: 4px; min-height: 34px; min-width: 34px; padding: 0 10px; border: 0; border-radius: 8px;
+    background: transparent; color: inherit; cursor: pointer; font: inherit; }
+.mrb-btn:hover, .mrb-item:hover { background: rgba(30,136,229,.12); }
+.mrb-btn.mrb-on { background: var(--mrb-on); color: #fff; }
+.mrb-btn:focus-visible, .mrb-item:focus-visible, .mrb-zbtn:focus-visible, .mrb-enlace:focus-visible, .mrb-tira input:focus-visible { outline: 2px solid var(--mrb-on); outline-offset: 1px; }
+.mrb-menu { position: relative; }
+.mrb-lista { position: absolute; top: 40px; left: 0; min-width: 260px; background: var(--mrb-bg); color: var(--mrb-fg); border: 1px solid var(--mrb-borde);
+    border-radius: 8px; padding: 4px; box-shadow: 0 4px 12px rgba(0,0,0,.35); display: flex; flex-direction: column; }
+.mrb-item { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: inherit; cursor: pointer; text-align: left; font: inherit; }
+.mrb-capas { border-top: 1px solid var(--mrb-borde); margin-top: 4px; padding: 6px 10px 4px; }
+.mrb-capas-tit { font-size: 11px; font-weight: 700; text-transform: uppercase; opacity: .7; margin: 4px 0; }
+.mrb-op { display: flex; align-items: center; gap: 8px; min-height: 30px; cursor: pointer; }
+.mrb-op input { accent-color: var(--mrb-on); width: 16px; height: 16px; }
+.mrb-op input:focus-visible { outline: 2px solid var(--mrb-on); outline-offset: 2px; }
+.mrb-nota { font-size: 11px; opacity: .7; margin-top: 4px; max-width: 250px; }
+.mrb-guia { border-top: 1px solid var(--mrb-borde); margin-top: 4px; }
+.mrb-zoom { position: absolute; top: calc(var(--mrb-barra-alto, 40px) + 20px); left: 10px; z-index: 1002; display: flex; flex-direction: column; gap: 2px; background: var(--mrb-bg); color: var(--mrb-fg);
+    border: 1px solid var(--mrb-borde); border-radius: 10px; padding: 3px; box-shadow: 0 1px 5px rgba(0,0,0,.35); }
+.mrb-zbtn { width: 34px; height: 34px; border: 0; border-radius: 8px; background: transparent; color: inherit; cursor: pointer; }
+.mrb-zbtn:hover { background: rgba(30,136,229,.12); }
+.mrb-abajo { position: absolute; left: 56px; bottom: 8px; z-index: 1002; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; max-width: calc(100% - 72px); }
+.mrb-lista.mrb-ptexto { min-width: 0; width: 260px; padding: 6px 10px; font-size: 12px; }
+.mrb-esquina { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 12px; max-width: 100%; }
+.mrb-interruptor { display: inline-flex; gap: 4px; align-items: center; background: var(--mrb-bg); color: var(--mrb-fg); border: 1px solid var(--mrb-borde); border-radius: 8px; padding: 2px 8px; cursor: pointer; }
+.mrb-enlace { min-height: 24px; background: var(--mrb-bg); color: var(--mrb-on); border: 1px solid var(--mrb-borde); border-radius: 8px; padding: 0 8px; cursor: pointer; }
+.mrb-guia-card { width: 640px; max-width: 95vw; background: var(--mrb-bg, #fff); color: var(--mrb-fg, #1f2937); }
+.mrb-guia-cuerpo { max-height: 60vh; overflow: auto; }
+.mrb-guia-grupo { margin: 10px 0 4px; font-weight: 700; color: #1e88e5; }
+.mrb-guia-fila { display: flex; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--mrb-borde, #e2e8f0); }
+.mrb-guia-icono { color: #1e88e5; }
+.mrb-guia-nombre { font-weight: 600; }
+.mrb-guia-texto { font-size: 13px; opacity: .9; }
+/* #2510: «Capas» al final de la barra (azul #1E88E5) y su panel debajo de él. */
+.mrb-capasmenu { position: relative; }
+.mrb-capas-btn { display: inline-flex; align-items: center; gap: 4px; min-height: 34px; min-width: 34px; justify-content: center; padding: 0 12px; border: 0; border-radius: 8px; background: var(--mrb-on); color: #fff; cursor: pointer; font: inherit; }
+.mrb-capas-btn[aria-pressed="true"] { background: #1565c0; }
+.mrb-capas-btn:focus-visible { outline: 2px solid #fff; outline-offset: -4px; }
+/* #2555: el tope de ancho sale del mapa (--mrb-capas-ancho), y con el panel abierto la franja de arriba sube sobre el zoom (.mrb-zoom, 1002). */
+.mapared-barra-nueva-on.mapared-capas-abiertas .mrb-arriba { z-index: 1003; }
+.mapared-barra-nueva-on.mapared-capas-abiertas .mrb-ranura--capas .capas-panel { top: 40px; right: 0; margin: 0; float: none; width: max-content; max-width: min(480px, var(--mrb-capas-ancho, 90vw));
+    max-height: calc(var(--mrb-mapa-alto, 80vh) - var(--mrb-barra-alto, 40px) - 30px); box-shadow: 0 4px 12px rgba(0,0,0,.35); }
+.mrb-sep { width: 1px; align-self: stretch; margin: 4px 2px; background: var(--mrb-borde); }
+/* #2510: rutas encendidas = icono con globito; la lista es el panel de siempre traído a la barra (sin su título ni su leyenda: van aquí). */
+.mrb-btn.mrb-solo { position: relative; padding: 0; justify-content: center; }
+.mrb-globito { position: absolute; top: 0; right: -2px; min-width: 16px; height: 16px; padding: 0 3px; border-radius: 8px; background: var(--mrb-on); color: #fff;
+    font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; box-shadow: 0 0 0 2px var(--mrb-bg); }
+.mrb-on .mrb-globito { background: #fff; color: var(--mrb-on); }
+.mrb-rutasenc { position: relative; }
+.mrb-lista.mrb-rutasenc__lista { left: 0; right: auto; min-width: 0; width: min(340px, 90vw); padding: 8px 10px; font-size: 12px; overflow: auto;
+    max-height: calc(var(--mrb-mapa-alto, 80vh) - var(--mrb-barra-alto, 40px) - 30px); }
+.mrb-lista.mrb-rutasenc__lista--izq { left: auto; right: 0; }
+/* #2587: con la lista abierta, la franja de arriba sube sobre el zoom (.mrb-zoom, 1002), igual que con Capas. */
+.mrb-arriba.mrb-arriba--rutas { z-index: 1003; }
+.mrb-rutasenc__tit { font-weight: 600; margin-bottom: 4px; }
+.mrb-rutasenc__ley { max-width: none; border-top: 1px solid var(--mrb-borde); padding-top: 4px; }
+.mrb-ranura .mapared-rutas-enc.leaflet-control { float: none; margin: 0; padding: 0; background: transparent; color: inherit; box-shadow: none; min-width: 0; max-width: none; max-height: none; overflow: visible; }
+.mrb-ranura .mapared-rutas-enc__titulo, .mrb-ranura .mapared-rutas-enc__leyenda { display: none; }
+/* #2642: con la barra nueva el selector de mapa base de Leaflet se oculta: «Ver > Mapa base» ya ofrece Calles y Satélite. */
+.mapared-barra-nueva-on .leaflet-control-layers { display: none; }
+/* #2510: con poco ancho los botones quedan solo con su icono (letrero = title, nombre = aria-label). */
+.mrb-gicono { display: none !important; }
+.mrb-solo-iconos .mrb-gicono { display: inline-flex !important; }
+.mrb-solo-iconos .mrb-barra .mrb-btn > span:not(.mrb-globito), .mrb-solo-iconos .mrb-barra .mrb-btn .mrb-chev { display: none; }
+.mrb-solo-iconos .mrb-barra .mrb-btn { padding: 0; justify-content: center; }
+.mrb-capas-icono .mrb-capas-btn { padding: 0; }
+.mrb-capas-icono .mrb-capas-btn > span { display: none; }
+/* El buscador de direcciones nativo y el panel de capas de la red quedan recogidos (el panel, hasta pulsar «Capas»). */
+.mapared-barra-nueva-on .leaflet-control-geocoder { display: none; }
+.mapared-barra-nueva-on:not(.mapared-capas-abiertas) .capas-panel { display: none; }
+/* #2508: con overflow visible lo que no cabía se salía del fondo blanco sobre el mapa; ahora el panel tiene tope de ancho y,
+   si aun así no cabe en alto, desplaza por dentro (no se encima con la barra, el árbol ni el buscador). */
+.mapared-barra-nueva-on.mapared-capas-abiertas .capas-panel { position: absolute; top: 46px; right: 46px; z-index: 1004; max-height: calc(100% - 60px); max-width: min(480px, calc(100% - 92px)); overflow-y: auto; overflow-x: hidden; }
+/* #2504: «Capas» se despliega completo, sin barra: filas compactas y, si la pantalla es baja, dos columnas en el mismo panel.
+   El desplazamiento queda solo como último recurso (pantalla muy baja). */
+.mapared-barra-nueva-on .capas-panel__body { padding: 2px 8px 4px; gap: 0; }
+.mapared-barra-nueva-on .capas-panel__row { padding: 1px 0; line-height: 1.25; white-space: nowrap; }
+.mapared-barra-nueva-on .capas-panel__row input[type="checkbox"] { margin: 0; }
+/* #2508: el texto largo de «Solo de rutas encendidas» se parte en renglones (antes ensanchaba todo el panel) y
+   «Mostrar todas las troncales» queda sangrada bajo «Troncales». */
+.mapared-barra-nueva-on .capas-panel__row--rutas small { white-space: normal; max-width: 210px; }
+.mapared-barra-nueva-on .capas-panel__row--todas-troncales { padding-left: 18px; }
+@media (max-height: 899px) {
+    /* #2508: dos columnas que se llenan de arriba abajo (la rejilla por filas las emparejaba de lado y se veía revuelto). */
+    .mapared-barra-nueva-on.mapared-capas-abiertas .capas-panel__body:not([style*="display: none"]) { display: block !important; column-count: 2; column-gap: 14px; }
+    .mapared-barra-nueva-on.mapared-capas-abiertas .capas-panel__row { break-inside: avoid; }
+    /* #2555: si el mapa no deja 480 px a la izquierda de «Capas», una sola columna (el panel ya desplaza por dentro). */
+    /* #2515: «columns: auto» (sin multicolumna) y no «column-count: 1»: con el alto topado, una sola columna desbordaba
+       en columnas implícitas hacia la derecha y «Leyenda de colores» quedaba oculta por el overflow-x del panel. */
+    .mapared-barra-nueva-on.mapared-capas-abiertas.mapared-capas-angosto .capas-panel__body:not([style*="display: none"]) { columns: auto; }
+}
+/* Con la barra nueva activa se ocultan (no se borran) los botones sueltos de la barra actual.
+   Se dejan visibles los paneles que se despliegan solos: mapa base (capas de Leaflet) y buscador de direcciones. */
+.mapared-barra-nueva-on .leaflet-control-zoom,
+.mapared-barra-nueva-on .easy-button-container,
+.mapared-barra-nueva-on .leaflet-control-cascadeButtons,
+.mapared-barra-nueva-on .mapared-recientes-btn,
+.mapared-barra-nueva-on .mapared-ayuda-btn,
+.mapared-barra-nueva-on .mapared-pendientes-btn,
+.mapared-barra-nueva-on .mapared-cadena-luz-btn,
+.mapared-barra-nueva-on .mapared-revision-mediciones-btn,
+.mapared-barra-nueva-on .mapared-lupa-btn,
+.mapared-barra-nueva-on .mapared-zonas-cobertura-btn { visibility: hidden; position: absolute; width: 0; height: 0; overflow: hidden; pointer-events: none; }
+/* #2480: los controles de Leaflet de arriba a la izquierda (acciones de proyecto, capas, leyenda) ya no quedan debajo de la barra ni del zoom:
+   bajan de la franja de la barra y se corren a la derecha del zoom. La leyenda de la ruta de luz sube sobre la columna de abajo. */
+.mapared-barra-nueva-on .leaflet-top.leaflet-left { top: calc(var(--mrb-barra-alto, 40px) + 10px); left: 46px; }
+.mapared-barra-nueva-on .mapared-ruta-luz-leyenda { bottom: 110px; }
+/* #2497/#2510: con la barra nueva ya no queda nada propio abajo a la izquierda (la casilla subió y «Rutas encendidas» está en la barra);
+   --mrb-abajo-alto vale 0 y ahí solo quedan zoom y escala. Mientras la barra trae sus piezas, en la esquina no se ven. */
+.mapared-barra-nueva-on .leaflet-control-container .leaflet-control-layers,
+.mapared-barra-nueva-on .leaflet-control-container .mapared-rutas-enc { visibility: hidden; }
+.mapared-barra-nueva-on .leaflet-bottom.leaflet-left { left: 46px; bottom: calc(var(--mrb-abajo-alto, 40px) + 8px); }
+.mapared-barra-nueva-on .leaflet-bottom.leaflet-left .leaflet-control { margin-bottom: 8px; }
+/* Botones de dibujo: invisibles pero en su sitio, para que «Terminar / Cancelar» de Leaflet.draw sigan donde siempre. */
+.mapared-barra-nueva-on .leaflet-draw-toolbar:not(.leaflet-draw-actions) { opacity: 0; pointer-events: none; }
+</style>

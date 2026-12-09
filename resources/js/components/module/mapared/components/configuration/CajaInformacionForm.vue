@@ -29,6 +29,10 @@
                                     readonly />
                                 <q-input v-model="f.description" class="si-campos__todo" type="textarea" :rows="3"
                                     label="Descripción" outlined dense :readonly="!hasEdit" />
+                                <q-select v-model="f.estado" :options="opcionesEstado" emit-value map-options
+                                    label="Estado" outlined dense :readonly="!hasEdit" />
+                                <q-input v-model="f.direccion" label="Dirección" outlined dense maxlength="255"
+                                    :readonly="!hasEdit" />
                             </div>
 
                             <!-- 3. Ubicación (solo lectura: la caja se mueve desde el mapa, que ajusta sus cables) -->
@@ -39,12 +43,41 @@
                             </div>
                             <div class="text-caption text-grey-7 q-mt-xs">Para moverla, arrástrala en el mapa.</div>
 
+                            <!-- 3b. Ubicación y datos de la caja (#2411, ficha caja-info de #2410; solo cajas de empalme) -->
+                            <template v-if="info">
+                                <div class="si-titulo q-mt-lg">Ubicación de la caja</div>
+                                <div class="si-campos">
+                                    <q-input v-model="info.direccion_referencia" class="si-campos__todo" label="Dirección / referencia"
+                                        outlined dense maxlength="255" :readonly="!hasEdit" />
+                                    <q-select v-model="info.montaje" :options="opcionesMontaje" emit-value map-options clearable
+                                        label="Montaje" outlined dense :readonly="!hasEdit" />
+                                    <q-input v-model="info.poste" label="Poste" outlined dense maxlength="60" :readonly="!hasEdit" />
+                                    <q-input v-model="info.altura_m" label="Altura (m)" type="number" min="0" max="100" step="0.1"
+                                        outlined dense :readonly="!hasEdit"
+                                        :rules="[(v) => v === '' || v === null || (Number(v) >= 0 && Number(v) <= 100) || 'Entre 0 y 100']" />
+                                </div>
+
+                                <div class="si-titulo q-mt-lg">Datos de la caja</div>
+                                <div class="si-campos">
+                                    <q-select v-model="info.modelo_id" :options="opcionesModelo" emit-value map-options clearable
+                                        label="Modelo" outlined dense :readonly="!hasEdit" />
+                                    <q-input v-model="info.fecha_instalacion" label="Fecha de instalación" type="date"
+                                        outlined dense :readonly="!hasEdit" />
+                                    <q-input v-model="info.responsable" label="Responsable" outlined dense maxlength="120"
+                                        :readonly="!hasEdit" />
+                                    <q-input v-model="info.notas" class="si-campos__todo" type="textarea" :rows="3" label="Notas"
+                                        outlined dense maxlength="5000" :readonly="!hasEdit" />
+                                </div>
+                            </template>
+
                             <!-- 4. Apariencia en el mapa -->
                             <apariencia-mapa v-model:color="f.color" v-model:icon-color="f.icon_color" :has-edit="hasEdit"
                                 :subtitulo="subtituloApariencia" icono="circle" :colores-fondo="COLORES_FONDO_CAJA" />
                         </q-form>
                     </q-card-section>
                 </q-card>
+
+                <caja-nomenclatura v-if="object?.dialog === 'service_box'" :object="object" :has-edit="hasEdit" />
             </div>
 
             <!-- 5. Panel lateral -->
@@ -73,13 +106,16 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import AparienciaMapa from "../formulario/AparienciaMapa.vue";
+import CajaNomenclatura from "./CajaNomenclatura.vue";
 import BarraGuardar from "../formulario/BarraGuardar.vue";
 import MapaPunto from "../formulario/MapaPunto.vue";
 import { COLORES_FONDO_CAJA } from "../formulario/muestras";
 import { cambiosDeCaja, cambiosLocales, fichaDeCaja, fotoDeCaja, puntoDeCaja, resumenConectado } from "../../helper/cajaFormulario";
 import { estiloMarcadorCaja, tipoDeCaja } from "../../helper/cajaServicio";
 import { saveObject } from "../../helper/request";
+import { getLayerByKeyProperty, updateLayerFromObject } from "../../helper/mapUtils";
 import { errorValidation, message } from "../../../../../helpers/toastMsg";
+import { registrarCambios } from "../../helper/cambiosPendientes";
 
 defineOptions({ name: "CajaInformacionForm" });
 
@@ -95,7 +131,28 @@ const form = ref(null);
 const guardando = ref(false);
 const conectado = ref(null);
 
-const hayCambios = computed(() => !!f.value && fotoDeCaja(f.value) !== original.value);
+// #2411 — ficha caja-info (solo empalme). null = no aplica o no se pudo leer: la sección no se muestra.
+const info = ref(null);
+const infoOriginal = ref("");
+const opcionesModelo = ref([]);
+const opcionesMontaje = [
+    { label: "Poste", value: "poste" },
+    { label: "Pared", value: "pared" },
+    { label: "Subterráneo", value: "subterraneo" },
+    { label: "Aéreo", value: "aereo" },
+    { label: "Otro", value: "otro" },
+];
+const CAMPOS_INFO = ["estado", "direccion_referencia", "montaje", "poste", "altura_m", "modelo_id", "fecha_instalacion", "responsable", "notas"];
+const vacioANull = (v) => (v === undefined || v === null || v === "" ? null : v);
+const fotoInfo = (i) => JSON.stringify(CAMPOS_INFO.map((c) => (vacioANull(i?.[c]) === null ? null : String(i[c]))));
+const hayCambiosInfo = computed(() => !!info.value && fotoInfo(info.value) !== infoOriginal.value);
+const hayCambios = computed(() => (!!f.value && fotoDeCaja(f.value) !== original.value) || hayCambiosInfo.value);
+const hayCambiosCaja = computed(() => !!f.value && fotoDeCaja(f.value) !== original.value);
+const opcionesEstado = [
+    { label: "Activo", value: "activo" },
+    { label: "En construcción", value: "en_construccion" },
+    { label: "Inactivo", value: "inactivo" },
+];
 const tipoTexto = computed(() => `Caja de ${tipoDeCaja(props.object).etiqueta}`);
 const punto = computed(() => puntoDeCaja(props.object));
 // Con tipo guardado, el mapa pinta la caja con el color de su tipo (helper/cajaServicio.js).
@@ -126,16 +183,35 @@ const cargarConectado = async () => {
     }
 };
 
+const cargarInfo = async () => {
+    const id = props.object?.id;
+    info.value = null;
+    if (!id || props.object?.dialog !== "junction_box") return;
+    try {
+        const { data } = await axios.get(`/mapa-red/api/layers/${id}/caja-info`);
+        if (props.object?.id !== id) return;
+        opcionesModelo.value = (data.modelos ?? []).map((m) => ({ label: m.nombre, value: m.id }));
+        info.value = Object.fromEntries(CAMPOS_INFO.map((c) => [c, data[c] ?? null]));
+        infoOriginal.value = fotoInfo(info.value);
+    } catch (e) {
+        info.value = null;
+    }
+};
+
 watch(
     () => props.object?.id,
     (id) => {
         if (!id) return;
         cargar();
         cargarConectado();
+        cargarInfo();
     }
 );
 
-const descartar = () => cargar();
+const descartar = () => {
+    cargar();
+    cargarInfo();
+};
 
 const guardar = async () => {
     if (!props.hasEdit || !hayCambios.value || guardando.value) return;
@@ -144,8 +220,26 @@ const guardar = async () => {
         return;
     }
     const objeto = props.object;
-    const cambios = cambiosDeCaja(objeto, f.value);
     guardando.value = true;
+    // Ficha de la caja (#2411): PUT propio; si falla no se toca lo demás.
+    if (hayCambiosInfo.value) {
+        try {
+            const cuerpo = Object.fromEntries(CAMPOS_INFO.map((c) => [c, vacioANull(info.value[c])]));
+            const { data } = await axios.put(`/mapa-red/api/layers/${objeto.id}/caja-info`, cuerpo);
+            info.value = Object.fromEntries(CAMPOS_INFO.map((c) => [c, data[c] ?? null]));
+            infoOriginal.value = fotoInfo(info.value);
+        } catch (e) {
+            guardando.value = false;
+            message(e?.response?.data?.message || "No se pudo guardar la ficha de la caja", "error");
+            return;
+        }
+    }
+    if (!hayCambiosCaja.value) {
+        guardando.value = false;
+        message("Caja de empalme modificada correctamente");
+        return;
+    }
+    const cambios = cambiosDeCaja(objeto, f.value);
     const guardado = await saveObject({ ...objeto, ...cambios });
     guardando.value = false;
     if (!guardado) {
@@ -155,6 +249,9 @@ const guardar = async () => {
     // El objeto del mapa se actualiza en el lugar para que al volver a abrir la caja se vea lo guardado.
     Object.assign(objeto, cambiosLocales(objeto, cambios));
     original.value = fotoDeCaja(f.value);
+    // #2381: repinta el marcador de inmediato (antes quedaba con el color viejo hasta recargar).
+    const capa = getLayerByKeyProperty(`layer-${guardado.id ?? objeto.id}`);
+    if (capa) updateLayerFromObject(capa, { ...objeto, ...guardado });
     emits("updated", guardado);
     message(`Caja de ${objeto.dialog === "junction_box" ? "empalme" : "servicio"} modificada correctamente`);
 };
@@ -170,10 +267,14 @@ const antesDeSalir = (e) => {
 onMounted(() => {
     cargar();
     cargarConectado();
+    cargarInfo();
     window.addEventListener("beforeunload", antesDeSalir);
 });
+// #2455 — «Ir al otro extremo» pregunta antes de cambiar de caja si esta ficha tiene cambios (guardar / descartar / cancelar).
+const soltarCambios = registrarCambios(`caja-informacion-${props.object?.id ?? ""}`, { hayCambios: () => props.hasEdit && hayCambios.value, guardar, descartar });
 onBeforeUnmount(() => {
     window.removeEventListener("beforeunload", antesDeSalir);
+    soltarCambios();
 });
 </script>
 

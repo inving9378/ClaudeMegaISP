@@ -100,16 +100,37 @@ class ClientInternetServiceController extends Controller
         if ($request->import) {
             $this->imporDataToTable($input);
         } else {
-            // #1931: la caja elegida en el buscador; el servicio y el puerto se guardan juntos o ninguno.
+            // #1931: la caja y el puerto elegidos en el buscador. #2331: si el puerto ya no se puede dar, el
+            // servicio se guarda igual y la respuesta lleva el aviso.
             $cajaId = $input['nomenclatura_caja_id'] ?? null;
-            unset($input['nomenclatura_caja_id']);
+            $puertoId = (int) ($input['nomenclatura_puerto_id'] ?? 0) ?: null;
+            unset($input['nomenclatura_caja_id'], $input['nomenclatura_puerto_id']);
             if ($cajaId) {
-                return \Illuminate\Support\Facades\DB::transaction(function () use ($input, $cajaId, $id) {
+                $asignada = null;
+                $nueva = false;
+                $model = \Illuminate\Support\Facades\DB::transaction(function () use ($input, $cajaId, $puertoId, $id, &$asignada, &$nueva) {
                     $model = $this->data['model']::create($input);
-                    app(\App\Modules\Core\Clientes\Services\BuscadorNomenclaturaService::class)->ocupar((int) $cajaId, (int) $id);
+                    $buscador = app(\App\Modules\Core\Clientes\Services\BuscadorNomenclaturaService::class);
+                    try {
+                        $asignada = $buscador->ocupar((int) $cajaId, (int) $id, $puertoId);
+                        $nueva = $buscador->nueva;
+                        $aviso = $buscador->aviso;
+                    } catch (\App\Modules\Core\Clientes\Services\PuertoNoDisponible $e) {
+                        $aviso = 'El servicio se guardó sin nomenclatura: ' . $e->getMessage() . ' Elige otro puerto en la ficha del cliente.';
+                    }
+                    if ($aviso) {
+                        $model->setAttribute('aviso_nomenclatura', $aviso);
+                    }
 
                     return $model;
                 });
+                // #2345: con el servicio ya guardado, ligar al cliente en el mapa (interruptor apagado = nada).
+                if ($asignada && ($ligado = app(\App\Modules\Addons\MapaRed\Services\LigadoAutomaticoService::class)
+                    ->alAsignar($asignada, (int) $id, $nueva))) {
+                    $model->setAttribute('aviso_nomenclatura', trim($model->getAttribute('aviso_nomenclatura') . ' ' . $ligado));
+                }
+
+                return $model;
             }
             $model = $this->data['model']::create($input);
             return $model;

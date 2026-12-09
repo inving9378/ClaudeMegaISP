@@ -28,8 +28,8 @@ class ClientesFicticiosCommand extends Command
 
     public function handle(): int
     {
-        if (app()->environment('production')) {
-            $this->error('Este comando es solo para dev. Abortado en producción.');
+        if (app(\App\Modules\Addons\MapaRed\Support\CandadoAplicarProduccion::class)->protegido() && ! $this->option('dry-run')) {
+            $this->error('Datos ficticios: en un entorno protegido solo corre con --dry-run (#2461).');
 
             return self::FAILURE;
         }

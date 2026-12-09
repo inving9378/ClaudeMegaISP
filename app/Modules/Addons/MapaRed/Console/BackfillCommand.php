@@ -5,6 +5,7 @@ namespace App\Modules\Addons\MapaRed\Console;
 use App\Modules\Addons\MapaRed\Models\MapaRedHilo;
 use App\Modules\Addons\MapaRed\Models\MapaRedLayer;
 use App\Modules\Addons\MapaRed\Models\MapaRedPuerto;
+use App\Modules\Addons\MapaRed\Console\Concerns\ConCandadoProduccion;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -23,13 +24,26 @@ use Illuminate\Support\Str;
  */
 class BackfillCommand extends Command
 {
-    protected $signature = 'mapared:backfill {--dry-run} {--zona=}';
+    use ConCandadoProduccion;
+
+    protected $signature = 'mapared:backfill {--dry-run} {--zona=} {--aplicar : en entorno protegido sin esto corre en simulación (#2461)} {--confirmar-produccion= : en entorno protegido: "APLICAR EN PRODUCCION" (#2461)}';
 
     protected $description = 'MR-15: convierte cables/cajas de mapared_layers (espejo) al modelo nuevo (hilos/puertos)';
+
+    public function tablasQueEscribe(): array
+    {
+        return ['mapared_cables', 'mapared_hilos', 'mapared_puertos'];
+    }
 
     public function handle(): int
     {
         $dryRun = (bool) $this->option('dry-run');
+        if (! $dryRun && $this->simulacionForzada()) {
+            $dryRun = true;
+            $this->warn('Entorno protegido sin --aplicar: se corre en simulación (no se escribe nada).');
+        } elseif (! $dryRun && $this->option('aplicar') && ! $this->abrirCandado()) {
+            return self::FAILURE;
+        }
         $zonaFiltro = $this->option('zona') ? $this->normalizar($this->option('zona')) : null;
 
         $zonasConocidas = $this->zonasConocidas();
@@ -43,6 +57,11 @@ class BackfillCommand extends Command
 
         if ($dryRun) {
             $this->warn('--dry-run: no se escribió nada en la base de datos.');
+        }
+
+        if (! $dryRun) {
+            $this->bitacoraCandado(['lote' => 'backfill-'.date('Ymd-His'), 'filas_tocadas' => null,
+                'reversa' => 'restaurar mapared_cables/hilos/puertos del respaldo de mapared:respaldar-tablas --para=mapared:backfill (la fuente mapared_layers no se toca)']);
         }
 
         return self::SUCCESS;

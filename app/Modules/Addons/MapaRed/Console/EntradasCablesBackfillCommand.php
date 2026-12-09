@@ -3,15 +3,23 @@
 namespace App\Modules\Addons\MapaRed\Console;
 
 use App\Modules\Addons\MapaRed\Models\MapaRedSiteEntradaCable;
+use App\Modules\Addons\MapaRed\Console\Concerns\ConCandadoProduccion;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
 /** #1976 — llena `mapared_site_entrada_cables` desde `cable_id` de cada entrada y desde las asignaciones ligadas a una entrada. Simula por defecto. */
 class EntradasCablesBackfillCommand extends Command
 {
-    protected $signature = 'mapared:entradas-cables-backfill {--aplicar : Escribe (sin esto solo simula)}';
+    use ConCandadoProduccion;
+
+    protected $signature = 'mapared:entradas-cables-backfill {--aplicar : Escribe (sin esto solo simula)} {--confirmar-produccion= : en entorno protegido: "APLICAR EN PRODUCCION" (#2461)}';
 
     protected $description = 'Backfill idempotente de la tabla puente entrada↔cable (simula por defecto).';
+
+    public function tablasQueEscribe(): array
+    {
+        return ['mapared_site_entrada_cables'];
+    }
 
     public function handle(): int
     {
@@ -36,6 +44,9 @@ class EntradasCablesBackfillCommand extends Command
             $nuevos[] = $c;
         }
 
+        if ($aplicar && ! $this->abrirCandado()) {
+            return self::FAILURE;
+        }
         if ($aplicar) {
             DB::transaction(function () use ($nuevos) {
                 foreach ($nuevos as $c) {
@@ -43,6 +54,10 @@ class EntradasCablesBackfillCommand extends Command
                     MapaRedSiteEntradaCable::create($c + ['orden' => $orden]);
                 }
             });
+        }
+        if ($aplicar) {
+            $this->bitacoraCandado(['lote' => 'entradas-cables-'.date('Ymd-His'), 'filas_tocadas' => count($nuevos),
+                'reversa' => 'restaurar mapared_site_entrada_cables del respaldo (la tabla puente es derivada: también se puede vaciar y volver a correr el backfill)']);
         }
         $despues = $aplicar ? $this->conteos() : $antes;
         $this->line(($aplicar ? 'APLICADO' : 'SIMULACIÓN (usa --aplicar para escribir)').': filas nuevas en la tabla puente = '.count($nuevos));

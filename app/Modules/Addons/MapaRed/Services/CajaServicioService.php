@@ -137,6 +137,7 @@ class CajaServicioService
         return [
             'caja' => ['id' => $layerId, 'tipo' => $d['tipo_caja'] ?? ($caja->dialog === 'junction_box' ? 'empalme' : 'primer_nivel'),
                 'distrito' => $d['distrito'] ?? null, 'zona' => $d['zona'] ?? null, 'caja' => $d['caja'] ?? null,
+                'estado' => $d['estado'] ?? 'activo', 'direccion' => $d['direccion'] ?? null,
                 'codigo' => $codigo, 'nomenclatura' => $this->nomenclaturaCatalogo($layerId, $caja),
                 'potencia_entrada_dbm' => $pot['entrada_dbm'], 'potencia_entrada' => $pot['entrada'], 'cables_ocultos' => $d['cables_ocultos'] ?? []],
             'entradas' => $entradas->map(fn ($e) => ['id' => $e->id, 'lado' => $e->lado, 'posicion' => (int) $e->posicion, 'ruta_id' => $e->ruta_id,
@@ -320,6 +321,16 @@ class CajaServicioService
             if (isset($p[$k])) {
                 $d[$k] = (int) $p[$k];
             }
+        }
+        // #2307 paso 4: estado y dirección de la caja, en su propio data (sin migración: la caja ya guarda ahí tipo y nivel).
+        if (array_key_exists('estado', $p)) {
+            if (! in_array($p['estado'], ['activo', 'en_construccion', 'inactivo'], true)) {
+                throw new ConflictoCaja('Valor no válido para estado.');
+            }
+            $d['estado'] = $p['estado'];
+        }
+        if (array_key_exists('direccion', $p)) {
+            $d['direccion'] = $p['direccion'] === null || $p['direccion'] === '' ? null : mb_substr((string) $p['direccion'], 0, 255);
         }
         DB::table('mapared_layers')->where('id', $layerId)->update(['data' => json_encode($d, JSON_UNESCAPED_UNICODE), 'updated_at' => now()]);
         $this->hist('mapared_layer', $layerId, 'editar', 'ficha_caja', null, $d);
@@ -573,8 +584,9 @@ class CajaServicioService
                 'perdida_db' => isset($p['perdida_db']) ? round((float) $p['perdida_db'], 2) : $fus, 'updated_at' => $now]);
         }
         $this->hist(self::DEV, $id, 'crear');
+        $nomenclatura = app(NomenclaturaCajaServicioService::class)->alCambiarSplitter($layerId);
 
-        return ['splitter_id' => $id];
+        return ['splitter_id' => $id, 'avisos' => $nomenclatura['avisos'] ?? []];
     }
 
     private function aSplitterCrear(int $layerId, array $p): array

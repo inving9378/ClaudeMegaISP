@@ -15,6 +15,11 @@
                     class="q-my-xs rotate-270"
                     :class="getBackground(port?.client)"
                     style="min-width: 146px; margin-left: -58px"
+                    :draggable="ligable(port) ? 'true' : 'false'"
+                    :style="ligable(port) ? { cursor: 'grab' } : null"
+                    :data-drop-cliente="port.client_id"
+                    @dragstart="tomar($event, port)"
+                    @dragend="clienteArrastrado = null"
                 >
                     <q-icon name="mdi-ethernet-cable" size="14px" />
                     <div class="col text-center">
@@ -31,6 +36,17 @@
                         :disable="!fusion(port).port"
                         @click="alFusionar(port)"
                         ><q-tooltip>{{ fusion(port).texto ?? (fusion(port).port ? "Sin fusión: elegir para conectar" : "Cliente sin tarjeta en la caja") }}</q-tooltip></q-btn
+                    >
+                    <q-btn
+                        v-if="hasEdit && port.data?.reason && !fusion(port).port"
+                        round
+                        size="8px"
+                        color="primary"
+                        icon="mdi-link-variant"
+                        class="q-mr-xs"
+                        data-reactivar-cliente
+                        @click="reactivar(port)"
+                        ><q-tooltip>Reactivar: volver a poner al cliente en la caja para ligarlo a un puerto</q-tooltip></q-btn
                     >
                     <q-btn
                         round
@@ -101,10 +117,14 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { clienteArrastrado } from "../../helper/arrastreCliente";
 import DialogConfirm from "../others/DialogConfirm.vue";
 import { hideLoading, showLoading } from "../../../../../helpers/loading";
 import { removeClientFromDrop } from "../../helper/connections-request";
+import { addClientsToServiceBox } from "../../helper/request";
+import { useQuasar } from "../../../../../../../public/plugins/quasar/js/quasar.umd.prod";
+import { getLayerConfig } from "../../helper/layers-request";
 import { connections, devices } from "../../../../../composables/useMapConnections";
 import { MENSAJE_QUITAR_DROP, dropsOcupados, fusionDeCliente } from "../../helper/derivacionCaja";
 
@@ -115,6 +135,10 @@ defineOptions({
 const props = defineProps({
     device: Object,
     hasEdit: Boolean,
+    // #2324: en «Banderas» un cliente sin ligar se arrastra a un puerto libre del splitter.
+    arrastrable: Boolean,
+    // #2409: charola (o null) donde se repone la tarjeta del cliente reactivado.
+    charolaId: { type: Number, default: null },
 });
 
 const emits = defineEmits(["update", "toggle"]);
@@ -127,6 +151,19 @@ const alFusionar = (port) => {
     const f = fusion(port);
     if (f.port && !f.texto) emits("toggle", f.port);
 };
+// #2324 — solo se arrastra el cliente con tarjeta en la caja y sin unión.
+const ligable = (port) => {
+    if (!props.arrastrable || !props.hasEdit) return false;
+    const f = fusion(port);
+    return !!f.port && !f.texto;
+};
+const tomar = (ev, port) => {
+    if (!ligable(port)) return;
+    ev.dataTransfer.effectAllowed = "link";
+    ev.dataTransfer.setData("text/plain", String(port.client?.client_id ?? ""));
+    clienteArrastrado.value = port.client_id;
+};
+onBeforeUnmount(() => (clienteArrastrado.value = null));
 const direccionDe = (port) =>
     (port.data?.reason === "Cambio de domicilio" ? port.data.old_address : port.client?.address) || "sin dato";
 
@@ -138,6 +175,22 @@ const showDropOut = ref(true);
 onMounted(() => {
     expanded.value = true;
 });
+
+const $q = useQuasar();
+// #2409 — un cliente desconectado (naranja, sin tarjeta) vuelve a la caja y queda en «clientes por ligar».
+const reactivar = async (port) => {
+    showLoading();
+    const layerId = props.device?.layer_id;
+    const ok = layerId ? await addClientsToServiceBox(layerId, { parent_id: props.charolaId, clients: [port.client_id] }) : null;
+    const result = ok ? await getLayerConfig(layerId) : null;
+    hideLoading();
+    if (result) {
+        emits("update", result);
+        $q.notify({ type: "positive", message: "Cliente reactivado: arrástralo a un puerto libre del splitter." });
+    } else {
+        $q.notify({ type: "negative", message: "No se pudo reactivar al cliente. Intenta de nuevo." });
+    }
+};
 
 const destroy = async () => {
     showLoading();

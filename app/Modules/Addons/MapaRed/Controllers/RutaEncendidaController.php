@@ -74,9 +74,11 @@ class RutaEncendidaController extends Controller
         return preg_match('/^[=+\-@\t\r]/', $v) ? "'".$v : $v;
     }
 
-    public function pasos(int $layerId)
+    public function pasos(int $layerId, Request $request)
     {
-        return response()->json($this->servicio->pasosEnCaja($layerId));
+        $rutas = array_values(array_filter((array) $request->query('rutas', []), fn ($r) => is_string($r) && strlen($r) <= 200));
+
+        return response()->json($this->servicio->pasosEnCaja($layerId, $rutas));
     }
 
     public function caja(int $layerId, Request $request)

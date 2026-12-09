@@ -64,3 +64,12 @@
 [data-layout-mode="dark"] .si-pagina .si-barra { background: var(--bg-surface); border-top-color: var(--border-default); }
 /* El diálogo de la caja trae fondo blanco fijo (bg-white): en oscuro la pestaña pinta el suyo. */
 [data-layout-mode="dark"] .si-pagina.si-pagina--dialogo { background: var(--bg-surface); min-height: calc(100vh - 154px); }
+
+/* #2401 — ficha de la caja: el Bootstrap global (`.row > *` con gutter) dejaba a los campos de Quasar con ~2 px de
+   margen interior y a las etiquetas pegadas al borde. Se anula el gutter dentro de la ficha y se devuelve el
+   margen interior estándar de Quasar (12 px) a los campos con borde. Solo aplica dentro de .si-pagina. */
+.si-pagina .row { --bs-gutter-x: 0; --bs-gutter-y: 0; }
+.si-pagina .q-field .row > * { padding-left: 0; padding-right: 0; margin-top: 0; }
+.si-pagina .q-field--outlined .q-field__control { padding-left: 12px; padding-right: 12px; }
+.si-pagina .q-field--outlined .q-field__native,
+.si-pagina .q-field--outlined .q-field__input { padding-left: 0; padding-right: 0; }

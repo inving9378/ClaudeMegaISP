@@ -1,5 +1,6 @@
 import { ref, computed, watch } from "vue";
 import { getFromLocalStorage, setToLocalStorage } from "./useLocalStorage";
+import { currentSearch } from "../hook/comunValues";
 import * as mapsUtils from "../components/module/maps/helper/mapUtils";
 import { routes } from "./useMapConnections";
 import { getDetalle, getHijos, getProjects, zonaActiva } from "../components/module/mapared/helper/request";
@@ -332,7 +333,13 @@ watch(treeData, () => {
         tickedNodes.value = getFromLocalStorage("tickeds-nodes") ?? [];
         const dialog = getFromLocalStorage("dialog-config") ?? null;
         let layer = getFromLocalStorage("layer-config");
-        if (dialog && layer) {
+        // #2446: si la URL pide un nodo (?nodo=), manda la URL: no se reabre el diálogo guardado
+        // de otra caja (se cruzaban nombre y potencia). Se limpia lo guardado para que no reaparezca.
+        const urlPideNodo = /^[a-z_]+:\d+$/.test(new URLSearchParams(currentSearch()).get("nodo") ?? "");
+        if (urlPideNodo && (dialog || layer)) {
+            setToLocalStorage("dialog-config", null);
+            setToLocalStorage("layer-config", null);
+        } else if (dialog && layer) {
             layer = JSON.parse(layer);
             const objeto = getNodeByKey(layer.key) ?? layer;
             // #2226: con el árbol ligero el diálogo se reabre cuando ya llegaron sus datos.

@@ -16,7 +16,7 @@ test('consulta desde dos letras', () => {
 
 test('agrupa en el orden fijo y el primero es el índice resaltado', () => {
     const grupos = agrupar([r('cliente', 1), r('troncal', 2), r('site', 3), r('olt', 4), r('equipo', 5), r('mufa', 6), r('caja', 7)], ['caja']);
-    assert.deepEqual(grupos.map((g) => g.titulo), ['Site', 'OLT', 'Caja', 'Mufa', 'Troncal', 'Equipo', 'Clientes']);
+    assert.deepEqual(grupos.map((g) => g.titulo), ['Site', 'OLT', 'Caja', 'Caja de empalme', 'Troncal', 'Equipo', 'Clientes']);
     assert.deepEqual(enOrden(grupos).map((i) => i.indice), [0, 1, 2, 3, 4, 5, 6]);
     assert.equal(enOrden(grupos)[0].grupo, 'site');
     assert.equal(grupos.find((g) => g.grupo === 'caja').hayMas, true);

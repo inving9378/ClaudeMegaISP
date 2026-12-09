@@ -206,6 +206,9 @@ class RutaLuzService
                     if ($t === 'F') {
                         $sale = $this->extremo($id, (int) $capaUnion, $miEntrada);
                         if ($sale['motivo'] !== null) {
+                            if ($sale['motivo'] === SegmentosHilo::SIN_CORTE && $ot === $F && $oid === $id && $capaUnion === $this->observada) {
+                                $this->anotarPasoSinCorte($id, $capaUnion, $llegada, $miEntrada, $otraEntrada); // #2508
+                            }
                             // unión que quizá cuelga de este segmento: se avisa y no se sigue
                             $clave = 'D'.$id.':'.$capaUnion.':'.$miEntrada;
                             if (! isset($visitados[$clave]) && $this->puedeCaerEn($id, (int) $capaUnion, $entrada['seg'])) {
@@ -258,9 +261,12 @@ class RutaLuzService
      * #2176 — por dónde pasa la luz DENTRO de una caja: de qué punta a cuál, según el mismo árbol que el trazo (se
      * recorre desde cada PON que la alimenta). Punta = «F<hilo>@<entrada>» o «P<puerto>». Sin OLT, lista vacía.
      */
-    public function pasosEnCaja(int $layerId, int $maxPon = 20, int $maxNodos = 20000): array
+    public function pasosEnCaja(int $layerId, int $maxPon = 20, int $maxNodos = 20000, ?array $soloPons = null): array
     {
-        $pons = $this->ponsQueAlimentan($layerId, $maxNodos);
+        // #2475 — con rutas encendidas solo ilumina lo que sale de ESAS PON, no de todas las que alimentan la caja.
+        // #2508 — se recorren directo: la subida desde la caja se corta en un hilo que pasa sin corte registrado y no
+        // las encontraba; una PON que no llega a la caja no anota ningún paso.
+        $pons = $soloPons !== null ? array_values(array_unique(array_map('intval', $soloPons))) : $this->ponsQueAlimentan($layerId, $maxNodos);
         $truncado = count($pons) > $maxPon;
         $pasos = [];
         $this->observada = $layerId;
@@ -286,6 +292,27 @@ class RutaLuzService
     {
         $k = $de < $a ? $de.'|'.$a : $a.'|'.$de;
         $this->pasos[$k] ??= ['de' => $de, 'a' => $a];
+    }
+
+    /**
+     * #2508 — caja de paso: el hilo se fusiona consigo mismo (E1→E2) y no tiene corte ahí, así que sigue continuo y la
+     * luz lo atraviesa. El árbol no sigue por esa unión (sin dato), pero la vista de la caja sí debe ver la luz: sentido
+     * según dónde entró la luz al hilo respecto a la caja sobre el trazo (la entrada menor mira al inicio del trazo).
+     * Sin posición conocida no se adivina: la línea queda fija.
+     */
+    private function anotarPasoSinCorte(int $fibra, int $caja, ?array $llegada, int $e1, int $e2): void
+    {
+        if ($e1 === $e2 || ! $llegada || (int) $llegada[0] === $caja) {
+            return;
+        }
+        $cable = (int) ($this->fibras[$fibra]->fiber_id ?? 0);
+        $desde = $this->posicionEn($cable, (int) $llegada[0]);
+        $aqui = $this->posicionEn($cable, $caja);
+        if ($desde === null || $aqui === null || $desde == $aqui) {
+            return;
+        }
+        [$entra, $sale] = $desde < $aqui ? [min($e1, $e2), max($e1, $e2)] : [max($e1, $e2), min($e1, $e2)];
+        $this->anotarPaso(self::punta('F', $fibra, $entra), self::punta('F', $fibra, $sale));
     }
 
     private static function conPaso(array &$nodo, ?int $paso): void

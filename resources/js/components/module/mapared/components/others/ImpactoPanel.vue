@@ -139,7 +139,7 @@ const columnas = [
     { name: "cliente_nombre", label: "Cliente", field: "cliente_nombre", align: "left", sortable: true },
     { name: "plan", label: "Plan", field: "plan", align: "left" },
     { name: "monto", label: "Monto", field: "monto", align: "right", sortable: true },
-    { name: "nap_puerto", label: "Puerto NAP", field: "nap_puerto", align: "left" },
+    { name: "nap_puerto", label: "Puerto de caja de servicio", field: "nap_puerto", align: "left" },
 ];
 
 const cargar = async () => {
@@ -152,7 +152,7 @@ watch(() => [props.tipo, props.id], cargar, { immediate: true });
 
 const exportarCsv = () => {
     const detalle = impacto.value?.detalle ?? [];
-    const rows = [["Enlace", "Cliente", "Plan", "Monto", "Puerto NAP", "Vinculado"]];
+    const rows = [["Enlace", "Cliente", "Plan", "Monto", "Puerto de caja de servicio", "Vinculado"]];
     detalle.forEach((d) =>
         rows.push([
             d.enlace_id ?? "",

@@ -1,6 +1,20 @@
 <template>
-    <div class="arbol-grupos" :class="dark ? 'arbol-grupos--oscuro' : null">
+    <div class="arbol-grupos" :class="[dark ? 'arbol-grupos--oscuro' : null, enBarra ? 'arbol-grupos--barra' : null]">
+        <!-- #2497: en la barra nueva el acceso es un botón con nombre «Zonas» -->
+        <button
+            v-if="enBarra"
+            type="button"
+            class="mrb-btn"
+            :class="{ 'mrb-on': abierto }"
+            aria-label="Zonas"
+            :aria-expanded="abierto ? 'true' : 'false'"
+            title="Encender por grupos (zona, colonia, segmento)"
+            @click="abierto = !abierto"
+        >
+            <q-icon name="account_tree" size="18px" /><span>Zonas</span>
+        </button>
         <q-btn
+            v-else
             class="arbol-grupos__abrir"
             round
             dense
@@ -56,12 +70,13 @@
 // #1948 — Encendido por grupos del árbol lateral. No dibuja: emite encender/apagar y el pintor
 // (helper/arbolPintado.js, montado en LeafletMapRed) lo hace por lotes.
 import { getArbolGrupos } from "../helper/arbol-request";
+import { avisarMenu, alAbrirOtroMenu } from "../helper/menuBarra";
 
 const POR_PAGINA = 50;
 
 export default {
     name: "ArbolGruposPanel",
-    props: { dark: { type: Boolean, default: false }, estado: { type: Object, default: () => ({ total: 0, grupos: 0 }) }, aviso: { type: String, default: "" } },
+    props: { dark: { type: Boolean, default: false }, enBarra: { type: Boolean, default: false }, estado: { type: Object, default: () => ({ total: 0, grupos: 0 }) }, aviso: { type: String, default: "" } },
     emits: ["encender", "apagar"],
     data() {
         return { abierto: false, agrupar: "zona", busqueda: "", grupos: [], page: 1, total: 0, cargando: false, encendidos: {}, timer: null, abort: null };
@@ -76,6 +91,7 @@ export default {
     },
     watch: {
         abierto(v) {
+            if (v && this.enBarra) avisarMenu("zonas"); // #2642: un solo menú abierto en la barra
             if (v && !this.grupos.length) this.cargar(true);
         },
         agrupar() {
@@ -86,7 +102,11 @@ export default {
             this.timer = setTimeout(() => this.cargar(true), 300);
         },
     },
+    mounted() {
+        if (this.enBarra) this.quitarEscucha = alAbrirOtroMenu("zonas", () => { this.abierto = false; });
+    },
     beforeUnmount() {
+        this.quitarEscucha?.();
         clearTimeout(this.timer);
         this.abort?.abort();
     },
@@ -157,4 +177,14 @@ export default {
 .arbol-grupos__fila {
     min-height: 34px;
 }
+</style>
+
+<style>
+/* #2497: dentro de la barra nueva el panel cuelga debajo del botón «Zonas». */
+.arbol-grupos.arbol-grupos--barra { position: relative; top: auto; left: auto; z-index: 1003; }
+.arbol-grupos--barra .arbol-grupos__panel { position: absolute; top: 40px; left: 0; margin-top: 0; z-index: 1004; }
+/* #2504: cada fila de la lista de grupos alinea casilla, nombre y total sobre el mismo eje y mismo margen izquierdo. */
+.arbol-grupos__panel .arbol-grupos__fila { align-items: center; padding-left: 8px; padding-right: 8px; }
+.arbol-grupos__panel .arbol-grupos__fila .q-item__label { margin: 0; text-align: left; line-height: 1.2; }
+.arbol-grupos__panel .arbol-grupos__fila .q-item__section--main { padding-left: 0; }
 </style>

@@ -53,4 +53,42 @@ class ConexionesRespuestaDeltaTest extends TestCase
         $this->assertArrayNotHasKey('inputs', $r);
         $this->assertSame(['x' => 1], $r['connections'][0]['data']);
     }
+
+    /** #2452 — restaurar, quitarVarias y restaurarVarias devuelven delta; el delta no consulta puerto por puerto. */
+    public function test_restaurar_y_varias_devuelven_delta_sin_consulta_por_puerto(): void
+    {
+        $this->actingAs(\App\Models\User::forceCreate(['name' => 'Prueba delta', 'login_user' => 'prueba_delta_2452', 'email' => 'prueba_delta_2452@sistema.local', 'estado' => 'activo']));
+        $now = now();
+        $proyecto = DB::table('mapared_proyects')->insertGetId(['name' => 'SINT-PROYECTO', 'classification' => 'network', 'level' => 1, 'created_at' => $now, 'updated_at' => $now]);
+        $capa = DB::table('mapared_layers')->insertGetId([
+            'type' => 'marker', 'route' => '', 'dialog' => 'junction_box', 'icon' => '', 'label' => 'name', 'project_id' => $proyecto,
+            'classification' => 'network', 'coords' => '[]', 'data' => '{}', 'text' => 'SINT-CAJA-2452', 'created_at' => $now, 'updated_at' => $now,
+        ]);
+        $ids = [];
+        for ($n = 0; $n < 3; $n++) {
+            $d = $this->datos($this->puerto('out'), $this->puerto('in'));
+            $d['layer_id'] = $capa;
+            $ids[] = (new ConnectionsController())->store(Request::create('/', 'POST', $d))->getData(true)['connections'][0]['id'];
+        }
+
+        $q = (new ConnectionsController())->quitarVarias(Request::create('/', 'POST', ['ids' => $ids]), $capa)->getData(true);
+        $this->assertTrue($q['delta']);
+        $this->assertEqualsCanonicalizing($ids, $q['removed']);
+        $this->assertArrayNotHasKey('devices', $q);
+
+        $r = (new ConnectionsController())->restaurar($ids[0])->getData(true);
+        $this->assertTrue($r['delta']);
+        $this->assertSame([$ids[0]], array_column($r['connections'], 'id'));
+        $this->assertArrayNotHasKey('devices', $r);
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $v = (new ConnectionsController())->restaurarVarias(Request::create('/', 'POST', ['ids' => [$ids[1], $ids[2]]]), $capa)->getData(true);
+        $consultas = count(DB::getQueryLog());
+        DB::disableQueryLog();
+        $this->assertTrue($v['delta']);
+        $this->assertEqualsCanonicalizing([$ids[1], $ids[2]], array_column($v['connections'], 'id'));
+        $this->assertArrayNotHasKey('devices', $v);
+        $this->assertLessThan(40, $consultas, "Consultas: $consultas (no debe haber una por puerto)");
+    }
 }

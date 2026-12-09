@@ -45,6 +45,9 @@
             @yes="eliminar"
             @no="porEliminar = null"
         />
+        <dialog-confirm :show="!!splitterPorQuitar" :message="splitterPorQuitar?.mensaje" @yes="eliminarSplitter" @no="splitterPorQuitar = null" />
+        <dialog-confirm :show="!!porDesligar" :message="`¿Desconectar el cliente del puerto ${porDesligar?.etiqueta}?`" @yes="desligar" @no="porDesligar = null" />
+        <dialog-confirm :show="!!porRetirar" :message="`¿Se retira el cable del cliente de la caja o se deja en la caja? (Aceptar = retirar)`" @yes="retirarDrop" @no="porRetirar = null" />
         <dialog-confirm :show="!!porQuitar" :message="`¿Quitar ${porQuitar?.titulo ?? 'el cable'} de la caja?`" @yes="quitarCable" @no="porQuitar = null" />
     </div>
 </template>
@@ -57,8 +60,9 @@ import DialogConfirm from "../others/DialogConfirm.vue";
 import FormJunction from "../devices/FormJunction.vue";
 import { esJalon } from "../../helper/cascadaEntradas";
 import { planFusion, soloCompletos } from "../../helper/fusionesCaja";
-import { planPuerto } from "../../helper/splitterBanderas";
-import { quitarConexiones, restaurarConexiones, saveConnection, saveConnectionMultiple } from "../../helper/connections-request";
+import { avisoEliminarSplitter, planPuerto } from "../../helper/splitterBanderas";
+import { destroyDevice, saveDevice } from "../../helper/devices-request";
+import { quitarConexiones, removeClientFromDrop, restaurarConexiones, saveConnection, saveConnectionMultiple, textoRechazadas } from "../../helper/connections-request";
 import { unassignRoute } from "../../helper/layers-request";
 import { devices, routes, getAttributesConnection, isAvaiableConnection } from "../../../../../composables/useMapConnections";
 
@@ -149,9 +153,11 @@ const confirmar = async () => {
     const data = { type: p.type, loss_insertion_db: p.perdida === "" || p.perdida === null ? null : Number(p.perdida), loss_reflexion_db: null };
     const nuevas = elegidos.value.map(({ a, b }) => getAttributesConnection(a, b, props.layer.id, data));
     guardando.value = true;
-    const r = await saveConnectionMultiple(props.layer.id, nuevas);
+    let conflicto = null;
+    const r = await saveConnectionMultiple(props.layer.id, nuevas, (texto, cambio) => (conflicto = { texto, cambio }));
     guardando.value = false;
-    if (!r) return avisar("No se pudo guardar la fusión. No se cambió nada.");
+    if (conflicto?.cambio) emit("update", conflicto.cambio);
+    if (!r) return avisar(conflicto?.texto ?? "No se pudo guardar la fusión. No se cambió nada.");
     previa.value = null;
     const ids = (r.connections ?? []).map((c) => c.id);
     emit("update", r);
@@ -162,9 +168,13 @@ const deshacer = async ({ deshacer: accion, ids }) => {
     aviso.value = null;
     // #2231: quien avisa puede traer su propio «Deshacer».
     if (typeof accion === "function") return accion();
-    const r = await (accion === "quitar" ? quitarConexiones : restaurarConexiones)(props.layer.id, ids);
-    if (!r) return avisar("Ya no se pudo deshacer.");
+    let conflicto = null;
+    const alFallar = (texto, cambio) => (conflicto = { texto, cambio });
+    const r = await (accion === "quitar" ? quitarConexiones(props.layer.id, ids) : restaurarConexiones(props.layer.id, ids, alFallar));
+    if (conflicto?.cambio) emit("update", conflicto.cambio);
+    if (!r) return avisar(conflicto?.texto ?? "Ya no se pudo deshacer.");
     emit("update", r);
+    if (r.rechazadas) return avisar(textoRechazadas(r.rechazadas));
     avisar(accion === "quitar" ? "Fusión deshecha." : "Fusiones restauradas.");
 };
 
@@ -180,15 +190,84 @@ const eliminar = async () => {
 
 const porEditar = ref(null);
 const guardarEmpalme = async (data) => {
-    const uniones = porEditar.value.uniones.filter((u) => u.id !== null);
+    // #2406: nunca dejar la vista en blanco al guardar — un dato nulo o un fallo se avisa en línea y la caja sigue visible.
+    const uniones = (porEditar.value?.uniones ?? []).filter((u) => u && u.id !== null && u.id !== undefined);
     porEditar.value = null;
     let fallas = 0;
     for (const u of uniones) {
-        const r = await saveConnection({ id: u.id, data });
-        if (r) u.conexion.data = r.data;
-        else fallas++;
+        try {
+            const r = await saveConnection({ id: u.id, data });
+            if (r) {
+                const nuevos = r.data ?? data;
+                if (u.conexion) u.conexion.data = nuevos;
+                u.data = nuevos;
+            } else fallas++;
+        } catch (e) {
+            fallas++;
+        }
     }
-    avisar(fallas ? `No se pudo guardar el empalme en ${fallas} de ${uniones.length} hilos.` : "Empalme guardado.");
+    avisar(fallas ? `No se pudo guardar el empalme en ${fallas} de ${uniones.length} hilos. No se cambió nada.` : "Empalme guardado.");
+};
+
+// ── #2324 — cliente ↔ puerto del splitter: el mismo guardado que «Equipos y puertos» (una conexión, sin datos) ──
+let ligando = false;
+const ligar = async (salida, cliente) => {
+    if (ligando) return;
+    if (!isAvaiableConnection(salida.port) || !isAvaiableConnection(cliente.port)) return avisar("Ese puerto o ese cliente ya está ocupado.");
+    ligando = true;
+    let error = null;
+    // #2350: si otro lo ocupó antes (409), el servidor manda el `cambio` y la pantalla se pone al día, como en #2337.
+    const r = await saveConnection(getAttributesConnection(salida.port, cliente.port, props.layer.id, null), (m, cambio) => (error = { m, cambio }));
+    ligando = false;
+    if (error?.cambio) emit("update", error.cambio);
+    if (!r) return avisar(error?.m ?? "No se pudo ligar el cliente. No se cambió nada.");
+    emit("update", r);
+    avisar(`Cliente ligado al puerto ${salida.etiqueta}`, (r.connections ?? []).map((c) => c.id), "quitar");
+};
+const porDesligar = ref(null);
+const desligar = async () => {
+    const { id, etiqueta, clienteId } = porDesligar.value;
+    porDesligar.value = null;
+    let error = null;
+    const r = await quitarConexiones(props.layer.id, [id], (m) => (error = m));
+    if (!r) return avisar(error ?? "No se pudo desconectar el cliente.");
+    emit("update", r);
+    avisar(`Cliente desconectado del puerto ${etiqueta}`, [id], "restaurar");
+    // #2426: «¿Se retira el cable o se deja en la caja?» Si no se contesta que sí, el drop se queda como estaba.
+    const drop = (devices.value ?? []).find((d) => d.type === "drop");
+    const puerto = clienteId ? (drop?.ports ?? []).find((p) => p.client_id === clienteId) : null;
+    if (puerto) porRetirar.value = { id: puerto.id };
+};
+
+// #2426: retirar = el mismo borrado del botón «Eliminar» de la salida drop.
+const porRetirar = ref(null);
+const retirarDrop = async () => {
+    const { id } = porRetirar.value;
+    porRetirar.value = null;
+    const r = await removeClientFromDrop(id);
+    if (!r) return avisar("No se pudo retirar el cable. Se dejó en la caja.");
+    emit("update", r);
+};
+
+// ── #2333 — invertir y eliminar el splitter: las mismas llamadas que «Equipos y puertos» ──
+const girar = async (id, orientation) => {
+    const r = await saveDevice({ id, orientation });
+    if (r) emit("update", r);
+    return !!r;
+};
+const invertir = async ({ id, orientation }) => {
+    const antes = orientation === "left" ? "left" : "right";
+    if (!(await girar(id, antes === "left" ? "right" : "left"))) return avisar("No se pudo invertir el splitter.");
+    avisar("Splitter invertido.", null, async () => avisar((await girar(id, antes)) ? "Splitter como estaba." : "Ya no se pudo deshacer."));
+};
+const splitterPorQuitar = ref(null);
+const eliminarSplitter = async () => {
+    const { id } = splitterPorQuitar.value;
+    splitterPorQuitar.value = null;
+    const r = await destroyDevice(id);
+    if (!r) return avisar("No se pudo eliminar el splitter.");
+    emit("update", r);
+    avisar("Splitter eliminado.");
 };
 
 const porQuitar = ref(null);
@@ -205,6 +284,11 @@ defineExpose({
     avisar,
     editar: (fila) => (porEditar.value = fila),
     eliminar: (fila) => (porEliminar.value = fila),
+    ligar,
+    invertir,
+    // `tarjeta` = una de tarjetasSplitter.
+    quitarSplitter: (tarjeta) => (splitterPorQuitar.value = { id: tarjeta.id, mensaje: avisoEliminarSplitter(tarjeta) }),
+    desligar: (salida) => (porDesligar.value = { id: salida.fusion.id, etiqueta: salida.etiqueta, clienteId: salida.cliente?.port?.client_id ?? null }),
     // `cable` = { route_id, titulo }
     quitar: (cable) => (porQuitar.value = cable),
 });

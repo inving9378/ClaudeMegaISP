@@ -70,12 +70,21 @@ class PotenciaCajaService
             'potencia_caja_dbm' => $minimo !== null ? round($minimo + self::MARGEN_CAJA_DB, 2) : null,
             'cliente_mas_debil_dbm' => $minimo,
             'margen_db' => self::MARGEN_CAJA_DB,
+            // #2435 — respaldo de la vista Banderas: potencia registrada a la salida del splitter (de la caja), sin inventar nada.
+            'salida_splitter_dbm' => $this->salidaSplitter($layerId),
             'con_lectura' => $contar(array_filter($filas, fn ($f) => $f['actual_dbm'] !== null)),
             // #2058 — hay una fila por puerto (tarjeta y drop del mismo cliente): los totales cuentan CLIENTES.
             'sin_onu' => $contar(array_filter($filas, fn ($f) => !$f['tiene_onu'])),
             'total_clientes' => $contar($filas),
             'clientes' => $filas,
         ];
+    }
+
+    private function salidaSplitter(int $layerId): ?float
+    {
+        $v = \App\Modules\Addons\MapaRed\Models\MapaRedLayer::query()->whereKey($layerId)->value('potencia_instalacion_dbm');
+
+        return $v !== null ? round((float) $v, 2) : null;
     }
 
     /**

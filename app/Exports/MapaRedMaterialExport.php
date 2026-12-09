@@ -2,33 +2,21 @@
 
 namespace App\Exports;
 
-use Maatwebsite\Excel\Concerns\FromArray;
-use Maatwebsite\Excel\Concerns\WithHeadings;
+use Maatwebsite\Excel\Concerns\WithMultipleSheets;
 
-/** #1402 (M-S6) — hoja de material del site (estimación con los precios capturados). */
-class MapaRedMaterialExport implements FromArray, WithHeadings
+/**
+ * #1402 (M-S6) — Excel de material del site. #2719: libro de dos hojas, «Material» (el detalle con
+ * fórmulas, MapaRedMaterialHoja) y «Resumen» (tarjetas, conectores, costo por rack, MapaRedMaterialResumen).
+ * Recibe tal cual el resultado de MaterialSiteService::calcular().
+ */
+class MapaRedMaterialExport implements WithMultipleSheets
 {
     public function __construct(private readonly array $material)
     {
     }
 
-    public function headings(): array
+    public function sheets(): array
     {
-        return ['Categoría', 'Concepto', 'Unidad', 'Cantidad', 'Precio unitario (MXN)', 'Subtotal (MXN)'];
-    }
-
-    public function array(): array
-    {
-        $m = $this->material;
-        $filas = array_map(fn ($l) => [
-            $l['categoria'], $l['concepto'], $l['unidad'], $l['cantidad'],
-            $l['sin_precio'] ? 'sin precio' : $l['precio_unitario'], $l['sin_precio'] ? 'sin precio' : $l['subtotal'],
-        ], $m['lineas']);
-        $filas[] = ['', '', '', '', 'Subtotal', $m['subtotal']];
-        $filas[] = ['', '', '', '', 'IVA ' . $m['ajustes']['iva_pct'] . ' %', $m['iva']];
-        $filas[] = ['', '', '', '', 'Total', $m['total']];
-        $filas[] = ['Estimación con los precios capturados'];
-
-        return $filas;
+        return [new MapaRedMaterialHoja($this->material), new MapaRedMaterialResumen($this->material)];
     }
 }

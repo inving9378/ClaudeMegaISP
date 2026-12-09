@@ -14,6 +14,7 @@ use Tests\TestCase;
 class BuscadorNomenclaturaCajaTest extends TestCase
 {
     use DatabaseTransactions;
+    use ConSplitterDeCaja;
 
     protected function setUp(): void
     {
@@ -31,6 +32,7 @@ class BuscadorNomenclaturaCajaTest extends TestCase
 
     private function filas(int $caja, string $codigo, int $n, int $ocupadas = 0): void
     {
+        $this->splitter($caja, $n);
         for ($i = 1; $i <= $n; $i++) {
             Nomenclature::forceCreate(['name' => "{$codigo}:{$i}", 'mapared_layer_id' => $caja, 'client_id' => $i <= $ocupadas ? $this->cliente() : null]);
         }

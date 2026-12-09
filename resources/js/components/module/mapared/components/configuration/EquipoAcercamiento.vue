@@ -7,6 +7,7 @@
                 <template v-if="datos?.equipo?.rack_u"> · U{{ datos.equipo.rack_u }}</template>
             </span>
             <q-space />
+            <q-btn v-if="hasEdit && datos?.conexiones?.length" flat dense no-caps size="sm" color="white" icon="link_off" class="mr-acerca__quitar-todas" label="Quitar todas las de este equipo" @click="quitarVarias(datos.conexiones, 'de este equipo')" />
             <q-btn-toggle v-model="cara" dense unelevated no-caps size="sm" toggle-color="primary" color="grey-7" text-color="white" :options="[{ label: 'Frente', value: 'frente' }, { label: 'Atrás', value: 'atras' }]" />
             <q-btn flat dense no-caps size="sm" color="white" icon="open_in_full" label="Ampliar" class="mr-acerca__ampliar" @click="emit('ampliar', idActual)" />
             <q-btn flat dense no-caps size="sm" color="white" icon="close" label="cerrar" class="mr-acerca__cerrar" @click="cerrar" />
@@ -22,6 +23,7 @@
             <q-toggle v-if="cuadricula?.buffer" v-model="franjaPorPuerto" dense dark color="amber" label="Franja de color por puerto" />
             <q-btn flat dense color="white" icon="chevron_left" :disable="!anterior" @click="ir(anterior)"><q-tooltip>Equipo anterior (←)</q-tooltip></q-btn>
             <q-btn flat dense color="white" icon="chevron_right" :disable="!siguiente" @click="ir(siguiente)"><q-tooltip>Equipo siguiente (→)</q-tooltip></q-btn>
+            <q-btn v-if="hasEdit && datos?.conexiones?.length" flat dense no-caps size="sm" color="white" icon="link_off" class="mr-acerca__quitar-todas" label="Quitar todas las de este equipo" @click="quitarVarias(datos.conexiones, 'de este equipo')" />
             <q-btn-toggle v-model="cara" dense unelevated toggle-color="primary" color="grey-7" text-color="white" :options="[{ label: 'Frente', value: 'frente' }, { label: 'Atrás', value: 'atras' }]" />
             <q-btn flat dense color="white" icon="remove" @click="zoomBoton(1 / 1.25)" />
             <span class="mr-acerca__pct">{{ Math.round(vista.zoom * 100) }}%</span>
@@ -154,7 +156,7 @@
                             <span><b>Puerto {{ etiquetaDe(p) }} → </b>{{ origenDe(p) }}</span>
                         </div>
                         <div v-if="!datos.conexiones.length && !soloConHilo.length" class="text-grey-7">Sin conexiones.</div>
-                        <q-btn v-if="hasEdit && datos.conexiones.length" size="sm" flat color="negative" label="Quitar todas las conexiones de este equipo" @click="quitarVarias(datos.conexiones, 'de este equipo')" />
+                        <q-btn v-if="hasEdit && datos.conexiones.length" size="sm" flat color="negative" label="Quitar todas las de este equipo" @click="quitarVarias(datos.conexiones, 'de este equipo')" />
                     </q-card-section>
                 </q-card>
                 <div v-if="enRack" class="mr-acerca__material">
@@ -176,7 +178,7 @@
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import Swal from "sweetalert2";
-import { destroyConnection, quitarConexiones, restaurarConexiones, restoreConnection } from "../../helper/connections-request";
+import { destroyConnection, quitarConexiones, restaurarConexiones, restoreConnection, textoRechazadas } from "../../helper/connections-request";
 import { message } from "../../../../../helpers/toastMsg";
 import { colorConector, conLargoDeTrazo, formaConector, gruposDePuertos, nombreConector, vecino, zoomEnPunto } from "../../helper/acercamiento";
 import { connections } from "../../../../../composables/useMapConnections";
@@ -386,6 +388,14 @@ const enfocar = (c) => {
     resaltada.value = resaltada.value === c.id ? null : c.id;
     seleccionado.value = datos.value.puertos.find((p) => p.id === c.puerto_id) ?? null;
 };
+/** #2337 — el Deshacer no se hizo: si fue por conflicto, aviso del servidor y estado de los puertos al día. */
+const noRestaurada = async (conflicto) => {
+    if (conflicto) {
+        if (conflicto.cambio) emit("actualizar", conflicto.cambio);
+        await cargar(idActual.value);
+    }
+    message(conflicto?.aviso ?? "Ya no se puede deshacer esta eliminación", "error");
+};
 const quitar = async (c) => {
     const result = await destroyConnection(c.id);
     if (!result) return message("No se ha podido eliminar esta conexión", "error");
@@ -397,8 +407,9 @@ const quitar = async (c) => {
         target: destinoAviso(),
     });
     if (!r.isConfirmed) return;
-    const vuelta = await restoreConnection(c.id);
-    if (!vuelta) return message("Ya no se puede deshacer esta eliminación", "error");
+    let conflicto = null;
+    const vuelta = await restoreConnection(c.id, (aviso, cambio) => (conflicto = { aviso, cambio }));
+    if (!vuelta) return noRestaurada(conflicto);
     emit("actualizar", vuelta);
     await cargar(idActual.value);
     message("Conexión restaurada", "success");
@@ -410,7 +421,7 @@ const quitarVarias = async (lista, donde) => {
     const detalle = lista.slice(0, 8).map((c) => `<li>${String(c.destino || "—").replace(/[<>&]/g, "")}</li>`).join("");
     const mas = lista.length > 8 ? `<li>… y ${lista.length - 8} más</li>` : "";
     const ok = await Swal.fire({
-        icon: "warning", title: `Se quitarán ${lista.length} conexión${lista.length === 1 ? "" : "es"} ${donde}`,
+        icon: "warning", title: `Se quitarán ${lista.length} ${lista.length === 1 ? "conexión" : "conexiones"} ${donde}`,
         html: `<ul style="text-align:left">${detalle}${mas}</ul>`, showCancelButton: true,
         confirmButtonText: `Quitar ${lista.length}`, cancelButtonText: "Cancelar", target: destinoAviso(),
     });
@@ -425,10 +436,12 @@ const quitarVarias = async (lista, donde) => {
         target: destinoAviso(),
     });
     if (!r.isConfirmed) return;
-    const vuelta = await restaurarConexiones(props.siteId, ids);
-    if (!vuelta) return message("Ya no se puede deshacer esta eliminación", "error");
+    let conflicto = null;
+    const vuelta = await restaurarConexiones(props.siteId, ids, (aviso, cambio) => (conflicto = { aviso, cambio }));
+    if (!vuelta) return noRestaurada(conflicto);
     emit("actualizar", vuelta);
     await cargar(idActual.value);
+    if (vuelta.rechazadas) return message(textoRechazadas(vuelta.rechazadas), "warning");
     message("Conexiones restauradas", "success");
 };
 const ir = (v) => v && cargar(v.id);

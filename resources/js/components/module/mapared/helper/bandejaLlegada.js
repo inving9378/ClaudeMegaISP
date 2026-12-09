@@ -154,14 +154,12 @@ export const lugaresDeFilas = (filas = []) => {
 export const ANCHO_BANDEJA = 250;
 
 /** Lugar fijo (px de pantalla) de la bandeja: a la derecha del organizador y, si no cabe, a su izquierda o pegada al borde. */
-export const posicionBandeja = (equipo, ventana, separacion = 8) => {
-    const tope = Math.max(4, ventana.ancho - ANCHO_BANDEJA - 4);
+export const posicionBandeja = (equipo, ventana, separacion = 8, ancho = ANCHO_BANDEJA) => {
+    const tope = Math.max(4, ventana.ancho - ancho - 4);
     if (!equipo) return { left: tope, top: 120 };
-    let left = equipo.right + separacion;
-    if (left > tope) {
-        const antes = equipo.left - separacion - ANCHO_BANDEJA;
-        left = antes >= 4 ? antes : tope;
-    }
+    // #2503: columna angosta pegada a la IZQUIERDA del ODF; si no cabe, a la derecha.
+    let left = equipo.left - separacion - ancho;
+    if (left < 4) left = Math.min(equipo.right + separacion, tope);
     // Siempre deja a la vista un alto útil de la bandeja.
     const top = Math.max(60, Math.min(equipo.top, ventana.alto - 360));
     return { left: Math.round(left), top: Math.round(top) };

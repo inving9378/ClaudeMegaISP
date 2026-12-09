@@ -121,7 +121,7 @@ const ESTADOS = { ok: "ok", desvio: "desvío", fuera_de_rango: "fuera de rango",
 const textoEstado = (m) => (m.fuera_de_rango ? ESTADOS.fuera_de_rango : (ESTADOS[m.estado] ?? m.estado));
 const fecha = (f) => (f ? String(f).replace("T", " ").slice(0, 16) : "—");
 const numero = (v) => String(v ?? "").replace(",", ".");
-const TIPOS = { nap: "NAP", mufa_empalme: "Mufa", site: "Sitio", otro: "Otro" };
+const TIPOS = { nap: "Caja de servicio", mufa_empalme: "Caja de empalme", site: "Sitio", otro: "Otro" };
 const etiquetaTipo = computed(() => TIPOS[ficha.value?.tipo] ?? ficha.value?.tipo ?? "—");
 const hex = (c) => resolverColor(c)?.hex ?? "#9e9e9e";
 const textoHilo = (h) =>

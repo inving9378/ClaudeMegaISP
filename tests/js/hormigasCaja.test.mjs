@@ -1,0 +1,79 @@
+// node --test tests/js/hormigasCaja.test.mjs
+// #2520: dentro de la caja de empalme, las hormigas de la ruta encendida llevan el color del buffer y el del hilo
+// (misma función que el mapa de afuera), no ámbar con negro.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import { readFileSync } from 'node:fs';
+
+registerHooks({
+    resolve(spec, context, nextResolve) {
+        const deMapared = context.parentURL?.includes('/mapared/helper/');
+        return nextResolve(deMapared && spec.startsWith('.') && !spec.endsWith('.js') ? `${spec}.js` : spec, context);
+    },
+    load(url, context, nextLoad) {
+        return nextLoad(url, url.includes('/mapared/helper/') ? { ...context, format: 'module' } : context);
+    },
+});
+const raiz = new URL('../../', import.meta.url).pathname;
+const { hormigasDeLinea, parDeHilo, necesitaBorde, mitadesDeCurva } = await import('../../resources/js/components/module/mapared/helper/hormigasCaja.js');
+
+// Mismo catálogo que helpers/coloresFibra (se inyecta igual que en el componente).
+const colores = JSON.parse(readFileSync(raiz + 'resources/data/colores-fibra.json', 'utf8')).colores;
+const colorPorNumero = (n) => colores[(Math.max(n, 1) - 1) % colores.length];
+const resolverColor = (v) => colores.find((c) => [c.nombre, c.token, ...c.alias].some((x) => x.toLowerCase() === String(v).trim().toLowerCase())) || null;
+const cf = { colorPorNumero, resolverColor };
+const hex = (nombre) => resolverColor(nombre).hex;
+
+const extremo = (buffer, number, color) => ({ fibra: { buffer, number, color } });
+const linea = (uniones, luz = 1) => ({ luz, paso: false, uniones });
+
+test('buffer 4 (café) con hilo azul: par café + azul, sin borde', () => {
+    const p = parDeHilo(extremo(4, 1, 'Azul'), cf);
+    assert.deepEqual(p, { tipo: 'dos', buffer: hex('Café'), hilo: hex('Azul'), borde: false });
+    assert.notEqual(p.buffer, '#ffb300');
+});
+
+test('cada lado de la fusión con los colores de SU hilo', () => {
+    const h = hormigasDeLinea(linea([{ a: extremo(4, 1, 'Azul'), b: extremo(2, 3, 'Verde') }]), cf);
+    assert.equal(h.a.buffer, hex('Café'));
+    assert.equal(h.a.hilo, hex('Azul'));
+    assert.equal(h.b.buffer, hex('Naranja'));
+    assert.equal(h.b.hilo, hex('Verde'));
+});
+
+test('hilo blanco o negro lleva borde fino', () => {
+    assert.equal(parDeHilo(extremo(1, 6, 'Blanco'), cf).borde, true);
+    assert.equal(parDeHilo(extremo(8, 1, 'Azul'), cf).borde, true); // buffer negro
+    assert.equal(necesitaBorde('#6d4c41'), false);
+});
+
+test('sin color guardado toma el del número del hilo', () => {
+    assert.equal(parDeHilo(extremo(1, 2, null), cf).hilo, hex('Naranja'));
+});
+
+test('varias rutas encendidas: cada línea con sus colores', () => {
+    const r1 = hormigasDeLinea(linea([{ a: extremo(1, 1, 'Azul'), b: extremo(1, 1, 'Azul') }]), cf);
+    const r2 = hormigasDeLinea(linea([{ a: extremo(3, 7, 'Rojo'), b: extremo(3, 7, 'Rojo') }], -1), cf);
+    assert.equal(r1.a.hilo, hex('Azul'));
+    assert.equal(r2.a.buffer, hex('Verde'));
+    assert.equal(r2.a.hilo, hex('Rojo'));
+});
+
+test('sin luz, de paso, sin dato o hilos mezclados: se queda el ámbar (null)', () => {
+    const u = { a: extremo(1, 1, 'Azul'), b: extremo(1, 1, 'Azul') };
+    assert.equal(hormigasDeLinea(linea([u], 0), cf), null);
+    assert.equal(hormigasDeLinea({ ...linea([u]), paso: true }, cf), null);
+    assert.equal(hormigasDeLinea(linea([{ a: extremo(null, 1, 'Azul'), b: u.b }]), cf), null);
+    assert.equal(hormigasDeLinea(linea([u, { a: extremo(1, 2, 'Naranja'), b: u.b }]), cf), null);
+});
+
+test('las mitades siguen el sentido de la luz', () => {
+    const pts = [[0, 0], [10, 0], [10, 20], [20, 20]];
+    const ida = mitadesDeCurva(pts, 1);
+    assert.match(ida.a, /^M0 0C/);
+    assert.match(ida.b, /20 20$/);
+    const vuelta = mitadesDeCurva(pts, -1);
+    assert.match(vuelta.b, /^M20 20C/);
+    assert.match(vuelta.a, /0 0$/);
+});

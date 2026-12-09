@@ -8,7 +8,7 @@ export const TITULOS_GRUPO = [
     ["site", "Site"],
     ["olt", "OLT"],
     ["caja", "Caja"],
-    ["mufa", "Mufa"],
+    ["mufa", "Caja de empalme"],
     ["troncal", "Troncal"],
     ["equipo", "Equipo"],
     ["otros", "Otros"],

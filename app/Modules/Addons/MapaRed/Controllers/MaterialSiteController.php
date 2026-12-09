@@ -10,6 +10,7 @@ use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Maatwebsite\Excel\Facades\Excel;
 
 /**
@@ -59,9 +60,11 @@ class MaterialSiteController extends Controller
 
     public function excel(int $site, MaterialSiteService $servicio)
     {
-        $this->site($site);
+        $layer = $this->site($site);
+        // #2718: «Material {site} {fecha}.xlsx», solo [A-Za-z0-9 ._-] (sin acentos ni símbolos).
+        $nombre = trim(preg_replace('/\s+/', ' ', preg_replace('/[^A-Za-z0-9 ._-]/', '', Str::ascii('Material ' . ($layer->text ?: "site {$site}") . ' ' . now()->format('Y-m-d')))));
 
-        return Excel::download(new MapaRedMaterialExport($servicio->calcular($site)), "material-site-{$site}.xlsx");
+        return Excel::download(new MapaRedMaterialExport($servicio->calcular($site)), "{$nombre}.xlsx");
     }
 
     public function pdf(int $site, MaterialSiteService $servicio)
@@ -81,7 +84,9 @@ class MaterialSiteController extends Controller
             . '<p>Conexiones: ' . $e($m['kpis']['conexiones']) . ' · Metros: ' . $e($m['kpis']['metros']) . ' · Conectores: ' . $e($m['kpis']['conectores']) . '</p>'
             . '<table><tr><th>Concepto</th><th>Unidad</th><th>Cantidad</th><th>Precio (MXN)</th><th>Subtotal (MXN)</th></tr>' . $filas . '</table>'
             . '<p>Subtotal: ' . number_format($m['subtotal'], 2) . ' · IVA ' . $e($m['ajustes']['iva_pct']) . ' %: ' . number_format($m['iva'], 2)
-            . ' · <b>Total: ' . number_format($m['total'], 2) . '</b></p><p><i>Estimación con los precios capturados</i></p></body></html>';
+            . ' · <b>Total: ' . number_format($m['total'], 2) . '</b>'
+            . ($m['estimado_incompleto'] ? ' <b style="color:#c2410c">(estimado incompleto: ' . $e($m['avisos']['puertos_sin_tipo_conector']) . ' extremo(s) sin tipo de conector)</b>' : '')
+            . '</p><p><i>Estimación con los precios capturados</i></p></body></html>';
 
         return Pdf::loadHTML($html)->download("material-site-{$site}.pdf");
     }

@@ -24,11 +24,19 @@ class MapaRedCoverageArea extends BaseModel
         'tipo_tecnologia',
         'polygon',
         'activo',
+        'color',
+        'estado',
+        'publicada',
+        'origen_region_id',
     ];
+
+    /** #2529: estados de la zona comercial. */
+    public const ESTADOS = ['con_servicio', 'en_construccion', 'sin_servicio'];
 
     protected $casts = [
         'polygon' => 'array',
         'activo'  => 'boolean',
+        'publicada' => 'boolean',
     ];
 
     public static function boot()
@@ -55,25 +63,51 @@ class MapaRedCoverageArea extends BaseModel
         return $query->where('activo', true);
     }
 
-    /** Feature GeoJSON Polygon — mismo contrato de salida usado por el resto del módulo. */
+    public function scopePublicadas(Builder $query): Builder
+    {
+        return $query->where('publicada', true);
+    }
+
+    /**
+     * #2529: `polygon` admite un anillo ([[lat,lng],...]) o, tras unir zonas separadas, varias
+     * partes ([[[lat,lng],...], ...]). Devuelve siempre la lista de partes.
+     */
+    public static function partes(?array $polygon): array
+    {
+        if (empty($polygon)) {
+            return [];
+        }
+
+        return is_array($polygon[0][0] ?? null) ? $polygon : [$polygon];
+    }
+
+    /** Feature GeoJSON Polygon/MultiPolygon — mismo contrato de salida usado por el resto del módulo. */
     public function toGeoJsonFeature(): array
     {
-        $ring = array_map(fn ($p) => [(float) ($p[1] ?? 0), (float) ($p[0] ?? 0)], $this->polygon ?? []);
-        if (count($ring) > 0 && $ring[0] !== end($ring)) {
-            $ring[] = $ring[0];
-        }
+        $anillos = array_map(function (array $parte) {
+            $ring = array_map(fn ($p) => [(float) ($p[1] ?? 0), (float) ($p[0] ?? 0)], $parte);
+            if (count($ring) > 0 && $ring[0] !== end($ring)) {
+                $ring[] = $ring[0];
+            }
+
+            return $ring;
+        }, self::partes($this->polygon));
+
+        $geometry = count($anillos) > 1
+            ? ['type' => 'MultiPolygon', 'coordinates' => array_map(fn ($r) => [$r], $anillos)]
+            : ['type' => 'Polygon', 'coordinates' => [$anillos[0] ?? []]];
 
         return [
             'type' => 'Feature',
-            'geometry' => [
-                'type' => 'Polygon',
-                'coordinates' => [$ring],
-            ],
+            'geometry' => $geometry,
             'properties' => [
                 'id' => $this->id,
                 'nombre' => $this->nombre,
                 'tipo_tecnologia' => $this->tipo_tecnologia,
                 'activo' => $this->activo,
+                'color' => $this->color,
+                'estado' => $this->estado ?? 'con_servicio',
+                'publicada' => (bool) $this->publicada,
             ],
         ];
     }

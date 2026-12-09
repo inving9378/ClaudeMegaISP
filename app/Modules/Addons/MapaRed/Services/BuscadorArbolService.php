@@ -71,10 +71,17 @@ class BuscadorArbolService
         return $res;
     }
 
-    /** Condición y orden comunes: contiene el texto; primero lo que empieza con él. */
+    /**
+     * Condición y orden comunes: contiene el texto; primero el nombre exacto (sin espacios ni mayúsculas,
+     * así «Z41 C6» empata con «Z41C6»), luego lo que empieza con él.
+     */
     private function porNombre($consulta, string $columna, string $like)
     {
+        // El texto tal cual lo escribió el usuario: se deshace el addcslashes('%_\\') de buscar().
+        $exacto = str_replace(' ', '', mb_strtolower(preg_replace('/\\\\([%_\\\\])/', '$1', $like)));
+
         return $consulta->where($columna, 'like', "%{$like}%")
+            ->orderByRaw("(REPLACE(LOWER({$columna}), ' ', '') = ?) DESC", [$exacto])
             ->orderByRaw("({$columna} LIKE ?) DESC", ["{$like}%"])->orderBy($columna);
     }
 

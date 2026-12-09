@@ -33,8 +33,10 @@ class NomenclatureAssignmentService
         $logService = new LogService();
         $client = Client::find($clientId);
         $oldNomenclature = Nomenclature::where('client_id', $clientId)->first();
+        $aviso = null;
         if ($oldNomenclature) {
             Nomenclature::where('client_id', $client->id)->update(['client_id' => null]);
+            $aviso = app(\App\Modules\Addons\MapaRed\Services\PuertoClienteService::class)->alQuitarNomenclatura($oldNomenclature, (int) $client->id);
             $logService->log($client, 'Nomenclatura cambiada de ' . $oldNomenclature->name . ' a ' . $nomenclature->name . ' por ' . auth()->user()->name . ' desde el NomenclatureAssignmentService::assignClient');
         } else {
             $logService->log($client, 'Nomenclatura Asignada ' . $nomenclature->name . ' por ' . auth()->user()->name . ' desde el NomenclatureAssignmentService::assignClient');
@@ -44,6 +46,6 @@ class NomenclatureAssignmentService
             'client_id' => $clientId,
         ]);
 
-        return ['success' => true];
+        return ['success' => true, 'aviso' => $aviso];
     }
 }

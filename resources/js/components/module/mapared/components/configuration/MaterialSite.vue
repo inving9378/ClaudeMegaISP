@@ -16,6 +16,7 @@
                         <q-card-section>
                             <div class="text-caption text-grey-7">{{ k.t }}</div>
                             <div class="text-h5">{{ k.v }}</div>
+                            <q-badge v-if="k.incompleto" color="warning" text-color="dark" label="Estimado incompleto" class="q-mt-xs" />
                         </q-card-section>
                     </q-card>
                 </div>
@@ -23,6 +24,10 @@
 
             <q-banner v-if="avisos.length" dense class="bg-orange-1 text-orange-10 q-mb-md rounded-borders">
                 <div v-for="a in avisos" :key="a">{{ a }}</div>
+                <!-- #2706: lleva a «Dispositivos y conexiones», donde cada equipo asigna el tipo a sus puertos -->
+                <template v-if="m.estimado_incompleto" #action>
+                    <q-btn no-caps unelevated color="orange-9" icon="cable" label="Completar tipos de conector" @click="emit('completar-conectores')" />
+                </template>
             </q-banner>
 
             <div class="row q-col-gutter-md">
@@ -53,7 +58,7 @@
                             </template>
                             <tr><td colspan="4" class="text-right">Subtotal</td><td class="text-right">{{ money(m.subtotal) }}</td></tr>
                             <tr><td colspan="4" class="text-right">IVA {{ m.ajustes.iva_pct }} %</td><td class="text-right">{{ money(m.iva) }}</td></tr>
-                            <tr class="text-weight-bold"><td colspan="4" class="text-right">Total</td><td class="text-right">{{ money(m.total) }}</td></tr>
+                            <tr class="text-weight-bold"><td colspan="4" class="text-right">Total<q-badge v-if="m.estimado_incompleto" color="warning" text-color="dark" label="Estimado incompleto" class="q-ml-sm" /></td><td class="text-right">{{ money(m.total) }}</td></tr>
                         </tbody>
                     </q-markup-table>
                     <div class="text-caption text-grey-7 q-mt-sm">Estimación con los precios capturados</div>
@@ -118,6 +123,8 @@ const props = defineProps({
     hasEdit: { type: Boolean, default: false },
 });
 
+const emit = defineEmits(["completar-conectores"]);
+
 const m = ref(null);
 const cargando = ref(false);
 const verPrecios = ref(false);
@@ -141,7 +148,7 @@ const kpis = computed(() => [
     { t: "Conexiones", v: m.value.kpis.conexiones },
     { t: "Metros de cable", v: m.value.kpis.metros },
     { t: "Conectores", v: m.value.kpis.conectores },
-    { t: "Total con IVA", v: money(m.value.kpis.total_con_iva) },
+    { t: "Total con IVA", v: money(m.value.kpis.total_con_iva), incompleto: !!m.value.estimado_incompleto },
 ]);
 
 const avisos = computed(() => {

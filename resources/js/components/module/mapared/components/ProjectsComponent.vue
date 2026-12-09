@@ -159,6 +159,25 @@
             {{ resumenCoincidencias(filtro) }}
         </div>
     </div>
+    <!-- #2338: cuántas marcas hay (también en carpetas cerradas) y cómo quitarlas todas. -->
+    <div class="mapared-marcas" :class="{ 'mapared-marcas--oscuro': darkMode }">
+        <span class="mapared-marcas__contador" role="status">
+            {{ textoMarcados(tickedNodes.length) }}
+        </span>
+        <q-btn
+            class="mapared-marcas__boton"
+            flat
+            dense
+            no-caps
+            size="sm"
+            icon="mdi-checkbox-multiple-blank-outline"
+            label="Desmarcar todo"
+            :disable="loading || hasLayerEdit || tickedNodes.length === 0"
+            @click="onDesmarcarTodo"
+        >
+            <q-tooltip>Quita las marcas del árbol. No apaga las rutas encendidas.</q-tooltip>
+        </q-btn>
+    </div>
 
     <q-virtual-scroll
         style="max-height: 76vh"
@@ -244,6 +263,15 @@
                     >
                         <q-badge outline color="amber-9" class="marca-por-ruta">
                             por ruta encendida
+                        </q-badge>
+                    </q-item-section>
+                    <q-item-section
+                        side
+                        style="padding-left: 2px !important"
+                        v-if="esMarcadaAMano(prop.node)"
+                    >
+                        <q-badge outline color="grey-8" class="marca-a-mano" title="Se dibuja aunque no sea de la ruta encendida porque está marcada en el árbol (puede venir de una sesión anterior). Desmárcala para ocultarla.">
+                            marcada a mano
                         </q-badge>
                     </q-item-section>
                     <q-item-section
@@ -683,9 +711,11 @@ import {
     ramasEncendidas,
     nodoEncontrado,
 } from "../../../../composables/useNodeMap";
-import { hojasDeRama, encenderRama, apagarRama } from "../helper/permitidoMapa"; // #2048
+import { hojasDeRama, encenderRama, apagarRama, marcadaAMano } from "../helper/permitidoMapa"; // #2048
+import { hayRutasEncendidas } from "../../../../composables/useRutasEncendidasMapa"; // #2508
 import { consultaValida } from "../helper/buscadorArbol";
 import { filtrarArbol, resumenCoincidencias, memoriaDeRamas } from "../helper/filtroArbol"; // #2096
+import { textoMarcados, pideConfirmacion, sinMarcas } from "../helper/marcasArbol"; // #2338
 
 import {
     getFromLocalStorage,
@@ -928,6 +958,10 @@ watch(
 
 // #2048 — rótulo «por ruta encendida» y «Encender toda la rama» (en el site, la rama es su carpeta).
 const clavesPorRuta = computed(() => new Set(marcadosPorRuta.value));
+// #2508 — «marcada a mano»: con rutas encendidas, lo marcado por la persona (no por la ruta) que se dibuja fuera de ella.
+const clavesMarcadas = computed(() => new Set(tickedNodes.value));
+const esMarcadaAMano = (node) =>
+    marcadaAMano(node, { marcados: clavesMarcadas.value, porRuta: clavesPorRuta.value, hayRutas: hayRutasEncendidas.value });
 const ramaOcupada = ref(null);
 const ramaDe = (node) =>
     node.dialog === "site" ? nodeMap.value[node.parent_key] : nodeMap.value[node.key];
@@ -967,6 +1001,34 @@ const onApagarRama = (node) => {
     }
     tickedNodes.value = apagarRama({ marcados: tickedNodes.value, agregadas });
     ramasEncendidas.value = resto;
+};
+
+// #2338 — las marcas se siguen recordando: el watch de tickedNodes guarda la lista vacía y limpia el mapa.
+const desmarcarTodo = () => {
+    const limpio = sinMarcas();
+    ramasEncendidas.value = limpio.ramas;
+    marcadosPorRuta.value = limpio.porRuta;
+    tickedNodes.value = limpio.marcados;
+};
+
+const onDesmarcarTodo = async () => {
+    const total = tickedNodes.value.length;
+    if (pideConfirmacion(total)) {
+        const { isConfirmed } = await Swal.fire({
+            title: "Desmarcar todo",
+            text: `¿Quitar las ${total} marcas del árbol? Las rutas encendidas no se apagan.`,
+            icon: "question",
+            showCancelButton: true,
+            confirmButtonColor: "#0284c7",
+            confirmButtonText: "Desmarcar",
+            cancelButtonText: "Cancelar",
+            target: isFullScreen.value ? "#map" : "body",
+        });
+        if (!isConfirmed) {
+            return;
+        }
+    }
+    desmarcarTodo();
 };
 
 const getParentNodes = (n, keys = []) => {
@@ -1501,6 +1563,40 @@ const isDropTarget = (node, position) => {
     font-size: 12px;
     font-weight: 700;
     overflow-wrap: anywhere;
+}
+/* #2338: barra de marcas, en azul cielo. */
+.mapared-marcas {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 8px;
+    padding: 4px 12px;
+}
+.mapared-marcas__contador {
+    padding: 2px 10px;
+    border-radius: 999px;
+    background: #e0f2fe;
+    color: #075985;
+    font-size: 12px;
+    font-weight: 700;
+}
+.mapared-marcas__boton {
+    color: #0369a1;
+}
+/* Bootstrap (.row > *) estira el icono y el texto del botón a todo el ancho y los apila. */
+.mapared-marcas__boton .q-btn__content > * {
+    width: auto;
+    margin-top: 0;
+    padding-left: 0;
+    padding-right: 0;
+}
+.mapared-marcas--oscuro .mapared-marcas__contador {
+    background: rgba(14, 165, 233, 0.22);
+    color: #e0f2fe;
+}
+.mapared-marcas--oscuro .mapared-marcas__boton {
+    color: #7dd3fc;
 }
 .mapared-coincidencia {
     background: rgba(255, 193, 7, 0.35);

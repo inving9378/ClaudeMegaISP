@@ -26,6 +26,23 @@ export const elegirBuffer = (abiertas, routeId, buffer) => {
     return abiertas.includes(k) ? resto : [...resto, k];
 };
 
+/**
+ * #2404 — con al menos un buffer abierto, qué pasa con los buffers cerrados (franja de luz y línea):
+ * 'ocultar' (no se dibujan) o 'atenuar' (al 20 % de opacidad). Una sola bandera para toda la vista.
+ */
+export const ESTILO_BUFFERS_CERRADOS = "atenuar";
+export const OPACIDAD_ATENUADO = 0.2;
+export const AZUL_BUFFER_ABIERTO = "#1E88E5";
+
+export const hayBufferAbierto = (abiertas = []) => abiertas.some((k) => String(k).includes("|"));
+
+/** Líneas de buffers cerrados (un extremo en nivel «buffer»): se quitan o se marcan `atenuada` según la bandera. */
+export const estiloBuffersCerrados = (trazos, abiertas = [], estilo = ESTILO_BUFFERS_CERRADOS) => {
+    if (!hayBufferAbierto(abiertas)) return trazos;
+    const cerrada = (l) => l.a?.nivel === "buffer" || l.b?.nivel === "buffer";
+    return estilo === "ocultar" ? trazos.filter((l) => !cerrada(l)) : trazos.map((l) => (cerrada(l) ? { ...l, atenuada: true } : l));
+};
+
 /** Umbrales por defecto; el servidor manda los suyos (config mapared.calidad_empalme_db). */
 export const UMBRALES_DB = { buena_max: 0.1, regular_max: 0.3 };
 
@@ -141,6 +158,17 @@ export const banderas = (routes, connections, abiertas = []) => {
     }
     return salida;
 };
+
+/**
+ * #2318 — lo que queda sin fusionar en un cable (entrada de `resumenCables`), para verlo con la caja cerrada: total de
+ * hilos libres y los buffers que tienen alguno. `medias` = el buffer ya tiene hilos usados y también libres.
+ */
+export const pendientesDeCable = (cable) => ({
+    libres: cable?.libres ?? 0,
+    buffers: [...(cable?.buffers ?? [])]
+        .filter(([, b]) => b.libres)
+        .map(([clave, b]) => ({ clave, nombre: b.nombre, libres: b.libres, total: b.total, medias: b.libres < b.total })),
+});
 
 // ── #2176 — hormigas de luz ──────────────────────────────────────────────────
 /** Punta de una unión con la forma del servidor (`/rutas-encendidas/caja/{id}/pasos`): «F<hilo>@<entrada>» o «P<puerto>». */

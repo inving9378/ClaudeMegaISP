@@ -212,13 +212,23 @@ class MaterialSiteService
             $porCategoria[$l['categoria']] = round(($porCategoria[$l['categoria']] ?? 0) + ($l['subtotal'] ?? 0), 2);
         }
 
+        // #2706: mismo nombre y orden que la pestaña Información (racks por id; el genérico «Rack» se numera
+        // «Rack 1», «Rack 2»… por su posición entre TODOS los racks del site) y «Comunes» al final.
+        $nombresRack = [];
+        foreach ($equipos->where('type', 'rack')->sortKeys()->values() as $i => $r) {
+            $n = trim((string) $r->name);
+            $nombresRack[$r->id] = $n === '' || mb_strtolower($n) === 'rack' ? 'Rack ' . ($i + 1) : $n;
+        }
+        $orden = array_flip(array_map(fn ($id) => "rack:$id", array_keys($nombresRack)));
+        uksort($buckets, fn ($a, $b) => ($orden[$a] ?? PHP_INT_MAX) <=> ($orden[$b] ?? PHP_INT_MAX));
+
         $racks = [];
         foreach ($buckets as $nombre => $b) {
             $costo = 0.0;
             foreach ($b['q'] as $k => $v) {
                 $costo += $this->importe($v, $precios->get($k)) ?? 0;
             }
-            $etq = $nombre === 'comunes' ? 'Comunes' : ($equipos->get((int) substr($nombre, 5))->name ?? 'Rack');
+            $etq = $nombre === 'comunes' ? 'Comunes' : ($nombresRack[(int) substr($nombre, 5)] ?? 'Rack');
             $racks[] = ['clave' => $nombre, 'nombre' => $etq, 'conexiones' => $b['conexiones'], 'costo' => round($costo, 2)];
         }
 
@@ -245,6 +255,8 @@ class MaterialSiteService
             'subtotal' => $subtotal,
             'iva' => $iva,
             'total' => round($subtotal + $iva, 2),
+            // #2706: con extremos sin tipo de conector faltan conectores en el total → no es cifra firme.
+            'estimado_incompleto' => $total['sin_tipo'] > 0,
             'terminaciones_odf' => $term,
             'por_rack' => $racks,
             'por_equipo' => $equiposOut,

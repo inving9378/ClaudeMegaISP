@@ -101,7 +101,12 @@ class FormaCoordenadasTest extends TestCase
 
         $this->assertSame($antes, DB::table('mapared_layers')->count());
         $this->assertEquals(self::LINEA, $this->coords($ruta));
-        $this->postJson('/mapa-red/api/layers', $this->poste())->assertOk();
+        // #2534: el alta válida necesita carpeta destino (ya no cuelga de la raíz).
+        $carpeta = DB::table('mapared_proyects')->insertGetId([
+            'name' => 'PRUEBA-FORMA-CARPETA', 'classification' => 'project', 'level' => 1,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $this->postJson('/mapa-red/api/layers', $this->poste(['project_id' => $carpeta]))->assertOk();
     }
 
     public function test_editar_y_mover_revisan_la_forma_antes_de_escribir(): void

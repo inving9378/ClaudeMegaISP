@@ -159,6 +159,7 @@ class RutaEncendidaService
         $cajas = [];    // caja_id => ['id', 'clientes_puerto', 'ultima']
         $puertos = [];  // #2053 — puerto => ¿extremo de la ruta en su site/caja?
         $origenes = [];
+        $recorridos = []; // #2507 — [cable, coords del recorte] de cada tramo con dato
         foreach ($pons as $ponId) {
             $arbol = $this->ruta->desdePuertoPon($ponId);
             $origenes[] = $this->conSite($arbol['origen'], $ponId);
@@ -194,6 +195,10 @@ class RutaEncendidaService
             foreach ($sel as $id => $_) {
                 $nd = $porId[$id];
                 self::anotar($nd, $cables, $avisos);
+                if ($nd['tipo'] === 'tramo' && empty($nd['sin_dato']) && ! empty($nd['cable_id'])) {
+                    // hilo cortado: solo su segmento; sin corte la fibra es continua y pasa por todo el cable
+                    $recorridos[] = [(int) $nd['cable_id'], ! empty($nd['recorte']['aplicado']) ? $nd['recorte']['coords'] : null];
+                }
                 if ($nd['caja_id']) {
                     $cajas[(int) $nd['caja_id']] ??= ['clientes_puerto' => 0, 'ids_puerto' => [], 'ultima' => false];
                     if ($nd['tipo'] === 'puerto_cliente') {
@@ -214,6 +219,9 @@ class RutaEncendidaService
             }
         }
         $r['origen'] = $origenes[0] ?? null;
+        foreach ($this->cajasDePaso($recorridos) as $cid) {
+            $cajas[$cid] ??= ['clientes_puerto' => 0, 'ids_puerto' => [], 'ultima' => false, 'paso' => true];
+        }
         if (! $cables && ! $cajas) {
             $r['motivo'] = $sinCamino;
 
@@ -224,28 +232,133 @@ class RutaEncendidaService
         $r['cajas'] = $this->cajas($cajas);
         $r['total_clientes'] = array_sum(array_column($r['cajas'], 'clientes'));
         $r['clientes_mapa'] = $this->clientesMapa($r['cajas']);
+        $r['resumen'] = ['cajas' => count($r['cajas']), 'clientes' => $r['total_clientes']]; // #2477
         self::avisar($r, $avisos);
 
         return $r;
+    }
+
+    /**
+     * #2507 — cajas por las que el hilo PASA sin fusión: las ligadas al cable (`mapared_layers_routes`) que caen,
+     * a lo largo del trazo, dentro del tramo recorrido. Una capa a más de 30 m del trazo no es vecina (como en
+     * «Ir al otro extremo», #2498).
+     *
+     * @param  array<int,array{0:int,1:?array}>  $recorridos
+     * @return int[]
+     */
+    private function cajasDePaso(array $recorridos): array
+    {
+        if (! $recorridos) {
+            return [];
+        }
+        $cableIds = array_values(array_unique(array_column($recorridos, 0)));
+        $trazos = DB::table('mapared_layers')->whereIn('id', $cableIds)->pluck('coords', 'id');
+        $ligadas = DB::table('mapared_layers_routes as lr')->join('mapared_layers as l', 'l.id', '=', 'lr.layer_id')
+            ->whereIn('lr.route_id', $cableIds)->where('l.type', 'marker')->whereNotNull('l.lat')
+            ->get(['lr.route_id', 'l.id', 'l.lat', 'l.lng'])->groupBy('route_id');
+        $out = [];
+        foreach ($recorridos as [$cable, $corte]) {
+            $pts = TrazoCable::puntos($trazos[$cable] ?? null);
+            if (count($pts) < 2) {
+                continue;
+            }
+            if ($corte && count($corte) >= 2) {
+                $a = TrazoCable::posicion($pts, (float) $corte[0][0], (float) $corte[0][1]);
+                $b = TrazoCable::posicion($pts, (float) end($corte)[0], (float) end($corte)[1]);
+                if ($a === null || $b === null) {
+                    continue;
+                }
+                [$desde, $hasta] = [min($a, $b) - 3, max($a, $b) + 3];
+            } else {
+                [$desde, $hasta] = [-INF, INF];
+            }
+            foreach ($ligadas[$cable] ?? [] as $c) {
+                $pos = TrazoCable::posicion($pts, (float) $c->lat, (float) $c->lng);
+                if ($pos === null || $pos < $desde || $pos > $hasta || self::distanciaATrazo($pts, (float) $c->lat, (float) $c->lng) > 30) {
+                    continue;
+                }
+                $out[(int) $c->id] = true;
+            }
+        }
+
+        return array_keys($out);
+    }
+
+    private static function distanciaATrazo(array $pts, float $lat, float $lng): float
+    {
+        $min = INF;
+        for ($i = 1; $i < count($pts); $i++) {
+            [$p, $q] = [$pts[$i - 1], $pts[$i]];
+            $k = cos(deg2rad($lat));
+            $dy = $q[0] - $p[0];
+            $dx = ($q[1] - $p[1]) * $k;
+            $l2 = $dx * $dx + $dy * $dy;
+            $t = $l2 > 0 ? max(0, min(1, (($lat - $p[0]) * $dy + (($lng - $p[1]) * $k) * $dx) / $l2)) : 0;
+            $min = min($min, TrazoCable::metros([$lat, $lng], [$p[0] + $t * $dy, $p[1] + $t * ($q[1] - $p[1])]));
+        }
+
+        return $min;
     }
 
     /** #2051 — de un nodo del árbol: el tramo a dibujar (un cable cortado se dibuja por segmento) o la rama sin dato. */
     private static function anotar(array $nd, array &$cables, array &$avisos): void
     {
         if (! empty($nd['sin_dato']) && isset($nd['motivo'])) {
-            $avisos[$nd['motivo']][($nd['fibra_id'] ?? '').'|'.($nd['caja_aviso_id'] ?? '').'|'.$nd['padre']] = true;
+            // #2477 — se guarda QUÉ caja e hilo se quedaron sin dato (no solo cuántas ramas), para decirlo en el panel.
+            $avisos[$nd['motivo']][($nd['fibra_id'] ?? '').'|'.($nd['caja_aviso_id'] ?? '').'|'.$nd['padre']] = [
+                'hilo_id' => isset($nd['fibra_id']) ? (int) $nd['fibra_id'] : null,
+                'caja_id' => isset($nd['caja_aviso_id']) ? (int) $nd['caja_aviso_id'] : null,
+            ];
         } elseif ($nd['tipo'] === 'tramo' && ! empty($nd['cable_id'])) {
             $cortado = ! empty($nd['segmento_cortado']);
-            $cables[$nd['cable_id'].($cortado ? ':'.$nd['segmento'] : '')] = [
+            // #2366 — buffer y hilo REALES de este tramo (los lee la pantalla para pintar dos colores). Si por el mismo
+            // cable pasan hilos distintos de la selección, el tramo es «mixto»: no hay un solo par que mostrar.
+            $k = $nd['cable_id'].($cortado ? ':'.$nd['segmento'] : '');
+            $h = $nd['hilo'] ?? null;
+            $hilo = $h ? ['tubo' => $h['tubo'] ?? null, 'numero' => $h['numero'] ?? null, 'color' => $h['color'] ?? null] : null;
+            if (isset($cables[$k])) {
+                $cables[$k]['mixto'] = $cables[$k]['mixto'] || $cables[$k]['hilo'] !== $hilo;
+
+                return;
+            }
+            $cables[$k] = [
                 'cable_id' => (int) $nd['cable_id'], 'coords' => $cortado ? $nd['recorte']['coords'] : null,
+                'hilo' => $hilo, 'mixto' => false,
             ];
         }
     }
 
     private static function avisar(array &$r, array $avisos): void
     {
+        $cajaIds = [];
+        foreach ($avisos as $ramas) {
+            foreach ($ramas as $x) {
+                $cajaIds[(int) ($x['caja_id'] ?? 0)] = true;
+            }
+        }
+        $nombres = $cajaIds ? DB::table('mapared_layers')->whereIn('id', array_keys($cajaIds))->pluck('text', 'id') : collect();
         foreach ($avisos as $motivo => $ramas) {
-            $r['avisos'][] = ['motivo' => $motivo, 'ramas' => count($ramas)];
+            // #2477 — dónde se detiene la ruta: caja, hilo y qué falta (el motivo). Tope de 10 por motivo.
+            $detalle = [];
+            foreach (array_slice(array_values($ramas), 0, 10) as $x) {
+                $detalle[] = ['caja_id' => $x['caja_id'], 'caja' => $x['caja_id'] ? ($nombres[$x['caja_id']] ?: 'Caja '.$x['caja_id']) : null, 'hilo_id' => $x['hilo_id']];
+            }
+            // #2476 — además, las cajas distintas donde falta el corte (id y nombre en el mapa), hasta 10.
+            $cajas = array_slice(array_values(array_unique(array_filter(array_map(fn ($x) => (int) ($x['caja_id'] ?? 0), $ramas)))), 0, 10);
+            $r['avisos'][] = ['motivo' => $motivo, 'ramas' => count($ramas), 'detalle' => $detalle,
+                'cajas' => array_map(fn ($i) => ['id' => $i, 'nombre' => (string) ($nombres[$i] ?? '')], $cajas)];
+        }
+        // #2507 — texto corto del corte en la propia caja donde la ruta se detiene
+        $corte = [];
+        foreach ($r['avisos'] ?? [] as $a) {
+            foreach ($a['cajas'] as $c) {
+                $corte[$c['id']] ??= $a['motivo'];
+            }
+        }
+        foreach ($r['cajas'] ?? [] as $i => $c) {
+            if (isset($corte[$c['id']])) {
+                $r['cajas'][$i]['corte_motivo'] = $corte[$c['id']];
+            }
         }
         if ($avisos && ! $r['motivo']) {
             $r['motivo'] = 'Hay ramas cortadas por datos incompletos: '.array_key_first($avisos);
@@ -253,9 +366,46 @@ class RutaEncendidaService
     }
 
     /** #2176 — sentido de la luz en las uniones de una caja (vista «Banderas»). Sin caché: se pide tras cada fusión. */
-    public function pasosEnCaja(int $layerId): array
+    public function pasosEnCaja(int $layerId, array $rutas = []): array
     {
-        return ['caja_id' => $layerId] + $this->ruta->pasosEnCaja($layerId);
+        $soloPons = $rutas ? $this->ponsDeRutas($rutas) : null;
+
+        return ['caja_id' => $layerId] + $this->ruta->pasosEnCaja($layerId, 20, 20000, $soloPons);
+    }
+
+    /**
+     * #2475 — PON de OLT de las rutas encendidas (ids de lista: «hilo-N», «hilos-N.N», «zona-N», «caja-N» o el puerto).
+     * Misma lectura que las rutas encendidas (`refDeRuta` del front); lo que no se entienda se ignora.
+     */
+    public function ponsDeRutas(array $rutas): array
+    {
+        $pons = [];
+        foreach (array_slice($rutas, 0, 12) as $id) {
+            $id = (string) $id;
+            if (preg_match('/^(caja|hilo|zona)-(\d+)$/', $id, $m)) {
+                [$tipo, $ref] = [$m[1], (int) $m[2]];
+            } elseif (preg_match('/^hilos-(\d+(?:\.\d+)*)$/', $id, $m)) {
+                [$tipo, $ref] = ['hilos', array_map('intval', explode('.', $m[1]))];
+            } elseif (preg_match('/^polyline-port-(\d+)-\d+$/', $id, $m)) {
+                [$tipo, $ref] = ['hilo', (int) $m[1]];
+            } elseif (preg_match('/(\d+)$/', $id, $m)) {
+                [$tipo, $ref] = ['puerto', (int) $m[1]];
+            } else {
+                continue;
+            }
+            $nuevos = match ($tipo) {
+                'zona' => [$ref],
+                'hilo' => $this->ruta->ponsDesdeHilos([$ref]),
+                'hilos' => $this->ruta->ponsDesdeHilos($ref),
+                'caja' => array_column($this->ruta->haciaCaja($ref)['puertos_pon'] ?? [], 'puerto_id'),
+                default => $this->ruta->ponsDesdePuerto($ref),
+            };
+            foreach ($nuevos as $p) {
+                $pons[(int) $p] = true;
+            }
+        }
+
+        return array_keys($pons);
     }
 
     /**
@@ -406,7 +556,7 @@ class RutaEncendidaService
                 $pts[] = $ultimo;
             }
             if (count($pts) >= 2) {
-                $out[] = ['layer_id' => (int) $l->id, 'etiqueta' => $l->text, 'coords' => $pts];
+                $out[] = ['layer_id' => (int) $l->id, 'etiqueta' => $l->text, 'coords' => $pts, 'hilo' => $pedido['hilo'] ?? null, 'mixto' => (bool) ($pedido['mixto'] ?? false)];
             }
         }
 
@@ -446,7 +596,7 @@ class RutaEncendidaService
             $out[] = ['id' => (int) $id, 'etiqueta' => $l->text ?: 'Caja '.$id,
                 'tipo' => $l->dialog === 'site' ? 'site' : ($l->dialog === 'junction_box' ? 'caja_empalme' : 'caja_servicio'),
                 'posicion' => ['lat' => (float) $l->lat, 'lng' => (float) $l->lng],
-                'ultima' => (bool) $c['ultima'], 'clientes' => $n, 'cliente_ids' => $quienes,
+                'ultima' => (bool) $c['ultima'], 'por_paso' => ! empty($c['paso']), 'clientes' => $n, 'cliente_ids' => $quienes,
                 'sin_clientes_motivo' => $n === 0 && $c['ultima'] ? 'Sin enlaces de servicio ni nomenclatura ligados a esta caja todavía.' : null];
         }
 

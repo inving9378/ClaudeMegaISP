@@ -723,6 +723,10 @@ const onSubmit = async () => {
             .submit("post", `/cliente/${props.action}`, props.action)
             .then((response) => {
                 toastr.success("Cliente actualizado correctamente", "Cliente");
+                // #2331: la ficha se guardó, pero el puerto no se pudo dar o el anterior sigue en el mapa.
+                if (response?.aviso_nomenclatura) {
+                    toastr.warning(response.aviso_nomenclatura, "Nomenclatura", { timeOut: 10000 });
+                }
                 // #1933: la caja elegida se asigna en el servidor; se vuelve a leer el enlace.
                 versionNomenclatura.value++;
             })
@@ -768,11 +772,14 @@ const checkifClientStatusActivadoAndChangeToLocked = async () => {
 const versionNomenclatura = ref(0);
 
 // #1956: misma caja elegida que en el modal de servicio (#1931); el Form solo envía campos declarados.
-const elegirCaja = (layerId) => {
+const elegirCaja = ({ cajaId, puertoId }) => {
     const f = dataForm.data;
-    f.originalJson = { ...(f.originalJson || {}), nomenclatura_caja_id: { type: "hidden" } };
-    f.originalData = { ...f.originalData, nomenclatura_caja_id: layerId };
-    f.nomenclatura_caja_id = layerId;
+    const campos = { nomenclatura_caja_id: cajaId, nomenclatura_puerto_id: puertoId };
+    Object.entries(campos).forEach(([campo, valor]) => {
+        f.originalJson = { ...(f.originalJson || {}), [campo]: { type: "hidden" } };
+        f.originalData = { ...f.originalData, [campo]: valor };
+        f[campo] = valor;
+    });
     f.errors.clear("nomenclatura_id");
     f.errors.clear("box_nomenclator");
 };

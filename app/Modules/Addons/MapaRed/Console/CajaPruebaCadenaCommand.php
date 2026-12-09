@@ -26,8 +26,8 @@ class CajaPruebaCadenaCommand extends Command
 
     public function handle(CadenaLuzAuditoriaService $svc): int
     {
-        if (app()->environment('production')) {
-            $this->error('Solo para dev. Abortado en producción.');
+        if (app(\App\Modules\Addons\MapaRed\Support\CandadoAplicarProduccion::class)->protegido() && ! $this->option('dry-run')) {
+            $this->error('Datos de prueba: en un entorno protegido solo corre con --dry-run (#2461).');
 
             return self::FAILURE;
         }

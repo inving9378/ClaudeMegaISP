@@ -4,10 +4,16 @@
 
 @section('content')
     @if(auth()->user()->can('mapa_red_view'))
+        <meta name="mapared-boton-empalmes" content="{{ config('mapared.boton_empalmes_antiguo') ? '1' : '0' }}">
+        <meta name="mapared-rutas-dos-colores" content="{{ config('mapared.rutas_dos_colores') ? '1' : '0' }}">
+        <div id="mapared-banderas" hidden
+            data-ocultar-administrar-clientes="{{ config('mapared.ocultar_administrar_clientes') ? '1' : '0' }}"></div>
         <leaflet-map-red
+            :barra-nueva-enabled="{{ config('mapared.barra_nueva') ? 'true' : 'false' }}"
             usuario-id="{{ auth()->id() }}"
             :arbol-esqueleto="{{ config('mapared.arbol.esqueleto') ? 'true' : 'false' }}"
             :flujo-animado-enabled="{{ config('mapared.flujo_animado_enabled') ? 'true' : 'false' }}"
+            :franja-drops-enabled="{{ config('mapared.franja_drops_enabled') ? 'true' : 'false' }}"
             flujo-animado-pilot-route-id="{{ config('mapared.flujo_animado_pilot_route_id') }}"
             :flujo-animado-pilots="{{ json_encode(config('mapared.flujo_animado_pilots', [])) }}"
         />

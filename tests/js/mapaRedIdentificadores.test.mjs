@@ -21,7 +21,7 @@ const GLOBALES = new Set([
     'window', 'document', 'localStorage', 'sessionStorage', 'location', 'history', 'screen', 'alert', 'confirm',
     'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame', 'matchMedia', 'Image', 'FileReader',
     'DOMParser', 'XMLSerializer', 'MutationObserver', 'ResizeObserver', 'IntersectionObserver', 'HTMLElement',
-    'Node', 'NodeFilter', 'KeyboardEvent', 'MouseEvent', 'CustomEvent', 'FormData', 'Blob', 'File',
+    'Node', 'NodeFilter', 'DOMRect', 'KeyboardEvent', 'MouseEvent', 'CustomEvent', 'FormData', 'Blob', 'File',
     'defineProps', 'defineEmits', 'defineExpose', 'defineOptions', 'withDefaults',
     'require', 'axios',
     'L', 'domtoimage', 'Quasar', // cargados con <script> en la vista

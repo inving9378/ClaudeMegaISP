@@ -111,7 +111,7 @@
 
 <script setup>
 import { dataParaTipo } from "../helper/cajaServicio";
-import { onBeforeMount, ref, watch } from "vue";
+import { getCurrentInstance, onBeforeMount, ref, watch } from "vue";
 import { saveObject } from "../helper/request";
 import { errorValidation, message } from "../../../../helpers/toastMsg";
 import AwesomeMarkerIcon from "./AwesomeMarkerIcon.vue";
@@ -139,6 +139,8 @@ const props = defineProps({
 });
 
 const emits = defineEmits(["created", "updated", "cancel", "hide"]);
+// #2724: si alguien escucha @created (el mapa), ese es quien avisa; si no, el formulario avisa solo.
+const oyenteCreated = !!getCurrentInstance()?.vnode?.props?.onCreated;
 
 const dialog = ref(false);
 const currentObject = ref(null);
@@ -194,8 +196,9 @@ const storeOrSave = async () => {
             emits("updated", object);
             message("Caja de empalme modificada correctamente");
         } else {
-            emits("created", object, currentObject.value.selected_routes ?? []);
-            message("Caja de empalme agregada correctamente");
+            const texto = "Caja de empalme agregada correctamente";
+            emits("created", object, currentObject.value.selected_routes ?? [], texto);
+            if (!oyenteCreated) message(texto);
         }
         if (props.inDialog) {
             currentObject.value = object;

@@ -1,5 +1,5 @@
 <template>
-    <q-btn round dense icon="mdi-account" color="primary" @click="dialog = true"
+    <q-btn v-if="!ocultarBoton" round dense icon="mdi-account" color="primary" @click="dialog = true"
         ><q-tooltip> Administrar clientes </q-tooltip></q-btn
     >
     <q-dialog
@@ -363,6 +363,10 @@ const props = defineProps({
 const emits = defineEmits(["change"]);
 
 const $q = useQuasar();
+
+// #2397: bandera de visibilidad puesta por la vista (config mapared.ocultar_administrar_clientes).
+const ocultarBoton =
+    document.getElementById("mapared-banderas")?.dataset.ocultarAdministrarClientes === "1";
 
 const dialog = ref(false);
 const selectedLoading = ref(false);

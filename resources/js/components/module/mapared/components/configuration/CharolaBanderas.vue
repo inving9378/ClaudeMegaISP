@@ -9,10 +9,12 @@
             <span v-else class="mr-ban__sub">Clic en un cable para ver sus buffers y en un buffer para ver sus hilos.</span>
             <span class="mr-ban__leyenda">
                 <i class="mr-ban__muestra"></i>hilo fusionado
+                <span class="mr-ban__medias" aria-hidden="true">◐</span>buffer a medias
                 <template v-for="c in leyenda" :key="c.calidad"><i class="mr-ban__rombo" :class="`mr-ban__rombo--${c.calidad}`"></i>{{ c.texto }}</template>
             </span>
             <template v-if="hasEdit">
                 <menu-route class="mr-ban__agregar" :layer="layer" :current-input="nueva" :inputs="inputs" :selected-routes="routes" label="Agregar cable" elegir-lado dense @update="(d) => emit('update', d)" />
+                <q-btn flat dense no-caps color="primary" icon="account_tree" label="Conectar varios hilos" class="mr-ban__varios" :disable="routes.length < 2" @click="variosAbierto = true"><q-tooltip>Buffer completo o rango de hilos (con desfase) entre dos cables</q-tooltip></q-btn>
                 <q-btn flat dense no-caps color="primary" class="mr-ban__capacidad" :label="capacidadEntradas ? `Capacidad: ${capacidadEntradas}` : 'Capacidad'">
                     <q-tooltip>Capacidad de entradas de la caja (opcional, solo avisa)</q-tooltip>
                     <q-popup-edit :model-value="capacidadEntradas" buttons label-set="Guardar" label-cancel="Cancelar" v-slot="scope" @save="guardarCapacidad">
@@ -22,12 +24,27 @@
             </template>
             <span v-if="excedida" class="mr-ban__aviso" role="status"><q-icon name="warning" /> {{ routes.length }} entradas en una caja de capacidad {{ capacidadEntradas }}</span>
             <q-btn flat dense no-caps color="primary" label="Cerrar todo" :disable="!abiertas.length" @click="emit('update:abiertas', [])" />
+            <!-- #2456: en la fila de herramientas, no encima del dibujo (tapaba la esquina de la tarjeta de arriba a la derecha). -->
+            <barra-zoom v-if="zoomActivo && (routes.length || splitters.length)" class="mr-barra-zoom--en-fila" :zoom="zl.zoom.value" :min="ZOOM_MIN" :max="ZOOM_MAX" @cambiar="zl.cambiar" @cien="zl.zoomEn(1)" @ajustar="zl.ajustar" />
         </div>
 
         <div v-if="!routes.length && !splitters.length" class="mr-ban__vacio">Esta caja aún no tiene cables. Usa «Agregar cable» o las entradas de la izquierda y de la derecha.</div>
 
         <!-- #2231: el lienzo crece hasta lo dibujado (un splitter movido abajo y sus líneas no se recortan). -->
-        <div v-else ref="lienzo" class="mr-ban__columnas" :class="{ 'mr-ban__columnas--splitter': splitters.length }" :style="altoLienzo ? { minHeight: `${altoLienzo}px` } : null">
+        <!-- #2456: marco del zoom (solo con la clave): recorta y recibe rueda, pinza y arrastre desde el fondo. -->
+        <div
+            v-else
+            ref="vistaZoom"
+            class="mr-zoom-vista"
+            :class="{ 'mr-zoom-vista--activa': zoomActivo, 'mr-zoom-vista--moviendo': zl.moviendo.value }"
+            :style="zoomActivo ? { height: `${altoVista}px` } : null"
+            @pointerdown="zoomActivo && zl.alPulsar($event)"
+            @pointermove="zoomActivo && zl.alMoverDedo($event)"
+            @pointerup="zoomActivo && zl.alSoltarDedo($event)"
+            @pointercancel="zoomActivo && zl.alSoltarDedo($event)"
+            @wheel="zoomActivo && zl.alRueda($event)"
+        >
+        <div ref="lienzo" class="mr-ban__columnas" :class="{ 'mr-ban__columnas--splitter': splitters.length }" :style="[altoLienzo ? { minHeight: `${altoLienzo}px` } : null, zoomActivo ? zl.estilo.value : null]">
             <lineas-banderas :lineas="trazos" :movidos="movidos" :has-edit="hasEdit" @alto="(v) => (altoLienzo = v)" @editar="(l) => acciones.editar(l)" @eliminar="(l) => acciones.eliminar(l)" />
             <div
                 v-for="lado in LADOS"
@@ -39,14 +56,30 @@
                 @drop.prevent="soltarEntrada($event, lado)"
             >
                 <!-- Cada entrada abre hacia el centro la bandera del cable (#2154): datos · buffer · hilos. -->
-                <div v-for="(e, i) in vista[lado]" :key="e.route_id" class="mr-ban__entrada" :class="`mr-ban__entrada--${lado}`" :data-route="e.route_id">
+                <div v-for="(e, i) in vista[lado]" :key="e.route_id" class="mr-ban__entrada" :class="[`mr-ban__entrada--${lado}`, { 'mr-ban__entrada--resaltada': resaltadas.has(e.route_id) }]" :data-route="e.route_id">
                     <div class="mr-ban__cable" :class="{ 'mr-ban__cable--abierto': e.abierto }" :data-ancla="e.route_id" data-suelta :data-route="e.route_id">
                         <span v-if="puedeJalar('cable', e)" class="mr-ban__punta mr-ban__punta--cable" title="Jalar: lleva el cable completo" @pointerdown.stop.prevent="jalar($event, { route_id: e.route_id, buffer: null, n: null }, GRIS)"></span>
                         <button type="button" class="mr-ban__tarjeta" :aria-expanded="e.abierto" :title="distancia(e.cable)" @click="emit('update:abiertas', alternarCable(abiertas, e.route_id))">
                             <span class="mr-ban__entradaNum">Entrada {{ e.input }}</span>
                             <span class="mr-ban__nombre" :title="e.nombre">{{ e.nombre }}</span>
                             <span class="mr-ban__sub">{{ e.total }} hilos</span>
+                            <span class="mr-ban__dist" aria-label="Distancias del cable">
+                                <span v-for="d in distancias(e.cable)" :key="d.etiqueta" class="mr-ban__distDato"><b>{{ d.valor }}</b><small>{{ d.etiqueta }}</small></span>
+                            </span>
+                            <!-- #2318: con la caja cerrada se ve qué queda sin fusionar y qué buffers van a medias. -->
+                            <span v-if="pendientes.get(e.route_id)" class="mr-ban__pendientes">
+                                <span class="mr-ban__libres">{{ pendientes.get(e.route_id).libres ? `${pendientes.get(e.route_id).libres} sin fusionar` : "Sin hilos libres" }}</span>
+                                <span
+                                    v-for="b in pendientes.get(e.route_id).buffers"
+                                    :key="b.clave"
+                                    class="mr-ban__chip"
+                                    :class="{ 'mr-ban__chip--medias': b.medias }"
+                                    :title="`Buffer ${b.nombre}: ${b.libres} de ${b.total} sin fusionar${b.medias ? ' (a medias)' : ' (sin usar)'}`"
+                                ><span v-if="b.medias" class="mr-ban__medias" aria-label="A medias">◐</span>B{{ b.nombre }}: {{ b.libres }}</span>
+                            </span>
                         </button>
+                        <!-- #2455: abre la caja del otro lado del cable en lugar de esta, con el cable resaltado. -->
+                        <ir-otro-extremo v-if="irOtroExtremo" :destinos="destinosDeEntrada(extremos, e.route_id)" @ir="(d, ancla) => irA(e, d, ancla)" />
                         <div v-if="hasEdit" class="mr-ban__acciones mr-ban__colocar">
                             <span class="mr-ban__asa" draggable="true" title="Arrastrar para cambiar de lugar o de lado" @dragstart="tomarEntrada($event, e.route_id)" @dragend="arrastrada = null"><q-icon name="drag_indicator" size="16px" /></span>
                             <q-btn flat round dense size="7px" color="primary" icon="arrow_upward" :aria-label="`Subir la entrada ${e.input}`" :disable="guardando || i === 0" @click="colocar(paso(cols, e.route_id, -1))"><q-tooltip>Subir</q-tooltip></q-btn>
@@ -100,24 +133,41 @@
                     :has-edit="hasEdit"
                     :umbrales="umbrales"
                     :lugar="movidos[s.id] ?? s"
+                    :por-ligar="porLigar"
+                    :franja="franjaDrops"
+                    @ligar="(salida, cliente) => acciones.ligar(salida, cliente)"
                     @mover="(l) => (movidos = { ...movidos, [s.id]: l })"
                     @soltar="(l) => guardarLugar(s.id, l)"
                     @cancelar="olvidarLugar(s.id)"
                     @punto="(p) => jalar(p.evento, { puerto: p.puerto }, p.color)"
                     @editar="(f) => acciones.editar(f)"
                     @eliminar="(f) => acciones.eliminar(f)"
+                    @editar-splitter="editarSplitter(s.id)"
+                    @invertir="acciones.invertir(equipoDe(s.id))"
+                    @eliminar-splitter="acciones.quitarSplitter(s)"
                 >
                     <template #acciones>
                         <span class="mr-ban__acciones"><change-connections-state :ports="s.puertos" size="6px" /></span>
                     </template>
+                    <!-- #2334: notas del puerto del splitter, con el mismo guardado que «Equipos y puertos». -->
+                    <template #nota="{ puerto }">
+                        <port-note-component v-if="hasEdit || puerto.port.note" :object="puerto.port" :has-edit="hasEdit" @save="(nota) => (puerto.port.note = nota)" />
+                    </template>
                     <!-- #2320: la misma bandera de cliente de la caja de servicio, con sus mismos botones. -->
                     <template #cliente="{ salida, lado }">
-                        <client-component :device="salida.cliente.device" :potencia="salida.cliente.port.potencia" :has-edit="hasEdit" :bandera="lado" @update="(d) => emit('update', d)" />
+                        <client-component :device="salida.cliente.device" :potencia="salida.cliente.port.potencia" :has-edit="hasEdit" :bandera="lado" @update="(d) => emit('update', d)" @desconectar="acciones.desligar(salida)" />
                     </template>
                 </splitter-bandera>
             </div>
         </div>
+        </div>
 
+        <!-- #2423: franja de drops en la parte baja del lienzo (apagada por defecto). -->
+        <franja-drops :has-edit="hasEdit" :layer-id="layer?.id ?? null" :libres="libresTotal" :tipicas="completa?.perdida_splitter_db" :por-ligar="porLigar" @update="(d) => emit('update', d)" @desconectar="(salida) => acciones.desligar(salida)" />
+        <!-- #2333: el mismo formulario (y guardado) de «Equipos y puertos». -->
+        <form-splitter-component ref="formSplitter" sin-boton :object="porEditar" @updated="(d) => emit('update', d)" />
+        <!-- #2367: «Conectar varios hilos» (buffer completo o rango con desfase). -->
+        <conectar-varios-hilos v-if="hasEdit" :show="variosAbierto" :layer="layer" @cerrar="variosAbierto = false" @update="(d) => emit('update', d)" @conectado="variosListo" />
         <acciones-fusion ref="acciones" :layer="layer" :modo="modo" destinos=".mr-ban [data-suelta]" @update="(d) => emit('update', d)" />
     </div>
 </template>
@@ -125,19 +175,28 @@
 <script setup>
 // #2151 / #2169 (etapas 1 y 2 de #2150) — cables como tarjeta, banderas desplegables y fusión por arrastre. El cálculo
 // vive en helper/banderasCaja.js; las líneas en LineasBanderas y las escrituras en AccionesFusion.
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import axios from "axios";
 import CutFiber from "../others/CutFiber.vue";
 import ChangeConnectionsState from "../others/ChangeConnectionsState.vue";
 import AccionesFusion from "./AccionesFusion.vue";
+import ConectarVariosHilos from "./ConectarVariosHilos.vue";
 import LineasBanderas from "./LineasBanderas.vue";
 import BanderaCable from "../BanderaCable.vue";
 import MenuRoute from "../others/MenuRoute.vue";
 import SplitterBandera from "./SplitterBandera.vue";
+import FranjaDrops from "./FranjaDrops.vue";
+import IrOtroExtremo from "../others/IrOtroExtremo.vue";
+import BarraZoom from "../others/BarraZoom.vue";
+import { ZOOM_MAX, ZOOM_MIN, useZoomLienzo } from "../../helper/useZoomLienzo";
+import { destinosDeEntrada } from "../../helper/rutaCajas";
+import FormSplitterComponent from "../devices/FormSplitterComponent.vue";
 import ClientComponent from "../devices/ClientComponent.vue";
-import { hilosASplitter, lineasSplitter, tarjetasSplitter } from "../../helper/splitterBanderas";
+import PortNoteComponent from "../PortNoteComponent.vue";
+import { clientesPorLigar, hilosASplitter, lineasSplitter, tarjetasSplitter } from "../../helper/splitterBanderas";
 import { colorPorNumero } from "../../../../../helpers/coloresFibra";
-import { UMBRALES_DB, alternarCable, banderas, conLuz, elegirBuffer, lineas } from "../../helper/banderasCaja";
+import { leerListasDelUsuario } from "../../helper/rutasEncendidasMapa";
+import { UMBRALES_DB, alternarCable, banderas, claveCable, conLuz, elegirBuffer, estiloBuffersCerrados, lineas, pendientesDeCable } from "../../helper/banderasCaja";
 import { AYUDA_MODO, MODOS, empalmesComoConexiones, resumenCables } from "../../helper/fusionesCaja";
 import { capacidadEntradas, connections, devices, inputs, routes, isAvaiableConnection } from "../../../../../composables/useMapConnections";
 import { OTRO_LADO, columnas, mover, paso, siguienteEntrada } from "../../helper/colocacionEntradas";
@@ -158,11 +217,16 @@ const props = defineProps({
 });
 const emit = defineEmits(["update", "update:abiertas"]);
 
+// #2423: clave mapared.franja_drops_enabled (la entrega LeafletMapRed con provide).
+const franjaDrops = inject("franjaDropsEnabled", false);
+
 const LADOS = ["izq", "der"];
 
 const todas = computed(() => [...connections.value, ...empalmesComoConexiones(props.completa, routes.value)]);
 const umbrales = computed(() => props.completa?.calidad_empalme_db ?? UMBRALES_DB);
 const splitters = computed(() => tarjetasSplitter(devices.value, routes.value, todas.value, props.charolaId, props.completa?.perdida_splitter_db));
+const libresTotal = computed(() => splitters.value.reduce((n, s) => n + s.salidas.filter((p) => p.libre || !p.cliente).length, 0));
+const porLigar = computed(() => clientesPorLigar(devices.value, connections.value, props.charolaId));
 const aSplitter = computed(() => hilosASplitter(devices.value, routes.value, todas.value));
 // #2176 — sentido de la luz (solo si la ruta llega a una OLT). Se pide al abrir y cuando cambian uniones o cortes.
 const pasos = ref([]);
@@ -170,6 +234,15 @@ const firma = computed(() => {
     const cortes = routes.value.flatMap((r) => (r.fibers ?? []).filter((f) => f.current_cut).map((f) => f.id));
     return `${props.layer?.id}|${connections.value.map((c) => c.id).join()}|${cortes.join()}`;
 });
+// #2475 — con rutas encendidas, la luz de la caja se limita a ellas (un puerto encendido = un hilo, no todo el cable).
+const rutasEncendidas = () => {
+    try {
+        const usuario = document.querySelector('meta[name="user-id"]')?.content;
+        return [...new Set(leerListasDelUsuario(window.localStorage, usuario).flatMap((l) => l.ids))].slice(0, 12);
+    } catch (e) {
+        return [];
+    }
+};
 let pedido = 0;
 watch(
     firma,
@@ -178,7 +251,7 @@ watch(
         let nuevos = [];
         if (props.layer?.id && connections.value.length) {
             try {
-                nuevos = (await axios.get(`/mapa-red/api/rutas-encendidas/caja/${props.layer.id}/pasos`)).data?.pasos ?? [];
+                nuevos = (await axios.get(`/mapa-red/api/rutas-encendidas/caja/${props.layer.id}/pasos`, { params: { rutas: rutasEncendidas() } })).data?.pasos ?? [];
             } catch (e) {
                 nuevos = []; // sin respuesta las líneas quedan fijas
             }
@@ -188,16 +261,20 @@ watch(
     { immediate: true }
 );
 const trazos = computed(() =>
-    conLuz(
-        [
-            ...lineas(routes.value, todas.value, props.abiertas, umbrales.value),
-            ...lineasSplitter(splitters.value, routes.value, todas.value, props.abiertas, umbrales.value),
-        ],
-        routes.value,
-        pasos.value
+    estiloBuffersCerrados(
+        conLuz(
+            [
+                ...lineas(routes.value, todas.value, props.abiertas, umbrales.value),
+                ...lineasSplitter(splitters.value, routes.value, todas.value, props.abiertas, umbrales.value),
+            ],
+            routes.value,
+            pasos.value
+        ),
+        props.abiertas
     )
 );
 const resumen = computed(() => resumenCables(routes.value, todas.value));
+const pendientes = computed(() => new Map([...resumen.value].map(([id, c]) => [id, pendientesDeCable(c)])));
 const leyenda = computed(() => [
     { calidad: "buena", texto: `≤ ${umbrales.value.buena_max} dB` },
     { calidad: "regular", texto: `≤ ${umbrales.value.regular_max} dB` },
@@ -276,10 +353,25 @@ const guardarLugar = async (id, lugar) => {
     }
 };
 
+// ── #2333 — administrar el splitter ──────────────────────────────────────────
+const equipoDe = (id) => devices.value.find((d) => d.id === id);
+const formSplitter = ref(null);
+const porEditar = ref(null);
+const editarSplitter = async (id) => {
+    const d = equipoDe(id);
+    // Copia de `data`: el formulario escribe en ella la relación y «Cancelar» no debe cambiar lo que se ve.
+    porEditar.value = { ...d, data: { ...d.data } };
+    await nextTick();
+    formSplitter.value.abrir();
+};
+
 // ── Fusionar por arrastre ────────────────────────────────────────────────────
 const GRIS = "#78909c";
 const modo = ref("buffer");
 const acciones = ref(null);
+// #2367 — «Conectar varios hilos»: el aviso con «Deshacer» es el mismo de las demás fusiones.
+const variosAbierto = ref(false);
+const variosListo = (r) => (r.error ? acciones.value.avisar(r.error) : acciones.value.avisar(`${r.n} hilo${r.n === 1 ? "" : "s"} conectado${r.n === 1 ? "" : "s"}.`, r.ids, "quitar"));
 const jalar = (e, origen, color) => acciones.value.empezar(e, origen, color);
 /** La punta sale solo donde el modo elegido puede llevar algo libre. */
 const puedeJalar = (nivel, e, b = null, h = null) => {
@@ -288,6 +380,86 @@ const puedeJalar = (nivel, e, b = null, h = null) => {
     const c = resumen.value.get(e.route_id);
     return !!(nivel === "cable" ? c?.libres : c?.buffers.get(b.clave)?.libres);
 };
+
+// ── #2456 — zoom del lienzo (clave MAPARED_CAJA_ZOOM; viaja en la lectura `completa`). Misma pieza en las dos cajas. ──
+const zoomActivo = computed(() => !!props.completa?.caja_zoom);
+const vistaZoom = ref(null);
+const altoVista = ref(480);
+// Fondo = donde no hay tarjeta, bandera, hilo, fusión, latiguillo ni drop: ahí arrastrar mueve el dibujo.
+const esFondoZoom = (t) => t === vistaZoom.value || t === lienzo.value || !!t?.matches?.(".mr-ban__columna, .mr-ban__entrada, .mr-ban__splitters");
+// Una lista con scroll propio (hilos de una bandera) conserva su rueda.
+const noRuedaZoom = (t) => !!t?.closest?.(".mr-band__lista, textarea, select");
+const zl = useZoomLienzo({ vista: vistaZoom, lienzo, esFondo: esFondoZoom, noRueda: noRuedaZoom });
+const medirVista = () => {
+    if (!vistaZoom.value) return;
+    const top = Math.max(0, vistaZoom.value.getBoundingClientRect().top);
+    altoVista.value = Math.max(320, Math.round(window.innerHeight - top - 16));
+};
+// Al abrir la caja (o cambiar de charola / de caja) vuelve a «Ajustar a pantalla»; el zoom no se guarda.
+let pedidoAjuste = 0;
+const ajustarAlAbrir = async () => {
+    const n = ++pedidoAjuste;
+    zl.reiniciar();
+    if (!zoomActivo.value) return;
+    await nextTick();
+    medirVista();
+    for (let i = 0; i < 30 && n === pedidoAjuste; i++) {
+        await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 60)));
+        if (zl.ajustar()) return;
+    }
+};
+watch(() => [zoomActivo.value, props.layer?.id, props.charolaId, routes.value.length > 0 || splitters.value.length > 0], ajustarAlAbrir, { immediate: true });
+const alRedimensionar = () => zoomActivo.value && medirVista();
+onMounted(() => window.addEventListener("resize", alRedimensionar));
+onBeforeUnmount(() => window.removeEventListener("resize", alRedimensionar));
+
+// ── #2455 — «Ir al otro extremo» (clave MAPARED_CAJA_IR_OTRO_EXTREMO; viaja en la lectura `completa`) ──
+const rutaCajas = inject("rutaCajas", null);
+const irOtroExtremo = computed(() => !!props.completa?.caja_ir_otro_extremo && !!rutaCajas);
+const extremos = ref(null);
+let pedidoExtremos = 0;
+const cargarExtremos = async () => {
+    const n = ++pedidoExtremos;
+    if (!irOtroExtremo.value || !props.layer?.id) {
+        extremos.value = null;
+        return;
+    }
+    try {
+        const { data } = await axios.get(`/mapa-red/api/cajas/${props.layer.id}/otros-extremos`);
+        if (n === pedidoExtremos) extremos.value = data?.entradas ?? {};
+    } catch (e) {
+        if (n === pedidoExtremos) extremos.value = {}; // sin respuesta: los botones quedan «sin dato»
+    }
+};
+watch(() => [irOtroExtremo.value, props.layer?.id, routes.value.map((r) => r.route_id).join(",")], cargarExtremos, { immediate: true });
+const irA = (e, destino, ancla) => rutaCajas?.saltar(destino, { desde: props.layer, cableId: e.cable?.id, ancla });
+// Al llegar con «Ir al otro extremo», el mismo cable queda abierto y resaltado unos segundos.
+const resaltadas = computed(() => {
+    const r = rutaCajas?.estado.resaltar;
+    if (!r || r.layerId !== props.layer?.id) return new Set();
+    return new Set(routes.value.filter((x) => Number(x.id) === r.cableId).map((x) => x.route_id));
+});
+watch(
+    resaltadas,
+    async (ids) => {
+        if (!ids.size) return;
+        const faltan = [...ids].map(claveCable).filter((k) => !props.abiertas.includes(k));
+        if (faltan.length) emit("update:abiertas", [...props.abiertas, ...faltan]);
+        await nextTick();
+        // #2456: con zoom el dibujo no se desplaza con scroll: se centra el cable dentro del marco.
+        setTimeout(() => {
+            const el = document.querySelector(".mr-ban__entrada--resaltada");
+            if (!el) return;
+            if (zoomActivo.value) zl.centrarElemento(el.querySelector(".mr-ban__cable") ?? el);
+            else el.scrollIntoView({ block: "center", behavior: "smooth" });
+        }, zoomActivo.value ? 900 : 250);
+        const r = rutaCajas.estado.resaltar;
+        setTimeout(() => {
+            if (rutaCajas.estado.resaltar === r) rutaCajas.estado.resaltar = null;
+        }, 8000);
+    },
+    { immediate: true }
+);
 
 const vista = computed(() => {
     const v = banderas(routes.value, todas.value, props.abiertas);
@@ -325,16 +497,20 @@ const atributos = (e, clave, n = null) => ({
     "data-n": n,
 });
 const filasBuffer = (e) =>
-    e.buffers.map((b) => ({
-        clave: b.clave,
-        nombre: b.nombre,
-        color: colorPorNumero(b.color).hex,
-        total: b.fusionados ? `${b.fusionados}/${b.total}` : b.total,
-        jalable: puedeJalar("buffer", e, b),
-        motivo: OTRO_MODO("buffer"),
-        fibras: b.fibras,
-        atributos: { ...atributos(e, b.clave), class: "mr-ban__buffer" },
-    }));
+    e.buffers.map((b) => {
+        const libres = resumen.value.get(e.route_id)?.buffers.get(b.clave)?.libres ?? 0;
+        const conteo = b.fusionados ? `${b.fusionados}/${b.total}` : `${b.total}`;
+        return {
+            clave: b.clave,
+            nombre: b.nombre,
+            color: colorPorNumero(b.color).hex,
+            total: libres ? `${conteo} · ${libres} ${libres === 1 ? "libre" : "libres"}` : conteo,
+            jalable: puedeJalar("buffer", e, b),
+            motivo: OTRO_MODO("buffer"),
+            fibras: b.fibras,
+            atributos: { ...atributos(e, b.clave), class: ["mr-ban__buffer", { "mr-ban__buffer--medias": libres && libres < b.total }] },
+        };
+    });
 const filasHilo = (e) => {
     const b = elegido(e);
     return (b?.hilos ?? []).map((h) => ({
@@ -349,6 +525,13 @@ const filasHilo = (e) => {
     }));
 };
 
+// Mismos tres datos que mostraba el panel lateral de la entrada (#2418), en metros con dos decimales; sin dato, «—».
+const metros = (v) => (v === null || v === undefined || v === "" || isNaN(Number(v)) ? "—" : `${Number(v).toFixed(2)} m`);
+const distancias = (c) => [
+    { etiqueta: "Total", valor: metros(c.distance) },
+    { etiqueta: "Calculada", valor: metros(c.calculate_distance) },
+    { etiqueta: "Real", valor: metros(c.real_distance) },
+];
 const distancia = (c) => `Distancia total: ${c.distance ?? "—"} m · calculada: ${c.calculate_distance ?? "—"} m · real: ${c.real_distance ?? "—"} m`;
 </script>
 
@@ -366,14 +549,24 @@ const distancia = (c) => `Distancia total: ${c.distance ?? "—"} m · calculada
 .mr-ban__columna { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding-top: 10px; grid-row: 1; }
 .mr-ban__columna--izq { grid-column: 1; }
 .mr-ban__columna--der { grid-column: -2; }
-/* #2231: 156 px = bloque izquierdo (relación, típica, IN) + dB y número de cada puerto (SplitterBandera usa la mitad, MEDIO).
+/* #2231: 178 px = bloque izquierdo (relación, típica, IN) + dB y número de cada puerto y el hueco de la nota del puerto (#2334)
+   (SplitterBandera usa la mitad, MEDIO).
    #2320: a eso se suman 380 px para las banderas de cliente (ANCHO_LADO en SplitterBandera). */
-.mr-ban__columnas--splitter { grid-template-columns: minmax(128px, 1fr) 536px minmax(128px, 1fr); gap: clamp(24px, 3vw, 110px); }
-.mr-ban__splitters > .mr-spl { width: 156px; align-self: flex-start; margin-right: 380px; }
+.mr-ban__columnas--splitter { grid-template-columns: minmax(128px, 1fr) 558px minmax(128px, 1fr); gap: clamp(24px, 3vw, 110px); }
+.mr-ban__splitters > .mr-spl { width: 178px; align-self: flex-start; margin-right: 380px; }
 .mr-ban__splitters > .mr-spl--left { align-self: flex-end; margin-right: 0; margin-left: 380px; }
 .mr-ban__columnas--splitter .mr-ban__cable { flex-basis: 160px; }
 .mr-ban__splitters { grid-column: 2; grid-row: 1; display: flex; flex-direction: column; gap: 14px; min-width: 0; padding-top: 10px; }
 .mr-ban__entrada { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+/* #2456 — marco del zoom: recorta el dibujo; se arrastra desde el fondo. */
+.mr-zoom-vista--activa { position: relative; overflow: hidden; touch-action: none; border: 1px solid var(--ban-borde, #e0e0e0); border-radius: 8px; cursor: grab; }
+/* #2640 — la capa se promueve SOLO mientras se arrastra: fija, Chrome la rasterizaba a una escala y el texto con zoom
+   ≠ 100 % (caja de servicio con splitter y clientes) quedaba borroso hasta que un hover lo repintaba. */
+.mr-zoom-vista--moviendo .mr-ban__columnas { will-change: transform; }
+.mr-zoom-vista--moviendo, .mr-zoom-vista--moviendo * { cursor: grabbing !important; user-select: none; }
+/* #2455 — el cable con el que se llegó desde otra caja. */
+.mr-ban__entrada--resaltada .mr-ban__cable { box-shadow: 0 0 0 3px #ffb300; animation: mr-ban-resalta 1.2s ease-in-out 3; }
+@keyframes mr-ban-resalta { 50% { box-shadow: 0 0 0 6px rgba(255, 179, 0, 0.35); } }
 .mr-ban__entrada--der { flex-direction: row-reverse; }
 .mr-ban__colocar { justify-content: flex-end; padding: 0 6px; }
 .mr-ban__asa { margin-right: auto; display: inline-flex; color: var(--ban-sub); cursor: grab; }
@@ -384,6 +577,17 @@ const distancia = (c) => `Distancia total: ${c.distance ?? "—"} m · calculada
 .mr-ban__tarjeta { display: flex; flex-direction: column; width: 100%; min-width: 0; padding: 6px 10px 2px; border: 0; background: none; color: inherit; text-align: left; cursor: pointer; }
 .mr-ban__entradaNum { font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--ban-azul); }
 .mr-ban__tarjeta .mr-ban__nombre { flex: none; font-weight: 600; font-size: 13px; }
+.mr-ban__dist { display: flex; gap: 8px; margin-top: 3px; padding-top: 3px; border-top: 1px solid var(--ban-sub); font-size: 11px; line-height: 1.2; }
+.mr-ban__distDato { display: flex; flex-direction: column; }
+.mr-ban__distDato b { font-weight: 600; }
+.mr-ban__distDato small { color: var(--ban-sub); font-size: 10px; }
+.mr-ban__pendientes { display: flex; flex-wrap: wrap; gap: 3px; padding: 2px 0 1px; font-size: 11px; line-height: 1.4; }
+.mr-ban__libres { flex-basis: 100%; font-weight: 600; }
+.mr-ban__chip { display: inline-flex; align-items: center; gap: 2px; padding: 0 4px; border: 1px dashed var(--ban-borde); border-radius: 4px; color: var(--ban-sub); white-space: nowrap; }
+.mr-ban__chip--medias { border: 1px solid #ffb300; background: #ffb30033; color: var(--ban-fg); font-weight: 600; }
+.mr-ban__medias { color: #e65100; }
+[data-layout-mode="dark"] .mr-ban__medias { color: #ffb300; }
+.mr-ban .mr-ban__buffer--medias .mr-band__etiqueta::after { content: " ◐"; color: #ef6c00; }
 .mr-ban__nombre { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mr-ban__acciones { flex: none; display: flex; align-items: center; gap: 3px; }
 .mr-ban__acciones .q-btn { min-height: 1.8em; min-width: 1.8em; }
@@ -403,7 +607,13 @@ const distancia = (c) => `Distancia total: ${c.distance ?? "—"} m · calculada
 [data-layout-mode="dark"] .mr-ban__modos .q-btn:not(.bg-primary) *:not(#_) { color: var(--text-primary) !important; }
 /* La bandera compartida mide 640 px en el site; aquí cabe en media pantalla y en la derecha va en espejo. */
 .mr-ban .mr-ban__bandera { flex: 1 1 0; min-width: 0; max-width: 560px; width: auto; }
-.mr-ban__entrada--der .mr-band__cuerpo { flex-direction: row-reverse; }
+/* #2414: en espejo con `order` y no con row-reverse. Con row-reverse, si la bandera no cabía, lo que sobraba se
+   recortaba por el lado de los buffers (sin punto de color, un «12» suelto, sin hilos); así sobra por el lado de «Datos». */
+@media (min-width: 1366px) {
+    .mr-ban__entrada--der .mr-band__col--datos { order: 3; }
+    .mr-ban__entrada--der .mr-band__col--buffers { order: 2; }
+    .mr-ban__entrada--der .mr-band__col--hilos { order: 1; }
+}
 .mr-ban__entrada--der .mr-band__col + .mr-band__col { border-left: 0; border-right: 1px solid var(--band-borde); }
 .mr-ban .mr-band__col--datos { width: 92px; padding: 6px; }
 .mr-ban .mr-band__col--buffers { width: auto; flex: 1 1 0; }

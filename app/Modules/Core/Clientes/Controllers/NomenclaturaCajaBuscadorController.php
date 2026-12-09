@@ -14,7 +14,8 @@ class NomenclaturaCajaBuscadorController extends Controller
         $r = $servicio->buscar(
             $request->query('q'),
             (int) $request->query('page', 1),
-            (int) $request->query('limite', 20)
+            (int) $request->query('limite', 20),
+            $request->filled('client_id') ? (int) $request->query('client_id') : null
         );
         // #1956: la ficha muestra la nomenclatura que el cliente ya tiene (aunque su caja esté en Proyectos).
         if ($request->filled('client_id')) {

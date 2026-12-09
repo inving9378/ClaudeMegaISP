@@ -21,7 +21,8 @@
         { "name": "mapa_red_equipos_catalogo_manage", "description": "Gestionar el catálogo de equipos del Mapa de Red (marcas, modelos y plantillas de puertos)" },
         { "name": "mapa_red_medicion_registrar", "description": "Mapa de Red: registrar y corregir sus propias mediciones de potencia (técnicos; no edita el mapa)" },
         { "name": "mapa_red_medicion_marcar_dudosa", "description": "Mapa de Red: ver todas las mediciones de potencia y marcarlas como dudosas (supervisor)" },
-        { "name": "mapa_red.clientes_sin_ubicacion.ver", "description": "Mapa de Red: ver y exportar los clientes sin ubicación de las rutas encendidas" }
+        { "name": "mapa_red.clientes_sin_ubicacion.ver", "description": "Mapa de Red: ver y exportar los clientes sin ubicación de las rutas encendidas" },
+        { "name": "mapared.zona_cobertura.view", "description": "Ver solo las zonas de cobertura publicadas y consultar cobertura por dirección (sin el mapa de red)" }
     ],
 
     "menu": [
@@ -36,6 +37,12 @@
                 { "label": "Catálogos", "url": "/mapa-red/catalogos", "permission": "mapa_red_catalogo_view" },
                 { "label": "Catálogo de equipos", "url": "/mapa-red/equipos-catalogo", "permission": "mapa_red_equipos_catalogo_manage" }
             ]
+        },
+        {
+            "label": "ZONAS DE COBERTURA",
+            "icon": "map",
+            "permission": "mapared.zona_cobertura.view",
+            "url": "/zonas-cobertura"
         }
     ],
 
@@ -58,7 +65,37 @@
             "description": "Pantalla del módulo Mapa de Red",
             "scope": "mapa_red.read",
             "permission": "mapa_red_view"
-        }
+        },
+        { "method": "GET", "path": "/mapa-red/api/arbol/conteos", "description": "Mapa de Red: arbol.conteos", "scope": "mapa_red.read", "permission": "mapa_red_view" },
+        { "method": "GET", "path": "/mapa-red/api/arbol/grupos", "description": "Mapa de Red: arbol.grupos", "scope": "mapa_red.read", "permission": "mapa_red_view" },
+        { "method": "GET", "path": "/mapa-red/api/arbol/grupos/{agrupar}/{grupo}/elementos", "description": "Mapa de Red: arbol.elementos", "scope": "mapa_red.read", "permission": "mapa_red_view" },
+        { "method": "GET", "path": "/mapa-red/api/arbol/hijos", "description": "Mapa de Red: arbol.hijos", "scope": "mapa_red.read", "permission": "mapa_red_view" },
+        { "method": "GET", "path": "/mapa-red/api/buscar", "description": "Mapa de Red: buscar", "scope": "mapa_red.read", "permission": "mapa_red_view" },
+        { "method": "GET", "path": "/mapa-red/api/cables/{cable}/hilos", "description": "Mapa de Red: hilos.por-cable", "scope": "mapa_red.read", "permission": "mapa_red_view" },
+        { "method": "GET", "path": "/mapa-red/api/cajas/auditoria", "description": "Mapa de Red: cajas.auditoria", "scope": "mapa_red.read", "permission": "mapa_red_view" },
+        { "method": "GET", "path": "/mapa-red/api/cajas/pendientes-nombre", "description": "Mapa de Red: cajas.pendientes-nombre", "scope": "mapa_red.read", "permission": "mapa_red_view" },
+        { "method": "GET", "path": "/mapa-red/api/cajas/qr/{codigo}", "description": "Mapa de Red: cajas.qr", "scope": "mapa_red.read", "permission": "mapa_red_view" },
+        { "method": "GET", "path": "/mapa-red/api/cajas/trazabilidad-lote", "description": "Mapa de Red: cajas.trazabilidad-lote", "scope": "mapa_red.read", "permission": "mapa_red_view" },
+        { "method": "GET", "path": "/mapa-red/api/cajas/{layerId}/completa", "description": "Mapa de Red: cajas.completa", "scope": "mapa_red.read", "permission": "mapa_red_view" },
+        { "method": "GET", "path": "/mapa-red/api/cajas/{layerId}/ficha", "description": "Mapa de Red: cajas.ficha", "scope": "mapa_red.read", "permission": "mapa_red_view" },
+        { "method": "GET", "path": "/mapa-red/api/cajas/{layerId}/mediciones", "description": "Mapa de Red: cajas.mediciones", "scope": "mapa_red.read", "permission": "mapa_red_view" },
+        { "method": "GET", "path": "/mapa-red/api/cajas/{layerId}/modelo", "description": "Mapa de Red: cajas.modelo", "scope": "mapa_red.read", "permission": "mapa_red_view" },
+        { "method": "GET", "path": "/mapa-red/api/cajas/{layerId}/nomenclatura", "description": "Mapa de Red: cajas.nomenclatura", "scope": "mapa_red.read", "permission": "mapa_red_view" },
+        { "method": "GET", "path": "/mapa-red/api/cajas/{layerId}/presupuesto", "description": "Mapa de Red: cajas.presupuesto", "scope": "mapa_red.read", "permission": "mapa_red_view" },
+        { "method": "GET", "path": "/mapa-red/api/cajas/{layerId}/propuesta-nombre", "description": "Mapa de Red: cajas.propuesta-nombre", "scope": "mapa_red.read", "permission": "mapa_red_view" },
+        { "method": "GET", "path": "/mapa-red/api/cajas/{layerId}/sugerir-libre", "description": "Mapa de Red: cajas.sugerir-libre", "scope": "mapa_red.read", "permission": "mapa_red_view" },
+        { "method": "GET", "path": "/mapa-red/api/cajas/{layerId}/troncales-cercanas", "description": "Mapa de Red: cajas.troncales-cercanas", "scope": "mapa_red.read", "permission": "mapa_red_view" },
+        { "method": "GET", "path": "/mapa-red/api/cajas/{layerId}/zona", "description": "Mapa de Red: cajas.zona", "scope": "mapa_red.read", "permission": "mapa_red_view" },
+        { "method": "GET", "path": "/mapa-red/api/catalogos/cables", "description": "Mapa de Red: catalogos.cables", "scope": "mapa_red.read", "permission": "mapa_red_view" },
+        { "method": "GET", "path": "/mapa-red/api/catalogos/cajas", "description": "Mapa de Red: catalogos.cajas", "scope": "mapa_red.read", "permission": "mapa_red_view" },
+        { "method": "GET", "path": "/mapa-red/api/catalogos/conectores", "description": "Mapa de Red: catalogos.conectores", "scope": "mapa_red.read", "permission": "mapa_red_view" },
+        { "method": "GET", "path": "/mapa-red/api/catalogos/splitters", "description": "Mapa de Red: catalogos.splitters", "scope": "mapa_red.read", "permission": "mapa_red_view" },
+        { "method": "GET", "path": "/mapa-red/api/catalogos/tipo-cable", "description": "Mapa de Red: catalogos.tipo-cable", "scope": "mapa_red.read", "permission": "mapa_red_view" },
+        { "method": "GET", "path": "/mapa-red/api/catalogos/tipo-splitter", "description": "Mapa de Red: catalogos.tipo-splitter", "scope": "mapa_red.read", "permission": "mapa_red_view" },
+        { "method": "GET", "path": "/mapa-red/api/clientes/{clienteId}/cajas", "description": "Mapa de Red: clientes.cajas", "scope": "mapa_red.read", "permission": "mapa_red_view" },
+        { "method": "GET", "path": "/mapa-red/api/cobertura-declarada", "description": "Mapa de Red: cobertura-declarada.index", "scope": "mapa_red.read", "permission": "mapa_red_view" },
+        { "method": "GET", "path": "/mapa-red/api/cobertura-declarada/{id}", "description": "Mapa de Red: cobertura-declarada.show", "scope": "mapa_red.read", "permission": "mapa_red_view" },
+        { "method": "GET", "path": "/mapa-red/api/cobertura/capa", "description": "Mapa de Red: cobertura.capa", "scope": "mapa_red.read", "permission": "mapa_red_view" }
     ],
     "client_tab": null,
     "service_type": null

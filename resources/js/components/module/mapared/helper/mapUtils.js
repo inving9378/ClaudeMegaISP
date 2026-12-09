@@ -231,6 +231,10 @@ export const titleLayers = {
 
 export const objectProperties = {
     name: "Nombre",
+    height: "Altura (m)",
+    has_transformer: "Transformador",
+    transformer_kva: "Capacidad (kVA)",
+    owner: "Propietario",
     description: "Descripción",
     group: "Grupo",
     ownid: "ID propio",
@@ -273,9 +277,22 @@ const getDefaulColor = () => {
     return { name: "blue", hex: "#5bc0de", rgb: "rgb(91, 192, 222)" };
 };
 
+// #2381: un hex fuera de la paleta de marcadores ya no cae al azul: se usa el color más cercano.
 const getColorByHex = (hex) => {
-    const color = awesomeColors.find((c) => c.hex === hex);
-    return color ? color : getDefaulColor();
+    const h = String(hex ?? "").toLowerCase();
+    const exacto = awesomeColors.find((c) => c.hex === h);
+    if (exacto) return exacto;
+    const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/.exec(h);
+    if (!m) return getDefaulColor();
+    const [r, g, b] = [1, 2, 3].map((i) => parseInt(m[i], 16));
+    let mejor = null;
+    let dist = Infinity;
+    for (const c of awesomeColors) {
+        const [cr, cg, cb] = [1, 3, 5].map((i) => parseInt(c.hex.slice(i, i + 2), 16));
+        const d = (r - cr) ** 2 + (g - cg) ** 2 + (b - cb) ** 2;
+        if (d < dist) { dist = d; mejor = c; }
+    }
+    return mejor ?? getDefaulColor();
 };
 
 export const addAllPermissions = (perms) => {
@@ -734,15 +751,76 @@ export const isTooltipOpen = (layer) => {
     return !!layer.getTooltip()?.isOpen();
 };
 
+// #2662: el ducto/túnel (alta rápida, data={name,description,subtipo}) tiene su propio globo
+// con rótulos fijos; antes «subtipo» no tenía rótulo y salía «undefined: tunel».
+const SUBTIPOS_DUCTO_TUNEL = { ducto: "Ducto", tunel: "Túnel" };
+
+const escaparHtml = (v) =>
+    String(v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+const longitudDesdeCoords = (coords) => {
+    const puntos = (Array.isArray(coords) ? coords : [])
+        .map((p) => (Array.isArray(p) ? [Number(p[1]), Number(p[0])] : [Number(p?.lng), Number(p?.lat)]))
+        .filter(([lng, lat]) => Number.isFinite(lng) && Number.isFinite(lat));
+    if (puntos.length < 2) return null;
+    return getDistance(turf.lineString(puntos));
+};
+
+const contenidoPopupDuctoTunel = (object) => {
+    const p = object.properties ?? {};
+    const filas = [
+        ["Nombre", p.name ?? object.text],
+        ["Tipo", SUBTIPOS_DUCTO_TUNEL[p.subtipo] ?? p.subtipo],
+        ["Descripción", p.description],
+    ];
+    const metros = p.distance ?? longitudDesdeCoords(p.coords ?? object.coords);
+    if (metros !== null && metros !== undefined && metros !== "") {
+        filas.push(["Longitud", `${Number(metros).toLocaleString("es-MX", { maximumFractionDigits: 2 })} m`]);
+    }
+    let html = `<h5>${escaparHtml(object.text ?? p.name ?? "")}</h5><hr style="height: 2px; margin: 5px 0px;">`;
+    filas.forEach(([rotulo, valor]) => {
+        if (valor === null || valor === undefined || valor === "") return;
+        html = `${html} <b class="q-py-xs">${rotulo}: </b>${escaparHtml(valor)} <br/>`;
+    });
+    return html;
+};
+
+const POSTE_SIEMPRE = ["height", "has_transformer", "owner"];
+
+const esVerdadero = (v) => v === true || v === 1 || v === "1" || v === "true";
+
+// #2693: valor legible para el globo (Sí/No, dinero y números con formato mexicano).
+const formatearPropiedad = (key, valor) => {
+    if (key === "has_transformer") return esVerdadero(valor) ? "Sí" : "No";
+    if (valor === null || valor === undefined || valor === "") return "...";
+    if (key === "monthly_rent" && !isNaN(Number(valor))) {
+        return Number(valor).toLocaleString("es-MX", { style: "currency", currency: "MXN" });
+    }
+    if (["height", "transformer_kva"].includes(key) && !isNaN(Number(valor))) {
+        return Number(valor).toLocaleString("es-MX", { maximumFractionDigits: 2 });
+    }
+    return escaparHtml(valor);
+};
+
 export const getContentPopupFromObject = (object) => {
+    if (object?.dialog === "ducto_tunel") {
+        return contenidoPopupDuctoTunel(object);
+    }
     let html = `<h5>${object.text}</h5><hr style="height: 2px; margin: 5px 0px;">`;
-    const properties = object.properties;
-    for (const key in properties) {
-        if (!excludesProperties.includes(key)) {
-            html = `${html} <b class="q-py-xs"">${objectProperties[key]}: </b>${
-                properties[key] ?? "..."
-            } <br/>`;
-        }
+    const properties = object.properties ?? {};
+    // #2693: se recorre el catálogo (orden fijo: Nombre, Altura, Transformador, Propietario…);
+    // una clave sin rótulo se omite (#2662: antes salía «undefined: valor»).
+    // #2744: en el poste, Propietario, Altura y Transformador salen siempre (vacío → «...», sin
+    // transformador → «No»), aunque el poste solo tenga `name` capturado.
+    const siempre = object?.dialog === "pole" ? POSTE_SIEMPRE : [];
+    for (const key in objectProperties) {
+        if (excludesProperties.includes(key)) continue;
+        if (!(key in properties) && !siempre.includes(key)) continue;
+        if (key === "transformer_kva" && !esVerdadero(properties.has_transformer)) continue;
+        html = `${html} <b class="q-py-xs">${objectProperties[key]}: </b>${formatearPropiedad(
+            key,
+            properties[key]
+        )} <br/>`;
     }
     return html;
 };

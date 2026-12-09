@@ -208,7 +208,7 @@
                             v-else-if="enlacesServicio && enlacesServicio.length === 0"
                             class="text-caption text-grey"
                         >
-                            Sin enlaces de servicio registrados en este NAP.
+                            Sin enlaces de servicio registrados en esta caja de servicio.
                         </div>
                         <div v-else-if="enlacesServicio">
                             <div
@@ -404,7 +404,7 @@
                                 </table>
                             </div>
                             <div v-else class="text-caption text-grey q-mt-xs">
-                                Sin ONUs asociadas a este NAP.
+                                Sin ONUs asociadas a esta caja de servicio.
                             </div>
                         </div>
                         <div v-else class="text-caption text-grey">

@@ -1,13 +1,15 @@
 // #2305 — lógica pura del formulario de «Información» de caja (empalme y servicio). Sin Vue ni red,
 // para probarla en Node (tests/Unit/js/cajaFormulario.harness.mjs).
 
-const CAMPOS = ["name", "description", "color", "icon_color"];
+const CAMPOS = ["name", "description", "color", "icon_color", "estado", "direccion"];
 
 export const fichaDeCaja = (objeto) => {
     const d = objeto?.data ?? {};
     return {
         name: d.name ?? objeto?.name ?? "",
         description: d.description ?? "",
+        estado: d.estado ?? "activo",
+        direccion: d.direccion ?? "",
         color: objeto?.color ?? null,
         icon_color: objeto?.icon_color ?? null,
     };
@@ -26,7 +28,7 @@ export const fotoDeCaja = (ficha) =>
 // Lo que cambia en el objeto que se manda al PUT de siempre. `data` conserva todo lo demás (tipo, nivel, zonas…)
 // y un color sin elegir no pisa el guardado.
 export const cambiosDeCaja = (objeto, ficha) => ({
-    data: { ...(objeto?.data ?? {}), name: ficha.name, description: ficha.description || null },
+    data: { ...(objeto?.data ?? {}), name: ficha.name, description: ficha.description || null, estado: ficha.estado || "activo", direccion: ficha.direccion || null },
     color: ficha.color ?? objeto?.color ?? null,
     icon_color: ficha.icon_color ?? objeto?.icon_color ?? null,
 });

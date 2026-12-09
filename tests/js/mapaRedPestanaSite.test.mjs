@@ -40,7 +40,7 @@ test('un usuario sin preferencia abre en Información y no guarda nada', async (
     assert.deepEqual([v.guardadas, v.restauradas], [[], []]);
 });
 
-for (const pestana of ['marker-config', 'material']) {
+for (const pestana of ['marker-config', 'material', 'evidencias']) {
     test(`abre en la guardada (${pestana}) como si se eligiera a mano, sin volver a guardarla`, async () => {
         const v = montar({ guardada: pestana });
         await v.abrir();

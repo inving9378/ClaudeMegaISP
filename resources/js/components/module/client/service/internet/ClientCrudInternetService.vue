@@ -201,11 +201,14 @@ export default {
         const esAlta = computed(() => props.action == `crear/${props.idClient}`);
 
         // #1931: el Form solo envía los campos que declaró el JSON; registramos la caja elegida como uno más.
-        const elegirCaja = (layerId) => {
+        const elegirCaja = ({ cajaId, puertoId }) => {
             const f = dataForm.data;
-            f.originalJson = { ...(f.originalJson || {}), nomenclatura_caja_id: { type: "hidden" } };
-            f.originalData = { ...f.originalData, nomenclatura_caja_id: layerId };
-            f.nomenclatura_caja_id = layerId;
+            const campos = { nomenclatura_caja_id: cajaId, nomenclatura_puerto_id: puertoId };
+            Object.entries(campos).forEach(([campo, valor]) => {
+                f.originalJson = { ...(f.originalJson || {}), [campo]: { type: "hidden" } };
+                f.originalData = { ...f.originalData, [campo]: valor };
+                f[campo] = valor;
+            });
             f.errors.clear("nomenclatura_id");
         };
 
@@ -224,6 +227,10 @@ export default {
                         } satisfactoriamente`,
                         "Cliente con Servicio de Internet"
                     );
+                    // #2331: el servicio se guardó, pero el puerto no se pudo dar o el anterior sigue en el mapa.
+                    if (response?.aviso_nomenclatura) {
+                        toastr.warning(response.aviso_nomenclatura, "Nomenclatura", { timeOut: 10000 });
+                    }
                     emit("cleanModal");
                 });
         };

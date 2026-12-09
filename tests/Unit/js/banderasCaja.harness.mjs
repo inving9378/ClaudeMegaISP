@@ -133,6 +133,19 @@ const clientes = {
     franjas: ["Activo", "Bloqueado", "Inactivo", "Nuevo", "Cancelado", null].map((e) => S.franjaEstado(e)),
 };
 
+// #2324 — clientes de la bandeja inferior que se pueden ligar: con tarjeta en la charola y sin unión.
+const drop = { id: 90, type: "drop", ports: [800, 801, 802, 803].map((clienteId) => ({ id: clienteId + 100, client_id: clienteId, client: { client_id: clienteId + 1000, client_name_with_fathers_names: `Prueba ${clienteId}` } })) };
+const enBandeja = (id, clienteId, parent_id) => ({ id, name: "Cliente", type: "client", parent_id, ports: [{ id: clienteId + 200, name: "1", type: "in", model_type: P, client_id: clienteId }] });
+// 800 sin ligar · 801 ligado · 802 en otra charola · 803 sin tarjeta.
+const conBandeja = [drop, enBandeja(60, 800, 7), enBandeja(61, 801, 7), enBandeja(62, 802, 8)];
+const unionBandeja = [{ id: 31, from_type: P, from_id: 501, to_type: P, to_id: 1001 }];
+const porLigar = [
+    S.clientesPorLigar(conBandeja, unionBandeja, 7).map((c) => [c.clienteId, c.port.id, c.numero, c.nombre]),
+    S.clientesPorLigar(conBandeja, [], 7).map((c) => c.clienteId),
+    S.clientesPorLigar(conBandeja, [], 8).map((c) => c.clienteId),
+    S.clientesPorLigar(equipos, [], 7),
+];
+
 const caja = { getItem: (k) => memoria.get(k) ?? null, setItem: (k, v) => memoria.set(k, v), removeItem: (k) => memoria.delete(k) };
 const roto = { getItem: () => { throw new Error("no"); }, setItem: () => { throw new Error("no"); } };
 const k1 = B.claveAbiertas("5", 9);
@@ -168,12 +181,22 @@ const colocacion = {
     siguiente: [C.siguienteEntrada(routes, 6), C.siguienteEntrada(routes, 3), C.siguienteEntrada([routes[1]], 6), C.siguienteEntrada([], 0)],
 };
 
+// #2333 — confirmación al eliminar un splitter.
+const puertoAviso = (libre, cliente = null) => ({ libre, cliente });
+const avisos = [
+    S.avisoEliminarSplitter({ nombre: "S1", relacion: "1:4", entrada: puertoAviso(false), salidas: [puertoAviso(false, {}), puertoAviso(false, {}), puertoAviso(true)] }),
+    S.avisoEliminarSplitter({ nombre: "S2", relacion: "1:2", entrada: puertoAviso(true), salidas: [puertoAviso(false, {}), puertoAviso(true)] }),
+    S.avisoEliminarSplitter({ nombre: "S3", relacion: "1:2", entrada: null, salidas: [puertoAviso(true)] }),
+];
+
 console.log(JSON.stringify({
+    avisos,
     colocacion,
     luz,
     recuerdo,
     splitter,
     clientes,
+    porLigar,
     calidades: [0, 0.1, 0.11, 0.3, 0.31, null, ""].map((v) => B.calidadEmpalme(v)),
     lineasCerradas: resumirLineas([]),
     lineasUnBuffer: resumirLineas(["10", "10|-1"]),

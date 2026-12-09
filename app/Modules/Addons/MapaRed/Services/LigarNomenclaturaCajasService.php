@@ -134,7 +134,7 @@ class LigarNomenclaturaCajasService
     }
 
     /** Número de la carpeta ancestro más cercana llamada «DISTRITO <n>», o null. */
-    private function distritoDeCarpeta(mixed $id, $carpetas): ?string
+    public function distritoDeCarpeta(mixed $id, $carpetas): ?string
     {
         for ($i = 0; $i < 30 && $id && ($c = $carpetas->get($id)); $i++) {
             if (preg_match('/^\s*DISTRITO\s*(\d+)\s*$/iu', (string) $c->name, $m)) {

@@ -39,6 +39,10 @@ class SitePestanaPreferenciaTest extends TestCase
         $u = $this->usuario();
         $this->actingAs($u)->putJson(self::RUTA . '/pestana', ['valor' => 'marker-information'])->assertOk();
         $this->actingAs($u)->putJson(self::RUTA . '/pestana', ['valor' => 'otra'])->assertStatus(422);
+        // #2417: la pestaña Evidencias (#2360) también se recuerda.
+        $this->actingAs($u)->putJson(self::RUTA . '/pestana', ['valor' => 'evidencias'])->assertOk();
+        $this->actingAs($u)->getJson(self::RUTA)->assertJsonPath('preferencias.pestana', 'evidencias');
+        $this->actingAs($u)->putJson(self::RUTA . '/pestana', ['valor' => 'marker-information'])->assertOk();
 
         $this->actingAs($u)->getJson(self::RUTA)->assertJsonPath('preferencias.pestana', 'marker-information');
     }

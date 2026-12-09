@@ -10,7 +10,14 @@
             :class="darkMode ? 'bg-grey-10 text-white' : null"
         >
             <template v-slot:before>
+                <div v-if="barraNuevaActiva" class="mapared-arbol-cab" :class="{ 'mapared-arbol-cab--oscuro': darkMode }">
+                    <span>Árbol de la red</span>
+                    <button type="button" aria-label="Minimizar el árbol de la red" title="Minimizar el árbol" @click="alternarArbol">
+                        <q-icon name="chevron_left" size="18px" />
+                    </button>
+                </div>
                 <projects-component
+                    :style="barraNuevaActiva ? { height: 'calc(100% - 32px)' } : null"
                     :reload="reloadProjects"
                     :removedObject="removedObject"
                     :permissons="permissons"
@@ -30,9 +37,56 @@
                 <q-btn flat color="primary" round icon="drag_indicator" />
             </template>
             <template v-slot:after>
-                <div class="mapared-map-container" :style="{ marginRight: fichaOcupa + 'px' }">
+                <div class="mapared-map-container" :class="{ 'mapared-barra-nueva-on': barraNuevaActiva, 'mapared-red-oculta': barraNuevaActiva && !capas.red }" :style="{ marginRight: fichaOcupa + 'px' }">
+                    <!-- #2434: barra nueva en paralelo (apagada por defecto) + «Guía de herramientas» -->
+                    <barra-herramientas-mapa
+                        :habilitada="barraNuevaEnabled"
+                        :activa="barraNuevaActiva"
+                        :puede-administrar="permissons.data.canView('mapa_red_trazar')"
+                        :rutas="totalRutasEncendidas"
+                        :dark="darkMode"
+                        :arbol-abierto="!arbolMin"
+                        :capas="capas"
+                        @cambiar="cambiarBarraNueva"
+                        :geocodificar="buscarDireccion"
+                        @elegir-red="onBuscadorElegir"
+                        @elegir-direccion="elegirDireccion"
+                        @arbol="alternarArbol"
+                        @capas="cambiarCapas"
+                    >
+                        <template #proyecto>
+                            <selector-proyecto-activo
+                                ref="selectorProyecto"
+                                :proyecto="proyectoActivo"
+                                :puede-crear="permissons.data.canView('maps_folder_add')"
+                                :fijar="fijarActivo"
+                                @nuevo="nuevoProyecto"
+                            />
+                        </template>
+                        <template #zonas>
+                            <arbol-grupos-panel
+                                en-barra
+                                :dark="darkMode"
+                                :estado="arbol1948Estado"
+                                :aviso="arbol1948Aviso"
+                                @encender="arbol1948Encender"
+                                @apagar="arbol1948Apagar"
+                            />
+                        </template>
+                    </barra-herramientas-mapa>
+                    <button
+                        v-if="barraNuevaActiva && arbolMin"
+                        type="button"
+                        class="mapared-arbol-pestana"
+                        :class="{ 'mapared-arbol-pestana--oscuro': darkMode }"
+                        aria-label="Abrir el árbol de la red"
+                        @click="alternarArbol"
+                    >
+                        <q-icon name="chevron_right" size="16px" /><span>Árbol de la red</span>
+                    </button>
                     <!-- #1948: encendido por grupos (zona/colonia/segmento) -->
                     <arbol-grupos-panel
+                        v-if="!barraNuevaActiva"
                         :dark="darkMode"
                         :estado="arbol1948Estado"
                         :aviso="arbol1948Aviso"
@@ -40,7 +94,7 @@
                         @apagar="arbol1948Apagar"
                     />
                     <!-- #2057: con el árbol oculto o plegado, la lupa abre el mismo buscador del panel. -->
-                    <template v-if="sidebarPlegado(splitterModel)">
+                    <template v-if="sidebarPlegado(splitterModel) || lupaAbierta">
                         <q-btn
                             v-if="!lupaAbierta"
                             class="mapared-lupa-btn"
@@ -137,6 +191,17 @@
                         aria-label="Revisión de mediciones de potencia"
                         title="Revisión de mediciones de potencia (supervisor)"
                         @click="showRevisionMediciones = true"
+                    />
+                    <q-btn
+                        v-if="puedeAdministrarZonas"
+                        class="mapared-zonas-cobertura-btn"
+                        round
+                        dense
+                        color="primary"
+                        icon="mdi-map-marker-radius-outline"
+                        aria-label="Zonas de cobertura"
+                        title="Administrar zonas de cobertura"
+                        @click="showZonasCobertura = true"
                     />
                     <div id="map" style="width: 100%"></div>
                     <div v-if="fichaPuertoId" class="mapared-ficha-pon">
@@ -309,8 +374,9 @@
         :project="currentProject"
         :object="currentObject"
         :show="dialogs.folder"
+        @created="onCarpetaCreada"
         @updated="reloadProjects = true"
-        @hide="dialogs.folder = false"
+        @hide="onCarpetaOculta"
     />
 
     <objects-in-serie-component
@@ -355,6 +421,7 @@
             () => {
                 dialogs.service_box_config = false;
                 currentObject = null;
+                rutaCajas.alCerrar();
             }
         "
     />
@@ -367,6 +434,7 @@
             () => {
                 dialogs.junction_box_config = false;
                 currentObject = null;
+                rutaCajas.alCerrar();
             }
         "
     />
@@ -393,6 +461,7 @@
                 dialogs.site_config = false;
                 pestanaInicialSite = null;
                 currentObject = null;
+                rutaCajas.alCerrar();
             }
         "
     />
@@ -470,7 +539,7 @@
     <q-dialog v-model="showNapDialog" persistent>
         <q-card style="width: 380px; max-width: 90vw">
             <q-card-section>
-                <div class="text-h6">Caja de servicio (NAP)</div>
+                <div class="text-h6">Caja de servicio</div>
             </q-card-section>
             <q-card-section class="q-pt-none">
                 <q-select
@@ -513,13 +582,24 @@
         <q-card style="width: 380px; max-width: 90vw">
             <q-card-section>
                 <div class="text-h6">
-                    {{ tipoCableDibujo === "drop" ? "Drop / Acometida" : "Cable / Troncal" }}
+                    {{ tipoCableDibujo === "drop" ? "Drop / Acometida" : tipoCableDibujo === "ducto" ? "Ducto y túnel" : "Cable / Troncal" }}
                 </div>
             </q-card-section>
             <q-card-section v-if="tipoCableDibujo === 'drop'" class="q-pt-none">
                 <div class="text-caption text-grey">
-                    Se guardará como la acometida del NAP hacia el cliente, con nombre
+                    Se guardará como la acometida de la caja de servicio hacia el cliente, con nombre
                     generado automáticamente.
+                </div>
+            </q-card-section>
+            <q-card-section v-else-if="tipoCableDibujo === 'ducto'" class="q-pt-none">
+                <q-option-group
+                    v-model="subtipoDucto"
+                    :options="[{ label: 'Ducto', value: 'ducto' }, { label: 'Túnel', value: 'tunel' }]"
+                    inline
+                    dense
+                />
+                <div class="text-caption text-grey q-mt-sm">
+                    Se guardará como una línea en el mapa, con nombre generado automáticamente.
                 </div>
             </q-card-section>
             <q-card-section v-else class="q-pt-none">
@@ -578,6 +658,12 @@
         v-model="showRevisionMediciones"
         @ver-caja="(id) => { showRevisionMediciones = false; abrirNodoPorClave({ tipo: 'caja', id }); }"
     />
+    <zonas-cobertura-admin
+        v-if="puedeAdministrarZonas"
+        v-model="showZonasCobertura"
+        :obtener-mapa="() => map"
+        @cambio="cargarCapaZonasCobertura"
+    />
     <q-dialog v-model="showAtajosAyuda">
         <q-card style="min-width: 320px; max-width: 420px" :class="darkMode ? 'bg-grey-10 text-white' : null" role="dialog" aria-label="Atajos de teclado">
             <q-card-section class="row items-center q-pb-none">
@@ -609,6 +695,7 @@ import {
     reactive,
     nextTick,
     onBeforeMount,
+    provide,
 } from "vue";
 import "leaflet/dist/leaflet.css";
 import L from "leaflet";
@@ -686,11 +773,12 @@ import RackConfiguration from "./components/configuration/RackConfiguration.vue"
 import JunctionBoxConfiguration from "./components/configuration/JunctionBoxConfiguration.vue";
 import BuscadorMapaRed from "./components/BuscadorMapaRed.vue";
 import { sidebarPlegado, irAResultado } from "./helper/buscadorArbol";
+import { leerCapas, guardarCapas, tipoSatelite, leerArbolMin, guardarArbolMin } from "./helper/capasMapaBase";
 import { separadorArrastrable } from "./helper/arrastreSeparador";
 
 import { darkMode } from "../../../hook/appConfig";
 
-import { getClientsWithoutProject, getMapRenderConfig, getZona, saveObject, zonaActiva } from "./helper/request";
+import { destroyObject, getClientsWithoutProject, getMapRenderConfig, getZona, saveObject, zonaActiva } from "./helper/request";
 import { getOcupacionLote, getSaludLote } from "./helper/naps-request";
 import {
     COLOR_SIN_DATO,
@@ -701,10 +789,14 @@ import {
 } from "./helper/colorCajas";
 import { getTrazoEnlace } from "./helper/enlaces-request";
 import { getCoberturaCapa, consultarCobertura } from "./helper/cobertura-request";
+import { CAPA_COBERTURA_WIFI, COBERTURA_WIFI_ENCENDIDA_POR_DEFECTO, RADIO_SENAL_INICIAL_M, RADIO_SENAL_MIN_M, RADIO_SENAL_MAX_M, COLOR_COBERTURA_WIFI, normalizarRadioSenal, centroDeCobertura } from "./helper/capaCoberturaWifi"; // #2523, #2525
+import { CAPA_COBERTURA_VENDIBLE, COBERTURA_VENDIBLE_ENCENDIDA_POR_DEFECTO, RADIO_VENDIBLE_INICIAL_M, RADIO_VENDIBLE_MIN_M, RADIO_VENDIBLE_MAX_M, COLOR_COBERTURA_VENDIBLE, PANE_RELLENO_VENDIBLE, PANE_CONTORNO_VENDIBLE, PANE_RELLENO_OPACIDAD, CONTORNO_VENDIBLE, normalizarRadioVendible, centrosVendibles } from "./helper/capaCoberturaVendible"; // #2691
+import { CAPA_ZONA_COBERTURA, ZONA_COBERTURA_ENCENDIDA_POR_DEFECTO, estiloZona, zonasVisibles, popupZona } from "./helper/capaZonaCobertura"; // #2529
+import { getZonasCobertura } from "./helper/zonas-cobertura-request"; // #2529
 import { getSectoresCapa } from "./helper/sectores-request";
 import { getTiposSplitter, crearNapRapida } from "./helper/nap-alta-request";
 import { getTiposCable, crearCableRapido } from "./helper/cable-alta-request";
-import { crearDropRapido } from "./helper/drop-alta-request";
+import { crearDropRapido, crearDuctoTunelRapido } from "./helper/drop-alta-request";
 import { crearEnlaceRapido } from "./helper/enlace-alta-request";
 
 import Swal from "sweetalert2";
@@ -741,7 +833,7 @@ import Permission from "../../../helpers/Permission";
 import { allViewHasPermission } from "../../../helpers/Request";
 import { useQuasar } from "../../../../../public/plugins/quasar/js/quasar.umd.prod";
 
-import { useFullScreen } from "../../../composables/useFullScreen";
+import { useFullScreen, isFullScreen } from "../../../composables/useFullScreen";
 import { message } from "../../../helpers/toastMsg";
 import {
     getFromLocalStorage,
@@ -765,6 +857,7 @@ import {
     selectedNodeId,
     arbolDerivadoVisible,
     usarEstadoMapa,
+    deleteNode,
 } from "../../../composables/useNodeMap";
 
 // #1850: useNodeMap usa el estado propio del Mapa de Red mientras este mapa esté montado.
@@ -774,15 +867,22 @@ import FichaPuertoPon from "./components/FichaPuertoPon.vue";
 import PendientesNombreCaja from "./components/PendientesNombreCaja.vue";
 import CadenaLuzAuditoria from "./components/CadenaLuzAuditoria.vue";
 import RevisionMediciones from "./components/RevisionMediciones.vue";
+import ZonasCoberturaAdmin from "./components/ZonasCoberturaAdmin.vue"; // #2529
 import { currentSearch } from "../../../hook/comunValues";
 import { fijarArbolPorDefecto, tienePosicion } from "./helper/arbolLigero";
 import { openElementSidePanel, registrarAlVolver, iniciarRecientes, sidePanelRecientes, volverElementSidePanel, closeElementSidePanel, sidePanelOpen, sidePanelHistorial, sidePanelAncho, sidePanelColapsado, fichaTapada } from "../../../composables/useElementSidePanel";
 import { anchoOcupado } from "../../../composables/fichaPanelEstado";
 import { crearGestorLamparas } from "./helper/lamparas";
-import { montarRutasEncendidasMapa, elementosEncendidos, rutasListas, rutasCargando, puntosEncendidos, clientesEncendidos, hayRutasEncendidas } from "../../../composables/useRutasEncendidasMapa"; // #1947
-import { conjuntoPermitido, estaPermitida, sincronizarMarcas, nodosPorMarcar, filtrarCobertura, filtrarCortes, filtrarSectores, atenuarCable, cableSoloPorRuta, filtroDeClientes, filtroDeCajas, visiblePorRutas, recordarElegido, leerSoloDeRutas, guardarSoloDeRutas } from "./helper/permitidoMapa"; // #2048
+import BarraHerramientasMapa from "./components/BarraHerramientasMapa.vue"; // #2434
+import SelectorProyectoActivo from "./components/SelectorProyectoActivo.vue"; // #2535
+import { destinoDibujo, mensajeGuardado, MENSAJE_SIN_PROYECTO, BOTON_ELEGIR } from "./helper/proyectoActivo";
+import { getProyectoActivo, fijarProyectoActivo } from "./helper/proyecto-activo-request";
+import { montarRutasEncendidasMapa, elementosEncendidos, rutasListas, rutasCargando, puntosEncendidos, clientesEncendidos, hayRutasEncendidas, totalRutasEncendidas } from "../../../composables/useRutasEncendidasMapa"; // #1947
+import { conjuntoPermitido, estaPermitida, sincronizarMarcas, nodosPorMarcar, filtrarCobertura, filtrarCortes, filtrarSectores, atenuarCable, cableSoloPorRuta, filtroDeClientes, filtroDeCajas, filtroDeTroncales, visiblePorRutas, recordarElegido, leerSoloDeRutas, guardarSoloDeRutas } from "./helper/permitidoMapa"; // #2048
 import { puntoDe, geometriaValida, dibujable } from "./helper/geometriaNodo"; // #2236
 import { lamparasPuerto, TOPE_LAMPARAS } from "./helper/lamparasEstado";
+import { crearRutaCajas } from "./helper/rutaCajas";
+import { confirmarCambios } from "./helper/cambiosPendientes";
 import { AVISO_RUTA_LUZ, tramosDeRespuesta, colorNivel, COLOR_MARGEN, ROTULO_MARGEN, estiloMargen, potenciaPorId, leerModoColor, guardarModoColor } from "./helper/rutaLuz";
 
 defineOptions({
@@ -792,6 +892,11 @@ defineOptions({
 // MR flujo animado Fase 1a (item roadmap #9990752): feature flag del piloto de flujo
 // animado en los enlaces, leído en el Blade desde config('mapared.*') (OFF por default).
 const props = defineProps({
+    // #2434: config('mapared.barra_nueva'); apagado = el mapa se ve exactamente como siempre.
+    barraNuevaEnabled: {
+        type: Boolean,
+        default: false,
+    },
     // #2226: config('mapared.arbol.esqueleto'); cada navegador puede cambiarlo con ?arbol=ligero|completo.
     arbolEsqueleto: {
         type: Boolean,
@@ -802,6 +907,11 @@ const props = defineProps({
         default: null,
     },
     flujoAnimadoEnabled: {
+        type: Boolean,
+        default: false,
+    },
+    // #2423 — franja de drops de la caja de empalme (config mapared.franja_drops_enabled).
+    franjaDropsEnabled: {
         type: Boolean,
         default: false,
     },
@@ -816,6 +926,20 @@ const props = defineProps({
         default: () => [],
     },
 });
+// #2423 — lo lee la caja de empalme (CharolaBanderas, JunctionBoxConfiguration).
+provide("franjaDropsEnabled", props.franjaDropsEnabled);
+// #2455 — «Ir al otro extremo»: una sola caja abierta a la vez. Cerrar la actual; al terminar de ocultarse (su @hide llama
+// alCerrar) se abre la caja pendiente. Si el usuario solo cerró la ventana, la ruta se limpia.
+const rutaCajas = crearRutaCajas({
+    cerrar: () => {
+        dialogs.value.service_box_config = false;
+        dialogs.value.junction_box_config = false;
+        dialogs.value.site_config = false;
+    },
+    abrir: (c) => abrirNodoPorClave({ tipo: c.tipo ?? "caja", id: c.id, abrir: true, pestana: null }),
+    confirmar: confirmarCambios,
+});
+provide("rutaCajas", rutaCajas);
 fijarArbolPorDefecto(props.arbolEsqueleto); // antes de montar el árbol, que lee el interruptor
 
 const { setFullScreen } = useFullScreen();
@@ -865,6 +989,73 @@ const arbol1948Apagar = ({ clave }) => {
 let trazoLayer = null;
 let lamparasGestor = null; // #1240: gestor de N lámparas
 let rutasEncendidas = null; // #1947
+// #2434: elección de barra recordada por usuario (solo cuenta si la clave de configuración está encendida).
+const claveBarraNueva = () => `mapared:barra-nueva:${props.usuarioId ?? ""}`;
+const barraNuevaOpcion = ref(false);
+try { barraNuevaOpcion.value = localStorage.getItem(claveBarraNueva()) === "1"; } catch (e) { /* sin persistencia */ }
+const barraNuevaActiva = computed(() => props.barraNuevaEnabled && barraNuevaOpcion.value);
+const cambiarBarraNueva = (v) => {
+    barraNuevaOpcion.value = !!v;
+    try { localStorage.setItem(claveBarraNueva(), v ? "1" : "0"); } catch (e) { /* sin persistencia */ }
+};
+// #2436: árbol lateral minimizable + menú «Capas» (solo con la barra nueva activa; apagada = mapa de siempre).
+const arbolMin = computed(() => sidebarPlegado(splitterModel.value));
+let arbolAnchoPrevio = 350;
+let arbolMinimizadoPorBarra = false;
+const alternarArbol = () => {
+    if (arbolMin.value) {
+        splitterModel.value = Math.max(arbolAnchoPrevio, 250);
+        arbolMinimizadoPorBarra = false;
+        if (barraNuevaActiva.value) guardarArbolMin(props.usuarioId, false);
+    } else {
+        arbolAnchoPrevio = splitterModel.value;
+        splitterModel.value = 0;
+        arbolMinimizadoPorBarra = true;
+        guardarArbolMin(props.usuarioId, true);
+    }
+};
+if (barraNuevaActiva.value && leerArbolMin(props.usuarioId)) {
+    splitterModel.value = 0;
+    arbolMinimizadoPorBarra = true;
+}
+// Al apagar la barra nueva, el árbol minimizado por ella vuelve a su sitio.
+watch(barraNuevaActiva, (on) => {
+    if (!on && arbolMinimizadoPorBarra && arbolMin.value) {
+        splitterModel.value = Math.max(arbolAnchoPrevio, 250);
+        arbolMinimizadoPorBarra = false;
+    }
+    if (map) aplicarCapas();
+});
+const capas = reactive(leerCapas(props.usuarioId));
+let osmBase = null;
+let satBase = null;
+let controlBases = null;
+let tipoSatActual = null;
+const crearSatelite = (tipo) =>
+    L.gridLayer.googleMutant({ type: tipo, maxZoom: 21, attribution: 'Map data &copy; <a href="https://www.google.com/maps">Google</a>' });
+// Aplica la elección de Capas al mapa. Con la barra apagada no se toca nada.
+const aplicarCapas = () => {
+    if (!map || !osmBase || !barraNuevaActiva.value) return;
+    const tipo = tipoSatelite(capas);
+    const satVisible = satBase && map.hasLayer(satBase);
+    if (tipo !== tipoSatActual) {
+        if (satBase) {
+            if (satVisible) map.removeLayer(satBase);
+            controlBases?.removeLayer(satBase);
+        }
+        satBase = crearSatelite(tipo);
+        tipoSatActual = tipo;
+        controlBases?.addBaseLayer(satBase, "Google Satélite");
+        if (satVisible) satBase.addTo(map);
+    }
+    if (capas.base === "satelite" && !map.hasLayer(satBase)) { map.removeLayer(osmBase); satBase.addTo(map); map.setMaxZoom(21); }
+    if (capas.base === "calles" && !map.hasLayer(osmBase)) { if (map.hasLayer(satBase)) map.removeLayer(satBase); osmBase.addTo(map); map.setMaxZoom(19); }
+};
+const cambiarCapas = (nuevas) => {
+    Object.assign(capas, nuevas);
+    guardarCapas(props.usuarioId, { ...capas });
+    aplicarCapas();
+};
 // MR-24e Fase 1a (item roadmap #9990557): línea punteada de vista previa del snap
 // contra la ruta más cercana mientras el modo "agregar NAP" está activo.
 let snapLinePreview = null;
@@ -879,6 +1070,8 @@ let trazarHighlightLayer = null;
 // MR-26 Fase 4 (item roadmap #9990525): capa de cobertura comercial en vivo (Fase 1, #9990522),
 // independiente de `drawnItems` (no es un objeto de BD con `dialog`, se recalcula en cada fetch).
 let coberturaLayer = null;
+// #2691: «Cobertura vendible» (relleno y contorno en panes propios, ver capaCoberturaVendible.js).
+let coberturaVendibleLayer = null;
 // MR-26 Fase 4b (item roadmap #9990527): capa "Sectores" (torres/AP sectorizados, #9990524),
 // mismo criterio que coberturaLayer — geometría calculada en el cliente, no un dialog de BD.
 let sectoresLayer = null;
@@ -893,6 +1086,61 @@ let tooltip = null;
 
 const currentProject = ref(null);
 const showLoading = ref(false);
+
+// #2535 (A2): proyecto activo del usuario (A1 lo guarda en el servidor). Solo cuenta con la barra nueva.
+const proyectoActivo = ref(null);
+const selectorProyecto = ref(null);
+let creandoProyecto = false;
+watch(
+    () => barraNuevaActiva.value,
+    async (on) => {
+        if (!on) return;
+        const p = await getProyectoActivo();
+        if (p !== undefined) proyectoActivo.value = p;
+    },
+    { immediate: true }
+);
+const avisoSinProyecto = () => {
+    const Toast = Swal.mixin({ toast: true, position: "top-end", timer: 6000, timerProgressBar: true, target: isFullScreen.value ? "#map" : "body" });
+    Toast.fire({ icon: "info", text: MENSAJE_SIN_PROYECTO, showConfirmButton: true, confirmButtonText: BOTON_ELEGIR, confirmButtonColor: "#1E88E5" })
+        .then((r) => { if (r.isConfirmed) setTimeout(() => selectorProyecto.value?.abrir(), 0); });
+};
+// Deja en currentProject la carpeta destino del alta (la del árbol o, con la barra nueva, el proyecto activo).
+const prepararDestino = ({ avisar = true } = {}) => {
+    const d = destinoDibujo({ seleccion: currentProject.value, activo: proyectoActivo.value, barraNueva: barraNuevaActiva.value });
+    if (d.proyecto) {
+        if (d.proyecto !== currentProject.value) currentProject.value = d.proyecto;
+        return true;
+    }
+    if (avisar && d.mensaje) avisoSinProyecto();
+    return false;
+};
+const fijarActivo = async (id) => {
+    const r = await fijarProyectoActivo(id);
+    if (!r.ok) {
+        message(r.mensaje, "error");
+        return false;
+    }
+    proyectoActivo.value = r.proyecto;
+    if (currentProject.value?.desdeActivo) currentProject.value = null; // el próximo alta toma el nuevo
+    message(r.proyecto ? `Ahora dibujas en ${r.proyecto.name}` : "Sin proyecto activo", "info");
+    return true;
+};
+// «Nuevo proyecto»: el mismo diálogo de carpeta de siempre, en la raíz de Proyectos; al crearla queda activa.
+const nuevoProyecto = () => {
+    creandoProyecto = true;
+    currentObject.value = null;
+    onNewComponent({ id: null, key: "project-root", classification: "project", name: "Proyectos" }, menuOptions.find((m) => m.dialog === "folder"));
+};
+const onCarpetaCreada = (obj) => {
+    if (creandoProyecto && obj?.id) fijarActivo(obj.id);
+    creandoProyecto = false;
+};
+const onCarpetaOculta = () => {
+    dialogs.value.folder = false;
+    creandoProyecto = false;
+    if (currentProject.value?.key === "project-root") currentProject.value = null;
+};
 
 const objectCurrentType = ref(null);
 const currentLayerOptions = ref(null);
@@ -932,6 +1180,13 @@ const nodoOrigenTrazar = ref(null);
 const showCableDialog = ref(false);
 const guardandoCable = ref(false);
 const numeroHilosCable = ref(null);
+// #2439: subtipo elegido en el diálogo cuando tipoCableDibujo es "ducto" (ducto | tunel).
+const subtipoDucto = ref("ducto");
+// #2661: botón de ducto y tipo previo a nivel de módulo para poder apagar la herramienta desde
+// guardar (confirmarCableDialog) y Esc (handleKeydownDibujoCable), no solo con su segundo clic.
+let ductoBtn = null;
+let tipoPrevioDucto = "cable";
+const esTrazoSinHilos = computed(() => ["drop", "ducto"].includes(tipoCableDibujo.value));
 const tipoCableId = ref(null);
 const tiposCableCatalogo = ref([]);
 const opcionesTipoCable = computed(() => [
@@ -947,6 +1202,8 @@ const showPendientesNombre = ref(false); // #1650
 const showCadenaLuz = ref(false); // #1655
 const showRevisionMediciones = ref(false); // #1661
 const puedeRevisarMediciones = ref(false); // #1661: lo dice el servidor (403 = no es supervisor de mediciones)
+const showZonasCobertura = ref(false); // #2529
+const puedeAdministrarZonas = ref(false); // #2529: lo dice el servidor (puede_administrar)
 window.axios.get("/mapa-red/api/mediciones/revision", { params: { solo_permiso: 1 } }).then((r) => { puedeRevisarMediciones.value = !!r.data?.puede; }).catch(() => {});
 const atajosLista = [
     { teclas: "/", accion: "Buscar en el mapa" },
@@ -983,15 +1240,19 @@ const loadingExport = ref({
 const CAPAS_MAPA_RED = [
     { key: "olt", label: "OLT", icon: "mdi-warehouse", dialogs: ["site"] },
     { key: "troncales", label: "Troncales", icon: "mdi-chart-timeline-variant", dialogs: ["route"] },
-    { key: "mufas", label: "Mufas", icon: "mdi-package-variant-closed", dialogs: ["junction_box"] },
-    { key: "naps", label: "NAPs", icon: "mdi-package", dialogs: ["service_box"] },
+    { key: "mufas", label: "Cajas de empalme", icon: "mdi-package-variant-closed", dialogs: ["junction_box"] },
+    { key: "naps", label: "Cajas de servicio", icon: "mdi-package", dialogs: ["service_box"] },
     { key: "drops", label: "Drops", icon: "mdi-vector-line", dialogs: ["drop"] },
+    // #2439: ductos y túneles dibujados con la barra nueva (polilíneas, dialog ducto_tunel).
+    { key: "ductos", label: "Ductos y túneles", icon: "mdi-tunnel", dialogs: ["ducto_tunel"] },
     { key: "clientes", label: "Clientes", icon: "mdi-account", dialogs: ["client"] },
     { key: "postes", label: "Postes", icon: "mdi-currency-mnt", dialogs: ["pole"] },
     // MR-26 Fase 4 (#9990525): ya NO reusa dialog='region' (ese dialog es de zonas/polígonos
     // genéricos importados de KMZ, sin relación con cobertura — 0 filas reales lo usaban así).
     // Cobertura ahora es una capa calculada en vivo (GeoJSON propio, ver cargarCapaCobertura()).
-    { key: "cobertura", label: "Cobertura", icon: "mdi-vector-polygon", dialogs: [] },
+    { ...CAPA_COBERTURA_WIFI, dialogs: [] }, // #2523: «Cobertura Wi-Fi»
+    { ...CAPA_COBERTURA_VENDIBLE, dialogs: [] }, // #2691: NAP con puertos libres, radio visual propio
+    { ...CAPA_ZONA_COBERTURA, dialogs: [] }, // #2529: zonas comerciales, aparte de la Wi-Fi
     // MR-26 Fase 4b (#9990527): sectores inalámbricos (#9990524) — capa calculada en vivo,
     // igual que cobertura (sin dialog propio en mapared_layers).
     { key: "sectores", label: "Sectores", icon: "mdi-cone", dialogs: [] },
@@ -1012,9 +1273,12 @@ const capasEncendidas = reactive({
     mufas: true,
     naps: true,
     drops: false,
+    ductos: true,
     clientes: false,
     postes: false,
-    cobertura: false,
+    cobertura: COBERTURA_WIFI_ENCENDIDA_POR_DEFECTO, // #2523
+    coberturaVendible: COBERTURA_VENDIBLE_ENCENDIDA_POR_DEFECTO, // #2691
+    zonasCobertura: ZONA_COBERTURA_ENCENDIDA_POR_DEFECTO, // #2529
     sectores: false,
     cortes: false,
 });
@@ -1044,9 +1308,21 @@ const clientesFiltrados = computed(() =>
 const cajasFiltradas = computed(() =>
     filtroDeCajas({ activo: soloDeRutas.value, hayRutas: hayRutasEncendidas.value, elementos: elementosEncendidos.value })
 );
+const mostrarTodasTroncales = ref(false); // #2500: «Mostrar todas las troncales» (Capas); no se recuerda
+const troncalesFiltradas = computed(() =>
+    filtroDeTroncales({
+        // #2683: también con la barra vieja (la que se ve por defecto); ahí la salida es apagar «Solo de rutas encendidas».
+        activo: soloDeRutas.value,
+        hayRutas: hayRutasEncendidas.value,
+        mostrarTodas: mostrarTodasTroncales.value && barraNuevaActiva.value,
+        // Las marcadas a mano en el árbol entran al filtro en ambas barras (la barra vieja no pasa marcados a visiblePorRutas).
+        elementos: [...elementosEncendidos.value, ...tickedNodes.value],
+    })
+);
+const marcadosAMano = computed(() => (barraNuevaActiva.value ? new Set(tickedNodes.value) : new Set())); // #2500: con la barra vieja, como hoy
 const elegidos = ref(new Set()); // lo recién buscado, abierto o creado
 const pasaFiltroDeRutas = (layer) =>
-    visiblePorRutas(layer.properties, { clientes: clientesFiltrados.value, cajas: cajasFiltradas.value }, elegidos.value);
+    visiblePorRutas(layer.properties, { clientes: clientesFiltrados.value, cajas: cajasFiltradas.value, troncales: troncalesFiltradas.value }, elegidos.value, marcadosAMano.value);
 const permitidos = computed(() => {
     const deRuta = capasEncendidas.clientes ? [...(clientesFiltrados.value ?? [])] : [];
     return conjuntoPermitido(tickedNodes.value, [...elementosEncendidos.value, ...deRuta]);
@@ -1170,6 +1446,7 @@ watch(capasEncendidas, () => {
     aplicarVisibilidadCapas();
 });
 watch(cajasFiltradas, () => aplicarVisibilidadCapas()); // #2312: cambian las rutas o el interruptor
+watch(troncalesFiltradas, () => aplicarVisibilidadCapas()); // #2500: marcar/desmarcar una troncal la enciende/apaga sola
 
 // #2152: dibuja los clientes de las rutas que aún no están en el mapa (no recarga nada de lo ya dibujado).
 const dibujarClientesDeRuta = () => {
@@ -1183,13 +1460,13 @@ const dibujarClientesDeRuta = () => {
 };
 watch([clientesFiltrados, () => capasEncendidas.clientes, () => allNodes.value.length], dibujarClientesDeRuta);
 
-// Interruptor «Solo de rutas encendidas» (NAPs, Mufas y Clientes), tras las capas: solo aparece con rutas encendidas.
+// Interruptor «Solo de rutas encendidas» (troncales, cajas, clientes y zona de cobertura; #2683), tras las capas: solo aparece con rutas encendidas.
 let filaSoloRutas = null;
 const pintarFilaSoloRutas = () => {
     if (!filaSoloRutas) return;
     filaSoloRutas.fila.style.display = hayRutasEncendidas.value ? "" : "none";
     const n = Object.keys(clientesEncendidos.value).length;
-    filaSoloRutas.conteo.textContent = `NAPs, mufas y clientes (${n} ${n === 1 ? "cliente" : "clientes"} en el mapa)`;
+    filaSoloRutas.conteo.textContent = `Troncales, cajas, clientes y zona de cobertura (${n} ${n === 1 ? "cliente" : "clientes"} en el mapa)`; // #2683
 };
 watch([hayRutasEncendidas, clientesEncendidos], () => {
     if (!hayRutasEncendidas.value) elegidos.value = new Set();
@@ -1421,10 +1698,12 @@ const detenerMonitorRendimientoFlujoAnimado = () => {
     }
 };
 
-// MR-26 Fase 4 (item roadmap #9990525) — capa "Cobertura" en vivo (Fase 1, #9990522). Se
+// MR-26 Fase 4 (item roadmap #9990525) — capa "Cobertura Wi-Fi" (#2523) en vivo (Fase 1, #9990522). Se
 // refetch cada vez que se enciende el toggle (no se cachea) para que ocupar el último puerto
 // libre de una NAP la haga desaparecer al re-encender la capa (DoD del item padre #962).
 let coberturaDatos = null;
+// #2525: radio de dibujo propio («Radio de señal (m)»), no el de la consulta vendible.
+const radioSenalM = ref(RADIO_SENAL_INICIAL_M);
 const cargarCapaCobertura = async () => {
     coberturaDatos = null;
     coberturaLayer?.clearLayers();
@@ -1437,20 +1716,21 @@ const pintarCobertura = () => {
     }
     coberturaLayer.clearLayers();
     const features = filtrarCobertura(coberturaDatos?.features, permitidos.value);
-    L.geoJSON({ type: "FeatureCollection", features }, {
-        style: {
-            color: "#00c853",
+    // #2525: un círculo en el centro de cada NAP con el radio visual, ignorando el radio del polígono.
+    features.forEach((feature) => {
+        const centro = centroDeCobertura(feature);
+        if (!centro) return;
+        const { nombre, puertos_libres } = feature.properties ?? {};
+        L.circle([centro.lat, centro.lng], {
+            radius: radioSenalM.value,
+            color: COLOR_COBERTURA_WIFI,
             weight: 1,
-            fillColor: "#00c853",
+            fillColor: COLOR_COBERTURA_WIFI,
             fillOpacity: 0.15,
-        },
-        onEachFeature: (feature, layer) => {
-            const { nombre, puertos_libres } = feature.properties ?? {};
-            layer.bindPopup(
-                `<b>${nombre ?? "NAP"}</b><br>Puertos libres: ${puertos_libres ?? "?"}`
-            );
-        },
-    }).addTo(coberturaLayer);
+        })
+            .bindPopup(`<b>${nombre ?? "Caja de servicio"}</b><br>Puertos libres: ${puertos_libres ?? "?"}`)
+            .addTo(coberturaLayer);
+    });
 };
 
 watch(
@@ -1462,6 +1742,78 @@ watch(
             coberturaLayer.clearLayers();
         }
     }
+);
+
+// #2691 — capa «Cobertura vendible»: mismo endpoint que la Wi-Fi (NAP con >=1 puerto nap_salida libre),
+// pedido aparte al encenderla para no depender de que la Wi-Fi esté prendida. Cada NAP lleva un círculo
+// con «Radio vendible (m)». El relleno va opaco en un pane con opacidad propia (los traslapes no se
+// oscurecen) y el contorno en otro pane; ninguno es interactivo para no tapar cajas ni clientes.
+let coberturaVendibleDatos = null;
+const radioVendibleM = ref(RADIO_VENDIBLE_INICIAL_M);
+const cargarCapaCoberturaVendible = async () => {
+    coberturaVendibleDatos = null;
+    coberturaVendibleLayer?.clearLayers();
+    coberturaVendibleDatos = await getCoberturaCapa();
+    pintarCoberturaVendible();
+};
+const pintarCoberturaVendible = () => {
+    if (!coberturaVendibleLayer || !capasEncendidas.coberturaVendible) {
+        return;
+    }
+    coberturaVendibleLayer.clearLayers();
+    const centros = centrosVendibles(filtrarCobertura(coberturaVendibleDatos?.features, permitidos.value));
+    centros.forEach(({ lat, lng }) => {
+        L.circle([lat, lng], {
+            pane: PANE_RELLENO_VENDIBLE,
+            radius: radioVendibleM.value,
+            stroke: false,
+            fillColor: COLOR_COBERTURA_VENDIBLE,
+            fillOpacity: 1,
+            interactive: false,
+        }).addTo(coberturaVendibleLayer);
+        L.circle([lat, lng], {
+            pane: PANE_CONTORNO_VENDIBLE,
+            radius: radioVendibleM.value,
+            color: COLOR_COBERTURA_VENDIBLE,
+            weight: CONTORNO_VENDIBLE.weight,
+            opacity: CONTORNO_VENDIBLE.opacity,
+            fill: false,
+            interactive: false,
+        }).addTo(coberturaVendibleLayer);
+    });
+};
+watch(
+    () => capasEncendidas.coberturaVendible,
+    (encendida) => (encendida ? cargarCapaCoberturaVendible() : coberturaVendibleLayer?.clearLayers())
+);
+
+// #2529 (Z1) — capa de zonas de cobertura comerciales: solo contorno y relleno suave con el color por
+// estado, a cualquier zoom y sin el filtro de rutas encendidas. Los borradores (solo para quien
+// administra) van punteados. Se pide al encenderla y al cambiar algo en la administración.
+let zonasCoberturaLayer = null;
+let zonasCoberturaDatos = null;
+const cargarCapaZonasCobertura = async () => {
+    zonasCoberturaDatos = await getZonasCobertura();
+    puedeAdministrarZonas.value = !!zonasCoberturaDatos?.puede_administrar;
+    pintarZonasCobertura();
+};
+const pintarZonasCobertura = () => {
+    if (!zonasCoberturaLayer) {
+        return;
+    }
+    zonasCoberturaLayer.clearLayers();
+    if (!capasEncendidas.zonasCobertura) {
+        return;
+    }
+    const features = zonasVisibles(zonasCoberturaDatos?.features, puedeAdministrarZonas.value);
+    L.geoJSON({ type: "FeatureCollection", features }, {
+        style: (feature) => estiloZona(feature.properties),
+        onEachFeature: (feature, layer) => layer.bindPopup(popupZona(feature.properties)),
+    }).addTo(zonasCoberturaLayer);
+};
+watch(
+    () => capasEncendidas.zonasCobertura,
+    (encendida) => (encendida ? cargarCapaZonasCobertura() : zonasCoberturaLayer?.clearLayers())
 );
 
 // MR-26 Fase 4b (item roadmap #9990527) — capa "Sectores" en vivo (backend #9990524). El
@@ -1571,6 +1923,58 @@ const crearControlCapas = () => {
                     zoomMin ? ` <small>(zoom&nbsp;≥&nbsp;${zoomMin})</small>` : ""
                 }`;
                 row.appendChild(text);
+                if (capa.key === "cobertura") {
+                    // #2525: junto a «Cobertura Wi-Fi»; solo cambia el dibujo, no la consulta vendible.
+                    const filaRadio = L.DomUtil.create("label", "capas-panel__row capas-panel__row--rutas capas-panel__row--radio-senal", body);
+                    const txtRadio = document.createElement("span");
+                    txtRadio.textContent = "Radio de señal (m)";
+                    filaRadio.appendChild(txtRadio);
+                    const inpRadio = document.createElement("input");
+                    inpRadio.type = "number";
+                    inpRadio.min = String(RADIO_SENAL_MIN_M);
+                    inpRadio.max = String(RADIO_SENAL_MAX_M);
+                    inpRadio.step = "5";
+                    inpRadio.value = String(radioSenalM.value);
+                    inpRadio.className = "capas-panel__radio-senal";
+                    inpRadio.addEventListener("change", () => {
+                        radioSenalM.value = normalizarRadioSenal(inpRadio.value);
+                        inpRadio.value = String(radioSenalM.value);
+                        pintarCobertura();
+                    });
+                    filaRadio.appendChild(inpRadio);
+                }
+                if (capa.key === CAPA_COBERTURA_VENDIBLE.key) {
+                    // #2691: radio propio de «Cobertura vendible», independiente de «Radio de señal (m)».
+                    const filaRadioV = L.DomUtil.create("label", "capas-panel__row capas-panel__row--rutas capas-panel__row--radio-senal", body);
+                    const txtRadioV = document.createElement("span");
+                    txtRadioV.textContent = "Radio vendible (m)";
+                    filaRadioV.appendChild(txtRadioV);
+                    const inpRadioV = document.createElement("input");
+                    inpRadioV.type = "number";
+                    inpRadioV.min = String(RADIO_VENDIBLE_MIN_M);
+                    inpRadioV.max = String(RADIO_VENDIBLE_MAX_M);
+                    inpRadioV.step = "50";
+                    inpRadioV.value = String(radioVendibleM.value);
+                    inpRadioV.className = "capas-panel__radio-senal";
+                    inpRadioV.addEventListener("change", () => {
+                        radioVendibleM.value = normalizarRadioVendible(inpRadioV.value);
+                        inpRadioV.value = String(radioVendibleM.value);
+                        pintarCoberturaVendible();
+                    });
+                    filaRadioV.appendChild(inpRadioV);
+                }
+                if (capa.key === "troncales") {
+                    // #2500: junto a Troncales; solo tiene efecto con rutas encendidas.
+                    const filaTodas = L.DomUtil.create("label", "capas-panel__row capas-panel__row--rutas capas-panel__row--todas-troncales", body);
+                    const chkTodas = document.createElement("input");
+                    chkTodas.type = "checkbox";
+                    chkTodas.checked = mostrarTodasTroncales.value;
+                    chkTodas.addEventListener("change", () => { mostrarTodasTroncales.value = chkTodas.checked; });
+                    filaTodas.appendChild(chkTodas);
+                    const txtTodas = document.createElement("span");
+                    txtTodas.textContent = "Mostrar todas las troncales";
+                    filaTodas.appendChild(txtTodas);
+                }
             });
             crearFilaSoloRutas(body);
 
@@ -1718,7 +2122,7 @@ const initMap = async () => {
     );
 
     const googleSatLayer = L.gridLayer.googleMutant({
-        type: "hybrid",
+        type: barraNuevaActiva.value ? tipoSatelite(capas) : "hybrid",
         maxZoom: 21,
         attribution:
             'Map data &copy; <a href="https://www.google.com/maps">Google</a>',
@@ -1729,7 +2133,11 @@ const initMap = async () => {
         "Google Satélite": googleSatLayer,
     };
 
-    osmLayer.addTo(map);
+    osmBase = osmLayer;
+    satBase = googleSatLayer;
+    tipoSatActual = barraNuevaActiva.value ? tipoSatelite(capas) : "hybrid";
+    if (barraNuevaActiva.value && capas.base === "satelite") googleSatLayer.addTo(map);
+    else osmLayer.addTo(map);
 
     // #1947 BEGIN — rutas encendidas (completas, persistentes) en el mapa; toda la lógica vive en useRutasEncendidasMapa.js
     rutasEncendidas = montarRutasEncendidasMapa(L, map, { axios, aviso: (t) => message(t, "warning"), oscuro: () => darkMode.value });
@@ -1751,11 +2159,28 @@ const initMap = async () => {
     cableVerticesLayer = L.layerGroup().addTo(map);
 
     // MR-26 Fase 4 (#9990525): capa de cobertura comercial, controlada por el checkbox
-    // "Cobertura" del panel propio (capas-panel), no por este control nativo de Leaflet.
+    // "Cobertura Wi-Fi" del panel propio (capas-panel), no por este control nativo de Leaflet.
     coberturaLayer = L.layerGroup().addTo(map);
     if (capasEncendidas.cobertura) {
         cargarCapaCobertura();
     }
+
+    // #2691: «Cobertura vendible» debajo de los trazos (overlayPane = 400) y sin eventos.
+    [[PANE_RELLENO_VENDIBLE, 380, PANE_RELLENO_OPACIDAD], [PANE_CONTORNO_VENDIBLE, 381, 1]].forEach(([nombre, z, opacidad]) => {
+        const pane = map.getPane(nombre) || map.createPane(nombre);
+        pane.style.zIndex = String(z);
+        pane.style.opacity = String(opacidad);
+        pane.style.pointerEvents = "none";
+    });
+    coberturaVendibleLayer = L.layerGroup().addTo(map);
+    if (capasEncendidas.coberturaVendible) {
+        cargarCapaCoberturaVendible();
+    }
+
+    // #2529: zonas de cobertura comerciales (casilla propia en Capas). Se piden al cargar el mapa
+    // para saber si se muestra el botón de administración.
+    zonasCoberturaLayer = L.layerGroup().addTo(map);
+    cargarCapaZonasCobertura();
 
     // MR-26 Fase 4b (#9990527): capa de sectores inalámbricos, mismo criterio que cobertura
     // (controlada por el checkbox propio del panel "Capas", no por el control nativo de Leaflet).
@@ -1764,7 +2189,7 @@ const initMap = async () => {
         cargarCapaSectores();
     }
 
-    L.control
+    controlBases = L.control
         .layers(baseLayers, { "Trazo a OLT": trazoLayer })
         .addTo(map);
 
@@ -1777,6 +2202,9 @@ const initMap = async () => {
 
     map.on("baselayerchange", function (e) {
         const newLayer = e.layer;
+        // #2436: el selector de siempre y el menú «Capas» muestran lo mismo.
+        capas.base = newLayer === osmBase ? "calles" : "satelite";
+        if (barraNuevaActiva.value) guardarCapas(props.usuarioId, { ...capas });
         const newMaxZoom = newLayer.options.maxZoom ?? 19;
         map.setMaxZoom(newMaxZoom);
     });
@@ -1806,8 +2234,7 @@ const initMap = async () => {
             return;
         }
         if (
-            !currentProject.value ||
-            currentProject.value.classification !== "project" ||
+            !prepararDestino({ avisar: false }) ||
             addInSerie.value ||
             hasLayerEdit.value
         ) {
@@ -1872,7 +2299,7 @@ const initMap = async () => {
 
     L.control.mousePosition().addTo(map);
 
-    let geocoder = L.Control.geocoder({
+    geocoderCtl = L.Control.geocoder({
         geocoder: L.Control.Geocoder.nominatim({
             geocodingQueryParams: {
                 countrycodes: "mx",
@@ -1886,6 +2313,7 @@ const initMap = async () => {
         defaultMarkGeocode: false,
     }).addTo(map);
 
+    const geocoder = geocoderCtl;
     geocoder.on("markgeocode", async function (e) {
         const { center, name, bbox } = e.geocode;
         L.marker(center, {
@@ -1914,7 +2342,7 @@ const initMap = async () => {
                 type: "positive",
                 icon: "wifi",
                 message: `Hay cobertura vendible cerca de "${name}"`,
-                caption: `NAP más cercana: ${nap.nombre} · ${nap.puertos_libres} puerto(s) libre(s) · ${Math.round(nap.distancia_metros)} m`,
+                caption: `Caja de servicio más cercana: ${nap.nombre} · ${nap.puertos_libres} puerto(s) libre(s) · ${Math.round(nap.distancia_metros)} m`,
                 position: "top",
                 timeout: 6000,
             });
@@ -1924,7 +2352,7 @@ const initMap = async () => {
                 type: "warning",
                 icon: "wifi_off",
                 message: `Sin cobertura vendible cerca de "${name}"`,
-                caption: `NAP más cercana: ${nap.nombre} · ${nap.puertos_libres} puerto(s) libre(s) · ${Math.round(nap.distancia_metros)} m (fuera de rango)`,
+                caption: `Caja de servicio más cercana: ${nap.nombre} · ${nap.puertos_libres} puerto(s) libre(s) · ${Math.round(nap.distancia_metros)} m (fuera de rango)`,
                 position: "top",
                 timeout: 6000,
             });
@@ -1933,7 +2361,7 @@ const initMap = async () => {
                 type: "warning",
                 icon: "wifi_off",
                 message: `Sin cobertura vendible cerca de "${name}"`,
-                caption: "No hay NAPs con puertos libres registradas.",
+                caption: "No hay cajas de servicio con puertos libres registradas.",
                 position: "top",
                 timeout: 6000,
             });
@@ -2267,7 +2695,7 @@ const initMap = async () => {
             {
                 stateName: "solo-naps-libres-off",
                 icon: "fa-filter",
-                title: "Mostrar solo NAPs con puertos libres",
+                title: "Mostrar solo cajas de servicio con puertos libres",
                 onClick: function (btn) {
                     toggleFiltroPuertosLibres(true);
                     btn.state("solo-naps-libres-on");
@@ -2276,7 +2704,7 @@ const initMap = async () => {
             {
                 stateName: "solo-naps-libres-on",
                 icon: "fa-filter",
-                title: "Mostrar todas las NAPs",
+                title: "Mostrar todas las cajas de servicio",
                 onClick: function (btn) {
                     toggleFiltroPuertosLibres(false);
                     btn.state("solo-naps-libres-off");
@@ -2292,7 +2720,7 @@ const initMap = async () => {
             {
                 stateName: "vista-ocupacion",
                 icon: "fa-signal",
-                title: "Ver salud de NAPs",
+                title: "Ver salud de cajas de servicio",
                 onClick: function (btn) {
                     toggleVistaSemaforoNap("salud");
                     btn.state("vista-salud");
@@ -2301,7 +2729,7 @@ const initMap = async () => {
             {
                 stateName: "vista-salud",
                 icon: "fa-heartbeat",
-                title: "Ver ocupación de NAPs",
+                title: "Ver ocupación de cajas de servicio",
                 onClick: function (btn) {
                     toggleVistaSemaforoNap("ocupacion");
                     btn.state("vista-ocupacion");
@@ -2389,7 +2817,7 @@ const initMap = async () => {
             {
                 stateName: "agregar-nap-apagado",
                 icon: "fa-map-marker-alt",
-                title: "Modo: agregar NAP",
+                title: "Modo: agregar caja de servicio",
                 onClick: function (btn) {
                     modoAgregarNap.value = true;
                     map.on("mousemove", handleMousemoveSnapNap);
@@ -2399,7 +2827,7 @@ const initMap = async () => {
             {
                 stateName: "agregar-nap-encendido",
                 icon: "fa-map-marker-alt",
-                title: "Desactivar modo: agregar NAP",
+                title: "Desactivar modo: agregar caja de servicio",
                 onClick: function (btn) {
                     modoAgregarNap.value = false;
                     map.off("mousemove", handleMousemoveSnapNap);
@@ -2444,6 +2872,142 @@ const initMap = async () => {
             },
         ],
     }).addTo(map);
+
+    // #2439: «Ducto y túnel» — solo con la barra nueva (MAPARED_BARRA_NUEVA). Reusa el modo de
+    // dibujo del cable (clics, snap, doble clic) con tipoCableDibujo="ducto"; sin hilos.
+    if (props.barraNuevaEnabled) {
+        ductoBtn = L.easyButton({
+            states: [
+                {
+                    stateName: "ducto-apagado",
+                    icon: "fa-dungeon",
+                    title: "Modo: dibujar ducto o túnel",
+                    onClick: function (btn) {
+                        if (modoAgregarCable.value) {
+                            message("Apaga primero el modo de dibujo de cable", "info");
+                            return;
+                        }
+                        tipoPrevioDucto = tipoCableDibujo.value;
+                        tipoCableDibujo.value = "ducto";
+                        subtipoDucto.value = "ducto";
+                        modoAgregarCable.value = true;
+                        map.doubleClickZoom.disable();
+                        map.on("click", handleClickDibujoCable);
+                        map.on("dblclick", handleDblclickFinalizarCable);
+                        map.on("mousemove", handleMousemoveSnapCable);
+                        document.addEventListener("keydown", handleKeydownDibujoCable);
+                        btn.state("ducto-encendido");
+                    },
+                },
+                {
+                    stateName: "ducto-encendido",
+                    icon: "fa-dungeon",
+                    title: "Desactivar modo: dibujar ducto o túnel",
+                    onClick: function () {
+                        apagarHerramientaDucto();
+                    },
+                },
+            ],
+        }).addTo(map);
+
+        // #2440: «Borrar dibujo» — se elige un elemento dibujado, pide confirmación y borra con el
+        // MISMO endpoint y permiso `maps_<dialog>_remove` del menú «Eliminar». El borrado es duro
+        // (sin soft-delete), por eso no hay «Deshacer».
+        const alClicBorrar = async (e) => {
+            const layer = e.target;
+            const obj = layer?.properties;
+            if (!obj || obj.dialog === "client") return;
+            L.DomEvent.stopPropagation(e);
+            if (!permissons.data.canView(`maps_${obj.dialog}_remove`)) {
+                message("No tienes permiso para eliminar este elemento", "warning");
+                return;
+            }
+            const r = await Swal.fire({
+                title: "Confirmación!",
+                text: `Seguro que deseas eliminar ${obj.text_node ?? obj.text ?? "este elemento"}?`,
+                icon: "question",
+                showCancelButton: true,
+                confirmButtonColor: "#3085d6",
+                cancelButtonColor: "#d33",
+                confirmButtonText: "Si",
+                cancelButtonText: "No",
+                target: isFullScreen.value ? "#map" : "body",
+            });
+            if (!r.isConfirmed) return;
+            const data = await destroyObject(obj);
+            if (!data) {
+                message("No se ha podido eliminar este objeto", "error");
+                return;
+            }
+            removeLayerByKey(obj.key);
+            deleteNode(obj.key);
+            message("Objeto eliminado correctamente", "success");
+        };
+        const engancharBorrar = (on) => {
+            capasDibujadas.eachLayer((l) => {
+                l.off("click", alClicBorrar);
+                if (on) l.on("click", alClicBorrar);
+            });
+        };
+        L.easyButton({
+            states: [
+                {
+                    stateName: "borrar-apagado",
+                    icon: "fa-trash-alt",
+                    title: "Borrar dibujo: elige un elemento del mapa para eliminarlo",
+                    onClick: function (btn) {
+                        engancharBorrar(true);
+                        message("Haz clic en el elemento que quieres borrar", "info");
+                        btn.state("borrar-encendido");
+                    },
+                },
+                {
+                    stateName: "borrar-encendido",
+                    icon: "fa-trash-alt",
+                    title: "Desactivar «Borrar dibujo»",
+                    onClick: function (btn) {
+                        engancharBorrar(false);
+                        btn.state("borrar-apagado");
+                    },
+                },
+            ],
+        }).addTo(map);
+
+        // #2441: «Mi ubicación» — centra el mapa en la posición del navegador y la marca.
+        // No se guarda en el servidor; solo vive en el mapa de esta pestaña.
+        let marcaMiUbicacion = null;
+        L.easyButton({
+            states: [
+                {
+                    stateName: "mi-ubicacion",
+                    icon: "fa-crosshairs",
+                    title: "Mi ubicación",
+                    onClick: function () {
+                        if (!navigator.geolocation || !window.isSecureContext) {
+                            message("Tu ubicación solo está disponible en páginas seguras (https). Abre el mapa por https para usarla.", "info");
+                            return;
+                        }
+                        navigator.geolocation.getCurrentPosition(
+                            (pos) => {
+                                const ll = [pos.coords.latitude, pos.coords.longitude];
+                                if (marcaMiUbicacion) map.removeLayer(marcaMiUbicacion);
+                                marcaMiUbicacion = L.circleMarker(ll, {
+                                    radius: 8, color: "#fff", weight: 2, fillColor: "#1e88e5", fillOpacity: 1,
+                                }).addTo(map).bindTooltip("Estás aquí");
+                                map.setView(ll, Math.max(map.getZoom(), 17));
+                            },
+                            (err) => {
+                                message(err && err.code === 1
+                                    ? "El navegador negó el permiso de ubicación. Habilítalo para este sitio e inténtalo de nuevo."
+                                    : "No se pudo obtener tu ubicación. Inténtalo de nuevo.", "info");
+                            },
+                            { enableHighAccuracy: true, timeout: 10000 }
+                        );
+                    },
+                },
+            ],
+        }).addTo(map);
+    }
 
     // MR-24e Fase 3a (item roadmap #9990581): toggle "Modo: agregar cable/troncal" — trazo por
     // clics con snap a extremos (radio 15m). Finalizar el trazo (Enter/doble-clic) es Fase 3b.
@@ -2654,6 +3218,14 @@ const cancelarDibujoCable = () => {
     cancelarTrazoCableActual();
 };
 
+// #2661: apaga por completo la herramienta de ducto/túnel (listeners, trazo, tipo previo y
+// estado del botón). La usan el segundo clic al botón, guardar y Esc.
+const apagarHerramientaDucto = () => {
+    cancelarDibujoCable();
+    tipoCableDibujo.value = tipoPrevioDucto;
+    ductoBtn?.state("ducto-apagado");
+};
+
 // MR-23 fase 4a (item roadmap #9990519): quita el resaltado visual del nodo origen elegido.
 const limpiarResaltadoTrazar = () => {
     if (trazarHighlightLayer) {
@@ -2760,6 +3332,7 @@ const agregarVerticeCable = (latlng) => {
     const estiloPorTipo = {
         troncal: { color: "#cc3300", weight: 6, dashArray: "6,4" },
         drop: { color: "#2e7d32", weight: 2, dashArray: "6,4" },
+        ducto: { color: "#8d6e63", weight: 4, dashArray: "6,4" },
         cable: { color: "#6666ff", weight: 3, dashArray: "6,4" },
     };
     const estilo = estiloPorTipo[tipoCableDibujo.value] ?? estiloPorTipo.cable;
@@ -2802,7 +3375,14 @@ const handleMousemoveSnapCable = (e) => {
 // la herramienta; Enter finaliza el trazo (mismo criterio que el doble-clic).
 const handleKeydownDibujoCable = (e) => {
     if (e.key === "Escape") {
-        cancelarTrazoCableActual();
+        // #2661: en ducto/túnel Esc apaga la herramienta (y descarta el diálogo si estaba abierto);
+        // cable/drop conservan MR-24e: solo cancela el trazo y la herramienta sigue encendida.
+        if (tipoCableDibujo.value === "ducto") {
+            showCableDialog.value = false;
+            apagarHerramientaDucto();
+        } else {
+            cancelarTrazoCableActual();
+        }
     } else if (e.key === "Enter") {
         e.preventDefault();
         finalizarDibujoCable();
@@ -2830,7 +3410,7 @@ const finalizarDibujoCable = async () => {
     limpiarSnapCablePreview();
     numeroHilosCable.value = null;
     tipoCableId.value = null;
-    if (tipoCableDibujo.value !== "drop" && tiposCableCatalogo.value.length === 0) {
+    if (!esTrazoSinHilos.value && tiposCableCatalogo.value.length === 0) {
         tiposCableCatalogo.value = await getTiposCable();
     }
     showCableDialog.value = true;
@@ -2853,15 +3433,18 @@ const cancelarCableDialog = () => {
 // abierto (mismo criterio que guardarNap) para reintentar con el mensaje real del backend.
 const confirmarCableDialog = async () => {
     const esDrop = tipoCableDibujo.value === "drop";
+    const esDucto = tipoCableDibujo.value === "ducto";
 
-    if (!esDrop && (!numeroHilosCable.value || numeroHilosCable.value <= 0)) {
+    if (!esDrop && !esDucto && (!numeroHilosCable.value || numeroHilosCable.value <= 0)) {
         message("Número de hilos requerido, mayor a 0", "warning");
         return;
     }
 
     guardandoCable.value = true;
     const puntos = verticesCable.value.map((v) => ({ lat: v.lat, lng: v.lng }));
-    const resultado = esDrop
+    const resultado = esDucto
+        ? await crearDuctoTunelRapido({ puntos, subtipo: subtipoDucto.value })
+        : esDrop
         ? await crearDropRapido({ puntos })
         : await crearCableRapido({ puntos, numero_hilos: numeroHilosCable.value });
     guardandoCable.value = false;
@@ -2871,10 +3454,15 @@ const confirmarCableDialog = async () => {
         const capaNueva = createLayerFromObject(resultado.data.layer);
         if (capaNueva) drawnItems.addLayer(capaNueva);
         message(
-            `${esDrop ? "Drop" : "Cable"} "${resultado.data.nombre_generado}" creado correctamente`
+            `${esDucto ? (subtipoDucto.value === "tunel" ? "Túnel" : "Ducto") : esDrop ? "Drop" : "Cable"} "${resultado.data.nombre_generado}" creado correctamente`
         );
         showCableDialog.value = false;
-        cancelarTrazoCableActual();
+        // #2661: un ducto/túnel guardado apaga su herramienta; cable/drop la dejan encendida (MR-24e).
+        if (esDucto) {
+            apagarHerramientaDucto();
+        } else {
+            cancelarTrazoCableActual();
+        }
     } else {
         message(resultado.message, "error");
     }
@@ -2898,7 +3486,7 @@ const guardarNap = async () => {
         marcarEnArbol(resultado.data.layer);
         const capaNueva = createLayerFromObject(resultado.data.layer);
         if (capaNueva) drawnItems.addLayer(capaNueva);
-        message(`NAP "${resultado.data.nombre_generado}" creada correctamente`);
+        message(`Caja de servicio "${resultado.data.nombre_generado}" creada correctamente`);
         showNapDialog.value = false;
     } else {
         message(resultado.message, "error");
@@ -2941,14 +3529,13 @@ const setActionsToMap = () => {
             ignoreActiveState: true,
             title: m.text,
             command: async () => {
-                if (
-                    !currentProject.value ||
-                    currentProject.value.classification !== "project"
-                ) {
-                    message(
-                        "Debe seleccionar un proyecto a partir de la ruta Meganet/Proyectos",
-                        "info"
-                    );
+                if (!prepararDestino()) {
+                    if (!barraNuevaActiva.value) {
+                        message(
+                            "Debe seleccionar un proyecto a partir de la ruta Meganet/Proyectos",
+                            "info"
+                        );
+                    }
                 } else if (addInSerie.value) {
                     message(
                         "Operación no permitida mientras se se esté adicionando en serie",
@@ -3146,6 +3733,15 @@ const esperarNodo = async (key) => {
     }
     return getNodeByKey(key);
 };
+// #2478: el geocodificador de siempre (Nominatim, México) se reutiliza desde el buscador único.
+let geocoderCtl = null;
+const buscarDireccion = (texto) =>
+    new Promise((resolve) => {
+        const g = geocoderCtl?.options?.geocoder;
+        if (!g) return resolve([]);
+        g.geocode(texto, (r) => resolve(r || []));
+    });
+const elegirDireccion = (d) => geocoderCtl?.fire("markgeocode", { geocode: d });
 const onBuscadorElegir = async (resultado) => {
     lupaAbierta.value = false;
     // #1564: un puerto PON además abre su ficha (#1551).
@@ -3494,6 +4090,7 @@ watch(
 // #2048: al cambiar el conjunto permitido se repinta lo ya pedido, sin volver al servidor.
 const repintarCapasPropias = () => {
     pintarCobertura();
+    pintarCoberturaVendible(); // #2691
     pintarSectores();
     pintarCortes();
 };
@@ -3620,8 +4217,11 @@ const onRealoadedProject = (list) => {
     projects.value = list;
 };
 
-const onCreatedObject = (obj, assiggned_routes = []) => {
+const onCreatedObject = (obj, assiggned_routes = [], textoGenerico = null) => {
     currentNode.value = obj;
+    // #2535/#2724: un solo aviso de alta — dónde quedó guardado si hay proyecto; si no, el texto del formulario.
+    const aviso = mensajeGuardado(currentProject.value) ?? textoGenerico;
+    if (aviso) message(aviso);
     assiggned_routes.forEach((r) => {
         let key = `layer-${r.route}`;
         const node = getNodeByKey(key);
@@ -4314,6 +4914,17 @@ const toKmlColor = (hexColor, opacity = 1) => {
 };
 </script>
 <style scope>
+/* #2436: cabecera del árbol, pestaña vertical al minimizarlo y «Mi red» oculta (solo con la barra nueva). */
+.mapared-arbol-cab { display: flex; align-items: center; justify-content: space-between; height: 32px; padding: 0 8px; font-weight: 700; background: #fff; color: #1f2937; border-bottom: 1px solid #cbd5e1; }
+.mapared-arbol-cab--oscuro { background: #1f2937; color: #f1f5f9; border-bottom-color: #475569; }
+.mapared-arbol-cab button { border: 0; background: transparent; color: inherit; cursor: pointer; min-width: 28px; min-height: 28px; border-radius: 6px; }
+.mapared-arbol-cab button:hover, .mapared-arbol-pestana:hover { background: rgba(30,136,229,.15); }
+.mapared-arbol-cab button:focus-visible, .mapared-arbol-pestana:focus-visible { outline: 2px solid #1e88e5; outline-offset: 1px; }
+.mapared-arbol-pestana { position: absolute; left: 0; bottom: 56px; z-index: 1002; display: flex; align-items: center; gap: 4px; padding: 10px 4px; border: 1px solid #cbd5e1; border-left: 0; border-radius: 0 8px 8px 0; background: #fff; color: #1f2937; cursor: pointer; writing-mode: vertical-rl; box-shadow: 0 1px 5px rgba(0,0,0,.35); }
+.mapared-arbol-pestana--oscuro { background: #1f2937; color: #f1f5f9; border-color: #475569; }
+.mapared-red-oculta .leaflet-overlay-pane, .mapared-red-oculta .leaflet-marker-pane, .mapared-red-oculta .leaflet-shadow-pane, .mapared-red-oculta .leaflet-tooltip-pane { visibility: hidden; }
+</style>
+<style scope>
 /* #1703: la X del corte de hilo en el punto de la caja. */
 .corte-x { background: none; border: 0; }
 .corte-x span { display: block; width: 14px; height: 14px; line-height: 12px; text-align: center; font-weight: 700; font-size: 9px; color: #fff; background: #dc2626; border: 1px solid #fff; border-radius: 50%; opacity: .6; }
@@ -4477,6 +5088,22 @@ const toKmlColor = (hexColor, opacity = 1) => {
     height: calc(100vh - 150px);
     min-height: 420px;
 }
+/* #2433: la pantalla del mapa no scrollea la página. La zona de trabajo mide exactamente lo que queda
+   entre cabecera (70 + 20 de margen) y pie (60); el árbol lateral se desplaza dentro de su panel.
+   Aditivo y acotado a esta pantalla (body:has). En pantalla completa manda el alto nativo. */
+body:has(#fullscreen-map) {
+    overflow: hidden;
+}
+#fullscreen-map:not(:fullscreen) {
+    height: calc(100vh - 150px);
+    min-height: 420px;
+    overflow: hidden;
+}
+#fullscreen-map .q-splitter__before,
+#fullscreen-map .q-splitter__after {
+    overflow: auto;
+    max-height: 100%;
+}
 /* #2090: en esta pantalla el crédito del pie deja libre la esquina de los botones flotantes. */
 body:has(#fullscreen-map) .footer .text-sm-end {
     padding-right: 230px;
@@ -4519,6 +5146,12 @@ body:has(#fullscreen-map) .footer .text-sm-end {
     position: absolute;
     top: 10px;
     right: 188px;
+    z-index: 1000;
+}
+.mapared-zonas-cobertura-btn { /* #2529 */
+    position: absolute;
+    top: 10px;
+    right: 232px;
     z-index: 1000;
 }
 .mapared-ayuda-btn {
@@ -4620,11 +5253,37 @@ body:has(#fullscreen-map) .footer .text-sm-end {
 .capas-panel__row small {
     color: #888;
 }
+.mapared-map-container:not(.mapared-barra-nueva-on) .capas-panel__row--todas-troncales { display: none; } /* #2500: solo con la barra nueva */
 .capas-panel__row--rutas small {
     display: block;
 }
 .capas-panel__row--rutas input {
     accent-color: #1e88e5;
+}
+/* #2525: «Radio de señal (m)» junto a «Cobertura Wi-Fi». */
+.capas-panel__row--radio-senal {
+    padding-left: 20px;
+}
+.capas-panel__radio-senal {
+    width: 64px;
+    border: 1px solid #1e88e5;
+    border-radius: 3px;
+    padding: 0 4px;
+}
+
+/* #2547: a 1366x768 el minimapa (esquina inferior derecha) tapaba el panel Capas.
+   Leaflet pinta la esquina inferior encima de la superior (mismo z-index, va después
+   en el DOM): la superior derecha sube un nivel, y en pantallas bajas el cuerpo del
+   panel se limita con scroll para no llegar hasta el minimapa. */
+.mapared-map-container .leaflet-top.leaflet-right {
+    z-index: 1001;
+}
+@media (max-height: 820px) {
+    .capas-panel__body {
+        max-height: calc(100vh - 320px);
+        min-height: 120px;
+        overflow-y: auto;
+    }
 }
 
 /* #1495: el minimapa reserva su esquina (margen) y se vuelve semitransparente

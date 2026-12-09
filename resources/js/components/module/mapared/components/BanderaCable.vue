@@ -32,7 +32,7 @@
                         v-for="b in buffers"
                         :key="b.clave"
                         class="mr-band__fila mr-band__fila--buffer"
-                        :class="{ 'mr-band__fila--sel': bufferSel === b.clave, 'mr-band__fila--arrastre': b.arrastrando }"
+                        :class="{ 'mr-band__fila--sel': bufferSel === b.clave, [`mr-band__fila--cerrado-${ESTILO_BUFFERS_CERRADOS}`]: !!bufferSel && bufferSel !== b.clave, 'mr-band__fila--arrastre': b.arrastrando }"
                         :aria-current="bufferSel === b.clave"
                         v-bind="b.atributos"
                         @click="emit('elegir-buffer', b.clave)"
@@ -84,6 +84,7 @@
 // #2154 — compartida entre el site («Dispositivos y conexiones») y la caja de empalme (#2150). No conecta nada:
 // emite «punto» (pointerdown sobre el círculo de color de una fibra o buffer libre) y el dueño hace el arrastre.
 import { computed, ref } from "vue";
+import { ESTILO_BUFFERS_CERRADOS } from "../helper/banderasCaja";
 
 const props = defineProps({
     modo: { type: String, default: "site", validator: (v) => ["site", "caja"].includes(v) },
@@ -138,6 +139,10 @@ const tomar = (evento, id, jalable, dato) => {
 .mr-band__fila--buffer { cursor: pointer; }
 .mr-band__fila:hover { background: var(--band-sel); }
 .mr-band__fila--sel { background: var(--band-sel); border-left-color: var(--band-azul); font-weight: 600; }
+.mr-band__fila--sel.mr-band__fila--buffer { border: 1px solid #1E88E5; border-left-width: 3px; } /* #2404: borde del buffer abierto */
+/* #2404: buffers cerrados con otro abierto — 'atenuar' al 20 % / 'ocultar' los colapsa a solo la etiqueta. */
+.mr-band__fila--cerrado-atenuar { opacity: 0.2; }
+.mr-band__fila--cerrado-ocultar > :not(.mr-band__etiqueta) { display: none; }
 .mr-band__fila--arrastre { background: var(--band-sel); outline: 1px solid var(--band-azul); outline-offset: -1px; }
 .mr-band__fila--atenuada > .mr-band__etiqueta, .mr-band__fila--atenuada > .mr-band__sub, .mr-band__fila--atenuada > .mr-band__punto { opacity: 0.4; }
 .mr-band__etiqueta { min-width: 24px; white-space: nowrap; }

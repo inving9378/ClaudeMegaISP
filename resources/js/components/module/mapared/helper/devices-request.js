@@ -1,3 +1,5 @@
+import { message } from "../../../../helpers/toastMsg";
+
 export const saveDevice = async (object) => {
     let data = null;
     await axios[object.id ? "put" : "post"](
@@ -6,6 +8,9 @@ export const saveDevice = async (object) => {
     )
         .then((response) => {
             data = response.data;
+            // #2332 — avisos de la nomenclatura de puertos al guardar un splitter (no se borró nada).
+            const aviso = response.headers?.["x-aviso-nomenclatura"];
+            if (aviso) message(decodeURIComponent(aviso), "warning");
         })
         .catch((e) => {
             data = null;

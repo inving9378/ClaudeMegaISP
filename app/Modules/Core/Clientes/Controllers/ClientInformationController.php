@@ -94,12 +94,27 @@ class ClientInformationController extends Controller
             // #1956: la ficha usa el mismo buscador de cajas que el modal de servicio (#1931) y la misma
             // validación/asignación (`BuscadorNomenclaturaService::ocupar`, UPDATE condicional `client_id is null`).
             // Si el cliente ya tiene puerto en esa caja no se toma otro. Sin caja elegida sigue el flujo de siempre.
+            // #2331: con puerto elegido se asigna ese; si ya no se puede dar, la ficha se guarda igual (conserva
+            // su nomenclatura) y la respuesta lleva el aviso.
             $cajaId = $input['nomenclatura_caja_id'] ?? null;
-            unset($input['nomenclatura_caja_id']);
+            $puertoId = (int) ($input['nomenclatura_puerto_id'] ?? 0) ?: null;
+            unset($input['nomenclatura_caja_id'], $input['nomenclatura_puerto_id']);
+            $avisoNomenclatura = null;
+            $asignada = null;
+            $nueva = false;
             if ($cajaId) {
-                $fila = Nomenclature::where('client_id', $client->id)->where('mapared_layer_id', (int) $cajaId)->first()
-                    ?: app(\App\Modules\Core\Clientes\Services\BuscadorNomenclaturaService::class)->ocupar((int) $cajaId, (int) $client->id);
-                $input['box_nomenclator'] = (string) $fila->id;
+                $buscador = app(\App\Modules\Core\Clientes\Services\BuscadorNomenclaturaService::class);
+                try {
+                    $fila = (! $puertoId ? Nomenclature::where('client_id', $client->id)->where('mapared_layer_id', (int) $cajaId)->first() : null)
+                        ?: $buscador->ocupar((int) $cajaId, (int) $client->id, $puertoId);
+                    $asignada = $fila;
+                    $nueva = $buscador->nueva;
+                    $input['box_nomenclator'] = (string) $fila->id;
+                    $avisoNomenclatura = $buscador->aviso;
+                } catch (\App\Modules\Core\Clientes\Services\PuertoNoDisponible $e) {
+                    unset($input['box_nomenclator']);
+                    $avisoNomenclatura = 'La ficha se guardó sin cambiar la nomenclatura: ' . $e->getMessage();
+                }
             } elseif (!empty($input['box_nomenclator'])) {
                 $nomenclature = Nomenclature::find($input['box_nomenclator']);
                 if ($nomenclature->client_id != null && $nomenclature->client_id != $client->id) {
@@ -122,6 +137,10 @@ class ClientInformationController extends Controller
                 $oldNomenclature = Nomenclature::where('client_id', $client->id)->first();
                 if ($oldNomenclature) {
                     Nomenclature::where('client_id', $client->id)->update(['client_id' => null]);
+                    if ($oldNomenclature->id !== $nomenclature->id) {
+                        $avisoNomenclatura = app(\App\Modules\Addons\MapaRed\Services\PuertoClienteService::class)
+                            ->alQuitarNomenclatura($oldNomenclature, (int) $client->id);
+                    }
                     $logService->log($client, 'Nomenclatura cambiada de ' . $oldNomenclature->name . ' a ' . $nomenclature->name . ' por ' . auth()->user()->name . ' desde el ClientInformationController::update');
                 } else {
                     $logService->log($client, 'Nomenclatura Asignada ' . $nomenclature->name . ' por ' . auth()->user()->name . ' desde el NomenclatureController::assignClient');
@@ -157,6 +176,15 @@ class ClientInformationController extends Controller
             }
 
             DB::commit();
+            // #2345: con la ficha ya guardada, ligar al cliente en el mapa (interruptor apagado = nada).
+            if ($asignada && ($ligado = app(\App\Modules\Addons\MapaRed\Services\LigadoAutomaticoService::class)
+                ->alAsignar($asignada, (int) $client->id, $nueva))) {
+                $avisoNomenclatura = trim($avisoNomenclatura . ' ' . $ligado);
+            }
+            if ($avisoNomenclatura) {
+                return response()->json(['message' => 'Datos guardados', 'aviso_nomenclatura' => $avisoNomenclatura]);
+            }
+
             return redirect()->back()->with('message', 'Información Actualizada Correctamente');
         } catch (\Illuminate\Validation\ValidationException $e) {
             // Un 422 deja el aviso en su campo del formulario (p. ej. Usuario WEB ocupado).

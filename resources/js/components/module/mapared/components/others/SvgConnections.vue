@@ -46,6 +46,12 @@
             <path :d="puntosDe(capaSel)" class="mr-cable__puntos-borde" />
             <path :d="puntosDe(capaSel)" class="mr-cable__puntos" :stroke="capaSel.colorTubo" />
         </g>
+        <g v-if="props.pasillos" class="mr-cable mr-cable--multi" pointer-events="none">
+            <template v-for="c in multi" :key="'multi-' + c.id">
+                <path v-if="c.pathPasillo" :d="c.pathPasillo" class="mr-cable__contorno" />
+                <path v-if="c.pathPasillo" :d="c.pathPasillo" class="mr-cable__trazo mr-cable__trazo--multi" />
+            </template>
+        </g>
         <path
             v-if="!props.pasillos"
             v-for="conn in connections"
@@ -58,6 +64,7 @@
                 'map-connection-dim': activo && activo !== conn,
                 'map-connection-destroy': hasEdit && conn.id !== null,
                 'map-connection-sel': seleccionada === conn,
+                'map-connection-multi': multi.includes(conn),
                 green: conn.id === null,
             }"
             @mouseenter="resaltar(conn)"
@@ -100,6 +107,9 @@
                     <i class="fa fa-trash"></i> Eliminar
                 </button>
             </template>
+            <button v-else-if="barra.tipo === 'varias'" type="button" class="peligro" @click="quitarSeleccionadas">
+                <i class="fa fa-trash"></i> Quitar seleccionadas ({{ multi.length }})
+            </button>
             <button v-else type="button" class="peligro" @click="quitarDePuerto">
                 <i class="fa fa-unlink"></i> Quitar conexión
             </button>
@@ -108,8 +118,12 @@
 </template>
 
 <script setup>
+import Swal from "sweetalert2";
 import {
     destroyConnection,
+    quitarConexiones,
+    restaurarConexiones,
+    restoreConnection,
     saveConnection,
 } from "../../helper/connections-request";
 import { message } from "../../../../../helpers/toastMsg";
@@ -138,6 +152,8 @@ const props = defineProps({
     rejilla: Boolean,
     // #1432: trazo del diseño (por debajo del puerto, pasillos entre racks) — solo el lienzo del Site
     pasillos: Boolean,
+    // Site al que pertenecen las conexiones: habilita «Quitar seleccionadas» (selección múltiple)
+    siteId: { type: [Number, String], default: null },
 });
 
 const activo = ref(null);
@@ -166,9 +182,12 @@ const currentConnection = ref(null);
 const seleccionada = ref(null);
 const barra = ref(null); // {tipo:'linea'|'puerto', x, y, conn}
 
+const multi = ref([]); // selección múltiple (Ctrl/Cmd+clic)
+
 const cerrarBarra = () => {
     barra.value = null;
     seleccionada.value = null;
+    multi.value = [];
 };
 
 const seleccionar = (conn, ev) => {
@@ -177,8 +196,56 @@ const seleccionar = (conn, ev) => {
         cerrarBarra();
         return;
     }
+    if ((ev.ctrlKey || ev.metaKey) && props.siteId) {
+        if (!multi.value.length && seleccionada.value) multi.value = [seleccionada.value];
+        multi.value = multi.value.includes(conn) ? multi.value.filter((c) => c !== conn) : [...multi.value, conn];
+        const pos = { x: ev.clientX + 8, y: ev.clientY + 8 };
+        if (multi.value.length >= 2) {
+            seleccionada.value = null;
+            barra.value = { tipo: "varias", ...pos };
+        } else if (multi.value.length === 1) {
+            seleccionada.value = multi.value[0];
+            barra.value = { tipo: "linea", ...pos, conn: multi.value[0] };
+            multi.value = [];
+        } else cerrarBarra();
+        return;
+    }
+    multi.value = [];
     seleccionada.value = conn;
     barra.value = { tipo: "linea", x: ev.clientX + 8, y: ev.clientY + 8, conn };
+};
+
+// Quitar varias a la vez: confirmación con el número, Deshacer de 6 s con los mismos ids (endpoints de #1474).
+const quitarSeleccionadas = async () => {
+    const lista = multi.value.filter((c) => c.id != null);
+    cerrarBarra();
+    if (!props.hasEdit || !props.siteId || lista.length < 2) return;
+    const ids = lista.map((c) => c.id);
+    const ok = await Swal.fire({
+        icon: "warning", title: `Se quitarán ${ids.length} conexiones`, showCancelButton: true,
+        confirmButtonText: `Quitar ${ids.length}`, cancelButtonText: "Cancelar",
+    });
+    if (!ok.isConfirmed) return;
+    const quitadas = ids.map((id) => quitarConexionOptimista(id)).filter(Boolean);
+    const result = await quitarConexiones(props.siteId, ids);
+    if (!result) {
+        [...quitadas].reverse().forEach(restaurarConexion);
+        return message("No se han podido quitar las conexiones; las líneas volvieron", "error");
+    }
+    emits("removed", result);
+    const r = await Swal.fire({
+        toast: true, position: "top-end", icon: "success", text: `${ids.length} conexiones quitadas`,
+        showConfirmButton: true, confirmButtonText: "Deshacer", timer: 6000, timerProgressBar: true,
+    });
+    if (!r.isConfirmed) return;
+    let conflicto = null;
+    const vuelta = await restaurarConexiones(props.siteId, ids, (aviso, cambio) => (conflicto = { aviso, cambio }));
+    if (!vuelta) {
+        if (conflicto?.cambio) emits("removed", conflicto.cambio);
+        return message(conflicto?.aviso ?? "Ya no se puede deshacer esta eliminación", "error");
+    }
+    emits("removed", vuelta);
+    message(vuelta.rechazadas ? "Algunas conexiones no se pudieron restaurar" : "Conexiones restauradas", vuelta.rechazadas ? "warning" : "success");
 };
 
 const editarSeleccionada = () => {
@@ -420,6 +487,24 @@ const onSave = async (data) => {
     }
 };
 
+// #2452 — Deshacer de 6 s tras quitar desde el lienzo (mismo patrón que EquipoAcercamiento): restaura con el mismo id.
+// Corre sin bloquear destroy(); la reversión por fallo ya terminó antes de ofrecerlo, así que no se pisan.
+const ofrecerDeshacer = async (id) => {
+    const r = await Swal.fire({
+        toast: true, position: "top-end", icon: "success", text: "Conexión eliminada",
+        showConfirmButton: true, confirmButtonText: "Deshacer", timer: 6000, timerProgressBar: true,
+    });
+    if (!r.isConfirmed) return;
+    let conflicto = null;
+    const vuelta = await restoreConnection(id, (aviso, cambio) => (conflicto = { aviso, cambio }));
+    if (!vuelta) {
+        if (conflicto?.cambio) emits("removed", conflicto.cambio);
+        return message(conflicto?.aviso ?? "Ya no se puede deshacer esta eliminación", "error");
+    }
+    emits("removed", vuelta);
+    message("Conexión restaurada", "success");
+};
+
 const destroy = async (conn = currentConnection.value) => {
     if (props.hasEdit && conn?.id != null) {
         // #1469 — la línea se quita al instante; si el servidor la rechaza, vuelve con aviso.
@@ -427,7 +512,7 @@ const destroy = async (conn = currentConnection.value) => {
         const result = await destroyConnection(conn.id);
         if (result) {
             emits("removed", result);
-            message("Conexión eliminada correctamente", "success");
+            ofrecerDeshacer(conn.id);
         } else {
             restaurarConexion(quitada);
             message("No se ha podido eliminar esta conexión; la línea volvió", "error");
@@ -456,6 +541,11 @@ const destroy = async (conn = currentConnection.value) => {
 }
 .map-connection-dim {
     opacity: 0.2;
+}
+.mr-cable__trazo--multi { stroke: #1E88E5; stroke-width: 4.5px; }
+.map-connection-multi {
+    stroke: #1E88E5 !important;
+    stroke-width: 5px !important;
 }
 .map-connection-sel {
     stroke: #ff6d00 !important;

@@ -5,7 +5,8 @@
         color="danger"
         icon="delete"
         @click="dialog = true"
-        ><q-tooltip class="bg-danger">Eliminar</q-tooltip></q-btn
+        :aria-label="titulo"
+        ><q-tooltip class="bg-danger">{{ titulo }}</q-tooltip></q-btn
     >
     <q-dialog v-model="dialog" persistent @before-show="onShowDialog">
         <q-card>
@@ -143,6 +144,8 @@
                                     map-options
                                     :options="relations.state.options"
                                     :loading="relations.state.loading"
+                                    :error="!!relations.state.error"
+                                    :error-message="relations.state.error"
                                     @update:model-value="
                                         (val) =>
                                             loadRelations('municipality', val)
@@ -161,6 +164,8 @@
                                     map-options
                                     :options="relations.municipality.options"
                                     :loading="relations.municipality.loading"
+                                    :error="!!relations.municipality.error"
+                                    :error-message="relations.municipality.error"
                                     @update:model-value="
                                         (val) => loadRelations('colony', val)
                                     "
@@ -178,6 +183,8 @@
                                     map-options
                                     :options="relations.colony.options"
                                     :loading="relations.colony.loading"
+                                    :error="!!relations.colony.error"
+                                    :error-message="relations.colony.error"
                                 />
                             </template>
                         </div>
@@ -223,6 +230,8 @@ defineOptions({
 
 const props = defineProps({
     object: Object,
+    // #2334: texto del botón; en «Banderas» convive con «Desconectar del puerto».
+    titulo: { type: String, default: "Eliminar" },
 });
 
 const emits = defineEmits(["removed"]);
@@ -250,13 +259,6 @@ const relations = ref({
         idModel: null,
         loading: false,
         options: [],
-        filter: [
-            {
-                field_relation: null,
-                field: null,
-                value: null,
-            },
-        ],
     },
     municipality: {
         model: "App\\Models\\Municipality",
@@ -362,22 +364,36 @@ const destroy = async () => {
 };
 
 const loadRelations = async (relation, value = null) => {
-    relations.value[relation].filter[0].value = value;
-    relations.value[relation].loading = true;
-    const result = await axios.post(
-        "/get-options-select",
-        relations.value[relation]
-    );
-    relations.value[relation].loading = false;
-    if (result) {
-        let options = [];
+    const rel = relations.value[relation];
+    // main (f1b43bfb4) ya no define filtro en Estado; la rama (#2413) además lo quita del envío si llega vacío.
+    if (rel.filter) {
+        rel.filter[0].value = value;
+    }
+    rel.error = null;
+    rel.loading = true;
+    // Estado no filtra: se omite el filtro vacío (el servidor lo rechaza con 422).
+    const payload = { ...rel };
+    delete payload.options;
+    delete payload.loading;
+    delete payload.error;
+    if (!payload.filter?.[0]?.field) {
+        delete payload.filter;
+    }
+    try {
+        const result = await axios.post("/get-options-select", payload);
+        const options = [];
         for (let key in result.data) {
             options.push({
                 label: result.data[key],
                 value: parseInt(key),
             });
         }
-        relations.value[relation].options = options;
+        rel.options = options;
+    } catch (e) {
+        rel.options = [];
+        rel.error = "No se pudo cargar la lista. Cierre e intente de nuevo.";
+    } finally {
+        rel.loading = false;
     }
 };
 </script>

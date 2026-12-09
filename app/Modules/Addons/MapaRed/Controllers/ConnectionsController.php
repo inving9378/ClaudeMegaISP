@@ -4,11 +4,14 @@ namespace App\Modules\Addons\MapaRed\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Modules\Addons\MapaRed\Models\MapaRedCutFiber;
+use App\Modules\Addons\MapaRed\Models\MapaRedDevicePort;
 use App\Modules\Addons\MapaRed\Models\MapaRedDevicePortConnection;
 use App\Modules\Addons\MapaRed\Models\MapaRedFiber;
 use App\Modules\Addons\MapaRed\Models\MapaRedLayer;
 use App\Modules\Addons\MapaRed\Repositories\MapaRedConnectionRepository;
+use App\Modules\Addons\MapaRed\Support\ConflictoClientePuerto;
 use App\Modules\Addons\MapaRed\Support\LayerConfig;
+use App\Modules\Addons\MapaRed\Support\ReglaClientePuerto;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -66,14 +69,35 @@ class ConnectionsController extends Controller
         ]);
     }
 
+    /**
+     * #2337 — transacción con los candados de «un puerto, un cliente» ya puestos: si algo choca no se guarda
+     * nada (409). Se reintenta si dos peticiones se traban entre sí.
+     */
+    private function conRegla(array $filas, callable $guardar)
+    {
+        $regla = new ReglaClientePuerto();
+
+        return DB::transaction(function () use ($regla, $filas, $guardar) {
+            $this->cortesTocados = [];
+            $regla->bloquear($filas);
+
+            return $guardar($regla);
+        }, 3);
+    }
+
     public function store(Request $request)
     {
-        $object = $this->repository->create($request->all());
-        if ($object->from_type === MapaRedFiber::class) {
-            $this->updateCut($object->layer_id, $object->from_id, $object->from_input);
-        } else if ($object->to_type === MapaRedFiber::class) {
-            $this->updateCut($object->layer_id, $object->to_id, $object->to_input);
-        }
+        $object = $this->conRegla([$request->all()], function (ReglaClientePuerto $regla) use ($request) {
+            $regla->revisar($request->all());
+            $object = $this->repository->create($request->all());
+            if ($object->from_type === MapaRedFiber::class) {
+                $this->updateCut($object->layer_id, $object->from_id, $object->from_input);
+            } else if ($object->to_type === MapaRedFiber::class) {
+                $this->updateCut($object->layer_id, $object->to_id, $object->to_input);
+            }
+
+            return $object;
+        });
         // La zona solo llega cuando se conecta un puerto PON (salida) de la OLT: la pantalla
         // la pide en ese caso. Al conectar un puerto de entrada/uplink no viene, y leer
         // data['zone'] sobre null tronaba con 500 después de haber guardado la conexión.
@@ -96,7 +120,18 @@ class ConnectionsController extends Controller
     public function update(Request $request, $id)
     {
         $object = $this->repository->find($id);
-        $object = $this->repository->update($object, $request->all());
+        $extremos = ['from_type', 'from_id', 'from_input', 'to_type', 'to_id', 'to_input'];
+        if ($object && $request->hasAny($extremos)) {
+            // #2337 — mover una conexión pasa por la misma regla que crearla.
+            $fila = array_merge($object->only([...$extremos, 'layer_id']), $request->only([...$extremos, 'layer_id']));
+            $object = $this->conRegla([$fila], function (ReglaClientePuerto $regla) use ($fila, $object, $request) {
+                $regla->revisar($fila, (int) $object->id);
+
+                return $this->repository->update($object, $request->all());
+            });
+        } else {
+            $object = $this->repository->update($object, $request->all());
+        }
         $object->load('from', 'to'); // la respuesta conserva los extremos (antes venían por $with)
         return response()->json($object);
     }
@@ -159,7 +194,8 @@ class ConnectionsController extends Controller
         if (!$layer) {
             return response()->json(['message' => 'El elemento de la conexión ya no existe.'], 404);
         }
-        DB::transaction(function () use ($fila, $guardado) {
+        $this->conRegla([$fila], function (ReglaClientePuerto $regla) use ($fila, $guardado) {
+            $regla->revisar($fila);
             DB::table('mapared_devices_ports_connections')->insert($fila);
             foreach ($guardado['cortes'] as [$layerId, $fiberId, $input]) {
                 $this->updateCut($layerId, $fiberId, $input, 'close');
@@ -167,7 +203,8 @@ class ConnectionsController extends Controller
         });
         Cache::forget(self::claveDeshacer($id));
 
-        return $this->layerConfig($layer);
+        // #2452 — solo lo que cambió (la conexión restaurada y sus cortes), no la capa completa.
+        return $this->respuestaDelta(MapaRedDevicePortConnection::whereKey($id)->get()->all());
     }
 
     /**
@@ -199,38 +236,73 @@ class ConnectionsController extends Controller
             'user_id' => auth()->id(), 'site_id' => $layer->id, 'cantidad' => $objetos->count(), 'ids' => $objetos->pluck('id')->all(),
         ]);
 
-        return $this->layerConfig($layer);
+        // #2452 — respuesta mínima: solo los ids quitados y los cortes tocados.
+        return $this->respuestaDelta([], $objetos->pluck('id')->all());
     }
 
-    /** #1474 — Deshacer de «quitar varias»: reinserta las que sigan en la ventana de caché. */
+    /**
+     * #1474 — Deshacer de «quitar varias»: reinserta las que sigan en la ventana de caché.
+     * #2337 — las que ahora chocan con «un puerto, un cliente» no se restauran y vuelven en `rechazadas`.
+     */
     public function restaurarVarias(Request $request, $siteId)
     {
         $layer = MapaRedLayer::findOrFail($siteId);
         $ids = array_values(array_unique(array_map('intval', (array) $request->input('ids', []))));
-        $restauradas = 0;
-        DB::transaction(function () use ($ids, $layer, &$restauradas) {
-            foreach ($ids as $id) {
-                $guardado = Cache::get(self::claveDeshacer($id));
-                if (!$guardado) {
+        $guardadas = [];
+        foreach ($ids as $id) {
+            $guardado = Cache::get(self::claveDeshacer($id));
+            if ($guardado && (int) $guardado['fila']->layer_id === (int) $layer->id) {
+                $guardadas[$id] = $guardado;
+            }
+        }
+        $filas = array_map(fn ($g) => (array) $g['fila'], $guardadas);
+        [$restauradas, $rechazadas] = $this->conRegla($filas, function (ReglaClientePuerto $regla) use ($guardadas, $filas) {
+            $restauradas = [];
+            $rechazadas = [];
+            foreach ($guardadas as $id => $guardado) {
+                $fila = $filas[$id];
+                if (DB::table('mapared_devices_ports_connections')->where('id', $fila['id'])->exists()) {
                     continue;
                 }
-                $fila = (array) $guardado['fila'];
-                if ((int) $fila['layer_id'] !== (int) $layer->id || DB::table('mapared_devices_ports_connections')->where('id', $fila['id'])->exists()) {
+                try {
+                    $regla->revisar($fila);
+                } catch (ConflictoClientePuerto $e) {
+                    $rechazadas[] = ['id' => $id] + $e->datos();
                     continue;
                 }
                 DB::table('mapared_devices_ports_connections')->insert($fila);
                 foreach ($guardado['cortes'] as [$l, $f, $i]) {
                     $this->updateCut($l, $f, $i, 'close');
                 }
-                Cache::forget(self::claveDeshacer($id));
-                $restauradas++;
+                $restauradas[] = $id;
             }
+
+            return [$restauradas, $rechazadas];
         });
+        // Fuera de la transacción: solo se olvida la copia de lo que de verdad quedó guardado.
+        foreach ($restauradas as $id) {
+            Cache::forget(self::claveDeshacer($id));
+        }
         if (!$restauradas) {
+            if ($rechazadas) {
+                return response()->json([
+                    'message' => implode(' ', array_unique(array_column($rechazadas, 'message'))),
+                    'rechazadas' => $rechazadas,
+                    'cambio' => $this->layerConfig($layer)->getData(),
+                ], 409);
+            }
             return response()->json(['message' => 'Ya no se puede deshacer esta eliminación.'], 404);
         }
 
-        return $this->layerConfig($layer);
+        // #2452 — solo las conexiones restauradas (delta), no la capa completa.
+        $respuesta = $this->respuestaDelta(MapaRedDevicePortConnection::whereIn('id', $restauradas)->get()->all());
+        if ($rechazadas) {
+            $datos = $respuesta->getData();
+            $datos->rechazadas = $rechazadas;
+            $respuesta->setData($datos);
+        }
+
+        return $respuesta;
     }
 
     public function connectionsMultiple(Request $request, $id)
@@ -238,7 +310,6 @@ class ConnectionsController extends Controller
         $date = now();
         $connections = [];
         $ids = [];
-        $creadas = collect();
         foreach ($request->connections as $c) {
             $c['created_at'] = $date;
             $c['updated_at'] = $date;
@@ -256,17 +327,40 @@ class ConnectionsController extends Controller
                 ];
             }
         }
-        if (count($connections)) {
+        // #2337 — el lote entra completo o no entra: cada fila se revisa contra lo ya insertado.
+        $creadas = $this->conRegla($connections, function (ReglaClientePuerto $regla) use ($connections, $ids, $id) {
+            $creadas = collect();
             // create() una por una (no insert masivo) para devolver las filas con su id.
             foreach ($connections as $c) {
+                $regla->revisar($c);
                 $creadas->push(MapaRedDevicePortConnection::forceCreate($c));
             }
-            if (count($ids) > 0) {
-                foreach ($ids as $fiber) {
-                    $this->updateCut($id, $fiber['id'], $fiber['input']);
-                }
+            foreach ($ids as $fiber) {
+                $this->updateCut($id, $fiber['id'], $fiber['input']);
             }
+
+            return $creadas;
+        });
+        // #2367 — «Conectar varios hilos» manda su rango: queda en la bitácora (quién, cuándo, cable, rango y desfase).
+        if ($creadas->isNotEmpty() && is_array($request->input('bitacora'))) {
+            $b = $request->input('bitacora');
+            activity('mapa-red')
+                ->causedBy($request->user())
+                ->withProperties([
+                    'caja_id' => (int) $id,
+                    'cable_origen' => $b['cable_origen'] ?? null,
+                    'cable_destino' => $b['cable_destino'] ?? null,
+                    'buffer' => $b['buffer'] ?? null,
+                    'modo' => $b['modo'] ?? null,
+                    'desde' => $b['desde'] ?? null,
+                    'hasta' => $b['hasta'] ?? null,
+                    'destino_desde' => $b['destino_desde'] ?? null,
+                    'desfase' => $b['desfase'] ?? null,
+                    'hilos' => $creadas->count(),
+                ])
+                ->log('Conectar varios hilos');
         }
+
         return $this->respuestaDelta($creadas->all());
     }
 

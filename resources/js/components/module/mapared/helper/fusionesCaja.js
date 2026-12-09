@@ -218,7 +218,7 @@ export const resumenCables = (routes, connections) => {
     hilosAEquipo(indice, connections).forEach((k) => usados.add(k));
     return new Map(
         indice.cables.map((c) => {
-            const buffers = new Map(c.buffers.map((b) => [b.clave, { total: b.fibras.length, libres: b.fibras.filter((f) => !usados.has(claveHilo(c.route_id, f.id))).length, fibras: b.fibras }]));
+            const buffers = new Map(c.buffers.map((b) => [b.clave, { nombre: b.nombre, total: b.fibras.length, libres: b.fibras.filter((f) => !usados.has(claveHilo(c.route_id, f.id))).length, fibras: b.fibras }]));
             return [c.route_id, { ...c, buffers, libres: [...buffers.values()].reduce((s, b) => s + b.libres, 0) }];
         })
     );
@@ -305,7 +305,7 @@ export const AYUDA_MODO = {
     hilo: "Abre un buffer, jala la punta de un hilo y suéltala sobre un hilo del otro cable.",
 };
 
-const TIPOS = { fusion: "Fusión", conectorizado: "Conectorizado", mecanico: "Mecánico", linea: "Línea" };
+export const TIPOS = { fusion: "Fusión", conectorizado: "Conectorizado", mecanico: "Mecánico", linea: "Línea" };
 
 /** Texto del empalme junto al rombo: tipo y pérdida; con varios hilos, la suma no se inventa: se dice el rango. */
 export const textoEmpalme = (f) => {

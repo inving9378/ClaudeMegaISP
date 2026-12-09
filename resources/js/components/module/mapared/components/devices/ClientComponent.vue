@@ -52,19 +52,8 @@
                 </q-btn>
             </q-item-section>
             <q-item-section avatar class="mr-cli__accion" style="padding: 0">
-                <q-btn
-                    size="sm"
-                    padding="5px"
-                    color="amber-8"
-                    icon="lightbulb"
-                    @click.stop="encenderLampara"
-                >
-                    <q-tooltip class="bg-grey">Iluminar recorrido hasta la OLT</q-tooltip>
-                </q-btn>
-            </q-item-section>
-            <q-item-section avatar class="mr-cli__accion" style="padding: 0">
-                <q-btn size="sm" padding="5px" color="teal-7" icon="route" @click.stop="encenderRutaMapa">
-                    <q-tooltip class="bg-grey">Dejar encendida la ruta en el mapa (panel «Rutas encendidas»)</q-tooltip>
+                <q-btn size="sm" padding="5px" :color="rutaEncendida ? 'primary' : 'grey-6'" :icon="rutaEncendida ? 'lightbulb' : 'lightbulb_outline'" :aria-pressed="rutaEncendida" @click.stop="alternarRutaCliente">
+                    <q-tooltip class="bg-grey">{{ rutaEncendida ? "Apagar" : "Encender" }} la ruta hasta la OLT (panel «Rutas encendidas»)</q-tooltip>
                 </q-btn>
             </q-item-section>
             <q-item-section avatar class="mr-cli__accion" style="padding: 0">
@@ -74,9 +63,15 @@
                     @save="(note) => (port.note = note)"
                 />
             </q-item-section>
+            <q-item-section avatar class="mr-cli__accion" style="padding: 0" v-if="bandera && hasEdit">
+                <q-btn size="sm" padding="5px" color="blue-grey-7" icon="link_off" aria-label="Desconectar del puerto" @click.stop="emits('desconectar')">
+                    <q-tooltip class="bg-grey">Desconectar del puerto</q-tooltip>
+                </q-btn>
+            </q-item-section>
             <q-item-section avatar class="mr-cli__accion" v-if="hasEdit">
                 <form-disconnect-client
                     :object="port"
+                    :titulo="bandera ? 'Desconectar cliente con motivo' : undefined"
                     @removed="(data) => emits('update', data)"
                 />
             </q-item-section>
@@ -120,19 +115,8 @@
                 />
             </q-item-section>
             <q-item-section avatar style="padding: 0">
-                <q-btn
-                    size="sm"
-                    padding="5px"
-                    color="amber-8"
-                    icon="lightbulb"
-                    @click.stop="encenderLampara"
-                >
-                    <q-tooltip class="bg-grey">Iluminar recorrido hasta la OLT</q-tooltip>
-                </q-btn>
-            </q-item-section>
-            <q-item-section avatar style="padding: 0">
-                <q-btn size="sm" padding="5px" color="teal-7" icon="route" @click.stop="encenderRutaMapa">
-                    <q-tooltip class="bg-grey">Dejar encendida la ruta en el mapa (panel «Rutas encendidas»)</q-tooltip>
+                <q-btn size="sm" padding="5px" :color="rutaEncendida ? 'primary' : 'grey-6'" :icon="rutaEncendida ? 'lightbulb' : 'lightbulb_outline'" :aria-pressed="rutaEncendida" @click.stop="alternarRutaCliente">
+                    <q-tooltip class="bg-grey">{{ rutaEncendida ? "Apagar" : "Encender" }} la ruta hasta la OLT (panel «Rutas encendidas»)</q-tooltip>
                 </q-btn>
             </q-item-section>
             <q-item-section avatar style="padding: 0">
@@ -179,6 +163,7 @@
 
 <script setup>
 import { computed, onBeforeMount, ref, watch } from "vue";
+import { puertosRutasMapa } from "../../../../../composables/useRutasEncendidasMapa";
 import { hideLoading, showLoading } from "../../../../../helpers/loading";
 import { saveDevice } from "../../helper/devices-request";
 import { textoPotencia } from "../../helper/derivacionCaja";
@@ -202,7 +187,7 @@ const props = defineProps({
     bandera: { type: String, default: null },
 });
 
-const emits = defineEmits(["toggle", "change-port-direction", "update"]);
+const emits = defineEmits(["toggle", "change-port-direction", "update", "desconectar"]);
 
 const port = ref(null);
 
@@ -232,18 +217,12 @@ watch(
     }
 );
 
-// Item #1241: avisa al mapa (LeafletMapRed) que ilumine el recorrido cliente→OLT.
-const encenderLampara = () => {
-    const clientId = port.value?.client?.id ?? port.value?.client_id;
-    const c = port.value?.client;
-    const etiqueta = c?.name ?? c?.full_name ?? (clientId ? `Cliente ${clientId}` : undefined);
-    window.dispatchEvent(new CustomEvent("mapared:lampara", { detail: { clientId, etiqueta } }));
-};
-
-// #1947: deja la ruta cliente→OLT encendida y persistente en el mapa (panel «Rutas encendidas»).
-const encenderRutaMapa = () => {
+// #2412: el foco es el interruptor de la ruta cliente→OLT; mismo estado y misma capa que «Encender ruta» desde la OLT.
+const idRuta = computed(() => `cliente-port-in-${port.value?.id}`);
+const rutaEncendida = computed(() => !!port.value?.id && puertosRutasMapa.value.has(Number(port.value.id)));
+const alternarRutaCliente = () => {
     if (!port.value?.id) return;
-    window.dispatchEvent(new CustomEvent("mapared:ruta-encender", { detail: { id: `cliente-port-in-${port.value.id}` } }));
+    window.dispatchEvent(new CustomEvent("mapared:ruta-alternar", { detail: { id: idRuta.value, puertoId: port.value.id } }));
 };
 
 const changePortDirection = async () => {
@@ -268,8 +247,8 @@ const changePortDirection = async () => {
 </style>
 <style>
 /* #2320 — bandera de cliente en «Banderas»: círculo | número y nombre, estado y plan, botones | potencia. */
-.q-item.mr-cli { display: grid; grid-template-columns: 30px repeat(5, 30px) minmax(0, 1fr) auto; grid-template-rows: auto auto; align-content: center; align-items: center; height: 76px; min-height: 0; padding: 2px 6px 2px 0; margin: 0; background: var(--ban-tarjeta); color: var(--ban-fg); border: 1px solid var(--ban-borde); border-left: 5px solid #ffb300; }
-.q-item.mr-cli--der { grid-template-columns: auto repeat(5, 30px) minmax(0, 1fr) 30px; border-left: 1px solid var(--ban-borde); border-right: 5px solid #ffb300; }
+.q-item.mr-cli { display: grid; grid-template-columns: 30px repeat(6, 28px) minmax(0, 1fr) auto; grid-template-rows: auto auto; align-content: center; align-items: center; height: 76px; min-height: 0; padding: 2px 6px 2px 0; margin: 0; background: var(--ban-tarjeta); color: var(--ban-fg); border: 1px solid var(--ban-borde); border-left: 5px solid #ffb300; }
+.q-item.mr-cli--der { grid-template-columns: auto repeat(6, 28px) minmax(0, 1fr) 30px; border-left: 1px solid var(--ban-borde); border-right: 5px solid #ffb300; }
 .q-item.mr-cli--verde { border-left-color: #21ba45; }
 .q-item.mr-cli--rojo { border-left-color: #d32f2f; }
 .q-item.mr-cli--gris { border-left-color: #9e9e9e; }
@@ -278,15 +257,15 @@ const changePortDirection = async () => {
 .q-item.mr-cli--der.mr-cli--gris { border-right-color: #9e9e9e; border-left-color: var(--ban-borde); }
 .q-item.mr-cli > .q-item__section { margin: 0; padding: 0; min-width: 0; }
 .mr-cli > .mr-cli__circulo { grid-column: 1; grid-row: 1 / span 2; justify-self: start; }
-.mr-cli > .mr-cli__nombre { grid-column: 2 / span 6; grid-row: 1; font-size: 12px; font-weight: 600; line-height: 1.25; }
+.mr-cli > .mr-cli__nombre { grid-column: 2 / span 7; grid-row: 1; font-size: 12px; font-weight: 600; line-height: 1.25; }
 .mr-cli__detalle { font-size: 11px; font-weight: 400; color: var(--ban-sub); }
-.mr-cli > .mr-cli__potencia { grid-column: 8; grid-row: 1 / span 2; justify-self: end; text-align: right; }
+.mr-cli > .mr-cli__potencia { grid-column: 9; grid-row: 1 / span 2; justify-self: end; text-align: right; }
 .mr-cli > .mr-cli__accion { grid-row: 2; justify-self: center; }
 /* El `.row` de Bootstrap ensancha el icono de un botón chico. */
 .mr-cli .q-btn .q-btn__content > .q-icon { padding: 0; margin: 0; }
 .mr-cli .q-btn .q-btn__content { margin: 0; }
 .mr-cli__punto { display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; margin-left: 2px; border-radius: 50%; background: #1e88e5; color: #fff; border: 2px solid #fff; box-shadow: 0 0 0 1px #0006; }
-.mr-cli--der > .mr-cli__circulo { grid-column: 8; justify-self: end; }
+.mr-cli--der > .mr-cli__circulo { grid-column: 9; justify-self: end; }
 .mr-cli--der > .mr-cli__potencia { grid-column: 1; justify-self: start; text-align: left; }
 [data-layout-mode="dark"] .mr-cli__punto *:not(#_) { color: #fff !important; }
 .mr-cli .potencia-cliente .text-warning { color: #8a5300 !important; }

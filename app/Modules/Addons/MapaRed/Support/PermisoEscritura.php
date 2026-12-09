@@ -38,6 +38,8 @@ final class PermisoEscritura
         // #1399 — alta de equipo desde el catálogo: mismo permiso que editar el contenido del site.
         'equipos' => ['maps_site_edit', 'maps_cupboard_edit', 'maps_junction_box_edit', 'maps_service_box_edit'],
         'empalmes' => ['maps_junction_box_edit', 'maps_site_edit', 'maps_cupboard_edit'],
+        // #2410 — ficha de la caja de empalme.
+        'caja-info' => ['maps_junction_box_edit'],
         'carpeta-add' => ['maps_folder_add'],
         'carpeta-edit' => ['maps_folder_edit'],
         'carpeta-remove' => ['maps_folder_remove'],

@@ -62,6 +62,7 @@ class ServiceBoxController extends Controller
                 $query->whereIn('to_id', $ports->pluck('id'))->where('from_type', MapaRedDevicePort::class);
             })->get();
             MapaRedDevicePortConnection::whereIn('id', $connections->pluck('id'))->delete();
+            MapaRedDevicePort::whereIn('device_id', $ports->pluck('device_id'))->delete(); // #2409
             MapaRedDevice::whereIn('id', $ports->pluck('device_id'))->delete();
         });
         return response()->json($result);
@@ -101,6 +102,8 @@ class ServiceBoxController extends Controller
                 $drop->data = $data;
                 $drop->save();
             }
+            // #2409 — sin FK en cascada, borrar solo el equipo dejaba el puerto «in» huérfano y el cliente ya no salía como disponible.
+            MapaRedDevicePort::where('device_id', $port->device_id)->delete();
             MapaRedDevice::find($port->device_id)->delete();
         });
         return $this->layerConfig($layer);
@@ -117,6 +120,13 @@ class ServiceBoxController extends Controller
             ]);
         }
         foreach ($request->clients as $c) {
+            // #2409 — un cliente que ya tiene tarjeta en la caja no se duplica; un puerto «in» sin equipo (huérfano de antes) se limpia.
+            $previos = MapaRedDevicePort::where('client_id', $c)->where('type', 'in')->get();
+            $huerfanos = $previos->filter(fn ($p) => !MapaRedDevice::whereKey($p->device_id)->exists());
+            MapaRedDevicePort::whereIn('id', $huerfanos->pluck('id'))->delete();
+            if ($previos->count() > $huerfanos->count()) {
+                continue;
+            }
             $device = MapaRedDevice::create([
                 'name' => 'splitters_users',
                 'type' => 'client',
@@ -137,6 +147,10 @@ class ServiceBoxController extends Controller
                     'client_id' => $c,
                     'device_id' => $drop->id,
                 ]);
+            } elseif (!empty($port->data)) {
+                // #2409 — reconectar quita el motivo de la desconexión: el puerto deja de verse naranja.
+                $port->data = null;
+                $port->save();
             }
         }
         return response()->json(true);
@@ -155,6 +169,7 @@ class ServiceBoxController extends Controller
                     if ($connection) {
                         $connection->delete();
                     }
+                    MapaRedDevicePort::where('device_id', $port->device_id)->delete(); // #2409
                     MapaRedDevice::where('id', $port->device_id)->delete();
                 }
                 $drop->delete();

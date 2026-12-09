@@ -16,6 +16,7 @@ use App\Modules\Addons\MapaRed\Repositories\MapaRedLayerRepository;
 use App\Modules\Addons\MapaRed\Repositories\MapaRedProyectRepository;
 use App\Modules\Addons\MapaRed\Services\ClasificacionCapaService;
 use App\Modules\Addons\MapaRed\Services\ClasificacionInvalidaException;
+use App\Modules\Addons\MapaRed\Services\ProyectoActivoService;
 use App\Modules\Addons\MapaRed\Support\FormaCoordenadas;
 use App\Modules\Addons\MapaRed\Support\LayerConfig;
 use App\Modules\Addons\MapaRed\Support\PermisoEscritura;
@@ -196,6 +197,8 @@ class LayersController extends Controller
         foreach ($request->input('selected_routes') ?? [] as $r) {
             $this->exigirFormaDeRuta($r['route'] ?? null, $r['coords'] ?? null);
         }
+        // #2534 — la carpeta (de cualquiera de los dos árboles) se valida; vacía = proyecto activo del usuario.
+        $data['project_id'] = app(ProyectoActivoService::class)->destinoParaAlta(auth()->id(), $request->input('project_id'));
         $object = $this->repository->create($data);
         $object->refresh();
         if (isset($request->selected_routes)) {

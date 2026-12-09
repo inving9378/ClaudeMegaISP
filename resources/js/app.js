@@ -225,6 +225,7 @@ import GoogleMap from "./components/base/googlemap/GoogleMap";
 import LeafletMap from "./components/module/maps/LeafletMap.vue";
 import LeafletMapRed from "./components/module/mapared/LeafletMapRed.vue";
 import MapaRedCatalogos from "./components/module/mapared/MapaRedCatalogos.vue";
+import ZonasCoberturaVista from "./components/module/mapared/ZonasCoberturaVista.vue"; // #2530 (Z2)
 import FichaCajaMovil from "./components/module/mapared/FichaCajaMovil.vue";
 import SupervisionEquipos from "./components/module/supervision/SupervisionEquipos.vue";
 import MapaRedEquiposCatalogo from "./components/module/mapared/MapaRedEquiposCatalogo.vue";
@@ -563,6 +564,7 @@ const app = createApp({
         LeafletMap,
         LeafletMapRed,
         MapaRedCatalogos,
+        ZonasCoberturaVista,
         FichaCajaMovil,
         MapaRedEquiposCatalogo,
         SupervisionEquipos,

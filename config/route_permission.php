@@ -3333,6 +3333,12 @@ return [
         '/mapa-red/**',
     ],
 
+    // #2530 (Z2) — vista de solo zonas de cobertura publicadas (Vendedor), fuera de /mapa-red/**.
+    'mapared.zona_cobertura.view' => [
+        '/zonas-cobertura',
+        '/zonas-cobertura/**',
+    ],
+
     // #1660 — mediciones de potencia del técnico: permiso PROPIO, separado de ver o editar el mapa. Quien solo
     // tiene este permiso entra únicamente a la ficha por QR y a sus mediciones (el controlador revisa el resto).
     'mapa_red_medicion_registrar' => [

@@ -7,6 +7,7 @@ use App\Modules\Addons\MapaRed\Models\MapaRedDevice;
 use App\Modules\Addons\MapaRed\Models\MapaRedDevicePort;
 use App\Modules\Addons\MapaRed\Models\MapaRedDevicePortConnection;
 use App\Modules\Addons\MapaRed\Repositories\MapaRedDeviceRepository;
+use App\Modules\Addons\MapaRed\Services\NomenclaturaCajaServicioService;
 use App\Modules\Addons\MapaRed\Support\DisposicionRack;
 use App\Modules\Addons\MapaRed\Support\LayerConfig;
 use App\Modules\Addons\MapaRed\Support\TipoConector;
@@ -96,7 +97,7 @@ class DevicesController extends Controller
         $this->aplicarColas($object, $colas);
         $object->load('ports');
         $this->ligarPuertosConEquipo($object);
-        return response()->json($object);
+        return $this->conNomenclatura($object, response()->json($object));
     }
 
     public function update(Request $request, $id)
@@ -116,7 +117,27 @@ class DevicesController extends Controller
         $this->aplicarPulido($object, $pulido);
         $this->aplicarColas($object, $colas);
         $layer = $object->layer ?? $object->device->layer;
-        return $this->layerConfig($layer);
+
+        // #2407: layerConfig() ya es una respuesta JSON; volver a envolverla (#2332) mandaba {headers, original, exception}
+        // y la caja se quedaba en blanco al editar o invertir un equipo.
+        return $this->conNomenclatura($object, $this->layerConfig($layer));
+    }
+
+    /**
+     * #2332 — un splitter nuevo o cambiado en una caja de clientes completa sus puertos de nomenclatura. Los avisos
+     * viajan en una cabecera para no cambiar el cuerpo que la pantalla ya espera.
+     */
+    private function conNomenclatura(MapaRedDevice $equipo, $respuesta)
+    {
+        if ($equipo->type !== 'splitter') {
+            return $respuesta;
+        }
+        $r = app(NomenclaturaCajaServicioService::class)->alCambiarSplitter($equipo->layer_id ?? $equipo->device?->layer_id);
+        if (! empty($r['avisos'])) {
+            $respuesta->headers->set('X-Aviso-Nomenclatura', rawurlencode(implode(' ', $r['avisos'])));
+        }
+
+        return $respuesta;
     }
 
     /** #2220 — tipo de conector elegido para el equipo completo (apc|upc); sin el campo no se toca ningún puerto. */

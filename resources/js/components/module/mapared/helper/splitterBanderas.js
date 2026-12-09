@@ -3,6 +3,7 @@
 // `type: 'splitter'` con un puerto 'in' (IN) y sus salidas; sus uniones son las conexiones ya guardadas de la caja.
 import { indiceCables, textoEmpalme } from "./fusionesCaja.js";
 import { calidadEmpalme, claveBuffer, claveCable, UMBRALES_DB } from "./banderasCaja.js";
+import { dropsOcupados, fusionDeCliente } from "./derivacionCaja.js";
 
 export const anclaPuerto = (portId) => `p:${portId}`;
 export const anclaCliente = (portId) => `c:${portId}`;
@@ -42,6 +43,24 @@ const indiceClientes = (devices) =>
     new Map((devices ?? []).filter((d) => d.type === "client" && d.ports?.[0]).map((d) => [d.ports[0].id, { device: d, port: d.ports[0] }]));
 
 const textoCliente = ({ port }) => `Cliente ${port.client?.client_id ?? "sin ficha"}`;
+
+/**
+ * #2324 — clientes de la bandeja inferior que se pueden ligar a un puerto: con tarjeta en la charola que se ve (el
+ * mismo criterio que «Equipos y puertos», donde solo se une lo que está en pantalla) y todavía sin unión.
+ */
+export const clientesPorLigar = (devices, connections, charolaId) =>
+    dropsOcupados((devices ?? []).find((d) => d.type === "drop")).flatMap((drop) => {
+        const { port, texto } = fusionDeCliente(drop.client_id, { connections, devices });
+        if (!port || texto) return [];
+        const equipo = devices.find((d) => d.type === "client" && d.ports?.[0] === port);
+        if ((equipo?.parent_id ?? null) !== (charolaId ?? null)) return [];
+        return [{
+            clienteId: drop.client_id,
+            port,
+            numero: drop.client.client_id ?? "Sin ficha",
+            nombre: drop.client.client_name_with_fathers_names || port.name || "",
+        }];
+    });
 
 /** Splitters de la charola que se ve (mismo criterio que «Equipos y puertos»). */
 export const splittersDeCharola = (devices, charolaId) =>
@@ -132,6 +151,21 @@ export const tarjetasSplitter = (devices, routes, connections, charolaId, tipica
             salidas: lista.filter((p) => p.type !== "in").sort((a, b) => a.id - b.id).map(vista),
         };
     });
+};
+
+/**
+ * #2333 — texto de la confirmación al eliminar un splitter: cuántos clientes ligados vuelven a la bandeja y cuántas
+ * conexiones se quitan. El servidor no guarda nada para regresarlo (igual que en «Equipos y puertos»).
+ */
+export const avisoEliminarSplitter = (tarjeta) => {
+    const usados = [tarjeta.entrada, ...tarjeta.salidas].filter((p) => p && !p.libre);
+    const clientes = usados.filter((p) => p.cliente).length;
+    return [
+        `¿Eliminar el splitter «${tarjeta.nombre}» (${tarjeta.relacion})?`,
+        clientes ? `Tiene ${clientes === 1 ? "1 cliente ligado, que vuelve" : `${clientes} clientes ligados, que vuelven`} a la bandeja.` : null,
+        usados.length ? `Se ${usados.length === 1 ? "quita 1 conexión" : `quitan ${usados.length} conexiones`} del splitter.` : null,
+        "No se puede deshacer.",
+    ].filter(Boolean).join(" ");
 };
 
 /** «routeId:fiberId» → texto «Splitter · IN» de cada hilo unido a un puerto de splitter. */

@@ -143,6 +143,8 @@
                                     map-options
                                     :options="relations.state.options"
                                     :loading="relations.state.loading"
+                                    :error="!!relations.state.error"
+                                    :error-message="relations.state.error"
                                     @update:model-value="
                                         (val) =>
                                             loadRelations('municipality', val)
@@ -161,6 +163,8 @@
                                     map-options
                                     :options="relations.municipality.options"
                                     :loading="relations.municipality.loading"
+                                    :error="!!relations.municipality.error"
+                                    :error-message="relations.municipality.error"
                                     @update:model-value="
                                         (val) => loadRelations('colony', val)
                                     "
@@ -178,6 +182,8 @@
                                     map-options
                                     :options="relations.colony.options"
                                     :loading="relations.colony.loading"
+                                    :error="!!relations.colony.error"
+                                    :error-message="relations.colony.error"
                                 />
                             </template>
                         </div>
@@ -351,22 +357,33 @@ const destroy = async () => {
 };
 
 const loadRelations = async (relation, value = null) => {
-    relations.value[relation].filter[0].value = value;
-    relations.value[relation].loading = true;
-    const result = await axios.post(
-        "/get-options-select",
-        relations.value[relation]
-    );
-    relations.value[relation].loading = false;
-    if (result) {
-        let options = [];
+    const rel = relations.value[relation];
+    rel.filter[0].value = value;
+    rel.error = null;
+    rel.loading = true;
+    // Estado no filtra: se omite el filtro vacío (el servidor lo rechaza con 422).
+    const payload = { ...rel };
+    delete payload.options;
+    delete payload.loading;
+    delete payload.error;
+    if (!payload.filter?.[0]?.field) {
+        delete payload.filter;
+    }
+    try {
+        const result = await axios.post("/get-options-select", payload);
+        const options = [];
         for (let key in result.data) {
             options.push({
                 label: result.data[key],
                 value: parseInt(key),
             });
         }
-        relations.value[relation].options = options;
+        rel.options = options;
+    } catch (e) {
+        rel.options = [];
+        rel.error = "No se pudo cargar la lista. Cierre e intente de nuevo.";
+    } finally {
+        rel.loading = false;
     }
 };
 </script>

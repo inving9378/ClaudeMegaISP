@@ -14,6 +14,7 @@ use Tests\TestCase;
 class NomenclaturaFichaClienteTest extends TestCase
 {
     use DatabaseTransactions;
+    use ConSplitterDeCaja;
 
     protected function setUp(): void
     {
@@ -27,6 +28,7 @@ class NomenclaturaFichaClienteTest extends TestCase
             'type' => 'marker', 'route' => '', 'icon' => '', 'label' => 'name', 'classification' => $clasif, 'coords' => '[]',
             'dialog' => 'service_box', 'data' => '{}', 'text' => 'Caja prueba', 'created_at' => now(), 'updated_at' => now(),
         ]);
+        $this->splitter($id, $puertos);
         for ($i = 1; $i <= $puertos; $i++) {
             Nomenclature::forceCreate(['name' => "F{$id}:{$i}", 'mapared_layer_id' => $id, 'client_id' => $i <= $ocupados ? $this->cliente() : null]);
         }

@@ -25,7 +25,20 @@ class CajaEmpalmesController extends Controller
         return $this->r(fn () => $this->s->completa($layerId) + [
             'calidad_empalme_db' => config('mapared.calidad_empalme_db'),
             'perdida_splitter_db' => config('mapared.caja_servicio.perdida_splitter_db'),
+            'caja_empalme' => config('mapared.caja_empalme'), // #2318: qué enseña la ventana de la caja de empalme
+            'caja_servicio_vista_banderas' => (bool) config('mapared.caja_servicio.vista_banderas'), // #2432
+            'caja_servicio_mostrar_derivacion' => (bool) config('mapared.caja_servicio.mostrar_derivacion'), // #2454
+            'caja_ir_otro_extremo' => (bool) config('mapared.ir_otro_extremo'), // #2455
+            'caja_zoom' => (bool) config('mapared.caja_zoom'), // #2456
         ]);
+    }
+
+    /** #2455 — cajas vecinas de cada entrada sobre su cable (botón «Ir al otro extremo»). Solo con la clave encendida. */
+    public function otrosExtremos(int $layerId): JsonResponse
+    {
+        abort_unless((bool) config('mapared.ir_otro_extremo'), 404);
+
+        return response()->json(['entradas' => app(\App\Modules\Addons\MapaRed\Support\OtrosExtremosCaja::class)->deCaja($layerId)]);
     }
 
     public function sugerir(Request $q, int $layerId): JsonResponse

@@ -115,6 +115,21 @@ class MapaRedBanderasCajaJsTest extends TestCase
         $this->assertSame(['verde', 'rojo', 'ambar', 'ambar', 'gris', 'ambar'], $c['franjas']);
     }
 
+    public function test_confirmacion_de_eliminar_splitter_dice_cuantos_clientes_vuelven(): void
+    {
+        $this->assertSame([
+            '¿Eliminar el splitter «S1» (1:4)? Tiene 2 clientes ligados, que vuelven a la bandeja. Se quitan 3 conexiones del splitter. No se puede deshacer.',
+            '¿Eliminar el splitter «S2» (1:2)? Tiene 1 cliente ligado, que vuelve a la bandeja. Se quita 1 conexión del splitter. No se puede deshacer.',
+            '¿Eliminar el splitter «S3» (1:2)? No se puede deshacer.',
+        ], $this->r()['avisos']);
+    }
+
+    public function test_solo_se_ligan_los_clientes_de_la_bandeja_sin_union_y_de_la_charola(): void
+    {
+        // El ligado, el de otra charola y el que no tiene tarjeta en la caja no se ofrecen.
+        $this->assertSame([[[800, 1000, 1800, 'Prueba 800']], [800, 801], [802], []], $this->r()['porLigar']);
+    }
+
     public function test_hormigas_solo_con_olt_y_en_el_sentido_de_la_luz(): void
     {
         $l = $this->r()['luz'];

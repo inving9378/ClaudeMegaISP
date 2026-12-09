@@ -202,7 +202,9 @@ class DisposicionSiteTest extends TestCase
         ])->assertOk()->json('id');
         $this->assertSame([4, 1], $this->u($id));
 
-        $this->putJson("/mapa-red/api/devices/{$this->olt}", ['name' => 'PRUEBA-OLT-EDITADA', 'rack_u' => 30, 'alto_u' => 9])->assertOk();
+        // #2407: editar un equipo responde con la configuración del lugar (equipos y troncales arriba), como la carga inicial.
+        $this->putJson("/mapa-red/api/devices/{$this->olt}", ['name' => 'PRUEBA-OLT-EDITADA', 'rack_u' => 30, 'alto_u' => 9])->assertOk()
+            ->assertJsonStructure(['devices', 'routes', 'connections'])->assertJsonMissingPath('original');
         $this->assertSame([2, 2], $this->u($this->olt));
         $this->assertSame('PRUEBA-OLT-EDITADA', MapaRedDevice::find($this->olt)->name);
     }

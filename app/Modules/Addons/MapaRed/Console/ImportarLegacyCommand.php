@@ -4,6 +4,7 @@ namespace App\Modules\Addons\MapaRed\Console;
 
 use App\Modules\Addons\MapaRed\Models\MapaRedDevicePort;
 use App\Modules\Addons\MapaRed\Models\MapaRedFiber;
+use App\Modules\Addons\MapaRed\Console\Concerns\ConCandadoProduccion;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -26,7 +27,9 @@ use Illuminate\Support\Str;
  */
 class ImportarLegacyCommand extends Command
 {
-    protected $signature = 'mapared:importar-legacy {--dry-run} {--zona=} {--truncar} {--force : Salta la confirmación de --truncar (uso no interactivo)}';
+    use ConCandadoProduccion;
+
+    protected $signature = 'mapared:importar-legacy {--dry-run} {--zona=} {--truncar} {--force : Salta la confirmación de --truncar (uso no interactivo)} {--aplicar : en entorno protegido sin esto corre en simulación (#2461)} {--confirmar-produccion= : en entorno protegido: "APLICAR EN PRODUCCION" (#2461)}';
 
     protected $description = 'MR-05: copia las 9 tablas map_* legado a su espejo mapared_* (idempotente por origen_legacy_id)';
 
@@ -67,9 +70,20 @@ class ImportarLegacyCommand extends Command
 
     private array $legacyIds = [];
 
+    public function tablasQueEscribe(): array
+    {
+        return self::TABLAS_MIRROR;
+    }
+
     public function handle(): int
     {
         $this->dryRun = (bool) $this->option('dry-run');
+        if (! $this->dryRun && $this->simulacionForzada()) {
+            $this->dryRun = true;
+            $this->warn('Entorno protegido sin --aplicar: se corre en simulación (no se escribe nada).');
+        } elseif (! $this->dryRun && $this->option('aplicar') && ! $this->abrirCandado()) {
+            return self::FAILURE;
+        }
         $zonaFiltro = $this->option('zona') ? $this->normalizar($this->option('zona')) : null;
         $truncar = (bool) $this->option('truncar');
 
@@ -712,6 +726,10 @@ class ImportarLegacyCommand extends Command
 
     private function imprimirReporte(array $reportes): void
     {
+        if (! $this->dryRun) {
+            $this->bitacoraCandado(['lote' => 'importar-legacy-'.date('Ymd-His'), 'filas_tocadas' => null,
+                'reversa' => 'restaurar las tablas mapared_* del respaldo de mapared:respaldar-tablas --para=mapared:importar-legacy']);
+        }
         $this->info('== RESUMEN mapared:importar-legacy ==');
         $filas = [];
         $totalOmitidas = [];

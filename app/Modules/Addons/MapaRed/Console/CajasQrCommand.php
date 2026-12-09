@@ -3,15 +3,23 @@
 namespace App\Modules\Addons\MapaRed\Console;
 
 use App\Modules\Addons\MapaRed\Support\CodigoCaja;
+use App\Modules\Addons\MapaRed\Console\Concerns\ConCandadoProduccion;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
 /** #1649 — asigna código QR a las cajas sin él. Por defecto solo vista previa. Nunca reasigna uno existente. */
 class CajasQrCommand extends Command
 {
-    protected $signature = 'mapared:cajas-qr {--aplicar : asigna los códigos (sin esto solo vista previa)} {--site= : id del site (layer padre) a limitar} {--limite=500 : máximo de cajas por ejecución}';
+    use ConCandadoProduccion;
+
+    protected $signature = 'mapared:cajas-qr {--aplicar : asigna los códigos (sin esto solo vista previa)} {--site= : id del site (layer padre) a limitar} {--limite=500 : máximo de cajas por ejecución} {--confirmar-produccion= : en entorno protegido: "APLICAR EN PRODUCCION" (#2461)}';
 
     protected $description = '#1649: código QR por caja (service_box/junction_box). Vista previa por defecto; --aplicar asigna a las que no tienen.';
+
+    public function tablasQueEscribe(): array
+    {
+        return ['mapared_layers'];
+    }
 
     public function handle(): int
     {
@@ -35,6 +43,9 @@ class CajasQrCommand extends Command
             return self::SUCCESS;
         }
 
+        if (! $this->abrirCandado()) {
+            return self::FAILURE;
+        }
         $n = 0;
         foreach ($ids->chunk(100) as $lote) {
             DB::transaction(function () use ($lote, &$n) {
@@ -45,6 +56,8 @@ class CajasQrCommand extends Command
             });
         }
         $this->info("Códigos asignados: {$n}.");
+        $this->bitacoraCandado(['lote' => 'qr-'.date('Ymd-His'), 'filas_tocadas' => $n,
+            'reversa' => 'restaurar mapared_layers del respaldo de mapared:respaldar-tablas (o UPDATE mapared_layers SET codigo_qr=NULL en los ids de esta corrida: '.$ids->implode(',').')']);
 
         return self::SUCCESS;
     }

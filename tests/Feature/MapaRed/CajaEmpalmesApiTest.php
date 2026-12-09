@@ -77,6 +77,49 @@ class CajaEmpalmesApiTest extends TestCase
         return $out;
     }
 
+    public function test_la_lectura_completa_dice_que_paneles_se_muestran(): void
+    {
+        // #2418: paneles «Entrada» ocultos por clave. #2460: «Equipos y puertos» se fija aquí porque el .env del 80 la
+        // apaga (las pruebas lo leen). #2458: «Fusiones» y sincronizar se retiraron; sus claves ya no viajan.
+        config(['mapared.caja_empalme.mostrar_equipos' => true, 'mapared.caja_empalme.mostrar_paneles_entrada' => false]);
+        $this->getJson($this->url('/completa'))->assertOk()
+            ->assertJsonPath('caja_empalme', ['mostrar_equipos' => true, 'mostrar_paneles_entrada' => false]);
+        config(['mapared.caja_empalme.mostrar_paneles_entrada' => true]);
+        $this->getJson($this->url('/completa'))->assertOk()->assertJsonPath('caja_empalme.mostrar_paneles_entrada', true);
+    }
+
+    public function test_la_lectura_completa_dice_si_se_muestra_equipos_y_puertos(): void
+    {
+        // #2460: la clave nace visible en el código (producción no cambia) y el 80 la apaga desde su .env.
+        $this->assertMatchesRegularExpression(
+            "/'mostrar_equipos' => filter_var\\(env\\('MAPARED_CAJA_MOSTRAR_EQUIPOS', true\\)/",
+            file_get_contents(config_path('mapared.php'))
+        );
+        config(['mapared.caja_empalme.mostrar_equipos' => false]);
+        $this->getJson($this->url('/completa'))->assertOk()->assertJsonPath('caja_empalme.mostrar_equipos', false);
+        config(['mapared.caja_empalme.mostrar_equipos' => true]);
+        $this->getJson($this->url('/completa'))->assertOk()->assertJsonPath('caja_empalme.mostrar_equipos', true);
+    }
+
+    public function test_la_lectura_completa_dice_si_la_caja_de_servicio_usa_la_vista_banderas(): void
+    {
+        // #2432: apagado por defecto; la clave de configuración lo enciende. La prueba fija la clave: el .env del 80
+        // de dev la trae encendida (5-dic) y las pruebas corren en ese checkout.
+        config(['mapared.caja_servicio.vista_banderas' => false]);
+        $this->getJson($this->url('/completa'))->assertOk()->assertJsonPath('caja_servicio_vista_banderas', false);
+        config(['mapared.caja_servicio.vista_banderas' => true]);
+        $this->getJson($this->url('/completa'))->assertOk()->assertJsonPath('caja_servicio_vista_banderas', true);
+    }
+
+    public function test_la_lectura_completa_dice_si_se_muestra_la_derivacion_de_la_caja_de_servicio(): void
+    {
+        // #2454: oculta por defecto (pedido de Irving); la clave la regresa. La prueba fija la clave (el .env del 80 manda).
+        config(['mapared.caja_servicio.mostrar_derivacion' => false]);
+        $this->getJson($this->url('/completa'))->assertOk()->assertJsonPath('caja_servicio_mostrar_derivacion', false);
+        config(['mapared.caja_servicio.mostrar_derivacion' => true]);
+        $this->getJson($this->url('/completa'))->assertOk()->assertJsonPath('caja_servicio_mostrar_derivacion', true);
+    }
+
     public function test_derivacion_completa_por_la_api_y_lectura_de_vuelta(): void
     {
         $this->cableEnAmbas();

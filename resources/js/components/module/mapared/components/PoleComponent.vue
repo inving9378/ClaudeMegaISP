@@ -55,7 +55,52 @@
                             />
                         </div>
                     </div>
-                    <div class="row">
+                    <!-- #2693: altura y transformador viven en data (JSON), sin migración. -->
+                    <div class="row q-mt-sm">
+                        <div
+                            class="col-lg-4 col-xl-4 col-md-4 col-sm-12 col-xs-12"
+                        >
+                            <label for="object-height">Altura (m)</label
+                            ><q-input
+                                v-model.number="currentObject.data.height"
+                                type="number"
+                                min="0"
+                                step="0.5"
+                                for="object-height"
+                                outlined
+                                dense
+                            />
+                        </div>
+                        <div
+                            class="col-lg-4 col-xl-4 col-md-4 col-sm-12 col-xs-12 flex items-end"
+                        >
+                            <q-toggle
+                                v-model="currentObject.data.has_transformer"
+                                label="Tiene transformador"
+                                @update:model-value="
+                                    (v) => {
+                                        if (!v) currentObject.data.transformer_kva = null;
+                                    }
+                                "
+                            />
+                        </div>
+                        <div
+                            v-if="currentObject.data.has_transformer"
+                            class="col-lg-4 col-xl-4 col-md-4 col-sm-12 col-xs-12"
+                        >
+                            <label for="object-transformer_kva"
+                                >Capacidad (kVA)</label
+                            ><q-input
+                                v-model.number="currentObject.data.transformer_kva"
+                                type="number"
+                                min="0"
+                                for="object-transformer_kva"
+                                outlined
+                                dense
+                            />
+                        </div>
+                    </div>
+                    <div class="row q-mt-sm">
                         <div
                             class="col-lg-6 col-xl-6 col-md-6 col-sm-12 col-xs-12"
                         >
@@ -77,7 +122,7 @@
                             />
 
                             <label for="object-monthly_rent" class="q-mt-md"
-                                >Alquiler mensal</label
+                                >Alquiler mensual</label
                             ><q-input
                                 v-model="currentObject.data.monthly_rent"
                                 type="number"
@@ -185,14 +230,23 @@ watch(
 
 const setDefaultData = () => {
     currentObject.value = props.object
-        ? { ...props.object }
+        ? { ...props.object, data: { ...(props.object.data ?? {}) } }
         : {
               ...props.layer,
               data: {
                   name: null,
                   description: null,
+                  height: null,
+                  has_transformer: false,
+                  transformer_kva: null,
               },
           };
+    // #2693: el toggle necesita un booleano; los postes viejos no traen la clave.
+    currentObject.value.data.has_transformer =
+        currentObject.value.data.has_transformer === true ||
+        currentObject.value.data.has_transformer === 1 ||
+        currentObject.value.data.has_transformer === "1" ||
+        currentObject.value.data.has_transformer === "true";
 };
 
 const onShowDialog = () => {

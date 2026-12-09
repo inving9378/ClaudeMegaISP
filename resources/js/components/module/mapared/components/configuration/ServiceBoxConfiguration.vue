@@ -20,13 +20,14 @@
                         {{ object.name }}</q-toolbar-title
                     >
                     <q-btn
+                        v-if="!vistaNueva && mostrarBotonEmpalmes"
                         no-caps
                         flat
                         dense
                         icon="link"
                         label="Empalmes"
                         @click="showEmpalmes = true"
-                        ><q-tooltip>Uniones de hilos de este NAP</q-tooltip></q-btn
+                        ><q-tooltip>Uniones de hilos de esta caja de servicio</q-tooltip></q-btn
                     >
                     <q-btn
                         icon="close"
@@ -36,6 +37,8 @@
                         @click="dialog = false"
                     />
                 </q-toolbar>
+                <!-- #2455: ruta de cajas recorridas con «Ir al otro extremo» (un clic vuelve). -->
+                <ruta-cajas :actual-id="object?.id ?? null" />
 
                 <q-toolbar class="text-primary bg-grey-3 q-gutter-xs mr-caja-barra">
                     <q-btn
@@ -44,7 +47,7 @@
                         icon="menu"
                         color="primary"
                         @click="drawerLeft = !drawerLeft"
-                        v-if="tabCharoles !== 'marker-information'"
+                        v-if="!esPestanaFicha && !vistaNueva"
                         ><q-tooltip>{{
                             drawerLeft
                                 ? "Ocultar entradas de la izquierda"
@@ -57,7 +60,7 @@
                         icon="mdi-sync"
                         round
                         style="font-size: 11px"
-                        v-if="tabCharoles !== 'marker-information'"
+                        v-if="!esPestanaFicha && !vistaNueva"
                         ><q-tooltip>Actualizar</q-tooltip></q-btn
                     >
 
@@ -66,14 +69,14 @@
                         :parent_id="currentCharole?.id ?? null"
                         :btn="true"
                         @created="alCrearSplitter"
-                        v-if="hasEdit && tabCharoles !== 'marker-information'"
+                        v-if="hasEdit && !esPestanaFicha"
                     />
 
                     <client-to-service-box-component
                         :object="object"
                         :parent_id="currentCharole?.id ?? null"
                         @change="onChangeClients"
-                        v-if="hasEdit && tabCharoles !== 'marker-information'"
+                        v-if="hasEdit && !esPestanaFicha"
                     />
                     <q-btn
                         :color="enableMultiConnections ? 'positive' : 'grey'"
@@ -87,7 +90,7 @@
                                     !enableMultiConnections;
                             }
                         "
-                        v-if="hasEdit && tabCharoles !== 'marker-information'"
+                        v-if="hasEdit && !esPestanaFicha && !vistaNueva"
                         ><q-tooltip
                             >{{
                                 enableMultiConnections
@@ -97,6 +100,31 @@
                             conexión múltiple</q-tooltip
                         ></q-btn
                     >
+                    <!-- #2473 — potencia de la caja en una sola línea, en la barra gris, a la izquierda de las pestañas. -->
+                    <div
+                        v-if="!esPestanaFicha && !(tabCharoles === 'derivacion' && vacia)"
+                        class="mr-potencia-chip potencia-caja-badge"
+                        :class="potenciaChip != null ? cajaColor : 'mr-potencia-sin'"
+                    >
+                        <q-icon name="cell_tower" size="16px" />
+                        <span class="mr-potencia-etq">Caja</span>
+                        <b v-if="potenciaChip != null" class="mr-potencia-valor">{{ potenciaChip.toFixed(1) }} dBm</b>
+                        <span v-else class="mr-potencia-valor">Sin medir</span>
+                        <span v-if="potenciaChip != null && vistaNueva" class="mr-potencia-origen">· {{ leyendaPotencia.replace('cliente más bajo', 'peor cliente') }}</span>
+                        <q-btn flat round dense size="xs" icon="refresh" :loading="cargandoPotencia" @click.stop="cargarPotencia(true)">
+                            <q-tooltip>Actualizar potencia</q-tooltip>
+                        </q-btn>
+                        <q-btn flat round dense size="xs" icon="show_chart" @click.stop="abrirHistorial">
+                            <q-tooltip>Historial de potencia</q-tooltip>
+                        </q-btn>
+                        <q-tooltip v-if="potencia?.potencia_caja_dbm != null">
+                            Cliente más débil
+                            {{ potencia.cliente_mas_debil_dbm.toFixed(1) }}
+                            <template v-if="!vistaNueva">+ {{ potencia.margen_db }} dB</template> ·
+                            {{ potencia.con_lectura }} con lectura,
+                            {{ potencia.sin_onu }} sin ONU
+                        </q-tooltip>
+                    </div>
                     <q-space style="width: auto !important" />
                     <q-tabs
                         v-model="tabCharoles"
@@ -112,6 +140,7 @@
                             style="width: auto"
                         />
                         <q-tab
+                            v-if="mostrarDerivacion"
                             no-caps
                             name="derivacion"
                             label="Derivación"
@@ -136,6 +165,7 @@
                         >
                             <q-tooltip>Adicionar charola</q-tooltip>
                         </q-btn>
+                        <q-tab no-caps name="evidencias" icon="photo_camera" :label="contadorEvidencias ? `Evidencias · ${contadorEvidencias}` : 'Evidencias'" style="width: auto" />
                     </q-tabs>
                     <q-btn
                         round
@@ -143,7 +173,7 @@
                         icon="menu"
                         color="primary"
                         @click="drawerRight = !drawerRight"
-                        v-if="tabCharoles !== 'marker-information'"
+                        v-if="!esPestanaFicha && !vistaNueva"
                     >
                         <q-tooltip>{{
                             drawerRight
@@ -158,7 +188,7 @@
                 v-model="drawerLeft"
                 :width="200"
                 class="bg-grey-3"
-                v-show="tabCharoles !== 'marker-information'"
+                v-show="!esPestanaFicha && !nuevaEnCharola"
             >
                 <q-scroll-area class="fit">
                     <div class="q-pa-sm">
@@ -177,7 +207,7 @@
                 side="right"
                 :width="200"
                 class="bg-grey-3"
-                v-show="tabCharoles !== 'marker-information'"
+                v-show="!esPestanaFicha && !nuevaEnCharola"
             >
                 <q-scroll-area class="fit">
                     <div class="q-pa-sm">
@@ -200,55 +230,21 @@
                     >
                         <caja-informacion-form :object="object" :has-edit="hasEdit" />
                     </div>
+                    <evidencias-tab
+                        v-if="tabCharoles === 'evidencias'"
+                        tipo="caja_servicio"
+                        :objeto-id="object.id"
+                        :puede-editar="hasEdit"
+                        @contador="(n) => (contadorEvidencias = n)"
+                    />
                     <div
                         v-if="tabCharoles === 'derivacion' && vacia"
                         class="q-pa-lg text-grey-7 mr-caja-vacia"
                     >
                         Esta caja está vacía: no tiene troncales, splitters, clientes ni drops.
                     </div>
-                    <div
-                        class="map-workspace-container"
-                        ref="workspace"
-                        :class="{ 'mr-moviendo': !!arrastrando }"
-                        :style="altoLienzo ? { height: `${altoLienzo}px` } : null"
-                        v-show="tabCharoles !== 'marker-information' && !(tabCharoles === 'derivacion' && vacia)"
-                    >
-                        <div
-                            class="potencia-caja-badge"
-                            :class="cajaColor"
-                            style="position: absolute; top: 6px; left: 8px; z-index: 5; padding: 4px 10px; border-radius: 6px; font-weight: 600; background: rgba(255,255,255,0.92); color: #222; border: 1px solid #999"
-                        >
-                            <span v-if="potencia?.potencia_caja_dbm != null">
-                                Caja: {{ potencia.potencia_caja_dbm.toFixed(1) }} dBm
-                            </span>
-                            <span v-else>Caja: sin lecturas</span>
-                            <q-btn
-                                flat
-                                round
-                                dense
-                                size="xs"
-                                icon="refresh"
-                                :loading="cargandoPotencia"
-                                @click.stop="cargarPotencia(true)"
-                            />
-                            <q-btn
-                                flat
-                                round
-                                dense
-                                size="xs"
-                                icon="show_chart"
-                                @click.stop="abrirHistorial"
-                            >
-                                <q-tooltip>Historial de potencia</q-tooltip>
-                            </q-btn>
-                            <q-tooltip v-if="potencia?.potencia_caja_dbm != null">
-                                Cliente más débil
-                                {{ potencia.cliente_mas_debil_dbm.toFixed(1) }} +
-                                {{ potencia.margen_db }} dB ·
-                                {{ potencia.con_lectura }} con lectura,
-                                {{ potencia.sin_onu }} sin ONU
-                            </q-tooltip>
-                        </div>
+                    <!-- #2432 — el chip de potencia queda fuera del lienzo viejo para servir a las dos vistas. -->
+                    <div class="mr-potencia-wrap" v-show="!esPestanaFicha && !(tabCharoles === 'derivacion' && vacia)">
                         <q-dialog v-model="historialAbierto">
                             <q-card style="min-width: 360px">
                                 <q-card-section class="text-subtitle1">
@@ -301,6 +297,24 @@
                                 </q-card-section>
                             </q-card>
                         </q-dialog>
+                    </div>
+                                        <div v-if="nuevaEnCharola" class="mr-banderas-servicio" style="padding-top: 8px">
+                        <charola-banderas
+                            v-model:abiertas="desplegado"
+                            :layer="object"
+                            :has-edit="hasEdit"
+                            :completa="completa"
+                            :charola-id="currentCharole?.id ?? null"
+                            @update="update"
+                        />
+                    </div>
+                    <div
+                        class="map-workspace-container"
+                        ref="workspace"
+                        :class="{ 'mr-moviendo': !!arrastrando }"
+                        :style="altoLienzo ? { height: `${altoLienzo}px` } : null"
+                        v-show="!esPestanaFicha && !nuevaEnCharola && !(tabCharoles === 'derivacion' && vacia)"
+                    >
                         <template
                             v-for="device in routes"
                             :key="`route-${device.id}`"
@@ -406,7 +420,8 @@
                 class="bg-grey-3 text-black"
                 v-if="
                     dropOut &&
-                    tabCharoles !== 'marker-information' &&
+                    !esPestanaFicha &&
+                    !nuevaEnCharola &&
                     showFooter &&
                     dropsOcupados(dropOut).length
                 "
@@ -414,6 +429,7 @@
                 <drop-out
                     :device="dropOut"
                     :has-edit="hasEdit"
+                    :arrastrable="nuevaEnCharola"
                     @update="update"
                     @toggle="togglePort"
                 />
@@ -436,7 +452,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, inject, nextTick, ref, watch } from "vue";
 import FormSplitterComponent from "../devices/FormSplitterComponent.vue";
 import SplitterComponent from "../devices/SplitterComponent.vue";
 import ClientComponent from "../devices/ClientComponent.vue";
@@ -445,10 +461,14 @@ import RouteComponent from "../devices/RouteComponent.vue";
 import SvgConnections from "../others/SvgConnections.vue";
 import FormJunction from "../devices/FormJunction.vue";
 import CajaInformacionForm from "./CajaInformacionForm.vue";
+import EvidenciasTab from "../others/EvidenciasTab.vue";
 import TroncalInput from "../others/TroncalInput.vue";
 import DropOut from "../devices/DropOut.vue";
 import EmpalmeConfigDialog from "./EmpalmeConfigDialog.vue";
 import CajaDerivacion from "./CajaDerivacion.vue";
+import CharolaBanderas from "./CharolaBanderas.vue";
+import RutaCajas from "../others/RutaCajas.vue";
+import { claveAbiertas, guardarAbiertas, leerAbiertas } from "../../helper/banderasCaja";
 import HilosEntrada from "../devices/HilosEntrada.vue";
 import {
     ANCHO_CON_COLUMNAS,
@@ -520,19 +540,25 @@ const dialog = ref(false);
 const workspace = ref(null);
 const showJunction = ref(false);
 const tabCharoles = ref("marker-information");
+const contadorEvidencias = ref(0);
+// #2360: «Información» y «Evidencias» son pestañas de ficha, sin la interfaz de charolas.
+const rutaCajas = inject("rutaCajas", null); // #2455
+const esPestanaFicha = computed(() => tabCharoles.value === "marker-information" || tabCharoles.value === "evidencias");
 const currentCharole = ref(null);
 let totalSelected = 0;
 const drawerLeft = ref(true);
 const drawerRight = ref(true);
 const showEmpalmes = ref(false);
+// #2422: el botón usa el modelo antiguo (vacío); la clave la publica index.blade en una <meta>.
+const mostrarBotonEmpalmes = document.querySelector('meta[name="mapared-boton-empalmes"]')?.content === "1";
 
 
 watch(
     () => props.show,
+    // #2455: también se cierra cuando el mapa apaga `show` (como la caja de empalme desde #2334): «Ir al otro extremo»
+    // cierra esta caja para abrir la del otro lado, e iluminar la ruta de un cliente deja ver el mapa.
     (n) => {
-        if (n) {
-            dialog.value = true;
-        }
+        dialog.value = !!n;
     }
 );
 
@@ -564,6 +590,26 @@ const cargarCompleta = async () => {
         completa.value = null; // sin permiso o sin datos: queda lo del modelo existente
     }
 };
+// #2432 — con la clave `mapared.caja_servicio.vista_banderas` encendida, las charolas usan la vista «Banderas» de la caja
+// de empalme (sin paneles laterales ni botones de la vista vieja). Sin el dato del servidor queda la vista de siempre.
+const vistaNueva = computed(() => !!completa.value?.caja_servicio_vista_banderas);
+const nuevaEnCharola = computed(() => vistaNueva.value && tabCharoles.value.startsWith("charole-"));
+// #2454 — la pestaña «Derivación» solo se ve con la clave `mapared.caja_servicio.mostrar_derivacion` (apagada por defecto).
+const mostrarDerivacion = computed(() => !!completa.value?.caja_servicio_mostrar_derivacion);
+// #2453 — con la franja de drops encendida (MAPARED_FRANJA_DROPS_ENABLED) y la vista Banderas, la charola ya no lleva la
+// tira vieja del drop (etiqueta vertical «ID» + botones): el drop se ve una sola vez, en la franja. Misma regla que la caja
+// de empalme (#2423). Apagando la franja vuelve la tira vieja. No se borra código ni datos.
+const franjaDrops = inject("franjaDropsEnabled", false);
+watch(nuevaEnCharola, (n) => {
+    if (n) {
+        drawerLeft.value = false;
+        drawerRight.value = false;
+    }
+});
+const desplegado = ref([]);
+const claveDesplegado = () => claveAbiertas(document.querySelector('meta[name="user-id"]')?.content, props.object?.id);
+const almacen = () => { try { return window.localStorage; } catch (e) { return null; } };
+watch(desplegado, (v) => props.object?.id && guardarAbiertas(almacen(), claveDesplegado(), v));
 const equiposVisibles = computed(() =>
     equiposDelLienzo(devices.value, {
         derivacion: tabCharoles.value === "derivacion",
@@ -586,6 +632,7 @@ const onShowDialog = async () => {
     currentNode.value = props.object;
     completa.value = null;
     configCargada.value = false;
+    desplegado.value = leerAbiertas(almacen(), claveDesplegado());
     const lectura = cargarCompleta();
     await loadConfig();
     cargarPotencia(true);
@@ -593,7 +640,18 @@ const onShowDialog = async () => {
         tabCharoles.value = `charole-${charoles.value[0].id}`;
     }
     await lectura;
+    // #2454 — si la pestaña guardada era la Derivación y está oculta, abre en la primera charola (o en Información).
+    if (tabCharoles.value === "derivacion" && !mostrarDerivacion.value) {
+        currentCharole.value = charoles.value[0] ?? null;
+        tabCharoles.value = currentCharole.value ? `charole-${currentCharole.value.id}` : "marker-information";
+        setConfigToStorage();
+    }
     await acomodarDerivacion();
+    // #2455 — llegando con «Ir al otro extremo», abre en la primera charola para que se vea el cable resaltado.
+    if (rutaCajas?.estado.resaltar?.layerId === props.object?.id && charoles.value.length && !String(tabCharoles.value).startsWith("charole-")) {
+        currentCharole.value = charoles.value[0];
+        tabCharoles.value = `charole-${charoles.value[0].id}`;
+    }
 };
 
 const onChangeClients = async (change) => {
@@ -618,7 +676,7 @@ const onHide = () => {
 let columnasRecogidas = false;
 watch(tabCharoles, async (n) => {
     if (n) {
-        if (n === "marker-information") {
+        if (n === "marker-information" || n === "evidencias") {
             drawerLeft.value = false;
             drawerRight.value = false;
             columnasRecogidas = false;
@@ -753,8 +811,25 @@ const potenciaDe = (device) => {
     return potencia.value?.clientes?.find((c) => c.port_id === portId) ?? null;
 };
 
+// #2435 — valor del chip. Vista Banderas: cliente con la señal más baja SIN margen; sin lecturas, salida del splitter.
+// Vista vieja (clave apagada): cliente más débil + margen, como siempre.
+const potenciaChip = computed(() => {
+    const p = potencia.value;
+    if (!vistaNueva.value) return p?.potencia_caja_dbm ?? null;
+    return p?.cliente_mas_debil_dbm ?? p?.salida_splitter_dbm ?? null;
+});
+
+const leyendaPotencia = computed(() => {
+    const p = potencia.value;
+    if (p?.cliente_mas_debil_dbm == null) return "salida del splitter";
+    const fila = (p.clientes ?? []).find((c) => c.actual_dbm === p.cliente_mas_debil_dbm);
+    const puerto = devices.value.flatMap((d) => d.ports ?? []).find((x) => x.id === fila?.port_id);
+    const id = puerto?.client?.client_id;
+    return id ? `cliente más bajo · ID ${id}` : "cliente más bajo";
+});
+
 const cajaColor = computed(() => {
-    const v = potencia.value?.potencia_caja_dbm;
+    const v = potenciaChip.value;
     if (v == null) return "";
     return v <= -27 ? "text-negative" : v <= -24 ? "text-warning" : "";
 });
@@ -965,6 +1040,9 @@ const onHideJunction = () => {
 const createConnection = async (data = null) => {
     showLoading();
     let result;
+    // #2337 — conflicto «un puerto, un cliente» que responda el servidor.
+    let conflicto = null;
+    const alFallar = (aviso, cambio) => (conflicto = { aviso, cambio });
     const multiple = isLayerModel(fromSelected.value);
     if (enableMultiConnections.value) {
         const avaiables = getAvaiablesConnectionsPerRange(
@@ -975,7 +1053,7 @@ const createConnection = async (data = null) => {
             hideLoading();
             return;
         }
-        result = await saveConnectionMultiple(props.object.id, avaiables);
+        result = await saveConnectionMultiple(props.object.id, avaiables, alFallar);
     } else if (multiple) {
         const avaiables = getAvaiablesConnections(props.object.id, data);
         if (avaiables.length === 0) {
@@ -983,7 +1061,7 @@ const createConnection = async (data = null) => {
             hideLoading();
             return;
         }
-        result = await saveConnectionMultiple(props.object.id, avaiables);
+        result = await saveConnectionMultiple(props.object.id, avaiables, alFallar);
     } else {
         result = await saveConnection(
             getAttributesConnection(
@@ -991,7 +1069,8 @@ const createConnection = async (data = null) => {
                 toSelected.value,
                 props.object.id,
                 data
-            )
+            ),
+            alFallar
         );
     }
     hideLoading();
@@ -1003,6 +1082,9 @@ const createConnection = async (data = null) => {
                 : "Conexión guardada correctamente"
         );
         showJunction.value = false;
+    } else if (conflicto) {
+        if (conflicto.cambio) update(conflicto.cambio);
+        message(conflicto.aviso, "error");
     } else {
         message(
             multiple
@@ -1221,6 +1303,16 @@ const alCrearSplitter = async (d) => {
 .mr-caja-layout .potencia-cliente .text-negative { color: #a3000f !important; }
 .mr-caja-layout .potencia-cliente .text-positive { color: #1b6b22 !important; }
 .mr-caja-layout .potencia-cliente .text-grey-7 { color: #4a4a4a !important; font-weight: 400; }
+/* #2473 — chip de potencia en una línea dentro de la barra gris (claro y oscuro). */
+.mr-caja-layout .mr-potencia-chip {
+    display: inline-flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 0;
+    white-space: nowrap; padding: 2px 8px; border-radius: 12px; font-size: 12px;
+    background: rgba(255,255,255,0.92); color: #222; border: 1px solid #999; margin-left: 8px;
+}
+.mr-caja-layout .mr-potencia-chip.mr-potencia-sin { color: #555; }
+.mr-caja-layout .mr-potencia-chip .mr-potencia-origen { font-weight: 400; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 1100px) { .mr-caja-layout .mr-potencia-chip .mr-potencia-origen { display: none; } }
+@media (max-width: 600px) { .mr-caja-layout .mr-potencia-chip .mr-potencia-etq { display: none; } }
 [data-layout-mode="dark"] .mr-caja-layout .potencia-caja-badge {
     background: var(--bg-surface) !important;
     color: var(--text-primary) !important;
