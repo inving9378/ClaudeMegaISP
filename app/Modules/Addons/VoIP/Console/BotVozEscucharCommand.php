@@ -20,8 +20,10 @@ use Illuminate\Support\Facades\Log;
  *
  * El plan de marcado de los grupos tipo cola le pasa cada llamada: el candado de pre-vuelo
  * (`TrySystem(nc -z ...)`) la manda directo a la cola si este servicio no escucha, y si aquí
- * se decide no atenderla (piloto, horario, líneas ocupadas) se cierra el socket y la llamada
- * sigue a la cola igual. Ver DialplanGeneratorService::buildColaExten().
+ * se decide no atenderla (piloto, horario, líneas ocupadas) se suelta (AudioSocketServer::
+ * soltar(): aviso de colgar y esperar a que Asterisk cierre) y la llamada sigue a la cola igual.
+ * 9-dic: antes solo se cerraba el socket y, con audio llegando, Asterisk colgaba la llamada.
+ * Ver DialplanGeneratorService::buildColaExten().
  *
  * 27-nov («funcionando al máximo»):
  *  - Sabe quién llama (el número viene en el UUID) y, si es cliente, lo saluda por su nombre y
@@ -183,9 +185,7 @@ class BotVozEscucharCommand extends Command
         if ($pid === -1) {
             $this->log('pcntl_fork falló: la llamada se atiende en el proceso principal.', 'error');
             $this->atenderLlamada($conn, $peer);
-            if (is_resource($conn)) {
-                @fclose($conn);
-            }
+            AudioSocketServer::soltarConexion($conn);   // si quedó abierta: que siga a la cola
             DB::disconnect();
             return;
         }
@@ -199,10 +199,10 @@ class BotVozEscucharCommand extends Command
             } catch (\Throwable $e) {
                 $this->log("ERROR en llamada {$peer}: " . $e->getMessage(), 'error');
             } finally {
-                // atenderLlamada() ya puede haberlo cerrado: fclose() de un recurso cerrado truena en PHP 8.
-                if (is_resource($conn)) {
-                    @fclose($conn);
-                }
+                // Si quedó abierta (declinó, falló o tronó), se suelta para que siga a la cola: un
+                // fclose() sin más, con audio llegando, colgaba la llamada (9-dic). Si atenderLlamada()
+                // ya la cerró, no hace nada.
+                AudioSocketServer::soltarConexion($conn);
             }
             exit(0);
         }
@@ -338,11 +338,12 @@ class BotVozEscucharCommand extends Command
 
         $config = IaBotConfig::current();
 
-        // El piloto (%) y el horario se deciden AQUÍ, por llamada. Si no le toca, se cierra el
-        // socket sin decir nada y el plan de marcado sigue a la cola. No se crea conversación:
+        // El piloto (%) y el horario se deciden AQUÍ, por llamada. Si no le toca, se suelta sin
+        // decir nada y el plan de marcado sigue a la cola. No se crea conversación:
         // solo ensuciaría la lista con llamadas que la asistente nunca atendió.
         if (! $config->debeAtenderAhora()) {
             $this->log("{$uuid}: fuera del piloto/horario, se declina (sigue a la cola).");
+            $socket->soltar();
             return;
         }
 
@@ -351,6 +352,7 @@ class BotVozEscucharCommand extends Command
         $linea = $this->tomarLinea($config->lineasEfectivas());
         if ($linea === null) {
             $this->log("{$uuid}: todas las líneas ocupadas ({$config->lineasEfectivas()}), pasa a la cola.");
+            $socket->soltar();
             return;
         }
 
@@ -498,7 +500,7 @@ class BotVozEscucharCommand extends Command
         if ($colgar && ! $socket->colgado()) {
             $socket->colgarLlamada();
         } else {
-            $socket->cerrar();
+            $socket->soltar();   // pasa a la cola (con aviso), o ya colgaron y solo se cierra
         }
         flock($linea, LOCK_UN);
         fclose($linea);

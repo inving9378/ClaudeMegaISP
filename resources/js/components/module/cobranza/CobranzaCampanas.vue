@@ -230,7 +230,7 @@
         <!-- ── Nueva / duplicar / editar campaña (toda la pantalla, pedido de Irving) ── -->
         <campanas-dialogo :abierto="dialogo.nueva" variante="ancho" :oscuro="darkMode"
                           :titulo="tituloNueva" :descripcion="descripcionNueva" @cerrar="cerrarNueva">
-            <form class="cp-form" novalidate @submit.prevent="enviarNueva">
+            <form ref="formNueva" class="cp-form" novalidate @submit.prevent="enviarNueva">
                 <div class="cp-form-col cp-form-col--mensaje">
                     <fieldset class="cp-seccion">
                         <legend class="cp-seccion-titulo">Mensaje</legend>
@@ -502,6 +502,11 @@
                 </div>
             </form>
             <template #pie>
+                <!-- 9-dic: si no se guardó, que lo diga junto al botón (el aviso de su campo puede quedar fuera de la vista). -->
+                <p v-if="avisoGuardar" class="cp-pie-aviso" aria-live="polite">
+                    <i class="fa fa-exclamation-triangle" aria-hidden="true"></i>
+                    <span>No se guardó: {{ avisoGuardar }}</span>
+                </p>
                 <button type="button" class="cp-boton" @click="cerrarNueva">Cancelar</button>
                 <button v-if="edicionActivada" type="button" class="cp-boton cp-boton--primario" :disabled="creando || notaConVariables"
                         @click="guardarCampana(false)">
@@ -769,6 +774,7 @@ import CampanasConmutador, { resumenConmutador } from './CampanasConmutador.vue'
 import { useTableUrlState } from '../../../hook/useTableUrlState.js';
 import { PARAMETROS_CAMPANAS, filtrosCampanasDeUrl, urlDeFiltrosCampanas } from './urlLista.js';
 import { ESTADOS_POR_OMISION, filtrosDe, resumenAudiencia, zonasRepetidas, tieneVariables, NUMEROS, numerosALlamar } from './audiencia.js';
+import { primerMensaje, llevarAlError } from './erroresFormulario.js';
 
 // Fecha de hoy en la hora local (toISOString da la de UTC: después de las 6 p.m. ya era «mañana»).
 const hoyLocal = () => {
@@ -1017,6 +1023,10 @@ export default {
             if (!r || this.audNueva.cargando || !this.nueva.audiencia.estados.length) return 'Siguiente: revisar la lista';
             if (!r.clientes_n) return this.nueva.periodo === 'dia' ? 'Nadie entra con estos filtros' : 'Siguiente: revisar (hoy nadie entra)';
             return `Siguiente: revisar ${this.n(r.clientes_n)} ${r.clientes_n === 1 ? 'cliente' : 'clientes'}`;
+        },
+        // Por qué no se guardó, para el pie del diálogo (9-dic): el primer aviso, tenga o no campo propio.
+        avisoGuardar() {
+            return primerMensaje(this.erroresNueva);
         },
         // Los campos sin aviso propio: que el 422 no quede mudo.
         otrosErrores() {
@@ -1600,6 +1610,7 @@ export default {
             if (opcionesConm.some(o => (o.accion === 'grupo' || o.accion === 'extension') && !o.destino)) {
                 this.faltanDestinos = true;
                 this.erroresNueva = { general: ['Elige a qué grupo o extensión pasa cada tecla del conmutador.'] };
+                this.irAlError();
                 return;
             }
             this.creando      = true;
@@ -1644,9 +1655,19 @@ export default {
                     // Que no se quede callado: sin esto, un error del servidor no decía nada.
                     this.erroresNueva = { general: [this.errorDe(e, edicion ? 'No se pudieron guardar los cambios. Intenta de nuevo.' : 'No se pudo crear la campaña. Intenta de nuevo.')] };
                 }
+                this.irAlError();
             } finally {
                 this.creando = false;
             }
+        },
+        // 9-dic (Irving: «nada de lo que modifico se guarda»): un borrador de antes del 4-dic pedía «Hasta el
+        // día» y el aviso quedaba fuera de la vista. Ahora la pantalla lleva al primer campo en rojo.
+        irAlError() {
+            this.$nextTick(() => {
+                const reducido = typeof window !== 'undefined' && window.matchMedia
+                    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+                llevarAlError(this.$refs.formNueva, { suave: !reducido });
+            });
         },
         // La nota o (6-dic) lo que dice el conmutador: sus opciones o las promociones. Un solo reproductor.
         async escucharNota(texto = null, que = 'nota') {
@@ -2187,6 +2208,9 @@ th[aria-sort="ascending"] .cp-orden, th[aria-sort="descending"] .cp-orden { colo
 @keyframes cp-pulso { 50% { opacity: .45; } }
 
 /* Pie y paginación */
+/* «No se guardó: …» en el pie del diálogo de la campaña (9-dic), a la izquierda de los botones. */
+.cp-pie-aviso { margin: 0 auto 0 0; display: inline-flex; align-items: center; gap: 8px; max-width: 60ch; font-size: 13px; font-weight: 500; line-height: 1.35; color: var(--cp-alerta); }
+.cp-pie-aviso .fa { flex: none; }
 .cp-pie { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 20px; border-top: 1px solid var(--cp-borde); }
 .cp-paginacion { display: flex; align-items: center; gap: 8px; }
 .cp-por-pagina { display: inline-flex; align-items: center; gap: 8px; margin: 0 6px 0 0; font-size: 12.5px; color: var(--cp-tenue); }
@@ -2387,6 +2411,7 @@ legend.cp-seccion-titulo + * { clear: both; }
     .cp-barra { width: 72px; }
     .cp-pie { padding: 12px 14px; }
     .cp-pie > .cp-tenue { flex: 1 1 100%; }
+    .cp-pie-aviso { flex: 1 1 100%; max-width: none; }
     .cp-paginacion { width: 100%; justify-content: space-between; }
 }
 

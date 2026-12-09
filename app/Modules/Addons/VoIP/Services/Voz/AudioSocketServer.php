@@ -280,10 +280,10 @@ class AudioSocketServer
     }
 
     /**
-     * Termina la llamada (29-nov, al despedirse). Un cierre normal o el aviso de colgar hacen
-     * que AudioSocket() regrese 0 y el plan de marcado siga a la cola; el aviso de error hace
+     * Termina la llamada (29-nov, al despedirse). El aviso de colgar hace que AudioSocket()
+     * regrese 0 y el plan de marcado siga a la cola (eso es soltar()); el aviso de error hace
      * que regrese -1 y Asterisk cuelga el canal (probado en el Asterisk 22 de test con un canal
-     * Local). Antes del aviso, 0.4 s de silencio: así Asterisk termina de reproducir la
+     * Local). Un cierre sin más, con audio llegando, también cuelga: ver soltar(). Antes del aviso, 0.4 s de silencio: así Asterisk termina de reproducir la
      * despedida que tiene en su búfer. Si una versión de Asterisk siguiera al plan de marcado,
      * la llamada iría a la cola, como antes.
      */
@@ -297,6 +297,57 @@ class AudioSocketServer
             }
         }
         $this->cerrar();
+    }
+
+    /**
+     * Suelta la llamada para que el plan de marcado siga a la cola (9-dic): al declinar (piloto,
+     * horario, líneas ocupadas), al pasar a una persona o si algo truena.
+     *
+     * Antes solo se cerraba el socket, y en una llamada real eso la colgaba. Asterisk manda audio
+     * cada 20 ms, y cerrar con audio sin leer hace que Linux mande RST en vez de un cierre normal.
+     * Asterisk lo lee como error («Conexión reinicializada»), AudioSocket() regresa -1 y cuelga.
+     * Desde el 30-nov las 33 llamadas a los grupos en dev se cortaron así a los ~2 s. La prueba del
+     * 29-nov fue con un canal Local sin audio, y ahí sí seguía.
+     *
+     * Ahora se manda el aviso de colgar (AudioSocket() regresa 0 y sigue al plan de marcado). Luego
+     * se lee lo que llegue hasta que Asterisk cierre su lado, y hasta el final se cierra. Si
+     * Asterisk ya avisó que colgaron, solo se cierra.
+     */
+    public function soltar(float $maxSegundos = 2.0): void
+    {
+        if (! is_resource($this->conn)) {
+            return;
+        }
+        if (! $this->colgado && $this->escribirFrame(self::TIPO_HANGUP, '')) {
+            $limite = microtime(true) + $maxSegundos;
+            stream_set_blocking($this->conn, false);
+            while (microtime(true) < $limite) {
+                $leer = [$this->conn];
+                $nada = null;
+                $otro = null;
+                $listos = @stream_select($leer, $nada, $otro, 0, 100_000);
+                if ($listos === false) {
+                    break;
+                }
+                if ($listos === 0) {
+                    continue;
+                }
+                $trozo = @fread($this->conn, 65536);
+                if ($trozo === false || ($trozo === '' && feof($this->conn))) {
+                    break;   // Asterisk cerró su lado: ya siguió al plan de marcado
+                }
+            }
+        }
+        $this->entrada = '';
+        $this->cerrar();
+    }
+
+    /** Lo mismo que soltar() para una conexión que nunca llegó a envolverse (o si algo truena). */
+    public static function soltarConexion($conn, float $maxSegundos = 2.0): void
+    {
+        if (is_resource($conn)) {
+            (new self($conn))->soltar($maxSegundos);
+        }
     }
 
     public function cerrar(): void

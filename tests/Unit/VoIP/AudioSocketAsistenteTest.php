@@ -239,4 +239,137 @@ class AudioSocketAsistenteTest extends TestCase
 
         $this->assertSame([], $this->leerFramesDelServidor());
     }
+
+    // ── Soltar la llamada a la cola (9-dic) ──────────────────────────────────────────────────
+    // Al pasar a un grupo desde el conmutador de Campañas, el bot declinó (fuera de horario) y
+    // la llamada se colgó en vez de seguir a la cola. Cerrar con audio sin leer manda RST, y
+    // Asterisk lo toma como error. Estas pruebas van por TCP de verdad, como Asterisk.
+
+    /**
+     * Un «Asterisk» en otro proceso: se conecta, manda el UUID y audio cada 20 ms, y anota cómo
+     * terminó: HANGUP (llegó el aviso de colgar: sigue al plan de marcado), RESET (error: cuelga)
+     * o EOF (cierre normal).
+     *
+     * @return array{0: resource, 1: int, 2: string} [conexión del lado del bot, pid, archivo del resultado]
+     */
+    private function asteriskPorTcp(): array
+    {
+        $servidor = stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
+        $this->assertNotFalse($servidor, $errstr);
+        $puerto = (int) substr(strrchr(stream_socket_get_name($servidor, false), ':'), 1);
+        $resultado = $this->tmp . '/asterisk-' . uniqid() . '.txt';
+
+        $pid = pcntl_fork();
+        if ($pid === 0) {
+            // Con la extensión sockets para ver el errno exacto (PHP lo esconde en fread). Igual que
+            // app_audiosocket: si no puede mandar el audio del canal o leer, es error y cuelga (RESET);
+            // el aviso de colgar (HANGUP) o un cierre normal (EOF) siguen al plan de marcado.
+            $c = socket_create(AF_INET, SOCK_STREAM, SOL_TCP);
+            socket_connect($c, '127.0.0.1', $puerto);
+            socket_write($c, $this->frame(0x01, random_bytes(16)));
+            $esperar = fn ($errno) => $errno === SOCKET_EAGAIN || $errno === SOCKET_EWOULDBLOCK;
+            $fin = 'TIEMPO';
+            $limite = microtime(true) + 3;
+            while (microtime(true) < $limite) {
+                if (@socket_send($c, $this->silencio(), 323, MSG_DONTWAIT) === false) {
+                    $errno = socket_last_error($c);
+                    socket_clear_error($c);
+                    if (! $esperar($errno)) {
+                        $fin = 'RESET';   // «Failed to forward channel frame to AudioSocket»
+                        break;
+                    }
+                }
+                $buf = '';
+                $n = @socket_recv($c, $buf, 8192, MSG_DONTWAIT);
+                if ($n === false) {
+                    $errno = socket_last_error($c);
+                    socket_clear_error($c);
+                    if (! $esperar($errno)) {
+                        $fin = 'RESET';   // «Failed to read header from AudioSocket»
+                        break;
+                    }
+                } elseif ($n === 0) {
+                    $fin = 'EOF';
+                    break;
+                } elseif (str_starts_with($buf, "\x00\x00\x00")) {
+                    $fin = 'HANGUP';
+                    break;
+                }
+                usleep(20_000);
+            }
+            file_put_contents($resultado, $fin);
+            @socket_close($c);
+            posix_kill(posix_getpid(), SIGKILL);
+        }
+
+        $conn = stream_socket_accept($servidor, 3);
+        fclose($servidor);
+        stream_set_timeout($conn, 5);
+
+        return [$conn, $pid, $resultado];
+    }
+
+    private function comoTermino(int $pid, string $resultado): string
+    {
+        pcntl_waitpid($pid, $estado);
+        return is_file($resultado) ? (string) file_get_contents($resultado) : 'SIN RESULTADO';
+    }
+
+    public function test_cerrar_con_audio_sin_leer_le_llega_a_asterisk_como_error(): void
+    {
+        // Así declinaba el bot: lee el UUID y cierra, con audio ya en camino. Esto es lo que colgaba.
+        [$conn, $pid, $resultado] = $this->asteriskPorTcp();
+        $this->assertNotNull((new AudioSocketServer($conn))->leerUuid());
+        usleep(150_000);   // llega audio mientras el bot decide
+        fclose($conn);
+
+        $this->assertSame('RESET', $this->comoTermino($pid, $resultado));
+    }
+
+    public function test_soltar_avisa_de_colgar_y_espera_a_que_asterisk_cierre(): void
+    {
+        [$conn, $pid, $resultado] = $this->asteriskPorTcp();
+        $socket = new AudioSocketServer($conn);
+        $this->assertNotNull($socket->leerUuid());
+        usleep(150_000);
+
+        $t0 = microtime(true);
+        $socket->soltar();
+
+        $this->assertSame('HANGUP', $this->comoTermino($pid, $resultado), 'Asterisk recibe el aviso y sigue al plan de marcado');
+        $this->assertLessThan(1.5, microtime(true) - $t0, 'suelta en cuanto Asterisk cierra');
+        $this->assertFalse(is_resource($conn), 'la conexión queda cerrada');
+    }
+
+    public function test_soltar_conexion_sin_envolver_tambien_avisa(): void
+    {
+        // Lo que usa el proceso hijo si atenderLlamada() regresa sin cerrar o truena.
+        [$conn, $pid, $resultado] = $this->asteriskPorTcp();
+        usleep(150_000);
+        AudioSocketServer::soltarConexion($conn);
+
+        $this->assertSame('HANGUP', $this->comoTermino($pid, $resultado));
+        AudioSocketServer::soltarConexion($conn);   // ya cerrada: no hace nada ni truena
+    }
+
+    public function test_soltar_si_ya_colgaron_solo_cierra(): void
+    {
+        fwrite($this->asterisk, $this->frame(0x00));
+        $this->socket->drenar();
+        $this->socket->soltar();
+
+        $this->assertSame([], $this->leerFramesDelServidor());
+    }
+
+    public function test_soltar_no_espera_mas_del_limite_si_asterisk_no_cierra(): void
+    {
+        $t0 = microtime(true);
+        $this->socket->soltar(0.3);
+        $tardo = microtime(true) - $t0;
+
+        $this->assertGreaterThanOrEqual(0.25, $tardo);
+        $this->assertLessThan(1.0, $tardo);
+        $frames = $this->leerFramesDelServidor();
+        $this->assertSame([['tipo' => 0x00, 'len' => 0]], $frames, 'solo el aviso de colgar');
+    }
 }
