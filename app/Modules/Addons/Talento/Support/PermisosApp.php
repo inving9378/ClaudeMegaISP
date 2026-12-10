@@ -25,11 +25,11 @@ final class PermisosApp
 
     public const ROL_VENDEDOR = 'Vendedor';
 
-    /** @return array{ordenes: bool, mapa: bool, prospectos: bool, galeria: bool} */
+    /** @return array{ordenes: bool, mapa: bool, prospectos: bool, galeria: bool, pin_sin_foto: bool} */
     public static function de(?User $user, ?TalentoColaborador $colaborador): array
     {
         if (! $user) {
-            return ['ordenes' => false, 'mapa' => false, 'prospectos' => false, 'galeria' => false];
+            return ['ordenes' => false, 'mapa' => false, 'prospectos' => false, 'galeria' => false, 'pin_sin_foto' => false];
         }
         $actor = Actor::for($user);
 
@@ -39,6 +39,7 @@ final class PermisosApp
             'mapa'       => app(MapaCampoService::class)->veMapa($user, $colaborador),
             'prospectos' => self::prospecta($user),
             'galeria'    => self::galeria($user, $colaborador),
+            'pin_sin_foto' => self::pinSinFoto($user, $colaborador),
         ];
     }
 
@@ -56,6 +57,16 @@ final class PermisosApp
 
         return $colaborador !== null && $colaborador->status === 'active' && $area !== null
             && (int) $area->supervisor_colaborador_id === (int) $colaborador->id;
+    }
+
+    /**
+     * 10-dic-2026 (pedido del jefe de planta externa): poner un pin sin foto. El jefe saca las órdenes desde donde esté,
+     * no en campo, y la app le pedía tomar la foto para guardar el pin. Solo él (la misma regla que la galería); los
+     * demás siguen con la foto obligatoria.
+     */
+    public static function pinSinFoto(User $user, ?TalentoColaborador $colaborador = null): bool
+    {
+        return self::galeria($user, $colaborador);
     }
 
     /** Quien tiene el rol Vendedor (aunque su puesto principal sea otro, p. ej. Mostrador) o el permiso de la app. */

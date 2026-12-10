@@ -17,7 +17,8 @@ use Illuminate\Support\Facades\Storage;
  *  - La IA se usa SOLO por el módulo IA (clave `talento.evidencia_ia`); sin clientes HTTP ni llaves propias.
  *  - Privacidad: el texto leído (nombre, calle) NO se guarda ni se loguea; solo el resultado de la comparación.
  *  - Costo por foto en talento_evidencia_ia_usos; al llegar al tope mensual se deja de llamar a la IA
- *    (las reglas exactas de R1 siguen) y se deja el aviso a los administradores.
+ *    (las reglas exactas de R1 siguen) y se deja el aviso a los administradores. Desde el 10-dic-2026 el tope es 0 por
+ *    default = sin tope (TALENTO_EVIDENCIA_IA_TOPE_USD lo vuelve a poner).
  *  - Interruptor general `config('talento.evidencia_ia.enabled')`, apagado por default.
  */
 class EvidenciaIaService
@@ -38,13 +39,13 @@ class EvidenciaIaService
     public function estadoGasto(): array
     {
         $mes = now()->format('Y-m');
-        $tope = (float) config('talento.evidencia_ia.tope_mensual_usd', 10);
+        $tope = (float) config('talento.evidencia_ia.tope_mensual_usd', 0); // 0 = sin tope
         $gastado = Schema::hasTable('talento_evidencia_ia_usos')
             ? (float) DB::table('talento_evidencia_ia_usos')->where('mes', $mes)->where('tipo', 'foto')->sum('costo_usd') : 0.0;
 
         return [
             'activa' => $this->activa(), 'mes' => $mes, 'gastado_usd' => round($gastado, 4), 'tope_usd' => $tope,
-            'tope_alcanzado' => $gastado >= $tope,
+            'tope_alcanzado' => $tope > 0 && $gastado >= $tope,
             'aviso_admin' => Schema::hasTable('talento_evidencia_ia_usos')
                 && DB::table('talento_evidencia_ia_usos')->where('mes', $mes)->where('tipo', 'tope_alcanzado')->exists(),
         ];

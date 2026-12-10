@@ -207,4 +207,32 @@ class FotosSoloCamaraTest extends TestCase
         );
         $this->assertStringEndsWith('· 19.73050, -99.09000 (del pin)', $servicio->selloPin($c, $pin, [], $u));
     }
+
+    /** 10-dic-2026: el jefe de planta externa pone pines sin foto (saca las órdenes desde donde esté); los demás, no. */
+    public function test_solo_el_supervisor_de_planta_externa_pone_un_pin_sin_foto(): void
+    {
+        User::find($this->userId)->givePermissionTo(['talento.work_orders.view', 'talento.recorridos.manage']);
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
+        $categoria = DB::table('talento_hallazgo_categorias')->insertGetId([
+            'nombre' => 'Corte sintético', 'grupo' => 'Grupo sintético ' . Str::random(6), 'severidad_sugerida' => 'alta',
+            'activo' => true, 'orden' => 999, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $carpeta = (int) $this->postJson('/talento/api/carpetas', ['titulo' => 'Troncal sintética'])->assertCreated()->json('carpeta.id');
+        $sinFoto = fn () => $this->postJson("/talento/api/carpetas/{$carpeta}/pines", [
+            'lat' => 19.7305, 'lng' => -99.0900, 'categoria_id' => $categoria, 'descripcion' => 'Fibra cortada en el poste',
+        ]);
+
+        // Sin ser el jefe: la foto sigue siendo obligatoria.
+        $this->getJson('/talento/api/me')->assertOk()->assertJsonPath('app.pin_sin_foto', false);
+        $sinFoto()->assertStatus(422)->assertJsonValidationErrors(['foto' => 'Toma la foto del pin: sin foto no se guarda.']);
+
+        // El supervisor de Planta externa: el pin se guarda sin foto.
+        $planta = TalentoArea::activas()->get()->first(fn ($a) => Str::lower(Str::ascii(trim($a->nombre))) === 'planta externa')
+            ?? TalentoArea::query()->forceCreate(['nombre' => 'Planta externa', 'active' => true]);
+        $planta->forceFill(['supervisor_colaborador_id' => $this->colaboradorId])->save();
+        $this->getJson('/talento/api/me')->assertOk()->assertJsonPath('app.pin_sin_foto', true);
+        $pinId = $sinFoto()->assertCreated()->json('pin_id');
+        $this->assertNotNull(TalentoHallazgo::find($pinId));
+        $this->assertSame(0, DB::table('talento_hallazgo_fotos')->where('hallazgo_id', $pinId)->count());
+    }
 }

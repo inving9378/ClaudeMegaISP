@@ -10,6 +10,7 @@ use App\Modules\Addons\Talento\Services\EvidenciaFotoCalidad;
 use App\Modules\Addons\Talento\Services\GrabacionRecorridoService;
 use App\Modules\Addons\Talento\Services\MapaCampoService;
 use App\Modules\Addons\Talento\Support\HechoEn;
+use App\Modules\Addons\Talento\Support\PermisosApp;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -161,8 +162,9 @@ class TalentoMobileMapaController extends Controller
             'precision_m'  => 'nullable|numeric|min:0',
             'categoria_id' => ['required', 'integer', Rule::exists('talento_hallazgo_categorias', 'id')->where('activo', true)],
             'descripcion'  => 'required|string|min:3|max:2000',
-            // 4-dic-2026 (David): el pin no se guarda sin su foto.
-            'foto'         => 'required|file|mimes:jpg,jpeg,png,webp|max:30720',
+            // 4-dic-2026 (David): el pin no se guarda sin su foto. 10-dic-2026: salvo el jefe de planta externa, que saca
+            // las órdenes desde donde esté y no siempre está en campo para tomarla (PermisosApp::pinSinFoto).
+            'foto'         => [PermisosApp::pinSinFoto($request->user()) ? 'nullable' : 'required', 'file', 'mimes:jpg,jpeg,png,webp', 'max:30720'],
             // 4-dic-2026 (1.56): dónde estaba el teléfono al tomar la foto (el pin se pone donde se toca el mapa).
             'foto_lat'     => 'nullable|numeric|between:-90,90',
             'foto_lng'     => 'nullable|numeric|between:-180,180',
@@ -175,7 +177,7 @@ class TalentoMobileMapaController extends Controller
 
         // 4-dic-2026: la foto oscura, tapada o movida no se guarda (ni el pin), igual que la evidencia de las órdenes
         // (mismo interruptor y mínimos): se toma otra.
-        if (EvidenciaFotoCalidad::rechazoActivo()
+        if (EvidenciaFotoCalidad::rechazoActivo() && $request->hasFile('foto')
             && ($motivo = (new EvidenciaFotoCalidad())->motivoRechazo((string) $request->file('foto')->getRealPath()))) {
             return response()->json([
                 'message' => ($motivo === 'oscura'

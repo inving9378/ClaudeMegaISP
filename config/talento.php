@@ -165,10 +165,12 @@ return [
     | Revisión de evidencia con IA de visión (item #1712, R3/F2). SOLO ALERTA. Apagada por default.
     | La IA se asigna en Integraciones → Módulos IA (clave `talento.evidencia_ia`); aquí no hay llaves.
     | El tope mensual (USD) detiene las llamadas a la IA; las reglas exactas de R1 siguen corriendo.
+    | 10-dic-2026 (David, con conocimiento de Irving): sin tope por default (0 = sin tope). Para volver a
+    | poner uno, TALENTO_EVIDENCIA_IA_TOPE_USD en el .env.
     */
     'evidencia_ia' => [
         'enabled'          => (bool) env('TALENTO_EVIDENCIA_IA_ENABLED', false),
-        'tope_mensual_usd' => (float) env('TALENTO_EVIDENCIA_IA_TOPE_USD', 10),
+        'tope_mensual_usd' => (float) env('TALENTO_EVIDENCIA_IA_TOPE_USD', 0),
         'max_fotos_por_revision' => 8,
     ],
 

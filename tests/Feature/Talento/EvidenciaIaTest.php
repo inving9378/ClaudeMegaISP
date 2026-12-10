@@ -111,6 +111,19 @@ class EvidenciaIaTest extends TestCase
         $this->assertTrue(app(EvidenciaIaService::class)->estadoGasto()['aviso_admin']);
     }
 
+    /** 10-dic-2026: con el tope en 0 (el default) la IA no se detiene por lo gastado en el mes. */
+    public function test_sin_tope_la_ia_sigue_aunque_se_haya_gastado(): void
+    {
+        config(['talento.evidencia_ia.tope_mensual_usd' => 0]);
+        DB::table('talento_evidencia_ia_usos')->insert(['mes' => now()->format('Y-m'), 'tipo' => 'foto', 'costo_usd' => 500, 'created_at' => now()]);
+        $this->foto();
+        IaSimulada::$respuesta = ['foto_corresponde' => true, 'foto_confianza' => 'alta'];
+        $this->revisar();
+        $this->assertSame(1, IaSimulada::$llamadas);
+        $this->assertSame(0, DB::table('talento_evidencia_ia_usos')->where('tipo', 'tope_alcanzado')->count());
+        $this->assertFalse(app(EvidenciaIaService::class)->estadoGasto()['tope_alcanzado']);
+    }
+
     public function test_solo_alerta_no_modifica_la_orden(): void
     {
         $antes = (array) DB::table('tasks')->where('id', $this->tareaId)->first();
