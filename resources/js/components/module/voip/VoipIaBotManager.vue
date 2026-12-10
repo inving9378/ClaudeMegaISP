@@ -163,7 +163,7 @@
                                         <option v-for="t in catalogos.tonos" :key="t.id" :value="t.id">{{ t.etiqueta }}</option>
                                     </select>
                                     <p id="ia-tono-ayuda" class="cp-ayuda">
-                                        <template v-if="estado && !estado.voz_tono">El tono y el acento de México necesitan el modelo <code>gpt-4o-mini-tts</code> en Módulos IA.</template>
+                                        <template v-if="estado && !estado.voz_tono">El tono y el acento de México necesitan el modelo <code>gpt-4o-mini-tts</code> en la IA «María» (Asistente IA → Base de conocimiento → Hijas).</template>
                                         <template v-else>Siempre en español de México.</template>
                                     </p>
                                 </div>

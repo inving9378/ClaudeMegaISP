@@ -64,6 +64,9 @@ class InternetDatatableHelper extends HelperDatatable
                 foreach ($this->columns as $val) {
                     $nestedData[$val] = $value->$val;
                 }
+                if (array_key_exists('a_la_venta', $nestedData)) {
+                    $nestedData['a_la_venta'] = $value->a_la_venta ? 'Sí' : 'No';
+                }
                 $associated_clients = $clientCounts->get($id, 0);
 
                 if ($associated_clients) {

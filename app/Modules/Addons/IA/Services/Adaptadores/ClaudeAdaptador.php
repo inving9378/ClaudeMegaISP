@@ -84,7 +84,7 @@ class ClaudeAdaptador extends AdaptadorHttpBase
                 'name' => $h['nombre'], 'description' => $h['descripcion'], 'input_schema' => $h['parametros'],
             ], $this->herramientasNeutras($herramientas));
         }
-        if (array_key_exists('temperatura', $opciones) && $opciones['temperatura'] !== null) {
+        if (array_key_exists('temperatura', $opciones) && $opciones['temperatura'] !== null && self::aceptaTemperatura((string) $payload['model'])) {
             $payload['temperature'] = (float) $opciones['temperatura'];
         }
 
@@ -149,7 +149,7 @@ class ClaudeAdaptador extends AdaptadorHttpBase
 
         // Claude no tiene modo JSON nativo: 'json' se ignora (el prompt ya lo pide).
         // Temperatura solo por llamada: este adaptador nunca leyó config_extra.temperature.
-        if (array_key_exists('temperatura', $opciones) && $opciones['temperatura'] !== null) {
+        if (array_key_exists('temperatura', $opciones) && $opciones['temperatura'] !== null && self::aceptaTemperatura((string) $payload['model'])) {
             $payload['temperature'] = (float) $opciones['temperatura'];
         }
 
@@ -158,6 +158,17 @@ class ClaudeAdaptador extends AdaptadorHttpBase
         }
 
         return $payload;
+    }
+
+    /**
+     * Los modelos de Claude desde Opus 4.7 (Opus 4.7/4.8/5/5.5, Sonnet 5/5.5, Haiku 5.5, Fable y
+     * Mythos) rechazan `temperature` con un 400 («temperature is deprecated for this model»). Solo
+     * se manda a los que la aceptan: Claude 3.x y la familia 4 hasta 4.6 (Opus/Sonnet 4.6, Haiku
+     * 4.5…). Lista de los que sí, para que un modelo nuevo no se rompa.
+     */
+    public static function aceptaTemperatura(string $modelo): bool
+    {
+        return (bool) preg_match('/^claude-(2|3|instant)|^claude-(opus|sonnet|haiku)-4(-[0-6])?(-\d{8})?$/', trim($modelo));
     }
 
     public function parsearRespuesta(array $respuesta): string

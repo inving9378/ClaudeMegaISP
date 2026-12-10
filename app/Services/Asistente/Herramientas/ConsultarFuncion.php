@@ -62,12 +62,33 @@ class ConsultarFuncion extends Herramienta
         if ($f['tipo'] !== 'consulta') {
             return ['error' => 'Esa función cambia cosas en el sistema: prepárala con hacer_en_sistema para que el usuario la confirme.'];
         }
-        if (!$catalogo->puedeUsar($user, $f)) {
-            return ['error' => 'Este usuario no tiene permiso para esa función.'];
+        if ($no = $catalogo->porQueNo($user, $f)) {
+            return ['error' => $no];
         }
 
         $r = app(DespachadorInterno::class)->ejecutar($user, $metodo, $ruta, $datos, $this->conversacionDe($user));
+        $salida = $this->resultadoParaIa($r);
+        if ($this->esTablaSinColumnas($salida, $datos)) {
+            $salida['nota'] = 'Esta tabla regresó vacía porque no le mandaste sus columnas (data.columns), como lo hace la pantalla: '
+                . 'NO quiere decir que no haya registros. Busca otra función de consulta del mismo módulo (catálogo, listado, data) '
+                . 'o usa explorar_datos y consultar_datos.';
+        }
 
-        return $this->resultadoParaIa($r);
+        return $salida;
+    }
+
+    /**
+     * Las tablas de pantalla (datatables) regresan 0 registros si no reciben data.columns (#2363). Sin
+     * esta nota, JARVIS concluía que no había nada (p. ej. «no encontré planes»).
+     */
+    private function esTablaSinColumnas(array $salida, array $datos): bool
+    {
+        $res = $salida['resultado'] ?? null;
+
+        return is_array($res)
+            && array_key_exists('recordsTotal', $res)
+            && (int) $res['recordsTotal'] === 0
+            && empty($res['data'])
+            && empty($datos['data']['columns']);
     }
 }

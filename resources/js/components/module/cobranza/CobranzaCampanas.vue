@@ -301,7 +301,7 @@
                                 </button>
                             </div>
                             <p v-if="vozCargada && !vozOpciones.asignada" class="cp-aviso cp-aviso--chico">
-                                {{ vozOpciones.motivo || 'No hay voz asignada en Integraciones → Módulos IA.' }}
+                                {{ vozOpciones.motivo || 'No hay voz asignada en Asistente IA → Base de conocimiento → Hijas.' }}
                             </p>
                             <p v-if="errorMuestra" class="cp-aviso cp-aviso--error cp-aviso--chico" role="alert">{{ errorMuestra }}</p>
                             <!-- La voz generada queda en un reproductor: se vuelve a oír sin generarla otra vez, y si el
@@ -330,7 +330,7 @@
                                         <option v-for="t in vozOpciones.tonos" :key="t.id" :value="t.id">{{ t.etiqueta }}</option>
                                     </select>
                                     <p v-if="vozCargada && !vozOpciones.soporta_tono" id="cp-n-tono-ayuda" class="cp-ayuda">
-                                        Se activa con el modelo gpt-4o-mini-tts en Integraciones → Módulos IA.
+                                        Se activa con el modelo gpt-4o-mini-tts en la IA «Voz de Campañas» (Asistente IA → Base de conocimiento → Hijas).
                                     </p>
                                 </div>
                             </div>

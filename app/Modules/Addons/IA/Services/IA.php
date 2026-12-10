@@ -5,6 +5,8 @@ namespace App\Modules\Addons\IA\Services;
 use App\Models\Core\ApiIntegration;
 use App\Models\Core\ApiIntegrationProvider;
 use App\Modules\Addons\IA\Models\IAAsignacion;
+use App\Modules\Addons\IA\Models\IAHija;
+use App\Modules\Addons\IA\Models\IAHijaSeccion;
 use App\Modules\Addons\IA\Models\IAProveedor;
 use App\Services\Core\ApiIntegrationService;
 use Illuminate\Support\Str;
@@ -14,6 +16,10 @@ use Illuminate\Support\Str;
  *
  *   $r = IA::enviar('whatsapp.ventas', $texto, [], $system, $historial, ['max_tokens' => 800]);
  *   $datos = IA::json($r['texto']);
+ *
+ * 2026-12-03: fuera del Circuito, cada clave la atiende una IA HIJA (Asistente IA → Base de
+ * conocimiento), que lleva integración y modelo; sin hija no hay IA. Lo de abajo (asignación por
+ * clave e IA general del grupo) queda solo para el Circuito.
  *
  * Qué IA usa cada módulo se decide en Integraciones → "Módulos IA": la clave
  * apunta a una integración de IA del Hub (la llave) + modelo. El protocolo
@@ -110,6 +116,129 @@ class IA
      */
     protected static function resolver(string $clave): array
     {
+        return self::usaAsignacion($clave) ? self::resolverPorAsignacion($clave) : self::resolverPorHija($clave);
+    }
+
+    /**
+     * ¿La clave sigue con la asignación de Integraciones → Módulos IA? Solo el Circuito (y las IA
+     * generales de grupo) y, mientras la base no tenga las tablas de hijas, todas (deploy a medias).
+     */
+    public static function usaAsignacion(string $clave): bool
+    {
+        if (str_starts_with($clave, 'circuito.') || str_starts_with($clave, 'grupo:')
+            || (self::modulo($clave)['grupo'] ?? null) === 'Circuito') {
+            return true;
+        }
+
+        return !self::hayHijas();
+    }
+
+    private static ?bool $hayHijas = null;
+
+    /** Las tablas de la Base de conocimiento existen (se revisa una vez por proceso). */
+    public static function hayHijas(): bool
+    {
+        // Solo se recuerda el «sí»: un proceso largo (colas, servicio de voz) que arrancó antes de
+        // la migración tiene que darse cuenta en cuanto existan las tablas.
+        if (self::$hayHijas !== true) {
+            try {
+                self::$hayHijas = \Illuminate\Support\Facades\Schema::hasTable('ia_hija_secciones');
+            } catch (\Throwable) {
+                return false;
+            }
+        }
+
+        return self::$hayHijas;
+    }
+
+    /** Solo para pruebas y para la migración que crea las tablas. */
+    public static function olvidarHayHijas(): void
+    {
+        self::$hayHijas = null;
+    }
+
+    /**
+     * 2026-12-03 (Base de conocimiento): la sección la atiende una IA hija, que lleva proveedor y
+     * modelo. Sin hija la sección no funciona (decisión de Irving). Las de voz toman la integración
+     * de voz de la hija (o la principal) y su modelo de oído o de habla; sin modelo, el primero de
+     * la lista de la clave, como hacían con la IA general.
+     *
+     * @return array{0:string, 1:ApiIntegration, 2:ApiIntegrationProvider, 3:string}
+     */
+    protected static function resolverPorHija(string $clave): array
+    {
+        $modulo = self::modulo($clave) ?? [];
+        $nombreModulo = $modulo['nombre'] ?? $clave;
+        $configurar = 'Asígnala en Asistente IA → Base de conocimiento → Hijas.';
+
+        $hija = IAHijaSeccion::with(['hija.integracion', 'hija.integracionVoz'])->where('clave', $clave)->first()?->hija;
+        if (!$hija) {
+            throw new IANoConfigurada("«{$nombreModulo}» no tiene una IA hija asignada. {$configurar}");
+        }
+        if (!$hija->activa) {
+            throw new IANoConfigurada("La IA «{$hija->nombre}», que atiende «{$nombreModulo}», está apagada. Enciéndela o asigna otra en Asistente IA → Base de conocimiento → Hijas.");
+        }
+
+        if (in_array('voz', (array) ($modulo['requiere'] ?? []), true)) {
+            $integracion = $hija->integracionVoz ?? $hija->integracion;
+            $modelo = ($modulo['audio'] ?? 'habla') === 'oido' ? $hija->modelo_oido : $hija->modelo_voz;
+            $modelo = $modelo ?: ($modulo['modelos'][0] ?? null);
+            $falta = 'de voz';
+        } else {
+            $integracion = $hija->integracion;
+            $modelo = $hija->modelo;
+            $falta = '';
+        }
+        if (!$integracion) {
+            throw new IANoConfigurada(trim("La IA «{$hija->nombre}» no tiene proveedor {$falta}") . ". Elígelo en Asistente IA → Base de conocimiento → Hijas.");
+        }
+        if (!trim((string) $modelo)) {
+            throw new IANoConfigurada("La IA «{$hija->nombre}» no tiene modelo. Elígelo en Asistente IA → Base de conocimiento → Hijas.");
+        }
+
+        $catalogo = ApiIntegrationProvider::where('slug', $integracion->provider)->first();
+        $problema = self::problemaDeIntegracion($integracion, $catalogo, $modulo, $nombreModulo);
+        if ($problema) {
+            throw new IANoConfigurada(str_replace('Configúralo en Integraciones → Módulos IA.', "Revisa la IA «{$hija->nombre}» en Asistente IA → Base de conocimiento.", $problema));
+        }
+
+        return [(string) $modelo, $integracion, $catalogo, 'hija'];
+    }
+
+    /**
+     * Proveedor en memoria con la integración y el modelo de una hija (botón Probar de la hija,
+     * que no pasa por ninguna sección). Lanza IANoConfigurada si a la hija le falta algo.
+     */
+    public static function proveedorDeHija(IAHija $hija): IAProveedor
+    {
+        $integracion = $hija->integracion;
+        if (!$integracion || !trim((string) $hija->modelo)) {
+            throw new IANoConfigurada("La IA «{$hija->nombre}» no tiene proveedor y modelo para conversar.");
+        }
+        $catalogo = ApiIntegrationProvider::where('slug', $integracion->provider)->first();
+        if ($problema = self::problemaDeIntegracion($integracion, $catalogo, [], "la IA «{$hija->nombre}»")) {
+            throw new IANoConfigurada($problema);
+        }
+
+        return self::armarProveedor($integracion, $catalogo, (string) $hija->modelo);
+    }
+
+    /**
+     * Botón «Probar» de una hija: un mensaje con su proveedor y modelo y las instrucciones que le
+     * arma el Orquestador. El uso se cobra a su integración como «ia.probar».
+     */
+    public static function probarHija(IAHija $hija, string $mensaje, ?string $systemPrompt): array
+    {
+        $p = self::proveedorDeHija($hija);
+        $r = IAAdaptadorFactory::crear($p)->enviarMensaje([], $mensaje, [], $systemPrompt, ['max_tokens' => 1200, 'timeout' => 90]);
+        self::registrarUso($p, 'ia.probar', $r);
+
+        return $r + ['proveedor' => $p->nombre, 'driver' => $p->driver, 'modelo' => $p->modelo_default];
+    }
+
+    /** Lo de antes de las hijas: propia de la clave o IA general del grupo. Hoy solo el Circuito. */
+    public static function resolverPorAsignacion(string $clave): array
+    {
         $modulo = self::modulo($clave) ?? [];
         $nombreModulo = $modulo['nombre'] ?? $clave;
         $grupo = $modulo['grupo'] ?? null;
@@ -163,7 +292,8 @@ class IA
     {
         try {
             [$modelo, $integracion, , $origen] = self::resolver($clave);
-            return ['origen' => $origen, 'api_integration_id' => $integracion->id, 'modelo' => $modelo, 'problema' => null];
+            return ['origen' => $origen, 'api_integration_id' => $integracion->id, 'modelo' => $modelo, 'problema' => null,
+                'integracion' => $integracion->name];
         } catch (IANoConfigurada $e) {
             $porDefecto = self::modeloPorDefecto($clave);
             if ($porDefecto !== null) {

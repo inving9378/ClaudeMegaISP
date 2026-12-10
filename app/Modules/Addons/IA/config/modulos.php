@@ -21,6 +21,11 @@
  *
  * Agregar un consumidor nuevo = sumar su clave aquí y llamar IA::enviar('<clave>', ...).
  *
+ * 2026-12-03 (Base de conocimiento): fuera del Circuito, cada clave se atiende con una IA HIJA
+ * (Asistente IA → Base de conocimiento → Hijas), que lleva el proveedor y el modelo. Sin hija la
+ * clave no funciona. Las de voz toman el modelo de oído (`'audio' => 'oido'`) o el de habla de su
+ * hija. Lo de abajo sobre asignaciones e IA general sigue valiendo solo para el Circuito.
+ *
  * El Circuito CC (#1076, decisión de Irving 2026-10-30): este es el ÚNICO lugar donde
  * se elige el modelo de cada pieza del supervisor (válvula, revisor, briefs…). Esas
  * piezas llaman directo a Anthropic (ClaudeApiClient resuelve la llave como siempre)
@@ -62,6 +67,8 @@ return [
     'devtools.chat' => ['nombre' => 'Chat de DevTools', 'grupo' => 'Sistema', 'requiere' => ['imagenes'], 'listo' => true],
     'modulos.plan_migracion' => ['nombre' => 'Plan de migración de módulos', 'grupo' => 'Sistema', 'requiere' => [], 'listo' => true],
     'smartimport.conflictos' => ['nombre' => 'Sugerir cómo resolver conflictos al importar', 'grupo' => 'Sistema', 'requiere' => [], 'listo' => true],
+    'ia.entrenamiento' => ['nombre' => 'Base de conocimiento: convertir un texto o documento en fichas', 'grupo' => 'Sistema', 'requiere' => [], 'listo' => true],
+    'ia.aprendizaje' => ['nombre' => 'Base de conocimiento: aprender de los chats de las IAs', 'grupo' => 'Sistema', 'requiere' => [], 'listo' => true],
 
     // Supervisor del Circuito CC (#1076). Cada llamada queda etiquetada con su clave en el log
     // del canal `claude`; `php artisan circuito:gasto-ia` suma el costo por pieza.
@@ -79,7 +86,7 @@ return [
     // El primero de `modelos` es el que usa la función si no se le eligió otro. 27-nov: para las
     // llamadas van primero los gpt-4o: el de transcribir entiende mejor el audio de teléfono y
     // cuesta la mitad que whisper-1; el de voz habla con acento de México y entiende el tono.
-    'voip.transcripcion' => ['nombre' => 'Oído del bot «María» (voz a texto)', 'grupo' => 'VoIP', 'requiere' => ['voz'], 'modelos' => ['gpt-4o-mini-transcribe', 'gpt-4o-transcribe', 'whisper-1'], 'listo' => true],
+    'voip.transcripcion' => ['nombre' => 'Oído del bot «María» (voz a texto)', 'grupo' => 'VoIP', 'requiere' => ['voz'], 'audio' => 'oido', 'modelos' => ['gpt-4o-mini-transcribe', 'gpt-4o-transcribe', 'whisper-1'], 'listo' => true],
     'voip.voz' => ['nombre' => 'Voz del bot «María» (texto a voz)', 'grupo' => 'VoIP', 'requiere' => ['voz'], 'modelos' => ['gpt-4o-mini-tts', 'tts-1', 'tts-1-hd'], 'listo' => true],
     'marketing.voz_videos' => ['nombre' => 'Voz de los videos (texto a voz)', 'grupo' => 'Marketing', 'requiere' => ['voz'], 'modelos' => ['tts-1', 'tts-1-hd', 'gpt-4o-mini-tts'], 'listo' => true],
     'cobranza.voz' => ['nombre' => 'Voz de las llamadas de Campañas/Blaster (texto a voz)', 'grupo' => 'Cobranza', 'requiere' => ['voz'], 'modelos' => ['gpt-4o-mini-tts', 'tts-1', 'tts-1-hd'], 'listo' => true],

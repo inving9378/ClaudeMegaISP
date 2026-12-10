@@ -7,6 +7,8 @@ use App\Models\Asistente\Adjunto;
 use App\Models\Asistente\Conversacion;
 use App\Models\Asistente\Mensaje;
 use App\Models\User;
+use App\Modules\Addons\IA\Services\Conocimiento\HistorialChats;
+use App\Modules\Addons\IA\Services\Conocimiento\Orquestador;
 use App\Modules\Addons\IA\Services\IA;
 use App\Services\Asistente\Herramientas\Herramienta;
 use Illuminate\Support\Facades\Log;
@@ -102,7 +104,7 @@ class AsistenteService
 
         $disponibles = $this->registro->disponiblesPara($user);
         $esquemas = array_values(array_map(fn (Herramienta $h) => $h->esquema(), $disponibles));
-        $system = $this->systemPrompt($user, $pantalla, $conversacion);
+        $system = $this->systemPrompt($user, $pantalla, $conversacion, $texto);
         $turnos = $this->memoria->historial($conversacion, $this->capacidades());
         $opciones = ['max_tokens' => $this->conocimiento->limite('max_tokens_respuesta', 1200)];
 
@@ -229,13 +231,18 @@ class AsistenteService
     }
 
     /** Parte fija primero (instrucciones + mapa, igual en cada mensaje) y luego lo de esta plática. */
-    private function systemPrompt(User $user, ?string $pantalla, Conversacion $conversacion): string
+    private function systemPrompt(User $user, ?string $pantalla, Conversacion $conversacion, string $texto = ''): string
     {
         $nombre = trim(preg_replace('/\s+/', ' ', ($user->name ?? '') . ' ' . ($user->father_last_name ?? '')));
         $roles = implode(', ', $user->getRoleNames()->all()) ?: 'sin rol';
         $ahora = now()->locale('es')->isoFormat('dddd D [de] MMMM [de] YYYY, HH:mm');
 
+        // Base de conocimiento: con la hija encendida, padre + hija + lo que tiene que ver con la
+        // pregunta van primero. Lo confidencial solo con el permiso de ver todo.
+        $base = Orquestador::bloque(self::CLAVE_IA, $texto, PermisosAsistente::puede($user, 'ia-chat-consultar-todo') ? null : 'interno');
+
         $partes = [
+            $base,
             $this->conocimiento->arranqueFijo(),
             "# Esta conversación\n- Hablas con: {$nombre} (puesto o rol en el sistema: {$roles}).\n- Fecha y hora: {$ahora}.\n"
                 . '- Pantalla donde está ahora: ' . ($pantalla ?: 'desconocida') . '.',
@@ -284,7 +291,48 @@ class AsistenteService
     {
         $mensaje = $conversacion->mensajes()->create(array_merge(['rol' => $rol, 'contenido' => $contenido], $extra));
         $conversacion->update(['ultimo_mensaje_at' => now()]);
+        self::alHistorial($conversacion, $mensaje);
 
         return $mensaje;
+    }
+
+    /**
+     * Copia del mensaje en el historial central del módulo IA (Asistente IA → Chats de las IAs).
+     * La usa también la importación de lo que ya había. Nunca lanza.
+     */
+    public static function alHistorial(Conversacion $conversacion, Mensaje $mensaje): void
+    {
+        if (!HistorialChats::listo()) {
+            return;
+        }
+        $chat = HistorialChats::existente('jarvis', $conversacion->id);
+        if (!$chat) {
+            $u = User::find($conversacion->user_id);
+            $nombre = trim(preg_replace('/\s+/', ' ', ($u->name ?? '') . ' ' . ($u->father_last_name ?? '')));
+            $chat = HistorialChats::chat('jarvis', $conversacion->id, [
+                'clave' => self::CLAVE_IA,
+                'canal' => 'chat_interno',
+                'contacto_tipo' => 'usuario',
+                'contacto_id' => $conversacion->user_id,
+                'contacto_nombre' => $nombre !== '' ? $nombre : ($u->login_user ?? null),
+                'user_id' => $conversacion->user_id,
+                'titulo' => $conversacion->titulo,
+                'inicio_at' => $conversacion->created_at,
+            ]);
+        } elseif ($conversacion->titulo && $chat->titulo !== $conversacion->titulo) {
+            HistorialChats::actualizar($chat, ['titulo' => $conversacion->titulo]);
+        }
+
+        $llamadas = is_array($mensaje->llamadas ?? null) ? array_values(array_filter(array_column($mensaje->llamadas, 'nombre'))) : [];
+        [$rol, $meta] = match ($mensaje->rol) {
+            'user' => ['usuario', []],
+            'herramienta' => ['herramienta', ['herramienta' => $mensaje->herramienta]],
+            default => ['ia', $llamadas ? ['herramientas' => $llamadas] : []],
+        };
+        $texto = (string) $mensaje->contenido;
+        if ($rol === 'ia' && trim($texto) === '' && $llamadas) {
+            $texto = 'Consultando: ' . implode(', ', $llamadas);
+        }
+        HistorialChats::mensaje($chat, $rol, $texto, $meta, 'm' . $mensaje->id, $mensaje->created_at);
     }
 }

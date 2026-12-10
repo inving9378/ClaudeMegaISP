@@ -2,6 +2,7 @@
 
 namespace App\Modules\Addons\VoIP\Services\Voz;
 
+use App\Modules\Addons\IA\Services\Conocimiento\HistorialChats;
 use App\Modules\Addons\IA\Services\IA;
 use App\Modules\Addons\IA\Services\IANoConfigurada;
 use App\Modules\Addons\IA\Services\IAPricingService;
@@ -101,7 +102,35 @@ class ConversacionBotService
         $conversacion->cost_usd = (float) $conversacion->cost_usd + $respuesta['costo_usd'];
         $conversacion->save();
 
+        // Historial central del módulo IA (Asistente IA → Chats de las IAs). Solo copia: no cambia la llamada.
+        $chat = self::historial($conversacion);
+        $turno = count((array) $conversacion->transcript);
+        HistorialChats::mensaje($chat, 'cliente', $textoUsuario, [], "v{$turno}c");
+        HistorialChats::mensaje($chat, 'ia', $respuesta['texto_hablado'], $respuesta['transferir'] ? ['transfirio' => true] : [], "v{$turno}i");
+        if ($respuesta['transferir']) {
+            HistorialChats::actualizar($chat, ['estado' => 'transferido']);
+        }
+
         return $respuesta;
+    }
+
+    /** La plática de esta llamada en el historial central (la crea la primera vez). Nunca lanza. */
+    public static function historial(IaBotConversation $conversacion): ?\App\Modules\Addons\IA\Models\IAChat
+    {
+        if (!$conversacion->id) {
+            return null;
+        }
+
+        return HistorialChats::chat('voip', $conversacion->id, [
+            'clave' => 'voip.bot_voz',
+            'canal' => 'voz',
+            'contacto_tipo' => $conversacion->customer_id ? 'cliente' : 'desconocido',
+            'contacto_id' => $conversacion->customer_id,
+            'contacto_nombre' => $conversacion->customer_name,
+            'contacto_telefono' => $conversacion->phone_number,
+            'titulo' => $conversacion->customer_name ?: $conversacion->phone_number,
+            'inicio_at' => $conversacion->started_at,
+        ]);
     }
 
     /**
@@ -416,6 +445,11 @@ class ConversacionBotService
         $conversacion->lead_data = ['resumen' => $analisis['resumen'], 'lead' => $analisis['lead']];
         $conversacion->cost_usd = (float) $conversacion->cost_usd + $this->costo($r);
         $conversacion->save();
+
+        HistorialChats::actualizar(self::historial($conversacion), [
+            'resumen' => mb_substr((string) $analisis['resumen'], 0, 500) ?: null,
+            'estado' => $conversacion->escalated ? 'transferido' : 'cerrado',
+        ]);
 
         $lead = $analisis['lead'];
         if ($conversacion->customer_id || ! $lead['interesado']) {

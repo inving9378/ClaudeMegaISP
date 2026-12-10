@@ -2,6 +2,8 @@
 
 namespace App\Modules\Addons\Marketing\Services;
 
+use App\Modules\Addons\IA\Services\Conocimiento\HistorialChats;
+use App\Modules\Addons\IA\Services\Conocimiento\Orquestador;
 use App\Models\Marketing\AiAgentConfig;
 use App\Models\Marketing\Conversation;
 use App\Models\Marketing\GeneratedContent;
@@ -29,6 +31,9 @@ use Illuminate\Support\Facades\Log;
 class AiAgentService
 {
     private const CLAVE_IA = 'marketing.agente_whatsapp';
+
+    /** Herramientas que leen un módulo del sistema: solo si la hija lo puede consultar (Base de conocimiento → Módulos). */
+    private const MODULO_DE_HERRAMIENTA = ['query_plans' => 'addon-planes'];
 
     public function __construct(
         protected PromptBuilder         $promptBuilder,
@@ -58,6 +63,23 @@ class AiAgentService
 
         $lead        = $conversation->lead;
         $systemPrompt = $this->promptBuilder->buildSystemPrompt($config, $lead, $conversation);
+        // Base de conocimiento: con la hija encendida, padre + hija + conocimiento van primero.
+        $base = Orquestador::bloque(self::CLAVE_IA, (string) $incomingMessage->content);
+        if ($base) {
+            $systemPrompt = $base . "\n\n" . $systemPrompt;
+        }
+
+        // Historial central del módulo IA: lo que dijo el lead.
+        $chat = HistorialChats::chat('marketing', $conversation->id, [
+            'clave' => self::CLAVE_IA,
+            'canal' => 'whatsapp',
+            'contacto_tipo' => 'prospecto',
+            'contacto_id' => $lead?->id,
+            'contacto_nombre' => $lead?->full_name,
+            'contacto_telefono' => $lead?->whatsapp ?: $lead?->phone,
+            'titulo' => $lead?->full_name ?: ($lead?->whatsapp ?: $lead?->phone),
+        ]);
+        HistorialChats::mensaje($chat, 'cliente', (string) $incomingMessage->content, [], 'mk:' . $incomingMessage->id, $incomingMessage->created_at);
         $messages    = $this->promptBuilder->buildMessages($conversation);
 
         if (empty($messages)) {
@@ -67,13 +89,16 @@ class AiAgentService
         $maxTurns     = (int) (Setting::get('agent_max_turns_safety', 1) ?? 20);
         $totalCost    = 0.0;
         $budget       = (float) (Setting::get('agent_monthly_budget_usd', 1) ?? 50.0);
-        $enabledTools = $config->tools_enabled ?? array_keys($this->allTools());
+        $enabledTools = array_values(array_filter(
+            $config->tools_enabled ?? array_keys($this->allTools()),
+            fn ($tool) => $this->herramientaPermitida((string) $tool)
+        ));
 
         try {
             $proveedor = IA::proveedorPara(self::CLAVE_IA);
         } catch (IANoConfigurada $e) {
             Log::warning("AiAgent sin IA asignada: {$e->getMessage()}", ['conversation_id' => $conversation->id]);
-            $this->assignTool->execute($conversation, 'Sin IA asignada al agente de WhatsApp (Integraciones → Módulos IA)');
+            $this->assignTool->execute($conversation, 'Sin IA asignada al agente de WhatsApp (Asistente IA → Base de conocimiento → Hijas)');
             return null;
         }
 
@@ -125,6 +150,10 @@ class AiAgentService
                 return null;
             }
 
+            if (trim((string) $finalText) !== '') {
+                HistorialChats::mensaje($chat, 'ia', (string) $finalText, [], 'mk-ia:' . $incomingMessage->id);
+            }
+
             return $finalText;
 
         } catch (\Throwable $e) {
@@ -149,9 +178,21 @@ class AiAgentService
         ];
     }
 
+    /** La hija la tiene encendida y, si lee un módulo, lo puede consultar. */
+    private function herramientaPermitida(string $tool): bool
+    {
+        $modulo = self::MODULO_DE_HERRAMIENTA[$tool] ?? null;
+
+        return Orquestador::permite(self::CLAVE_IA, $tool)
+            && ($modulo === null || Orquestador::puedeModulo(self::CLAVE_IA, $modulo));
+    }
+
     private function executeTool(string $name, array $input, Lead $lead, Conversation $conversation): array
     {
         $tools = $this->allTools();
+        if (isset($tools[$name]) && !$this->herramientaPermitida($name)) {
+            return ['error' => "La IA no tiene permitido usar {$name}."];
+        }
         if (!isset($tools[$name])) {
             return ['error' => "Tool desconocida: {$name}"];
         }

@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Core\ApiIntegration;
 use App\Models\Core\ApiIntegrationProvider;
 use App\Modules\Addons\IA\Models\IAAsignacion;
+use App\Modules\Addons\IA\Models\IAHijaSeccion;
 use App\Modules\Addons\IA\Services\IA;
 use App\Modules\Addons\IA\Services\IANoConfigurada;
 use App\Services\Core\ApiIntegrationService;
@@ -22,7 +23,7 @@ use Illuminate\Support\Facades\Validator;
 class IaModulosController extends Controller
 {
     /** Sugerencias de modelo por protocolo (el campo admite cualquier otro). */
-    private const MODELOS_SUGERIDOS = [
+    public const MODELOS_SUGERIDOS = [
         'claude'            => ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5', 'claude-opus-4-7', 'claude-sonnet-4-6'],
         'openai'            => ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'gpt-4.1'],
         'gemini'            => ['gemini-2.5-flash', 'gemini-2.5-pro'],
@@ -47,10 +48,19 @@ class IaModulosController extends Controller
     public function index(): JsonResponse
     {
         $asignaciones = IAAsignacion::all()->keyBy('clave');
+        // Base de conocimiento (2026-12-03): lo que no es del Circuito lo atiende una IA hija y se
+        // configura en Asistente IA → Base de conocimiento; aquí solo se muestra.
+        $hijas = IA::hayHijas()
+            ? IAHijaSeccion::with('hija:id,nombre,activa')->get()->keyBy('clave')
+            : collect();
 
-        $modulos = collect(config('ia_modulos', []))->map(function ($m, $clave) use ($asignaciones) {
+        $modulos = collect(config('ia_modulos', []))->map(function ($m, $clave) use ($asignaciones, $hijas) {
             $a = $asignaciones->get($clave);
+            $porHija = !IA::usaAsignacion($clave);
+            $hija = $porHija ? $hijas->get($clave)?->hija : null;
             return [
+                'por_hija'           => $porHija,
+                'hija'               => $hija ? ['id' => $hija->id, 'nombre' => $hija->nombre, 'activa' => (bool) $hija->activa] : null,
                 'clave'              => $clave,
                 'nombre'             => $m['nombre'] ?? $clave,
                 'grupo'              => $m['grupo'] ?? 'Otros',
@@ -67,7 +77,9 @@ class IaModulosController extends Controller
             ];
         })->values();
 
-        $generales = collect(IA::grupos())->map(function ($grupo, $slug) use ($asignaciones) {
+        $generales = collect(IA::grupos())
+            ->filter(fn ($grupo) => !IA::hayHijas() || $grupo === 'Circuito')
+            ->map(function ($grupo, $slug) use ($asignaciones) {
             $g = $asignaciones->get(IA::claveGeneral($grupo));
             return [
                 'grupo'              => $grupo,
@@ -105,6 +117,9 @@ class IaModulosController extends Controller
         $modulo = IA::modulo($clave);
         if (!$modulo) {
             return response()->json(['error' => 'Módulo desconocido'], 404);
+        }
+        if (!IA::usaAsignacion($clave)) {
+            return response()->json(['error' => 'Esta función ya la atiende una IA hija: cámbiala en Asistente IA → Base de conocimiento → Hijas.'], 422);
         }
 
         $v = Validator::make($request->all(), [

@@ -276,7 +276,7 @@ class CobranzaTtsService
         } catch (IANoConfigurada $e) {
             $motivo = $e->getMessage();
         } catch (\Throwable $e) {
-            $motivo = 'No se pudo leer la voz asignada en Integraciones → Módulos IA.';
+            $motivo = 'No se pudo leer la voz asignada en Asistente IA → Base de conocimiento → Hijas.';
         }
 
         return [
@@ -380,7 +380,7 @@ class CobranzaTtsService
 
         } catch (\Throwable $e) {
             Log::error('OpenAI TTS excepción', ['error' => $e->getMessage()]);
-            return ['ok' => false, 'error' => 'No se pudo generar la voz. Revisa la asignación en Integraciones → Módulos IA.'];
+            return ['ok' => false, 'error' => 'No se pudo generar la voz. Revisa la IA «Voz de Campañas» en Asistente IA → Base de conocimiento → Hijas.'];
         }
     }
 

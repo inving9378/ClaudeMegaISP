@@ -2,6 +2,7 @@
 
 namespace App\Modules\Addons\IA\Services;
 
+use App\Modules\Addons\IA\Services\Conocimiento\HistorialChats;
 use App\Modules\Addons\IA\Models\IAConversacion;
 use App\Modules\Addons\IA\Models\IAMensaje;
 use App\Modules\Addons\IA\Models\IAProveedor;
@@ -130,6 +131,8 @@ class IAProveedorService
                 }
             }
 
+            self::alHistorial($conversacion, $mensajeUser, $mensajeAssistant);
+
             return ['user' => $mensajeUser, 'assistant' => $mensajeAssistant];
         } catch (\Throwable $e) {
             $proveedor->update([
@@ -235,5 +238,33 @@ class IAProveedorService
             'mime' => $img['mime'],
             'bytes' => $img['bytes'] ?? null,
         ], $imagenes);
+    }
+
+    /**
+     * Copia en el historial central (Asistente IA → Chats de las IAs). La usa también la
+     * importación de lo que ya había. Nunca lanza.
+     */
+    public static function alHistorial(IAConversacion $conversacion, ...$mensajes): void
+    {
+        $chat = HistorialChats::existente('ia_chat', $conversacion->id);
+        if (!$chat) {
+            $u = $conversacion->user_id ? \App\Models\User::find($conversacion->user_id) : null;
+            $chat = HistorialChats::chat('ia_chat', $conversacion->id, [
+                'canal' => 'chat_ia',
+                'contacto_tipo' => 'usuario',
+                'contacto_id' => $conversacion->user_id,
+                'user_id' => $conversacion->user_id,
+                'contacto_nombre' => $u ? trim(($u->name ?? '') . ' ' . ($u->father_last_name ?? '')) : null,
+                'titulo' => $conversacion->titulo,
+                'inicio_at' => $conversacion->created_at,
+                'ia_hija_id' => null,
+            ]);
+        }
+        foreach ($mensajes as $m) {
+            if ($m) {
+                HistorialChats::mensaje($chat, $m->rol === 'user' ? 'usuario' : 'ia', (string) $m->contenido,
+                    $m->rol === 'user' ? [] : ['modelo' => $conversacion->modelo], 'm' . $m->id, $m->created_at);
+            }
+        }
     }
 }

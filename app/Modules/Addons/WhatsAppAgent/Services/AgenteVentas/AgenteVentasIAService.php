@@ -2,10 +2,9 @@
 
 namespace App\Modules\Addons\WhatsAppAgent\Services\AgenteVentas;
 
+use App\Modules\Addons\IA\Services\Conocimiento\Orquestador;
 use App\Modules\Addons\IA\Services\IA;
 use App\Modules\Addons\IA\Services\IANoConfigurada;
-use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -47,7 +46,9 @@ class AgenteVentasIAService
     ): array {
         $historial     = $this->formatHistorial($conversationHistory);
         $collectedInfo = $this->formatCollectedData($collectedData);
-        $planesInfo    = $this->formatPlanesDisponibles();
+        // Los planes a la venta, en vivo, del módulo Planes si la hija lo tiene permitido.
+        $planesInfo    = Orquestador::modulo(self::CLAVE_IA, 'addon-planes', ['consulta' => $incomingMessage])
+            ?? '(no hay planes cargados — responder "un asesor te informará sobre nuestros planes")';
         $hoy           = now()->locale('es')->translatedFormat('l j \d\e F \d\e Y, H:i');
         $disponibilidad = $disponibilidadInfo ?? '(sin información de disponibilidad todavía)';
 
@@ -70,7 +71,10 @@ Responde ÚNICAMENTE con el JSON exacto indicado en las instrucciones de sistema
 MSG;
 
         try {
-            $resultado = IA::enviar(self::CLAVE_IA, $mensaje, [], $this->systemPrompt(), $historial, ['json' => true]);
+            // Base de conocimiento: con la hija encendida, padre + hija + conocimiento van antes de
+            // las reglas propias del agente (que siguen mandando en el formato de la respuesta).
+            $sistema = implode("\n\n", array_filter([Orquestador::bloque(self::CLAVE_IA, $incomingMessage), $this->systemPrompt()]));
+            $resultado = IA::enviar(self::CLAVE_IA, $mensaje, [], $sistema, $historial, ['json' => true]);
 
             $data = IA::json((string) ($resultado['texto'] ?? ''));
 
@@ -245,56 +249,5 @@ PROMPT;
             return '(ningún dato recopilado aún)';
         }
         return json_encode($clean, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
-    }
-
-    /**
-     * Planes vendibles desde `internets`. Copia deliberada (no import) del
-     * mismo criterio ya validado en WhatsAppIAService::formatPlanesDisponibles
-     * — misma fuente de verdad (tabla internets), pero sin acoplar los dos
-     * cerebros entre sí. Cache propia (clave distinta) para no pisar la del
-     * bot viejo ni depender de su ciclo de vida.
-     */
-    private function formatPlanesDisponibles(): string
-    {
-        try {
-            $planes = Cache::remember(
-                'whatsapp.agente_ventas.planes_disponibles',
-                now()->addMinutes(5),
-                function () {
-                    return DB::table('internets')
-                        ->where('price', '>', 0)
-                        ->orderBy('price')
-                        ->get(['title', 'service_name', 'price', 'download_speed', 'upload_speed', 'tax_include'])
-                        ->map(function ($p) {
-                            $entry = [
-                                'nombre'       => $p->title,
-                                'precio_mxn'   => (float) $p->price,
-                                'iva_incluido' => (bool) $p->tax_include,
-                            ];
-                            if ((int) $p->download_speed > 0) {
-                                $entry['mbps_descarga'] = (int) $p->download_speed > 1000
-                                    ? round($p->download_speed / 1024, 1)
-                                    : (int) $p->download_speed;
-                            }
-                            if ((int) $p->upload_speed > 0) {
-                                $entry['mbps_subida'] = (int) $p->upload_speed > 1000
-                                    ? round($p->upload_speed / 1024, 1)
-                                    : (int) $p->upload_speed;
-                            }
-                            return $entry;
-                        })
-                        ->all();
-                }
-            );
-        } catch (\Throwable $e) {
-            Log::warning('AgenteVentas: no se pudieron cargar planes', ['error' => $e->getMessage()]);
-            return '(no hay planes cargados — responder "un asesor te informará sobre nuestros planes")';
-        }
-
-        if (empty($planes)) {
-            return '(no hay planes cargados — responder "un asesor te informará sobre nuestros planes")';
-        }
-
-        return json_encode($planes, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
     }
 }

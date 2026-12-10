@@ -91,8 +91,8 @@ class HacerEnSistema extends Herramienta
             if (!$f) {
                 return ['error' => "Operación {$n}: no encuentro la función {$metodo} {$ruta} (o no está disponible para JARVIS)."];
             }
-            if (!$catalogo->puedeUsar($user, $f)) {
-                return ['error' => "Operación {$n}: este usuario no tiene permiso para {$metodo} {$ruta}."];
+            if ($no = $catalogo->porQueNo($user, $f)) {
+                return ['error' => "Operación {$n} ({$metodo} {$ruta}): {$no}"];
             }
             $limpias[] = array_filter([
                 'metodo'   => $metodo,

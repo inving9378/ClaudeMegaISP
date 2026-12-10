@@ -3,7 +3,10 @@
 namespace App\Services\Asistente\Sistema;
 
 use App\Http\Middleware\SoloLectura;
+use App\Modules\Addons\IA\Services\Conocimiento\ModulosConocimiento;
+use App\Modules\Addons\IA\Services\Conocimiento\Orquestador;
 use App\Models\User;
+use App\Services\Asistente\AsistenteService;
 use App\Services\Asistente\ConocimientoAsistente;
 use App\Services\Asistente\PermisosAsistente;
 use Illuminate\Foundation\Http\FormRequest;
@@ -23,6 +26,9 @@ use Illuminate\Support\Str;
 class CatalogoFunciones
 {
     /** Middleware que marca una ruta que NO es del personal (portal, app con token, flotas de clientes). */
+    /** @var array<string, true> módulos sin permiso con funciones entre las mejores de la última búsqueda */
+    private array $sinPermiso = [];
+
     private const AJENAS = '/(AuthPortal|PortalImpersonacion|Authenticate:sanctum|FlotasPortalContext|LogApiMobileAccess|IdempotenciaAppMiddleware|CuentaActivaMiddleware)/';
 
     private const SINONIMOS = [
@@ -57,6 +63,7 @@ class CatalogoFunciones
             return self::$rutas;
         }
 
+        $this->conMiddlewareDeLaWeb();
         $bloqueadas = (array) $this->conocimiento->ajuste('rutas_bloqueadas', []);
         $huella = hash_init('md5');
         foreach ($this->router->getRoutes()->getRoutes() as $ruta) {
@@ -64,7 +71,38 @@ class CatalogoFunciones
         }
         hash_update($huella, json_encode($bloqueadas) . 'v1');
 
-        return self::$rutas = \Illuminate\Support\Facades\Cache::remember('asistente:catalogo:' . hash_final($huella), now()->addDays(7), fn () => $this->armar($bloqueadas));
+        $llave = 'asistente:catalogo:' . hash_final($huella);
+        $rutas = \Illuminate\Support\Facades\Cache::get($llave);
+        if (!$rutas) {
+            $rutas = $this->armar($bloqueadas);
+            // Vacío = algo salió mal al armarlo: no se guarda, para no dejar a JARVIS sin funciones 7 días.
+            if ($rutas) {
+                \Illuminate\Support\Facades\Cache::put($llave, $rutas, now()->addDays(7));
+            }
+        }
+
+        self::$rutas = $rutas ?: null;
+
+        return $rutas;
+    }
+
+    /**
+     * Fuera de una petición web (artisan, colas) el router todavía no conoce los grupos y alias de
+     * middleware («web», «auth»…): el catálogo saldría vacío. Se los pasa el Kernel HTTP, como al
+     * atender una petición.
+     */
+    private function conMiddlewareDeLaWeb(): void
+    {
+        if ($this->router->getMiddlewareGroups()) {
+            return;
+        }
+        $kernel = app(\Illuminate\Contracts\Http\Kernel::class);
+        foreach ($kernel->getMiddlewareGroups() as $grupo => $middleware) {
+            $this->router->middlewareGroup($grupo, $middleware);
+        }
+        foreach ($kernel->getMiddlewareAliases() as $alias => $clase) {
+            $this->router->aliasMiddleware($alias, $clase);
+        }
     }
 
     private function armar(array $bloqueadas): array
@@ -163,9 +201,13 @@ class CatalogoFunciones
         usort($resultados, fn ($a, $b) => $b['p'] <=> $a['p']);
 
         $salida = [];
-        foreach ($resultados as $x) {
+        $this->sinPermiso = [];
+        foreach ($resultados as $n => $x) {
             if ($this->puedeUsar($user, $x['r'])) {
                 $salida[] = $this->paraIa($x['r']);
+            } elseif ($n < $max && ($modulo = $this->moduloNoPermitido($x['r']))) {
+                // Entre las mejores para la búsqueda, de un módulo que la hija no consulta.
+                $this->sinPermiso[$modulo] = true;
             }
             if (count($salida) >= $max) {
                 break;
@@ -173,6 +215,31 @@ class CatalogoFunciones
         }
 
         return $salida;
+    }
+
+    /**
+     * Nombres de los módulos que JARVIS no tiene permitidos y que tenían funciones entre las
+     * mejores de la última búsqueda: para que le diga al usuario por qué no lo puede consultar,
+     * en vez de decir que no existe.
+     *
+     * @return array<int, string>
+     */
+    public function modulosSinPermiso(): array
+    {
+        $lista = app(ModulosConocimiento::class)->lista();
+
+        return array_values(array_map(fn ($slug) => $lista->get($slug)?->nombre ?? $slug, array_keys($this->sinPermiso)));
+    }
+
+    /** El módulo de la función si la hija JARVIS no lo tiene permitido, o null. */
+    private function moduloNoPermitido(array $r): ?string
+    {
+        $hija = Orquestador::hija(AsistenteService::CLAVE_IA);
+        if (!$hija || app(ModulosConocimiento::class)->permiteRuta($hija, $r)) {
+            return null;
+        }
+
+        return ModulosConocimiento::moduloDeControlador($r['controlador'] ?? null);
     }
 
     /** La función que atiende esta petición, si es del catálogo. */
@@ -221,8 +288,30 @@ class CatalogoFunciones
         return $d;
     }
 
+    /** Por qué no la puede usar (para decírselo al usuario), o null si sí puede. */
+    public function porQueNo(User $user, array $r): ?string
+    {
+        $hija = Orquestador::hija(AsistenteService::CLAVE_IA);
+        $modulos = app(ModulosConocimiento::class);
+        if ($hija && !$modulos->permiteRuta($hija, $r)) {
+            $slug = ModulosConocimiento::moduloDeControlador($r['controlador'] ?? null);
+            $nombre = $modulos->lista()->get($slug)?->nombre ?? $slug;
+
+            return "JARVIS no tiene permitido consultar el módulo «{$nombre}». Se cambia en Asistente IA → Base de conocimiento → Hijas.";
+        }
+
+        return $this->puedeUsar($user, $r) ? null : 'Este usuario no tiene permiso para esa función.';
+    }
+
     public function puedeUsar(User $user, array $r): bool
     {
+        // Base de conocimiento → Módulos: la hija JARVIS solo usa funciones de los módulos que tiene
+        // permitidos (las generales del sistema, sí). Va antes que el usuario: aplica a todos.
+        $hija = Orquestador::hija(AsistenteService::CLAVE_IA);
+        if ($hija && !app(ModulosConocimiento::class)->permiteRuta($hija, $r)) {
+            return false;
+        }
+
         if ($user->isAdmin() || $user->isDevelopment() || $user->isSuperAdmin()) {
             return true;
         }

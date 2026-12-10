@@ -248,6 +248,14 @@
 
     <!-- Módulos IA tab -->
     <div v-if="tab === 'ia'" class="hub-ia">
+      <div v-if="iaHayHijas" class="alert alert-info small d-flex align-items-start gap-2 mb-3">
+        <i class="bi bi-diagram-3 mt-1"></i>
+        <div>
+          Cada función del sistema la atiende una <strong>IA hija</strong>, con su proveedor y modelo, y todas comparten lo que sabe la IA padre.
+          Se cambian en <a href="/ia/conocimiento#hijas" class="fw-semibold">Asistente IA → Base de conocimiento</a>; aquí solo se ven.
+          El <strong>Circuito</strong> sigue configurándose en esta pestaña.
+        </div>
+      </div>
       <p class="text-muted small mb-3">
         Cada módulo puede tener una <strong>IA general</strong> (integración y modelo) que usan todas sus funciones.
         Si una función necesita otra, ponle la suya —o solo otro modelo— y las demás siguen con la general.
@@ -308,7 +316,26 @@
                     </button>
                   </td>
                 </tr>
-                <tr v-for="m in mods" :key="m.clave">
+                <tr v-for="m in mods.filter(x => x.por_hija)" :key="'hija-' + m.clave">
+                  <td>
+                    <div class="fw-semibold">{{ m.nombre }}</div>
+                    <div v-if="m.requiere.length" class="small text-muted">Necesita: {{ m.requiere.join(', ') }}</div>
+                  </td>
+                  <td>
+                    <div v-if="m.hija"><i class="bi bi-person-badge me-1 text-muted"></i>{{ m.hija.nombre }}<span v-if="!m.hija.activa" class="text-muted"> · apagada</span></div>
+                    <div v-else class="text-muted">Sin IA hija</div>
+                    <div v-if="m.efectivo?.integracion" class="small text-muted">{{ m.efectivo.integracion }}</div>
+                  </td>
+                  <td class="small">{{ m.efectivo?.modelo || '—' }}</td>
+                  <td>
+                    <span class="badge" :class="iaEstado(m).cls" :title="iaEstado(m).tip">{{ iaEstado(m).txt }}</span>
+                    <div v-if="iaEstado(m).detalle" class="small mt-1" :class="iaEstado(m).detalleCls || 'text-muted'">{{ iaEstado(m).detalle }}</div>
+                  </td>
+                  <td class="text-end text-nowrap">
+                    <a class="btn btn-sm btn-outline-secondary" href="/ia/conocimiento#hijas" title="Se cambia en Asistente IA → Base de conocimiento">Cambiar</a>
+                  </td>
+                </tr>
+                <tr v-for="m in mods.filter(x => !x.por_hija)" :key="m.clave">
                   <td>
                     <div class="fw-semibold">{{ m.nombre }}</div>
                     <div v-if="m.requiere.length" class="small text-muted">Necesita: {{ m.requiere.join(', ') }}</div>
@@ -481,6 +508,9 @@ export default {
       }, {});
     },
 
+    iaHayHijas() {
+      return this.iaModulos.some(m => m.por_hija);
+    },
     iaModulosPorGrupo() {
       return this.iaModulos.reduce((acc, m) => {
         (acc[m.grupo] = acc[m.grupo] || []).push(m);
@@ -1248,6 +1278,12 @@ export default {
     // Estado de lo GUARDADO: lo que el servidor resolvió que usa la función (propia o general)
     iaEstado(m) {
       const e = m.efectivo ?? {};
+      if (m.por_hija) {
+        if (!m.hija) return { txt: 'Sin IA hija · apagada', cls: 'bg-light text-muted' };
+        if (e.problema) return { txt: 'No puede usar la IA', cls: 'bg-danger-subtle text-danger', detalle: e.problema, detalleCls: 'text-danger' };
+        if (!m.listo) return { txt: 'Asignada · el módulo aún no la usa', cls: 'bg-warning-subtle text-warning' };
+        return { txt: 'Activa', cls: 'bg-success-subtle text-success' };
+      }
       if (e.problema) {
         if (!m._origInt && !m._origModelo && !this.iaGeneralGuardada(m.grupo)) {
           return { txt: 'Sin asignar · IA apagada', cls: 'bg-light text-muted' };

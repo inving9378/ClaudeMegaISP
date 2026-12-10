@@ -424,6 +424,8 @@ import InventoryItemCustomListar from "./components/module/inventory/inventory_i
 //IA — portado desde MEGANET 2026-05-19
 import IAChatIndex from "./components/module/ia/IAChatIndex.vue";
 import IAHistorial from "./components/module/ia/IAHistorial.vue";
+import IABaseConocimiento from "./components/module/ia/conocimiento/IABaseConocimiento.vue";
+import IAChatsIAs from "./components/module/ia/conocimiento/IAChatsIAs.vue";
 import IAPrompts from "./components/module/ia/IAPrompts.vue";
 import IAConfiguracion from "./components/module/ia/IAConfiguracion.vue";
 
@@ -831,6 +833,8 @@ const app = createApp({
         //IA — portado desde MEGANET 2026-05-19
         'ia-chat-index': IAChatIndex,
         'ia-historial': IAHistorial,
+        'ia-base-conocimiento': IABaseConocimiento,
+        'ia-chats-ias': IAChatsIAs,
         'ia-prompts': IAPrompts,
         'ia-configuracion': IAConfiguracion,
 

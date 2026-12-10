@@ -136,6 +136,11 @@ class Kernel extends ConsoleKernel
         // JARVIS: los archivos del chat se borran solos al vencer (limites.json → adjuntos.horas_de_vida).
         $schedule->command('asistente:purgar-adjuntos')->hourly()->withoutOverlapping();
 
+        // Base de conocimiento (2026-12-03): pasa al historial central los chats que ya existían
+        // (cuando termina ya no hace nada) y aprende de los chats de las IAs cada hora.
+        $schedule->command('ia:historial-importar')->everyFiveMinutes()->withoutOverlapping();
+        $schedule->command('ia:aprender-de-chats')->hourlyAt(25)->withoutOverlapping();
+
         // #9990687 (F5b) — cruza tabla releases / tags locales / tags en origin / GitHub Releases
         // y crea items tipo=hallazgo por cada divergencia nueva (dedupe automático por huella).
         $schedule->command('releases:reconciliar --alertar')->dailyAt('03:00')->withoutOverlapping()->onOneServer();

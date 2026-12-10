@@ -36,7 +36,7 @@ return [
     'release_delete_description' => ['/releases/description/delete/{id}'],
 
     //Plan
-    'plan_view_internet' => ['/internet', '/internet/table'],
+    'plan_view_internet' => ['/internet', '/internet/table', '/internet/catalogo'],
     'plan_add_internet' => ['/internet/crear', '/internet/add', '/internet/success/{id}'],
     'plan_edit_internet' => ['/internet/editar/{id}', '/internet/update/{id}', '/internet/success/{id}'],
     'plan_delete_internet' => ['/internet/destroy/{id}'],
@@ -3373,6 +3373,14 @@ return [
     'ia_view_prompts' => [
         '/ia/prompts',
         '/ia/prompts/**',
+    ],
+    'ia_view_conocimiento' => [
+        '/ia/conocimiento',
+        '/ia/conocimiento/**',
+    ],
+    'ia_view_chats_ias' => [
+        '/ia/chats',
+        '/ia/chats/**',
     ],
 
     // Integration Hub accesible para configurar API keys

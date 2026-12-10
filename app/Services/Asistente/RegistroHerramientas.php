@@ -3,6 +3,8 @@
 namespace App\Services\Asistente;
 
 use App\Models\User;
+use App\Modules\Addons\IA\Services\Conocimiento\ModulosConocimiento;
+use App\Modules\Addons\IA\Services\Conocimiento\Orquestador;
 use App\Services\Asistente\Herramientas;
 use App\Services\Asistente\Herramientas\Herramienta;
 
@@ -44,6 +46,36 @@ class RegistroHerramientas
         Herramientas\HacerEnSistema::class,
         // Archivos que el usuario manda al chat.
         Herramientas\LeerArchivo::class,
+        // Base de conocimiento de la IA padre (solo con la hija JARVIS encendida).
+        Herramientas\ConsultarConocimiento::class,
+    ];
+
+    /**
+     * Módulo que lee o cambia cada herramienta propia de JARVIS (Base de conocimiento → Módulos):
+     * sin ese módulo permitido a la hija, no la tiene. TODOS = las consultas libres a la base de
+     * datos, que no se pueden separar por módulo: solo mientras pueda consultar todos.
+     */
+    private const MODULO = [
+        Herramientas\BuscarCliente::class => 'core-clientes',
+        Herramientas\ListarClientes::class => 'core-clientes',
+        Herramientas\FichaCliente::class => 'core-clientes',
+        Herramientas\PagosCliente::class => 'core-clientes',
+        Herramientas\FacturasCliente::class => 'core-clientes',
+        Herramientas\ResumenPagosDelDia::class => 'core-clientes',
+        Herramientas\ListarPagos::class => 'core-clientes',
+        Herramientas\ActualizarContactoCliente::class => 'core-clientes',
+        Herramientas\CrearCliente::class => 'core-clientes',
+        Herramientas\TicketsCliente::class => 'addon-tickets',
+        Herramientas\ResumenTickets::class => 'addon-tickets',
+        Herramientas\ListarTickets::class => 'addon-tickets',
+        Herramientas\CrearTicket::class => 'addon-tickets',
+        Herramientas\ListarProspectos::class => 'core-crm',
+        Herramientas\CrearProspecto::class => 'core-crm',
+        Herramientas\BuscarColonia::class => 'core-localizacion',
+        Herramientas\ConsultarFlota::class => 'addon-flotas',
+        Herramientas\ExplorarDatos::class => ModulosConocimiento::TODOS,
+        Herramientas\ConsultarDatos::class => ModulosConocimiento::TODOS,
+        Herramientas\ExportarExcel::class => ModulosConocimiento::TODOS,
     ];
 
     /** @var array<string, Herramienta>|null */
@@ -67,14 +99,36 @@ class RegistroHerramientas
         return $this->todas;
     }
 
-    /** Las que este usuario puede usar: no bloqueadas en limites.json y con su permiso. */
+    /**
+     * Las que este usuario puede usar: no bloqueadas en limites.json, con su permiso y permitidas
+     * a la hija JARVIS (Base de conocimiento; sin lista guardada, todas). consultar_conocimiento
+     * solo con la hija usando la base.
+     */
     public function disponiblesPara(User $user): array
     {
+        $conBase = Orquestador::activo(AsistenteService::CLAVE_IA);
+
         return array_filter(
             $this->todas(),
             fn (Herramienta $h) => $this->conocimiento->modoDe($h->nombre(), $h->esCambio()) !== 'bloqueada'
                 && PermisosAsistente::puede($user, $h->permiso())
+                && ($h->nombre() !== 'consultar_conocimiento' || $conBase)
+                && Orquestador::permite(AsistenteService::CLAVE_IA, $h->nombre())
+                && $this->moduloPermitido($h)
         );
+    }
+
+    /** La hija JARVIS puede consultar el módulo de la herramienta (las generales, siempre). */
+    private function moduloPermitido(Herramienta $h): bool
+    {
+        $modulo = self::MODULO[get_class($h)] ?? null;
+        $hija = $modulo ? Orquestador::hija(AsistenteService::CLAVE_IA) : null;
+        if (!$hija) {
+            return true;
+        }
+        $modulos = app(ModulosConocimiento::class);
+
+        return $modulo === ModulosConocimiento::TODOS ? $modulos->tieneTodos($hija) : $modulos->permite($hija, $modulo);
     }
 
     public function obtener(string $nombre): ?Herramienta

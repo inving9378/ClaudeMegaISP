@@ -68,6 +68,13 @@ class AsistenteAprenderCommand extends Command
         $n = $generador->escribirIndice();
         $this->info("Índice de JARVIS actualizado con {$n} guías.");
 
+        // Las guías también viven en la Base de conocimiento de la IA padre (fichas de nivel interno).
+        if (\App\Modules\Addons\IA\Services\IA::hayHijas()) {
+            $r = app(\App\Modules\Addons\IA\Services\Conocimiento\SemillaBaseConocimiento::class)->sincronizarGuiasJarvis();
+            $deRegreso = $r['guias_revividas'] ? ", {$r['guias_revividas']} de regreso" : '';
+            $this->info("Base de conocimiento: {$r['guias_jarvis']} fichas nuevas{$deRegreso}, {$r['guias_quitadas']} quitadas.");
+        }
+
         return $errores ? self::FAILURE : self::SUCCESS;
     }
 }

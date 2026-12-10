@@ -100,7 +100,7 @@ class FieldIaValidationService
         if ($this->sinIa) {
             $flags[] = [
                 'field'    => 'ia',
-                'issue'    => 'Validación con IA no realizada (sin IA asignada en Integraciones → Módulos IA): verificar SN e INE manualmente',
+                'issue'    => 'Validación con IA no realizada (sin IA asignada en Asistente IA → Base de conocimiento → Hijas): verificar SN e INE manualmente',
                 'severity' => 'warning',
             ];
         }

@@ -31,6 +31,7 @@ Route::middleware(['web', 'auth', 'check_route_permission'])->group(function () 
         Route::post('/update/{id}', [InternetController::class, 'update']);
         Route::post('/destroy/{id}', [InternetController::class, 'destroy']);
         Route::post('/table', [InternetController::class, 'table']);
+        Route::get('/catalogo', [InternetController::class, 'catalogoPlanes'])->name('internet.planes.catalogo');
     });
 
     Route::prefix('paquetes')->group(function () {

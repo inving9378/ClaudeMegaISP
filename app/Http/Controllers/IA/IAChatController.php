@@ -89,7 +89,7 @@ class IAChatController extends Controller
         } catch (AdjuntoRechazado $e) {
             return response()->json(['success' => false, 'error' => $e->getMessage()]);
         } catch (IANoConfigurada $e) {
-            return response()->json(['success' => false, 'error' => 'JARVIS no tiene una IA asignada todavía. Un administrador debe elegirla en Integraciones → Módulos IA.']);
+            return response()->json(['success' => false, 'error' => 'JARVIS no tiene una IA asignada todavía. Un administrador debe elegirla en Asistente IA → Base de conocimiento → Hijas.']);
         } catch (\Throwable $e) {
             Log::error('[JARVIS] fallo al responder: ' . $e->getMessage(), ['user' => $request->user()?->id]);
 

@@ -51,8 +51,8 @@ class BuscarFunciones extends Herramienta
             if (!$f) {
                 return ['error' => "No encuentro la función {$metodo} {$ruta} (o no está disponible para JARVIS). Búscala con «buscar»."];
             }
-            if (!$catalogo->puedeUsar($user, $f)) {
-                return ['error' => 'Este usuario no tiene permiso para esa función.'];
+            if ($no = $catalogo->porQueNo($user, $f)) {
+                return ['error' => $no];
             }
 
             return $catalogo->detalle($f);
@@ -63,9 +63,18 @@ class BuscarFunciones extends Herramienta
             return ['error' => 'Dime qué buscar o la ruta de una función.'];
         }
         $funciones = $catalogo->buscar($user, $buscar);
-
-        return $funciones
+        $r = $funciones
             ? ['funciones' => $funciones, 'nota' => 'Antes de usar una que no conoces, pide su detalle (ruta + metodo) para saber qué datos manda.']
             : ['funciones' => [], 'nota' => 'No encontré funciones con esas palabras. Prueba con otras (en español o inglés).'];
+
+        // Base de conocimiento → Módulos: si lo que busca es de un módulo que JARVIS no tiene, que lo diga.
+        if ($sinPermiso = $catalogo->modulosSinPermiso()) {
+            $r['modulos_sin_permiso'] = $sinPermiso;
+            $r['nota'] .= ' Hay funciones que coinciden en ' . implode(', ', array_map(fn ($m) => "«{$m}»", $sinPermiso))
+                . ', pero JARVIS no tiene permitido consultar ese módulo (se cambia en Asistente IA → Base de conocimiento → Hijas).'
+                . ' Si es lo que pide el usuario, díselo así; no digas que no existe ni lo busques por otro lado.';
+        }
+
+        return $r;
     }
 }

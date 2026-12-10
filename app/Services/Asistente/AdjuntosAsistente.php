@@ -403,7 +403,7 @@ class AdjuntosAsistente
         }
         if (!$a->meta('transcripcion')) {
             return $a->meta('transcripcion_error') === 'sin IA de transcripción'
-                ? 'No pude escuchar el audio: falta asignar la IA de transcripción (Integraciones → Módulos IA, «voip.transcripcion»).'
+                ? 'No pude escuchar el audio: falta asignar la IA que transcribe (sección «voip.transcripcion» en Asistente IA → Base de conocimiento → Hijas).'
                 : 'No pude escuchar el audio.';
         }
         $texto = trim((string) @file_get_contents($a->ruta('transcripcion.txt')));

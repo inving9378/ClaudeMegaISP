@@ -37,6 +37,12 @@ class ConciliationTextListener implements ShouldQueue
         if (!$event->hasFunction('conciliacion')) {
             return;
         }
+        // Base de conocimiento (2026-12-03): la hija de Soporte por WhatsApp puede tener quitado
+        // «verificar_pagos». Sin hija o sin lista guardada sigue como siempre.
+        if (class_exists(\App\Modules\Addons\IA\Services\Conocimiento\Orquestador::class)
+            && !\App\Modules\Addons\IA\Services\Conocimiento\Orquestador::permite('whatsapp.soporte', 'verificar_pagos')) {
+            return;
+        }
 
         if (!ConciliationSettings::enabled('wa_conciliation')) {
             return;

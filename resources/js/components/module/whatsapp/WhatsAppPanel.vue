@@ -510,6 +510,21 @@ export default {
             return el.scrollHeight - el.scrollTop - el.clientHeight < 32;
         },
 
+        // Liga desde Asistente IA → Chats de las IAs: /whatsapp?conversacion=ID&telefono=…
+        // Busca por el teléfono (la lista va paginada) y abre esa conversación.
+        async abrirDesdeLiga() {
+            const p = new URLSearchParams(window.location.search);
+            const id = Number(p.get('conversacion')) || null;
+            if (id) {
+                // Puede estar cerrada: se busca en todas.
+                this.statusFilter = '';
+                if (p.get('telefono')) this.searchQuery = p.get('telefono');
+            }
+            await this.loadConversations();
+            const conv = id ? this.conversations.find(c => Number(c.id) === id) : null;
+            if (conv) await this.selectConversation(conv);
+        },
+
         async selectConversation(conv) {
             this.activeConversation = conv;
             this.iaResult = null;
@@ -717,7 +732,7 @@ export default {
 
     mounted() {
         this.loadInstances();
-        this.loadConversations();
+        this.abrirDesdeLiga();
         this.startPolling();
     },
 

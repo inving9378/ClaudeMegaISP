@@ -37,6 +37,12 @@ class ConciliationListener implements ShouldQueue
         if (!$event->hasFunction('conciliacion')) {
             return;
         }
+        // Base de conocimiento (2026-12-03): la hija de Soporte por WhatsApp puede tener quitado
+        // «leer_comprobantes». Sin hija o sin lista guardada sigue como siempre.
+        if (class_exists(\App\Modules\Addons\IA\Services\Conocimiento\Orquestador::class)
+            && !\App\Modules\Addons\IA\Services\Conocimiento\Orquestador::permite('whatsapp.soporte', 'leer_comprobantes')) {
+            return;
+        }
 
         $message = WhatsAppMessage::find($event->messageId);
         if (!$message) {

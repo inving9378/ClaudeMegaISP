@@ -545,7 +545,7 @@ export default {
                 const d = e?.response?.data || {};
                 this.confirmarReemplazo = false;
                 if (d.error === "ia_no_configurada") {
-                    this.iaNoConfigurada = d.mensaje || "Falta asignar una IA en Integraciones → Módulos IA. Pídeselo a Irving.";
+                    this.iaNoConfigurada = d.mensaje || "Falta asignar una IA en Asistente IA → Base de conocimiento → Hijas. Pídeselo a Irving.";
                 } else if (d.error === "piezas_existentes") {
                     this.confirmarReemplazo = true;
                 } else {

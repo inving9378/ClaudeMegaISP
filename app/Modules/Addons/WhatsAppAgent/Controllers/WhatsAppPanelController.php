@@ -185,6 +185,10 @@ class WhatsAppPanelController extends Controller
         }
     }
 
+    /**
+     * Con quién habla la IA: solo el id del cliente de esta conversación (y su nombre). Sus datos
+     * los lee la hija en vivo del módulo Clientes, si lo tiene permitido (Base de conocimiento).
+     */
     private function buildClientContext(WhatsAppConversation $conversation): array
     {
         $client = $conversation->client;
@@ -192,18 +196,9 @@ class WhatsAppPanelController extends Controller
             return [];
         }
 
-        $main = $client->client_main_information;
-
         return array_filter([
-            'name'         => $main->name ?? $conversation->contact_name ?? '',
-            'plan'         => $client->internet_plan->name ?? null,
-            'status'       => $main->estado ?? null,
-            'last_payment' => $main->fecha_pago ?? null,
-            'seniority'    => $client->created_at?->diffForHumans(),
-            'open_tickets' => method_exists($client, 'tickets')
-                ? (string) $client->tickets()->where('status', 'open')->count()
-                : '0',
-            'balance'      => '$' . number_format((float) ($client->balance->amount ?? 0), 2) . ' MXN',
+            'client_id' => $client->id,
+            'name'      => $client->client_main_information->name ?? $conversation->contact_name ?? '',
         ]);
     }
 

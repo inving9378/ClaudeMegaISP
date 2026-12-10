@@ -54,7 +54,7 @@ class GeneracionBackendTest extends MarketingTestCase
         $this->actingAs($admin)->postJson("/api/marketing/campanas-360/{$c->id}/generar", ['alcance' => 'todo'])
             ->assertStatus(422)
             ->assertJsonPath('error', 'ia_no_configurada')
-            ->assertJsonPath('mensaje', 'Falta asignar una IA a «Estrategia de campañas 360» en Integraciones → Módulos IA. Pídeselo a Irving.');
+            ->assertJsonPath('mensaje', 'Falta asignar una IA a «Estrategia de campañas 360» en Asistente IA → Base de conocimiento → Hijas. Pídeselo a Irving.');
 
         Queue::assertNothingPushed();
         $this->assertSame('sin_generar', $c->fresh()->estrategia_estado);

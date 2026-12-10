@@ -2,6 +2,7 @@
 
 namespace App\Modules\Addons\WhatsAppAgent\Services;
 
+use App\Modules\Addons\IA\Services\Conocimiento\Orquestador;
 use App\Modules\Addons\IA\Services\IA;
 use App\Modules\Addons\IA\Services\IANoConfigurada;
 use Illuminate\Support\Facades\Log;
@@ -18,6 +19,9 @@ use Illuminate\Support\Facades\Log;
 class WhatsAppIAService
 {
     private const CLAVE_IA = 'whatsapp.soporte';
+
+    /** Sin el módulo Planes (o sin planes a la venta), la IA no da precios. */
+    private const SIN_PLANES = '(no hay planes cargados — responder "un asesor te informará sobre nuestros planes")';
 
     /**
      * Analiza el mensaje entrante y genera asistencia completa.
@@ -45,10 +49,14 @@ class WhatsAppIAService
             default  => 'Responde de manera amigable y cercana, usando el nombre del cliente cuando lo sepas.',
         };
 
-        $clientInfo    = $this->formatClientContext($clientContext);
+        // Datos del sistema en vivo, de los módulos que la hija tiene permitidos (Base de
+        // conocimiento → Módulos): el cliente con el que habla (solo ese), sus reportes y los planes.
+        $clienteId     = (int) ($clientContext['client_id'] ?? 0) ?: null;
+        $clientInfo    = $this->infoCliente($clienteId, $incomingMessage);
         $history       = $this->formatHistory($conversationHistory);
         $collectedInfo = $this->formatCollectedData($collectedData);
-        $planesInfo    = $this->formatPlanesDisponibles();
+        $planesInfo    = Orquestador::modulo(self::CLAVE_IA, 'addon-planes', ['consulta' => $incomingMessage])
+            ?? self::SIN_PLANES;
 
         $prompt = <<<PROMPT
 Eres un asistente de atención al cliente para MegaNet, una empresa ISP en México.
@@ -168,7 +176,10 @@ CRÍTICO — USO DE "DATOS YA RECOPILADOS":
 PROMPT;
 
         try {
-            $resultado = IA::enviar(self::CLAVE_IA, $prompt, [], null, [], ['json' => true]);
+            // Base de conocimiento: con la hija encendida, padre + hija + conocimiento van como
+            // instrucciones de sistema; el contrato JSON de abajo no cambia.
+            $sistema = Orquestador::bloque(self::CLAVE_IA, $incomingMessage);
+            $resultado = IA::enviar(self::CLAVE_IA, $prompt, [], $sistema, [], ['json' => true]);
         } catch (IANoConfigurada $e) {
             Log::info('WhatsAppIA: sin IA asignada, queda para un humano', ['motivo' => $e->getMessage()]);
             return $this->fallbackAssist($incomingMessage, $tone) + ['aviso' => $e->getMessage()];
@@ -226,83 +237,22 @@ PROMPT;
         ];
     }
 
-    private function formatClientContext(array $ctx): string
-    {
-        if (empty($ctx)) {
-            return 'No se encontró cliente asociado a este número.';
-        }
-
-        return implode("\n", array_filter([
-            "- Nombre: "          . ($ctx['name']          ?? 'Desconocido'),
-            "- Plan actual: "     . ($ctx['plan']          ?? 'N/A'),
-            "- Estado: "          . ($ctx['status']        ?? 'N/A'),
-            "- Último pago: "     . ($ctx['last_payment']  ?? 'Sin registro'),
-            "- Antigüedad: "      . ($ctx['seniority']     ?? 'N/A'),
-            "- Tickets abiertos: ". ($ctx['open_tickets']  ?? '0'),
-            "- Deuda pendiente: " . ($ctx['balance']       ?? '$0'),
-        ]));
-    }
-
     /**
-     * Carga los planes vendibles desde `internets` y los formatea para el prompt.
-     * Excluye placeholders internos (price=0 o download_speed=0). Cachea por
-     * 5 minutos para no martillar la BD con cada mensaje WhatsApp.
-     *
-     * Si la query falla o la tabla está vacía, devuelve un mensaje explícito
-     * para que la IA NO invente precios.
+     * «INFORMACIÓN DEL CLIENTE»: lo que la hija lee de los módulos Clientes y Tickets, solo del
+     * cliente de esta conversación. Sin cliente identificado no ve ninguna cuenta y junta los datos
+     * para darlo de alta como prospecto (decisión de Irving, 10-dic).
      */
-    private function formatPlanesDisponibles(): string
+    private function infoCliente(?int $clienteId, string $incomingMessage): string
     {
-        try {
-            $planes = \Illuminate\Support\Facades\Cache::remember(
-                'whatsapp.planes_disponibles',
-                now()->addMinutes(5),
-                function () {
-                    // Solo filtramos precio > 0 para excluir placeholders internos
-                    // (ej. "administracion" con price=0). NO filtramos por
-                    // download_speed porque la data en `internets` es heterogénea:
-                    // algunos planes vendibles tienen speed=0 históricamente.
-                    // La tabla `internets` no tiene deleted_at — no usar SoftDeletes.
-                    return \Illuminate\Support\Facades\DB::table('internets')
-                        ->where('price', '>', 0)
-                        ->orderBy('price')
-                        ->get(['title', 'service_name', 'price', 'download_speed', 'upload_speed', 'tax_include'])
-                        ->map(function ($p) {
-                            // Las velocidades en BD están en kbps. Convertir a Mbps
-                            // dividiendo /1024 si > 1000. Si es 0, omitir el campo
-                            // para no confundir a la IA con "0 Mbps".
-                            $entry = [
-                                'nombre'       => $p->title,
-                                'precio_mxn'   => (float) $p->price,
-                                'iva_incluido' => (bool) $p->tax_include,
-                            ];
-                            if ((int) $p->download_speed > 0) {
-                                $entry['mbps_descarga'] = (int) $p->download_speed > 1000
-                                    ? round($p->download_speed / 1024, 1)
-                                    : (int) $p->download_speed;
-                            }
-                            if ((int) $p->upload_speed > 0) {
-                                $entry['mbps_subida'] = (int) $p->upload_speed > 1000
-                                    ? round($p->upload_speed / 1024, 1)
-                                    : (int) $p->upload_speed;
-                            }
-                            return $entry;
-                        })
-                        ->all();
-                }
-            );
-        } catch (\Throwable $e) {
-            \Illuminate\Support\Facades\Log::warning('WhatsAppIA: no se pudieron cargar planes', [
-                'error' => $e->getMessage(),
-            ]);
-            return '(no hay planes cargados — responder "un asesor te informará sobre nuestros planes")';
+        $contexto = ['cliente_id' => $clienteId, 'consulta' => $incomingMessage];
+        $cliente = Orquestador::modulo(self::CLAVE_IA, 'core-clientes', $contexto);
+        if ($cliente === null) {
+            return 'No tienes acceso a los datos de los clientes: no sabes si es cliente ni puedes ver ninguna cuenta. '
+                . 'Si pregunta por su cuenta, dile que un asesor la revisa; si le interesa contratar, junta sus datos.';
         }
+        $tickets = Orquestador::modulo(self::CLAVE_IA, 'addon-tickets', $contexto);
 
-        if (empty($planes)) {
-            return '(no hay planes cargados — responder "un asesor te informará sobre nuestros planes")';
-        }
-
-        return json_encode($planes, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
+        return $cliente . ($tickets !== null ? "\n- Reportes: {$tickets}" : '');
     }
 
     /**

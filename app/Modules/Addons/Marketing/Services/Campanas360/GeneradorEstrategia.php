@@ -75,7 +75,7 @@ class GeneradorEstrategia
         // Ojo: la clave lleva punto (`marketing.campana_360`), por eso no se lee con config("ia_modulos.{$clave}").
         $nombre = IA::modulo($clave)['nombre'] ?? $clave;
 
-        return "Falta asignar una IA a «{$nombre}» en Integraciones → Módulos IA. Pídeselo a Irving.";
+        return "Falta asignar una IA a «{$nombre}» en Asistente IA → Base de conocimiento → Hijas. Pídeselo a Irving.";
     }
 
     /** @return array{ok: bool, estrategia: array, errores: array<string,string>} */

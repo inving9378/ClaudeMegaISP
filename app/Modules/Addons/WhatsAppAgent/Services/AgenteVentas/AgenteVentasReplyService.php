@@ -2,6 +2,9 @@
 
 namespace App\Modules\Addons\WhatsAppAgent\Services\AgenteVentas;
 
+use App\Modules\Addons\IA\Services\Conocimiento\HistorialChats;
+use App\Modules\Addons\IA\Services\Conocimiento\Orquestador;
+use App\Modules\Addons\WhatsAppAgent\Support\HistorialWhatsApp;
 use App\Models\Ticket;
 use App\Modules\Addons\WhatsAppAgent\Models\WhatsAppConversation;
 use App\Modules\Addons\WhatsAppAgent\Models\WhatsAppMessage;
@@ -70,6 +73,7 @@ class AgenteVentasReplyService
             $result = $this->ia->responder($incoming, $history, $collected, $disponibilidad);
 
             $intent = (string) $result['intent'];
+            $chat = HistorialWhatsApp::abrir($conversation, 'whatsapp.ventas', $message);
 
             // ─── CRM: acumular datos + crear prospecto cuando esté listo ───
             $datos = $result['datos_prospecto'] ?? null;
@@ -79,7 +83,8 @@ class AgenteVentasReplyService
             // createLeadIfReady() es plomería COMPARTIDA con el bot viejo y
             // solo acepta sus dos intents históricos — se los homologamos
             // aquí sin tocar ese servicio (mantiene el agente aislado).
-            if (in_array($intent, ['interes_contratar', 'dando_datos', 'listo_agendar'], true)) {
+            if (in_array($intent, ['interes_contratar', 'dando_datos', 'listo_agendar'], true)
+                && Orquestador::permite('whatsapp.ventas', 'crear_prospecto')) {
                 $this->crm->createLeadIfReady($conversation->fresh(), $message, 'installation_request');
             }
 
@@ -93,6 +98,7 @@ class AgenteVentasReplyService
             $registro = $result['registro'] ?? [];
             if (
                 ($registro['listo_para_agendar'] ?? false)
+                && Orquestador::permite('whatsapp.ventas', 'agendar_instalacion')
                 && !empty($registro['fecha_iso'])
                 && $conversation->crm_id
                 && $this->disponibilidad->tieneCupo(substr((string) $registro['fecha_iso'], 0, 10))
@@ -111,7 +117,7 @@ class AgenteVentasReplyService
                 return;
             }
 
-            if ($confidence >= $minConfidence) {
+            if ($confidence >= $minConfidence && Orquestador::permite('whatsapp.ventas', 'responder_solo')) {
                 $this->evolution->sendAndLog(
                     to:           $conversation->contact_number,
                     body:         $draft,
@@ -123,6 +129,8 @@ class AgenteVentasReplyService
                         'intent'                 => $intent,
                     ],
                 );
+
+                HistorialChats::mensaje($chat, 'ia', $draft, ['confianza' => $confidence, 'intencion' => $intent], 'wa-ventas:' . $message->id);
 
                 Log::info('AgenteVentas: enviado', [
                     'conversation_id' => $conversation->id,
@@ -144,6 +152,8 @@ class AgenteVentasReplyService
                     'agente_ventas_skipped'       => true,
                 ]),
             ]);
+
+            HistorialChats::mensaje($chat, 'ia', $draft, ['borrador' => true, 'confianza' => $confidence, 'intencion' => $intent], 'wa-ventas-borrador:' . $message->id);
 
             Log::info('AgenteVentas: confianza baja, guardado para revisión', [
                 'conversation_id' => $conversation->id,

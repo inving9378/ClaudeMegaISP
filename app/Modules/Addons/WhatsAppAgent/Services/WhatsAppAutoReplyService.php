@@ -2,6 +2,9 @@
 
 namespace App\Modules\Addons\WhatsAppAgent\Services;
 
+use App\Modules\Addons\IA\Services\Conocimiento\HistorialChats;
+use App\Modules\Addons\IA\Services\Conocimiento\Orquestador;
+use App\Modules\Addons\WhatsAppAgent\Support\HistorialWhatsApp;
 use App\Modules\Addons\WhatsAppAgent\Models\WhatsAppConversation;
 use App\Modules\Addons\WhatsAppAgent\Models\WhatsAppMessage;
 use Illuminate\Support\Facades\Log;
@@ -97,6 +100,9 @@ class WhatsAppAutoReplyService
             $confidence = (float) ($result['intent']['confidence'] ?? 0);
             $draft      = trim((string) ($result['draft'] ?? ''));
 
+            // Historial central del módulo IA: el mensaje del cliente queda en la plática.
+            $chat = HistorialWhatsApp::abrir($conversation, 'whatsapp.soporte', $message);
+
             if ($draft === '') {
                 Log::info('WhatsApp auto-reply: IA no devolvió borrador', [
                     'message_id' => $message->id,
@@ -104,7 +110,10 @@ class WhatsAppAutoReplyService
                 return;
             }
 
-            if ($confidence >= $minConfidence) {
+            // La hija puede tener quitado «contestar sola»: entonces todo queda como borrador.
+            $puedeSola = Orquestador::permite('whatsapp.soporte', 'responder_solo');
+
+            if ($puedeSola && $confidence >= $minConfidence) {
                 $this->evolution->sendAndLog(
                     to:           $conversation->contact_number,
                     body:         $draft,
@@ -117,6 +126,9 @@ class WhatsAppAutoReplyService
                         'tone'                   => $tone,
                     ],
                 );
+
+                HistorialChats::mensaje($chat, 'ia', $draft, ['confianza' => $confidence, 'intencion' => $result['intent']['primary'] ?? null],
+                    'wa-auto:' . $message->id);
 
                 Log::info('WhatsApp auto-reply: enviado', [
                     'conversation_id' => $conversation->id,
@@ -141,6 +153,9 @@ class WhatsAppAutoReplyService
                 ]),
             ]);
 
+            HistorialChats::mensaje($chat, 'ia', $draft, ['borrador' => true, 'confianza' => $confidence, 'intencion' => $result['intent']['primary'] ?? null],
+                'wa-borrador:' . $message->id);
+
             Log::info('WhatsApp auto-reply: confianza baja, guardado para revisión', [
                 'conversation_id' => $conversation->id,
                 'message_id'      => $message->id,
@@ -156,9 +171,8 @@ class WhatsAppAutoReplyService
     }
 
     /**
-     * Construye el contexto del cliente para la IA. Misma estructura que
-     * WhatsAppPanelController::buildClientContext — duplicado a propósito
-     * para no acoplar Service ↔ Controller.
+     * Con quién habla la IA: solo el id del cliente de esta conversación (y su nombre). Sus datos
+     * los lee la hija en vivo del módulo Clientes, si lo tiene permitido (Base de conocimiento).
      */
     private function buildClientContext(WhatsAppConversation $conversation): array
     {
@@ -167,18 +181,9 @@ class WhatsAppAutoReplyService
             return [];
         }
 
-        $main = $client->client_main_information;
-
         return array_filter([
-            'name'         => $main->name ?? $conversation->contact_name ?? '',
-            'plan'         => $client->internet_plan->name ?? null,
-            'status'       => $main->estado ?? null,
-            'last_payment' => $main->fecha_pago ?? null,
-            'seniority'    => $client->created_at?->diffForHumans(),
-            'open_tickets' => method_exists($client, 'tickets')
-                ? (string) $client->tickets()->where('status', 'open')->count()
-                : '0',
-            'balance'      => '$' . number_format((float) ($client->balance->amount ?? 0), 2) . ' MXN',
+            'client_id' => $client->id,
+            'name'      => $client->client_main_information->name ?? $conversation->contact_name ?? '',
         ]);
     }
 

@@ -25,7 +25,11 @@
         { "name": "ia_manage_notas",       "description": "Crear y editar notas de contexto" },
         { "name": "ia_manage_memoria",     "description": "Gestionar memoria persistente del asistente" },
         { "name": "ia_manage_sesiones",    "description": "Crear y revisar sesiones de trabajo" },
-        { "name": "ia_manage_proveedores", "description": "Configurar proveedores IA y API keys" }
+        { "name": "ia_manage_proveedores", "description": "Configurar proveedores IA y API keys" },
+        { "name": "ia_view_conocimiento",  "description": "Ver la Base de conocimiento de las IAs (IA padre, fichas e hijas)" },
+        { "name": "ia_manage_conocimiento","description": "Editar la IA padre y el conocimiento; entrenar y aprobar sugerencias" },
+        { "name": "ia_manage_hijas",       "description": "Configurar las IAs hijas y qué sección atiende cada una" },
+        { "name": "ia_view_chats_ias",     "description": "Ver los chats de todas las IAs (JARVIS, WhatsApp, llamadas, Marketing)" }
     ],
 
     "menu": [
@@ -40,7 +44,9 @@
                 { "label": "Prompts",    "url": "/ia/prompts",      "permission": "ia_view_prompts" },
                 { "label": "Proyectos",  "url": "/ia/proyectos",    "permission": "ia_manage_proyectos" },
                 { "label": "Sesiones",   "url": "/ia/sesiones",     "permission": "ia_manage_sesiones" },
-                { "label": "Proveedores","url": "/ia/proveedores",  "permission": "ia_manage_proveedores" }
+                { "label": "Proveedores","url": "/ia/proveedores",  "permission": "ia_manage_proveedores" },
+                { "label": "Base de conocimiento", "url": "/ia/conocimiento", "permission": "ia_view_conocimiento" },
+                { "label": "Chats de las IAs",     "url": "/ia/chats",        "permission": "ia_view_chats_ias" }
             ]
         }
     ],

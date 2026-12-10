@@ -9,9 +9,20 @@ use App\Models\Marketing\GeneratedContent;
 use App\Models\Marketing\Lead;
 use App\Models\Marketing\Message;
 use App\Models\Marketing\Setting;
+use App\Models\Core\ApiIntegration;
+use App\Models\Core\ApiIntegrationProvider;
+use App\Modules\Addons\IA\Models\IAHija;
+use App\Modules\Addons\IA\Models\IAHijaSeccion;
+use App\Modules\Addons\IA\Services\Conocimiento\Orquestador;
+use App\Modules\Addons\IA\Services\IA;
 use App\Modules\Addons\Marketing\Services\AiAgentService;
-use App\Modules\Addons\Marketing\Services\ClaudeApiClient;
+use Illuminate\Support\Facades\Http;
 
+/**
+ * Agente de WhatsApp de Marketing. Desde el lote 5 (2-oct) ya no usa ClaudeApiClient: piensa con la
+ * IA de su hija (Asistente IA → Base de conocimiento → Hijas). La IA se simula con Http::fake (formato
+ * de Claude): la prueba no gasta saldo ni depende de una llave.
+ */
 
 class AiAgentServiceTest extends MarketingTestCase
 {
@@ -72,6 +83,36 @@ class AiAgentServiceTest extends MarketingTestCase
         Setting::firstOrCreate(['key' => 'agent_handoff_on_failure', 'company_id' => 1], [
             'group' => 'ai', 'value' => 'true', 'encrypted' => false,
         ]);
+
+        // La hija de Marketing con una IA Claude de prueba (endpoint falso).
+        $catalogo = ApiIntegrationProvider::updateOrCreate(['slug' => 'prueba-claude-marketing'], [
+            'name' => 'Claude de prueba', 'type' => 'ia', 'driver' => 'claude', 'soporta_imagenes' => false, 'soporta_pdf' => false, 'active' => true,
+        ]);
+        $integracion = new ApiIntegration([
+            'company_id' => 1, 'provider' => $catalogo->slug, 'type' => 'ia', 'slug' => 'prueba-claude-marketing-' . uniqid(),
+            'name' => 'Claude de prueba', 'active' => true, 'config' => ['endpoint' => 'https://ia.example.test/v1/messages'],
+        ]);
+        $integracion->value = 'clave-de-prueba';
+        $integracion->save();
+        $hija = IAHija::updateOrCreate(['slug' => 'marketing_whatsapp'], [
+            'nombre' => 'Agente de Marketing', 'canal' => 'whatsapp', 'nivel' => 'publico', 'usar_conocimiento' => false,
+            'activa' => true, 'de_fabrica' => true, 'api_integration_id' => $integracion->id, 'modelo' => 'claude-haiku-5-5', 'capacidades' => null,
+        ]);
+        IAHijaSeccion::updateOrCreate(['clave' => 'marketing.agente_whatsapp'], ['ia_hija_id' => $hija->id]);
+        IA::olvidarHayHijas();
+        Orquestador::olvidar();
+    }
+
+    /** Respuestas de la IA (formato de Claude), una por llamada, en orden; la última se repite. */
+    private function respuestas(array ...$respuestas): void
+    {
+        $secuencia = Http::sequence();
+        foreach ($respuestas as $r) {
+            $secuencia->push($r + ['model' => 'claude-haiku-5-5', 'role' => 'assistant', 'type' => 'message']);
+        }
+        $ultima = end($respuestas) + ['model' => 'claude-haiku-5-5', 'role' => 'assistant', 'type' => 'message'];
+        $secuencia->whenEmpty(Http::response($ultima));
+        Http::fake(['ia.example.test/*' => $secuencia]);
     }
 
     private function seedMessage(string $content, string $direction = 'inbound'): Message
@@ -86,14 +127,6 @@ class AiAgentServiceTest extends MarketingTestCase
         ]);
     }
 
-    private function makeClaudeMock(array $response): ClaudeApiClient
-    {
-        $mock = $this->createMock(ClaudeApiClient::class);
-        $mock->method('messages')->willReturn($response);
-        $mock->method('calculateCost')->willReturn(0.001);
-        return $mock;
-    }
-
     public function test_simple_response_returns_text(): void
     {
         $inbound = $this->seedMessage('Hola, ¿cuáles son sus planes?');
@@ -104,8 +137,8 @@ class AiAgentServiceTest extends MarketingTestCase
             'usage'       => ['input_tokens' => 100, 'output_tokens' => 50],
         ];
 
-        $agent = $this->buildAgent($this->makeClaudeMock($claudeResponse));
-        $result = $agent->respondTo($this->conversation, $inbound);
+        $this->respuestas($claudeResponse);
+        $result = $this->buildAgent()->respondTo($this->conversation, $inbound);
 
         $this->assertEquals('¡Hola! Tenemos varios planes disponibles.', $result);
     }
@@ -131,16 +164,13 @@ class AiAgentServiceTest extends MarketingTestCase
             'usage'       => ['input_tokens' => 150, 'output_tokens' => 40],
         ];
 
-        $mock = $this->createMock(ClaudeApiClient::class);
-        $mock->expects($this->exactly(2))
-            ->method('messages')
-            ->willReturnOnConsecutiveCalls($toolUseResponse, $finalResponse);
-        $mock->method('calculateCost')->willReturn(0.001);
-
-        $agent = $this->buildAgent($mock);
-        $result = $agent->respondTo($this->conversation, $inbound);
+        $this->respuestas($toolUseResponse, $finalResponse);
+        $result = $this->buildAgent()->respondTo($this->conversation, $inbound);
 
         $this->assertEquals('Sí, tenemos cobertura en el Centro.', $result);
+        Http::assertSentCount(2);
+        // La segunda llamada lleva el resultado de la herramienta.
+        $this->assertStringContainsString('toolu_01', json_encode(Http::recorded()[1][0]->data()));
     }
 
     public function test_assign_to_human_tool_sets_conversation_to_human_review(): void
@@ -164,13 +194,8 @@ class AiAgentServiceTest extends MarketingTestCase
             'usage'       => ['input_tokens' => 100, 'output_tokens' => 30],
         ];
 
-        $mock = $this->createMock(ClaudeApiClient::class);
-        $mock->method('messages')
-            ->willReturnOnConsecutiveCalls($toolUseResponse, $finalResponse);
-        $mock->method('calculateCost')->willReturn(0.001);
-
-        $agent = $this->buildAgent($mock);
-        $agent->respondTo($this->conversation, $inbound);
+        $this->respuestas($toolUseResponse, $finalResponse);
+        $this->buildAgent()->respondTo($this->conversation, $inbound);
 
         $this->conversation->refresh();
         $this->assertFalse($this->conversation->ai_handled);
@@ -198,12 +223,8 @@ class AiAgentServiceTest extends MarketingTestCase
             'usage' => ['input_tokens' => 50, 'output_tokens' => 10],
         ];
 
-        $mock = $this->createMock(ClaudeApiClient::class);
-        $mock->method('messages')->willReturn($toolUseResponse);
-        $mock->method('calculateCost')->willReturn(0.0001);
-
-        $agent = $this->buildAgent($mock);
-        $result = $agent->respondTo($this->conversation, $inbound);
+        $this->respuestas($toolUseResponse);
+        $result = $this->buildAgent()->respondTo($this->conversation, $inbound);
 
         $this->assertNull($result);
         $this->conversation->refresh();
@@ -215,27 +236,23 @@ class AiAgentServiceTest extends MarketingTestCase
         $this->conversation->update(['ai_handled' => false]);
         $inbound = $this->seedMessage('Mensaje a conversación manual');
 
-        $mock = $this->createMock(ClaudeApiClient::class);
-        $mock->expects($this->never())->method('messages');
-
-        $agent = $this->buildAgent($mock);
-        $result = $agent->respondTo($this->conversation, $inbound);
+        Http::fake();
+        $result = $this->buildAgent()->respondTo($this->conversation, $inbound);
 
         $this->assertNull($result);
+        Http::assertNothingSent();
     }
 
     public function test_costs_are_recorded_in_generated_content(): void
     {
         $inbound = $this->seedMessage('Prueba de costo');
 
-        $mock = $this->makeClaudeMock([
+        $this->respuestas([
             'stop_reason' => 'end_turn',
             'content'     => [['type' => 'text', 'text' => 'Respuesta de prueba']],
             'usage'       => ['input_tokens' => 200, 'output_tokens' => 100],
         ]);
-
-        $agent = $this->buildAgent($mock);
-        $agent->respondTo($this->conversation, $inbound);
+        $this->buildAgent()->respondTo($this->conversation, $inbound);
 
         $this->assertDatabaseHas('marketing_generated_content', [
             'type'        => 'ai_response',
@@ -243,16 +260,8 @@ class AiAgentServiceTest extends MarketingTestCase
         ]);
     }
 
-    private function buildAgent(ClaudeApiClient $claude): AiAgentService
+    private function buildAgent(): AiAgentService
     {
-        return new AiAgentService(
-            $claude,
-            app(\App\Modules\Addons\Marketing\Services\PromptBuilder::class),
-            app(\App\Modules\Addons\Marketing\Services\AgentTools\UpdateLeadTool::class),
-            app(\App\Modules\Addons\Marketing\Services\AgentTools\AssignToHumanTool::class),
-            app(\App\Modules\Addons\Marketing\Services\AgentTools\ScheduleAppointmentTool::class),
-            app(\App\Modules\Addons\Marketing\Services\AgentTools\QueryPlansTool::class),
-            app(\App\Modules\Addons\Marketing\Services\AgentTools\CheckCoverageTool::class),
-        );
+        return app(AiAgentService::class);
     }
 }

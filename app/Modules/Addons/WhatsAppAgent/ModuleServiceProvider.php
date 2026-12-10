@@ -60,6 +60,14 @@ class ModuleServiceProvider extends BaseModuleServiceProvider
             \App\Modules\Addons\WhatsAppAgent\Listeners\AgenteVentasTextListener::class,
         );
 
+        // Historial central del módulo IA (2026-12-03): lo que sigue de una plática que ya
+        // atendió una IA (cliente y personas del equipo). Sin el módulo IA no hace nada.
+        if (class_exists(\App\Modules\Addons\IA\Services\Conocimiento\HistorialChats::class)) {
+            \App\Modules\Addons\WhatsAppAgent\Models\WhatsAppMessage::created(
+                fn ($m) => \App\Modules\Addons\WhatsAppAgent\Support\HistorialWhatsApp::seguir($m)
+            );
+        }
+
         // Consumidor de un evento de dominio SALIENTE de otro módulo (item #253):
         // Embajadores publica la intención de compartir, este listener la traduce
         // al gateway. Embajadores no conoce Evolution ni WhatsAppGateway.

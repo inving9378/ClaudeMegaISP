@@ -12,6 +12,7 @@ use App\Models\Internet;
 use App\Models\Module;
 use App\Models\Partner;
 use App\Models\TypeBilling;
+use App\Modules\Addons\Planes\Services\CatalogoPlanesInternet;
 use App\Services\ImportdDBService;
 use App\Services\PromotionService;
 use Illuminate\Http\Request;
@@ -176,5 +177,14 @@ class InternetController extends Controller
     public function table(Request $request)
     {
         return $this->helper->fetch_datatable_data($request, $this->data['model']);
+    }
+
+    /**
+     * Catálogo de planes en JSON: los que están a la venta y los demás aparte (#2363). Es la consulta
+     * que usa JARVIS; la tabla de la pantalla regresa vacía si no le mandan sus columnas.
+     */
+    public function catalogoPlanes(CatalogoPlanesInternet $catalogo)
+    {
+        return response()->json($catalogo->resumen());
     }
 }
