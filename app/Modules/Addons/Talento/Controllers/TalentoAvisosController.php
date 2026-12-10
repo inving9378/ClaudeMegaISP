@@ -247,6 +247,11 @@ class TalentoAvisosController extends Controller
                 'id' => $abierta->id,
                 'llegada' => $abierta->check_in_at?->toIso8601String(),
                 'salida_esperada' => $abierta->expected_end_at?->toIso8601String(),
+                // 10-dic-2026 (registro de jornada): a las 9 h de haber entrado (8 de trabajo + 1 de comida) el
+                // teléfono le avisa que termine su jornada, y otra vez a los aviso_fin_repetir_min.
+                'aviso_fin' => $abierta->check_in_at?->copy()
+                    ->addMinutes((int) round(60 * (float) config('talento.jornada.aviso_fin_horas', 9)))->toIso8601String(),
+                'aviso_fin_repetir_min' => (int) config('talento.jornada.aviso_fin_repetir_min', 10),
             ] : null,
             'recientes' => $recientes,
         ];

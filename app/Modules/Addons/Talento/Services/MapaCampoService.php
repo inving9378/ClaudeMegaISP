@@ -116,6 +116,109 @@ class MapaCampoService
         });
     }
 
+    /**
+     * 10-dic-2026 (plática de la dirección): la red que le toca a la persona. La completa (red()) solo para quien la
+     * administra (veRedCompleta); a los demás, la cobertura sin líneas y, de sus órdenes abiertas, la zona y las cajas
+     * más cercanas. Al cerrar la orden ya no las ve. La versión cambia con lo que ve, así la app vuelve a bajarla.
+     *
+     * @return array{version: string, alcance: string, rutas: array, puntos: array, zonas: array, cobertura?: array, cobertura_m?: int}
+     */
+    public function redPara(User $user, ?TalentoColaborador $colaborador): array
+    {
+        $red = $this->red();
+        if (! config('talento.mapa_campo.frenos', true) || $this->veRedCompleta($user, $colaborador)) {
+            return ['alcance' => 'completa'] + $red;
+        }
+
+        $cajas = array_values(array_filter($red['puntos'], fn ($p) => $p[1] === 'caja'));
+        $porOrden = max(0, (int) config('talento.mapa_campo.cajas_por_orden', 3));
+        $radio = (float) config('talento.mapa_campo.cajas_radio_m', 1500);
+        $puntos = $zonas = [];
+        foreach ($this->ordenesAbiertasDe($user) as [$lat, $lng]) {
+            $cerca = [];
+            foreach ($cajas as $c) {
+                $d = self::metros($lat, $lng, (float) $c[3], (float) $c[4]);
+                if ($d <= $radio) {
+                    $cerca[] = [$d, $c];
+                }
+            }
+            usort($cerca, fn ($a, $b) => $a[0] <=> $b[0]);
+            foreach (array_slice($cerca, 0, $porOrden) as [, $c]) {
+                $puntos[$c[0]] = $c;
+            }
+            foreach ($red['zonas'] as $z) {
+                if (self::dentro($lat, $lng, $z[2])) {
+                    $zonas[$z[0]] = $z;
+                }
+            }
+        }
+        ksort($puntos);
+        ksort($zonas);
+        $suyo = substr(md5(json_encode([array_keys($puntos), array_keys($zonas)])), 0, 8);
+
+        return [
+            'version'     => $red['version'] . '-c' . $suyo,
+            'alcance'     => 'cobertura',
+            'rutas'       => [],
+            'puntos'      => array_values($puntos),
+            'zonas'       => array_values($zonas),
+            // Solo el centro del halo, sin nombre ni tipo, a ~10 m.
+            'cobertura'   => array_map(fn ($c) => [round((float) $c[3], 4), round((float) $c[4], 4)], $cajas),
+            'cobertura_m' => (int) config('talento.mapa_campo.cobertura_m', 300),
+        ];
+    }
+
+    /** Quien administra la red: el jefe de planta externa, quien revisa las carpetas de pines y los administradores. */
+    public function veRedCompleta(User $user, ?TalentoColaborador $colaborador): bool
+    {
+        if ($user->can(self::PERMISO_REVISAR) || $user->hasAnyRole(['super-administrator', 'DESARROLLADOR'])) {
+            return true;
+        }
+        $area = $this->area();
+
+        return $area !== null && $colaborador !== null && (int) $area->supervisor_colaborador_id === (int) $colaborador->id;
+    }
+
+    /** @return array<int, array{0: float, 1: float}> ubicación de las órdenes abiertas asignadas a la persona */
+    private function ordenesAbiertasDe(User $user): array
+    {
+        $abiertas = [];
+        foreach ($this->ordenesDe($user)['ordenes'] as $o) {
+            if (! empty($o['mia']) && in_array($o['estado'], AgendaOrdenesService::ESTADOS_ABIERTOS, true)
+                && is_numeric($o['lat'] ?? null) && is_numeric($o['lng'] ?? null)) {
+                $abiertas[] = [(float) $o['lat'], (float) $o['lng']];
+            }
+        }
+
+        return $abiertas;
+    }
+
+    private static function metros(float $lat1, float $lng1, float $lat2, float $lng2): float
+    {
+        $r = 6371000.0;
+        $dLat = deg2rad($lat2 - $lat1);
+        $dLng = deg2rad($lng2 - $lng1);
+        $a = sin($dLat / 2) ** 2 + cos(deg2rad($lat1)) * cos(deg2rad($lat2)) * sin($dLng / 2) ** 2;
+
+        return 2 * $r * asin(min(1.0, sqrt($a)));
+    }
+
+    /** Punto dentro de un polígono [[lat, lng], …] (par-impar). */
+    private static function dentro(float $lat, float $lng, array $poligono): bool
+    {
+        $dentro = false;
+        $n = count($poligono);
+        for ($i = 0, $j = $n - 1; $i < $n; $j = $i++) {
+            [$yi, $xi] = [(float) $poligono[$i][0], (float) $poligono[$i][1]];
+            [$yj, $xj] = [(float) $poligono[$j][0], (float) $poligono[$j][1]];
+            if (($yi > $lat) !== ($yj > $lat) && $lng < ($xj - $xi) * ($lat - $yi) / (($yj - $yi) ?: 1e-12) + $xi) {
+                $dentro = ! $dentro;
+            }
+        }
+
+        return $dentro;
+    }
+
     public function versionRed(): string
     {
         $carpetas = $this->carpetasRed();

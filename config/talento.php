@@ -159,6 +159,24 @@ return [
     */
     'mapa_campo' => [
         'carpetas_red' => array_values(array_filter(array_map('trim', explode(',', (string) env('TALENTO_MAPA_CARPETAS_RED', 'ODN MEGA ISP'))))),
+        // 10-dic-2026 (plática de la dirección: «los mapas van por capas y jerarquías»): la red completa solo la ve el
+        // jefe de planta externa, quien revisa las carpetas y los administradores. Los demás ven la cobertura (un halo
+        // de cobertura_m alrededor de cada caja, sin líneas) y, de sus órdenes abiertas, la zona y las
+        // cajas_por_orden cajas más cercanas (a menos de cajas_radio_m), solo mientras la orden siga abierta.
+        'frenos'          => (bool) env('TALENTO_MAPA_FRENOS', true),
+        'cobertura_m'     => (int) env('TALENTO_MAPA_COBERTURA_M', 300),
+        'cajas_por_orden' => (int) env('TALENTO_MAPA_CAJAS_POR_ORDEN', 3),
+        'cajas_radio_m'   => (int) env('TALENTO_MAPA_CAJAS_RADIO_M', 1500),
+    ],
+
+    /*
+    | 10-dic-2026 (plática de la dirección): jornada en la app. A las `aviso_fin_horas` de haber iniciado su día
+    | (8 de trabajo + 1 de comida) el teléfono le avisa que termine su jornada, y otra vez a los
+    | `aviso_fin_repetir_min`. No impide terminar antes.
+    */
+    'jornada' => [
+        'aviso_fin_horas'      => (float) env('TALENTO_JORNADA_AVISO_FIN_HORAS', 9),
+        'aviso_fin_repetir_min' => (int) env('TALENTO_JORNADA_AVISO_FIN_REPETIR_MIN', 10),
     ],
 
     /*

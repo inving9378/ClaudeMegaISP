@@ -13,7 +13,7 @@ class TalentoAttendance extends BaseModel
         'colaborador_id', 'check_in_at', 'check_in_lat', 'check_in_lng',
         'check_in_site_id', 'check_in_work_order_id', 'check_in_project_id',
         'check_in_within_geofence', 'check_in_flagged', 'check_in_flag_reason', 'check_in_location_source',
-        'expected_end_at', 'check_out_at', 'check_out_lat', 'check_out_lng',
+        'expected_end_at', 'comida_inicio_at', 'comida_fin_at', 'check_out_at', 'check_out_lat', 'check_out_lng',
         'day_type', 'status', 'notes',
     ];
 
@@ -24,6 +24,8 @@ class TalentoAttendance extends BaseModel
         'check_in_within_geofence' => 'boolean',
         'check_in_flagged'         => 'boolean',
         'expected_end_at'          => 'datetime',
+        'comida_inicio_at'         => 'datetime',
+        'comida_fin_at'            => 'datetime',
         'check_out_at'             => 'datetime',
         'check_out_lat'            => 'decimal:7',
         'check_out_lng'            => 'decimal:7',

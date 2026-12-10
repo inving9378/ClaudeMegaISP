@@ -166,7 +166,70 @@ class TalentoMobileApiController extends Controller
             'lat'          => $registro->check_in_lat,
             'lng'          => $registro->check_in_lng,
             'flagged'      => (bool)$registro->check_in_flagged,
-        ]);
+        ] + $this->jornada($registro));
+    }
+
+    /**
+     * 10-dic-2026 (registro de jornada): la comida del día y cuándo avisarle que termine su jornada (a las
+     * talento.jornada.aviso_fin_horas de haber entrado, y otra vez a los aviso_fin_repetir_min).
+     */
+    private function jornada(object $registro): array
+    {
+        $entrada = \Carbon\Carbon::parse($registro->check_in_at);
+        $aviso = $entrada->copy()->addMinutes((int) round(60 * (float) config('talento.jornada.aviso_fin_horas', 9)));
+
+        return [
+            'comida_inicio_at' => $registro->comida_inicio_at ?? null,
+            'comida_fin_at'    => $registro->comida_fin_at ?? null,
+            'aviso_fin_at'     => $aviso->toISOString(),
+            'aviso_fin_repetir_min' => (int) config('talento.jornada.aviso_fin_repetir_min', 10),
+        ];
+    }
+
+    /** 10-dic-2026: «Salir a comer». Con el día abierto y sin otra comida ese día. */
+    public function comidaInicio(Request $request)
+    {
+        return $this->marcarComida($request, 'inicio');
+    }
+
+    /** 10-dic-2026: «Regresar de comer». */
+    public function comidaFin(Request $request)
+    {
+        return $this->marcarComida($request, 'fin');
+    }
+
+    private function marcarComida(Request $request, string $cual)
+    {
+        $colaborador = $this->resolveColaborador($request);
+        if (! $colaborador) return $this->noColaborador();
+
+        $cuando = HechoEn::de($request) ?? now();
+        $registro = DB::table('talento_attendances')
+            ->where('colaborador_id', $colaborador->id)
+            ->whereDate('check_in_at', $cuando->toDateString())
+            ->orderByDesc('id')
+            ->first();
+        if (! $registro || $registro->check_out_at) {
+            return response()->json(['message' => 'Primero inicia tu día.', 'code' => 'DIA_NO_INICIADO'], 422);
+        }
+        if ($cual === 'inicio' && $registro->comida_inicio_at) {
+            return response()->json(['message' => 'Ya registraste tu salida a comer hoy.', 'code' => 'COMIDA_YA_REGISTRADA'], 422);
+        }
+        if ($cual === 'fin' && ! $registro->comida_inicio_at) {
+            return response()->json(['message' => 'No has registrado tu salida a comer.', 'code' => 'COMIDA_SIN_INICIO'], 422);
+        }
+        if ($cual === 'fin' && $registro->comida_fin_at) {
+            return response()->json(['message' => 'Ya registraste tu regreso de comer.', 'code' => 'COMIDA_YA_REGISTRADA'], 422);
+        }
+        if ($cual === 'fin' && $cuando->lt(\Carbon\Carbon::parse($registro->comida_inicio_at))) {
+            $cuando = \Carbon\Carbon::parse($registro->comida_inicio_at);
+        }
+
+        DB::table('talento_attendances')->where('id', $registro->id)
+            ->update(["comida_{$cual}_at" => $cuando, 'updated_at' => now()]);
+        $registro = DB::table('talento_attendances')->where('id', $registro->id)->first();
+
+        return response()->json(['id' => $registro->id, 'check_in_at' => $registro->check_in_at] + $this->jornada($registro));
     }
 
     /**
@@ -331,6 +394,12 @@ class TalentoMobileApiController extends Controller
      */
     private function alTerminarDia(TalentoColaborador $colaborador, \Carbon\Carbon $salida, ?Request $request = null): void
     {
+        // 10-dic-2026: si terminó el día sin marcar el regreso de comer, la comida termina a esa hora.
+        DB::table('talento_attendances')->where('colaborador_id', $colaborador->id)
+            ->whereDate('check_in_at', $salida->toDateString())
+            ->whereNotNull('comida_inicio_at')->whereNull('comida_fin_at')
+            ->update(['comida_fin_at' => $salida, 'updated_at' => now()]);
+
         if ($colaborador->user_id) {
             app(\App\Modules\Addons\Talento\Services\TiemposOrdenService::class)->detenerDe((int) $colaborador->user_id, 'dia', $salida);
             // Y el trayecto que trajera (el último del día).

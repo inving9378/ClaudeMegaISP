@@ -650,6 +650,9 @@ Route::middleware(['auth:sanctum', 'talento.cuenta_activa', 'talento.idempotente
         Route::get('/asistencia/hoy',        [TalentoMobileApiController::class, 'asistenciaHoy']);
         Route::post('/asistencia/checkin',   [TalentoMobileApiController::class, 'checkin']);
         Route::post('/asistencia/checkout',  [TalentoMobileApiController::class, 'checkout']);
+        // 10-dic-2026 (registro de jornada): salida y regreso de comida desde la app.
+        Route::post('/asistencia/comida/inicio', [TalentoMobileApiController::class, 'comidaInicio']);
+        Route::post('/asistencia/comida/fin',    [TalentoMobileApiController::class, 'comidaFin']);
         // 2-dic-2026 (jefe de planta externa): trayectos de un punto a otro.
         Route::post('/trayectos/iniciar',    [\App\Modules\Addons\Talento\Controllers\TalentoTrayectosController::class, 'iniciar']);
         Route::post('/trayectos/terminar',   [\App\Modules\Addons\Talento\Controllers\TalentoTrayectosController::class, 'terminar']);

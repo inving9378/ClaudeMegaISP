@@ -95,6 +95,7 @@ class MapaCarpetasAppTest extends TestCase
     {
         $caja = $this->capa('service_box', 'CAJA-SINT', 19.73, -99.09);
         $nota = $this->capa('note', 'NOTA INTERNA', 19.74, -99.08);
+        config(['talento.mapa_campo.frenos' => false]); // la red completa; los frenos se prueban abajo
         $this->como($this->tecnicoId);
 
         $red = $this->getJson('/talento/api/mapa/red')->assertOk()->json();
@@ -113,6 +114,7 @@ class MapaCarpetasAppTest extends TestCase
         $distrito = DB::table('mapared_proyects')->insertGetId(['name' => 'SINT-DISTRITO', 'parent_id' => $raiz, 'classification' => 'project', 'level' => 2, 'created_at' => now(), 'updated_at' => now()]);
         $vigente = $this->capa('service_box', 'CAJA-VIGENTE', 19.73, -99.09, $distrito);
         $copia = $this->capa('service_box', 'CAJA-COPIA', 19.73, -99.09);
+        config(['talento.mapa_campo.frenos' => false]);
         $this->como($this->tecnicoId);
 
         config(['talento.mapa_campo.carpetas_red' => ['sint-red vigente']]);
@@ -124,6 +126,64 @@ class MapaCarpetasAppTest extends TestCase
         $sin = $this->getJson('/talento/api/mapa/red')->assertOk()->json();
         $this->assertNotSame($con['version'], $sin['version'], 'Al cambiar las carpetas la app vuelve a bajar la red.');
         $this->assertTrue(collect($sin['puntos'])->pluck(0)->contains($copia), 'Si ninguna carpeta existe se dibuja todo, como antes.');
+    }
+
+    /**
+     * 10-dic-2026 (plática de la dirección): el técnico ya no ve toda la red. Ve la cobertura (el halo de cada caja, sin
+     * líneas ni nombres) y, de sus órdenes abiertas, la zona y las cajas más cercanas; al cerrar la orden ya no.
+     */
+    public function test_frenos_el_tecnico_ve_cobertura_y_solo_las_cajas_de_sus_ordenes_abiertas(): void
+    {
+        config(['talento.mapa_campo.frenos' => true, 'talento.mapa_campo.cajas_por_orden' => 3, 'talento.mapa_campo.cajas_radio_m' => 1500]);
+        $cerca = $this->capa('service_box', 'CAJA-CERCA', 19.7301, -99.0901);
+        $lejos = $this->capa('service_box', 'CAJA-LEJOS', 19.80, -99.20);
+        $poste = $this->capa('pole', 'POSTE-SINT', 19.7302, -99.0902);
+        $proyecto = DB::table('mapared_proyects')->insertGetId(['name' => 'SINT-PROYECTO', 'classification' => 'network', 'level' => 1, 'created_at' => now(), 'updated_at' => now()]);
+        $ruta = DB::table('mapared_layers')->insertGetId([
+            'type' => 'polyline', 'route' => '', 'icon' => '', 'label' => 'name', 'project_id' => $proyecto, 'classification' => 'project',
+            'coords' => json_encode([['lat' => 19.73, 'lng' => -99.09], ['lat' => 19.74, 'lng' => -99.10]]), 'dialog' => 'route',
+            'data' => json_encode(['name' => 'TRONCAL-SINT']), 'text' => 'TRONCAL-SINT', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $zona = DB::table('mapared_layers')->insertGetId([
+            'type' => 'polygon', 'route' => '', 'icon' => '', 'label' => 'name', 'project_id' => $proyecto, 'classification' => 'project',
+            'coords' => json_encode([['lat' => 19.72, 'lng' => -99.10], ['lat' => 19.72, 'lng' => -99.08], ['lat' => 19.74, 'lng' => -99.08], ['lat' => 19.74, 'lng' => -99.10]]),
+            'dialog' => 'region', 'data' => json_encode(['name' => 'ZONA-SINT']), 'text' => 'ZONA-SINT', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $this->como($this->tecnicoId);
+
+        // Sin órdenes: solo la cobertura, sin rutas, sin cajas con nombre, sin zonas.
+        $sin = $this->getJson('/talento/api/mapa/red')->assertOk()->json();
+        $this->assertSame('cobertura', $sin['alcance']);
+        $this->assertSame([], $sin['rutas']);
+        $this->assertSame([], $sin['puntos']);
+        $this->assertSame([], $sin['zonas']);
+        $this->assertContains([19.7301, -99.0901], $sin['cobertura']);
+        $this->assertSame(300, $sin['cobertura_m']);
+        $this->assertStringNotContainsString('CAJA-CERCA', json_encode($sin));
+
+        // Con una orden abierta junto a la caja: esa caja y su zona; la lejana y el poste, no.
+        $orden = $this->orden('InProgress', ['geo_data' => '19.7305,-99.0905']);
+        $con = $this->getJson('/talento/api/mapa/red')->assertOk()->json();
+        $this->assertSame([$cerca], array_column($con['puntos'], 0));
+        $this->assertSame([$zona], array_column($con['zonas'], 0));
+        $this->assertSame([], $con['rutas']);
+        $this->assertNotSame($sin['version'], $con['version'], 'Al abrir la orden la app vuelve a bajar la red.');
+
+        // Al cerrar la orden ya no las ve.
+        DB::table('tasks')->where('id', $orden)->update(['status' => 'Done', 'finish_at' => now()]);
+        $cerrada = $this->getJson('/talento/api/mapa/red')->assertOk()->json();
+        $this->assertSame([], $cerrada['puntos']);
+        $this->assertSame($sin['version'], $cerrada['version']);
+
+        // Quien revisa las carpetas (y el jefe de planta externa) ve la red completa.
+        User::find($this->tecnicoId)->givePermissionTo('talento.recorridos.manage');
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
+        $this->como($this->tecnicoId);
+        $completa = $this->getJson('/talento/api/mapa/red')->assertOk()->json();
+        $this->assertSame('completa', $completa['alcance']);
+        $this->assertTrue(collect($completa['puntos'])->pluck(0)->contains($lejos));
+        $this->assertTrue(collect($completa['puntos'])->pluck(0)->contains($poste));
+        $this->assertTrue(collect($completa['rutas'])->pluck(0)->contains($ruta));
     }
 
     public function test_mis_ordenes_salen_con_su_ubicacion_y_solo_las_mias(): void

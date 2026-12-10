@@ -28,14 +28,16 @@ class TalentoMobileMapaController extends Controller
     /** GET /talento/api/mapa/red?version= — con la versión que ya tiene la app, solo confirma que no cambió. */
     public function red(Request $request)
     {
-        $this->colaborador($request);
-        $version = $this->mapa->versionRed();
+        $colaborador = $this->colaborador($request);
+        // 10-dic-2026: cada quien recibe solo la red que le toca (MapaCampoService::redPara).
+        $red = $this->mapa->redPara($request->user(), $colaborador);
+        $version = $red['version'];
         if ($request->query('version') === $version) {
             return response()->json(['version' => $version, 'sin_cambios' => true]);
         }
 
         // Son ~1 MB de JSON y ~220 KB comprimido; el servidor web no comprime JSON, así que se hace aquí.
-        $json = json_encode($this->mapa->red());
+        $json = json_encode($red);
         if (str_contains((string) $request->header('Accept-Encoding'), 'gzip')) {
             return response(gzencode($json, 6), 200, [
                 'Content-Type' => 'application/json', 'Content-Encoding' => 'gzip', 'Vary' => 'Accept-Encoding',
