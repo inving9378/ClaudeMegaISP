@@ -168,7 +168,8 @@ class FieldIaValidationService
             $imagen   = \App\Services\Fotos\FotoComunService::paraIa($contents, $mimeType);
 
             $r = IA::enviar(self::CLAVE_IA, $instruction, [$imagen], null, [], [
-                'max_tokens' => 256,
+                // 10-dic-2026: los modelos nuevos (Claude Haiku 5.5, Opus 5.5…) razonan antes de contestar y ese razonamiento cuenta dentro de max_tokens; con poco margen la respuesta salía cortada.
+                'max_tokens' => 2048,
             ]);
 
             return ['text' => $r['texto']];

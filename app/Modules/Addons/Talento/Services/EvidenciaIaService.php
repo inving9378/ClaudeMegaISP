@@ -157,7 +157,8 @@ class EvidenciaIaService
     /** Único punto que llama a la IA (módulo IA, clave talento.evidencia_ia); las pruebas lo sustituyen por un simulado. */
     protected function llamarIa(string $mensaje, string $mime, string $base64, string $sistema): array
     {
-        return IA::enviar(self::CLAVE_IA, $mensaje, [['mime' => $mime, 'data' => $base64]], $sistema, [], ['max_tokens' => 300]);
+        // 10-dic-2026: los modelos nuevos (Claude Haiku 5.5, Opus 5.5…) razonan antes de contestar y ese razonamiento cuenta dentro de max_tokens; con poco margen la respuesta salía cortada.
+        return IA::enviar(self::CLAVE_IA, $mensaje, [['mime' => $mime, 'data' => $base64]], $sistema, [], ['max_tokens' => 2048]);
     }
 
     private function medir(string $origen, int $ordenId, int $mediaId, array $r): void

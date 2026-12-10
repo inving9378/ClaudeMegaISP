@@ -155,7 +155,7 @@ class FotosSoloCamaraTest extends TestCase
         $this->assertMatchesRegularExpression('/^Meganet ISP · \d{2}\/\d{2}\/\d{4} \d{2}:\d{2}:\d{2} · 19\.50000, -99\.20000$/', $dos);
     }
 
-    public function test_la_foto_del_portal_web_lleva_el_logo_y_la_de_la_app_no_porque_ya_lo_trae(): void
+    public function test_la_foto_lleva_el_logo_del_servidor_venga_del_portal_web_o_de_la_app(): void
     {
         $servicio = app(OrdenTrabajoUnifiedService::class);
         $rutas = [];
@@ -168,8 +168,9 @@ class FotosSoloCamaraTest extends TestCase
         }
 
         // El logo: 16 % del lado corto (192 px) a 36 px de la orilla. El pie: la franja oscura del sello.
+        // 10-dic-2026: también a la de la app, porque las versiones anteriores a la 1.50 no le ponen el logo.
         $this->assertLessThan(235, $this->brillo($rutas['portal_web'], 40, 40, 180, 60), 'portal web: el servidor pone el logo');
-        $this->assertGreaterThan(250, $this->brillo($rutas['mobile'], 40, 40, 180, 60), 'app: el logo lo pone el teléfono');
+        $this->assertLessThan(235, $this->brillo($rutas['mobile'], 40, 40, 180, 60), 'app: el servidor pone el logo aunque el teléfono no');
         foreach ($rutas as $source => $ruta) {
             $this->assertLessThan(150, $this->brillo($ruta, 1100, 1560, 90, 30), "{$source}: el sello al pie");
         }

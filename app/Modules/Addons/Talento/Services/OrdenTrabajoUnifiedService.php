@@ -1425,10 +1425,13 @@ class OrdenTrabajoUnifiedService
         // 30-nov-2026 (Irving): el único sello de la foto, al pie: la orden y el técnico, y la hora en que se tomó con
         // las coordenadas. La app 1.50 ya solo pone el logo (antes los dos sellos se enciman).
         // 4-dic-2026: la cámara del portal web no pone el logo; aquí se le pone, igual que el de la app.
+        // 10-dic-2026 (David): el logo lo pone SIEMPRE el servidor, venga de donde venga la foto. Las apps anteriores a la
+        // 1.50 no lo ponen y la actualización no es obligatoria, así que salían fotos sin logo. En las de la app 1.50+
+        // cae exacto sobre el que ya traen (mismo archivo, 16 % del lado corto, a un 3 % de la orilla).
         $foto = \App\Services\Fotos\FotoComunService::procesar(
             \Illuminate\Support\Facades\Storage::disk('local')->path($path),
             $this->selloEvidencia($entityId, $userId, $data, $lat, $lng),
-            logo: ($data['source'] ?? 'mobile') === 'portal_web'
+            logo: true
         );
 
         // #2361 (4-dic-2026, decisión de David): la hora de la foto es la de la toma que manda el teléfono, la misma del

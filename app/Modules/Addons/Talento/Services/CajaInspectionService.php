@@ -55,7 +55,8 @@ Si la imagen no permite evaluar algún aspecto, indícalo como "no_visible" en s
 TXT;
 
             $r = IA::enviar('talento.inspeccion_caja', $prompt, [$imagen], null, [], [
-                'max_tokens' => 512, 'json' => true,
+                // 10-dic-2026: los modelos nuevos (Claude Haiku 5.5, Opus 5.5…) razonan antes de contestar y ese razonamiento cuenta dentro de max_tokens; con poco margen la respuesta salía cortada.
+                'max_tokens' => 4096, 'json' => true,
             ]);
 
             $parsed = IA::json($r['texto']);
