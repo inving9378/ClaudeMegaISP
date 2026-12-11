@@ -51,6 +51,9 @@ class IABotCustomerService
             'id'              => $row->id,
             'name'            => $fullName ?: 'Cliente',
             'nombre_pila'     => self::nombreDePila((string) $row->name),
+            // Por separado, para revisar que quien llama diga el nombre del titular (VerificacionTitular).
+            'nombres'         => trim((string) $row->name),
+            'apellidos'       => trim(preg_replace('/\s+/', ' ', "{$row->father_last_name} {$row->mother_last_name}")),
             'estado'          => $row->estado,
             'email'           => $row->email,
             'phone'           => $row->phone,

@@ -98,7 +98,7 @@ class AsistenteVozTest extends TestCase
     public function test_bloque_de_un_cliente_que_debe(): void
     {
         $b = C::bloqueCliente([
-            'found' => true, 'name' => 'Juan Pérez López', 'nombre_pila' => 'Juan', 'estado' => 'Bloqueado',
+            'found' => true, 'verificado' => true, 'name' => 'Juan Pérez López', 'nombre_pila' => 'Juan', 'estado' => 'Bloqueado',
             'servicios' => [['plan' => 'Fibra 100 megas', 'precio' => 449.0]],
             'saldo' => -898.0, 'fecha_pago' => '2026-11-30', 'fecha_corte' => '2026-12-01', 'referencia' => 'MEG-00000123-20',
         ]);
@@ -115,8 +115,8 @@ class AsistenteVozTest extends TestCase
 
     public function test_bloque_de_saldo_a_favor_al_corriente_y_desconocido(): void
     {
-        $this->assertStringContainsString('tiene 17 pesos a favor', C::bloqueCliente(['found' => true, 'name' => 'A', 'saldo' => 17]));
-        $this->assertStringContainsString('al corriente', C::bloqueCliente(['found' => true, 'name' => 'A', 'saldo' => 0]));
+        $this->assertStringContainsString('tiene 17 pesos a favor', C::bloqueCliente(['found' => true, 'verificado' => true, 'name' => 'A', 'saldo' => 17]));
+        $this->assertStringContainsString('al corriente', C::bloqueCliente(['found' => true, 'verificado' => true, 'name' => 'A', 'saldo' => 0]));
         $this->assertStringContainsString('no está registrado', C::bloqueCliente(null));
         $this->assertStringContainsString('sin transferir todavía', C::bloqueCliente(null));
         $this->assertStringContainsString('no está registrado', C::bloqueCliente(['found' => false]));
@@ -238,31 +238,32 @@ class AsistenteVozTest extends TestCase
 
     public function test_la_fecha_de_pago_ya_pasada_solo_se_dice_si_debe(): void
     {
-        $alCorriente = C::bloqueCliente(['found' => true, 'name' => 'Ana', 'saldo' => 0, 'fecha_pago' => '2026-11-05', 'fecha_corte' => '2026-11-06']);
+        $alCorriente = C::bloqueCliente(['found' => true, 'verificado' => true, 'name' => 'Ana', 'saldo' => 0, 'fecha_pago' => '2026-11-05', 'fecha_corte' => '2026-11-06']);
         $this->assertStringNotContainsString('Fecha límite', $alCorriente);
         $this->assertStringNotContainsString('Fecha de corte', $alCorriente);
 
-        $debe = C::bloqueCliente(['found' => true, 'name' => 'Ana', 'saldo' => -449, 'fecha_pago' => '2026-11-05']);
+        $debe = C::bloqueCliente(['found' => true, 'verificado' => true, 'name' => 'Ana', 'saldo' => -449, 'fecha_pago' => '2026-11-05']);
         $this->assertStringContainsString('Fecha límite de pago: 5 de noviembre (ya venció).', $debe);
 
-        $futura = C::bloqueCliente(['found' => true, 'name' => 'Ana', 'saldo' => 0, 'fecha_pago' => '2026-12-05']);
+        $futura = C::bloqueCliente(['found' => true, 'verificado' => true, 'name' => 'Ana', 'saldo' => 0, 'fecha_pago' => '2026-12-05']);
         $this->assertStringContainsString('Fecha límite de pago: 5 de diciembre.', $futura);
         // Hoy todavía no ha pasado.
-        $this->assertStringContainsString('27 de noviembre.', C::bloqueCliente(['found' => true, 'name' => 'A', 'saldo' => 0, 'fecha_pago' => '2026-11-27']));
+        $this->assertStringContainsString('27 de noviembre.', C::bloqueCliente(['found' => true, 'verificado' => true, 'name' => 'A', 'saldo' => 0, 'fecha_pago' => '2026-11-27']));
     }
 
     public function test_suspendido_sin_internet_es_por_la_suspension(): void
     {
-        $this->assertStringContainsString('no le hagas pruebas del módem', C::bloqueCliente(['found' => true, 'name' => 'A', 'estado' => 'Bloqueado', 'saldo' => -10]));
+        $this->assertStringContainsString('no le hagas pruebas del módem', C::bloqueCliente(['found' => true, 'verificado' => true, 'name' => 'A', 'estado' => 'Bloqueado', 'saldo' => -10]));
     }
 
     public function test_con_un_numero_adicional_pregunta_el_nombre_antes_de_dar_datos(): void
     {
         $cliente = ['found' => true, 'name' => 'Juan Pérez', 'nombre_pila' => 'Juan', 'coincidencia' => 'secundario', 'saldo' => -100];
         $b = C::bloqueCliente($cliente);
-        $this->assertStringContainsString('teléfono adicional', $b);
-        $this->assertStringContainsString('pregúntale su nombre', $b);
-        $this->assertStringNotContainsString('dile Juan', $b);
+        $this->assertStringContainsString('todavía no confirma que es el titular', $b);
+        $this->assertStringContainsString('nombre completo del titular', $b);
+        $this->assertStringNotContainsString('Juan', $b);
+        $this->assertStringNotContainsString('100', $b);
 
         $config = new IaBotConfig(['greeting_customer' => 'Hola [nombre], bienvenido.', 'greeting_lead' => 'Hola.']);
         $this->assertSame('Hola, bienvenido.', BotVozEscucharCommand::saludo($config, $cliente));
@@ -278,7 +279,7 @@ class AsistenteVozTest extends TestCase
     public function test_la_referencia_se_dicta_caracter_por_caracter(): void
     {
         $this->assertSame('M, E, G, guion, cero, cero, cero, cero, seis, ocho, uno, cero, guion, tres, ocho', C::referenciaHablada('MEG-00006810-38'));
-        $this->assertStringContainsString('díctala exactamente así', C::bloqueCliente(['found' => true, 'name' => 'A', 'saldo' => 0, 'referencia' => 'MEG-1-2']));
+        $this->assertStringContainsString('díctala exactamente así', C::bloqueCliente(['found' => true, 'verificado' => true, 'name' => 'A', 'saldo' => 0, 'referencia' => 'MEG-1-2']));
     }
 
     public function test_transferir_y_colgar_como_sea_que_los_escriba_el_modelo(): void

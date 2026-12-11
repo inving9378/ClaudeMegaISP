@@ -1,0 +1,194 @@
+<?php
+
+namespace Tests\Unit\VoIP;
+
+use App\Modules\Addons\VoIP\Models\Extension;
+use App\Modules\Addons\VoIP\Models\GrupoTimbrado;
+use App\Modules\Addons\VoIP\Models\Troncal;
+use App\Modules\Addons\VoIP\Services\AsteriskProvisioningService;
+use App\Modules\Addons\VoIP\Services\DialplanGeneratorService;
+use App\Modules\Core\Voice\TextoAsterisk;
+use Illuminate\Config\Repository;
+use Illuminate\Container\Container;
+use Illuminate\Support\Facades\Facade;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Auditoría de VoIP (11-dic): lo que se escribe en pantalla llegaba tal cual a Asterisk.
+ *  - Plan de marcado: el nombre de un grupo o troncal va dentro de NoOp(); `${SHELL(…)}` ahí
+ *    ejecuta un comando en el servidor cuando entra una llamada, y un salto de línea agrega
+ *    líneas propias.
+ *  - megaisp_registrations.conf: un salto de línea en nombre, servidor o usuario agregaba
+ *    secciones de PJSIP (p. ej. un endpoint sin contraseña).
+ *  - AMI: un salto de línea en el CallerID de Campañas metía otra acción.
+ * Sin base de datos ni Asterisk: se arma el texto y se revisa.
+ */
+class InyeccionAsteriskTest extends TestCase
+{
+    /** Lo que intentaría alguien con permiso de VoIP: ejecutar un comando y agregar una sección. */
+    private const MALO = "Ventas \${SHELL(id)} \$[1+1] (a,b);x\n[evil]\nexten => s,1,System(id)\r\n";
+
+    protected function setUp(): void
+    {
+        $app = new Container();
+        Container::setInstance($app);
+        Facade::setFacadeApplication($app);
+        $app->instance('config', new Repository([
+            'requisitos-voip' => ['asterisk' => ['generados_dir' => '/tmp']],
+            'voip'            => ['trunk_endpoint_id' => 'servnet'],
+        ]));
+        $app->instance('log', new class {
+            public function __call($m, $a) {}
+        });
+    }
+
+    protected function tearDown(): void
+    {
+        Facade::clearResolvedInstances();
+        Container::setInstance(null);
+    }
+
+    private static function invocar(string $metodo, ...$args): string
+    {
+        $m = new \ReflectionMethod(DialplanGeneratorService::class, $metodo);
+        $m->setAccessible(true);
+
+        return $m->invoke(new DialplanGeneratorService(), ...$args);
+    }
+
+    /** Ningún rastro de lo inyectado: ni funciones, ni expresiones, ni líneas propias. */
+    private function assertSinInyeccion(string $plan): void
+    {
+        $this->assertStringNotContainsString('${SHELL', $plan);
+        $this->assertStringNotContainsString('$[1+1]', $plan);
+        $this->assertStringNotContainsString('System(id)', $plan);
+        $this->assertDoesNotMatchRegularExpression('/^\[evil\]/m', $plan);
+        $this->assertStringNotContainsString("\r", $plan);
+    }
+
+    private static function grupo(string $nombre): GrupoTimbrado
+    {
+        $g = new GrupoTimbrado(['nombre' => $nombre, 'estrategia' => 'ringall', 'es_cola' => false, 'ring_time' => 20, 'destino_fallback' => 'colgar']);
+        $g->id = 7;
+        $g->setRelation('extensiones', collect([new Extension(['numero' => '1001'])]));
+
+        return $g;
+    }
+
+    private static function troncal(string $nombre, string $host = 'sip.proveedor.test', ?string $usuario = 'cuenta-prueba', ?string $proveedor = null): Troncal
+    {
+        $t = new Troncal(['nombre' => $nombre, 'proveedor' => $proveedor, 'tipo' => 'registro', 'host' => $host, 'puerto' => 5060, 'usuario' => $usuario]);
+        $t->id = 9;
+
+        return $t;
+    }
+
+    public function test_grupo_con_nombre_malicioso_no_inyecta_en_el_plan(): void
+    {
+        $plan = self::invocar('buildGrupoContext', self::grupo(self::MALO));
+
+        $this->assertSinInyeccion($plan);
+        $this->assertStringContainsString('NoOp(Grupo 7 — Ventas SHELL id 1+1 a b x evil exten => s 1 System id — ringall)', $plan);
+    }
+
+    public function test_grupo_con_nombre_normal_queda_igual(): void
+    {
+        $plan = self::invocar('buildGrupoContext', self::grupo('Atención a Clientes'));
+
+        $this->assertStringContainsString(';── Grupo: Atención a Clientes (id=7, estrategia=ringall) ──', $plan);
+        $this->assertStringContainsString('NoOp(Grupo 7 — Atención a Clientes — ringall)', $plan);
+    }
+
+    public function test_troncal_entrante_con_nombres_maliciosos_no_inyecta(): void
+    {
+        $t = self::troncal(self::MALO);
+        $t->setRelation('grupoEntrante', self::grupo(self::MALO));
+
+        $plan = self::invocar('buildInboundTrunkContext', $t);
+
+        $this->assertSinInyeccion($plan);
+        // Lo que sí tiene que quedar: el contexto y el salto al grupo.
+        $this->assertStringContainsString("[inbound-trunk-9]\n", $plan);
+        $this->assertStringContainsString(' same = n,Goto(grupo-7,s,1)', $plan);
+    }
+
+    public function test_salida_a_la_calle_no_usa_un_servidor_que_no_es_nombre_ni_ip(): void
+    {
+        $plan = (new DialplanGeneratorService())->contextoSalida(self::troncal('Calle', "sip.proveedor.test,60)\n same = n,System(id"));
+
+        $this->assertStringNotContainsString('Dial(', $plan);
+        $this->assertStringNotContainsString('System(id)', $plan);
+        $this->assertStringContainsString('servidor no válido', $plan);
+    }
+
+    public function test_salida_a_la_calle_normal_marca_por_la_troncal(): void
+    {
+        $plan = (new DialplanGeneratorService())->contextoSalida(self::troncal(self::MALO));
+
+        $this->assertSinInyeccion($plan);
+        $this->assertMatchesRegularExpression('/ same = n,Dial\(PJSIP\/\S+\/sip:\$\{EXTEN\}@sip\.proveedor\.test:5060,60\)/', $plan);
+    }
+
+    public function test_plan_de_campanas_limpia_el_nombre_del_grupo(): void
+    {
+        $plan = (new DialplanGeneratorService())->planCampanas('from-servnet', 'cobranza-blaster', 7, self::MALO);
+
+        $this->assertSinInyeccion($plan);
+    }
+
+    public function test_registracion_con_nombre_malicioso_es_una_sola_seccion(): void
+    {
+        $bloque = AsteriskProvisioningService::bloqueRegistracion(self::troncal(self::MALO, proveedor: "Prov\n[otra]\ntype=endpoint"));
+
+        $lineas = explode("\n", $bloque);
+        $this->assertCount(10, $lineas, 'comentario + 9 líneas de la sección');
+        $this->assertSame(1, preg_match_all('/^\[/m', $bloque), 'una sola sección');
+        $this->assertSame('[trunk_reg_9]', $lineas[1]);
+        $this->assertDoesNotMatchRegularExpression('/^type=endpoint/m', $bloque, 'lo inyectado se queda dentro del comentario');
+        $this->assertStringStartsWith('; ── ', $lineas[0]);
+    }
+
+    public function test_registracion_rechaza_servidor_o_usuario_con_saltos(): void
+    {
+        foreach ([["sip.proveedor.test\n[evil]", 'cuenta'], ['sip.proveedor.test', "cuenta\n[evil]"], ['sip.proveedor.test', 'cuenta con espacio']] as [$host, $usuario]) {
+            try {
+                AsteriskProvisioningService::bloqueRegistracion(self::troncal('T', $host, $usuario));
+                $this->fail('debió rechazar ' . json_encode([$host, $usuario]));
+            } catch (\InvalidArgumentException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+    }
+
+    public function test_callerid_sin_saltos_para_ami(): void
+    {
+        $this->assertSame('Meganet <5550001111>', TextoAsterisk::callerId('Meganet', '5550001111'));
+        $this->assertSame('Meganet', TextoAsterisk::callerId(' Meganet ', ''));
+        $this->assertNull(TextoAsterisk::callerId('', ''));
+
+        $id = TextoAsterisk::callerId("Meganet\r\n\r\nAction: Originate\r\nApplication: System", "555\r\nData: id");
+        $this->assertStringNotContainsString("\r", $id);
+        $this->assertStringNotContainsString("\n", $id);
+        $this->assertStringEndsWith('<555>', $id);
+    }
+
+    public function test_reglas_de_texto(): void
+    {
+        $this->assertSame('a b', TextoAsterisk::linea("a\r\n\x00b"));
+        $this->assertSame('Atención a Clientes', TextoAsterisk::dato('Atención a Clientes'));
+        $this->assertSame('x SHELL id', TextoAsterisk::dato('x ${SHELL(id)}'));
+
+        foreach (['sip.proveedor.mx', '10.0.0.5', 'localhost'] as $bien) {
+            $this->assertTrue(TextoAsterisk::hostValido($bien), $bien);
+        }
+        foreach (['', "sip.proveedor.mx\n", 'sip:sip.proveedor.mx', 'sip.proveedor.mx:5060', 'a,b', '::1'] as $mal) {
+            $this->assertFalse(TextoAsterisk::hostValido($mal), json_encode($mal));
+        }
+        foreach (['cuenta-prueba', 'Cuenta_1.2', 'usuario@dominio.mx'] as $bien) {
+            $this->assertTrue(TextoAsterisk::usuarioValido($bien), $bien);
+        }
+        foreach (['', "a\nb", 'a b', 'a;b', 'a:b', '[evil]'] as $mal) {
+            $this->assertFalse(TextoAsterisk::usuarioValido($mal), json_encode($mal));
+        }
+    }
+}

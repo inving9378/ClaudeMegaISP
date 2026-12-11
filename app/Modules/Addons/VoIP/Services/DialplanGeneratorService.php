@@ -6,6 +6,7 @@ use App\Modules\Addons\VoIP\Models\GrupoTimbrado;
 use App\Modules\Addons\VoIP\Models\IaBotConfig;
 use App\Modules\Addons\VoIP\Services\Voz\AudioSocketServer;
 use App\Modules\Addons\VoIP\Models\Troncal;
+use App\Modules\Core\Voice\TextoAsterisk;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
@@ -108,18 +109,21 @@ class DialplanGeneratorService
     {
         $ctxName = "inbound-trunk-{$troncal->id}";
         $grupoId = $troncal->grupoEntrante->id;
+        // Los nombres vienen de la pantalla: limpios, nunca tal cual (ver TextoAsterisk).
+        $nombre      = TextoAsterisk::dato($troncal->nombre);
+        $nombreGrupo = TextoAsterisk::dato($troncal->grupoEntrante->nombre);
 
         return implode("\n", [
-            ";── Entrante troncal: {$troncal->nombre} → grupo-{$grupoId} ({$troncal->grupoEntrante->nombre}) ──",
+            ";── Entrante troncal: {$nombre} → grupo-{$grupoId} ({$nombreGrupo}) ──",
             "[{$ctxName}]",
-            "exten = s,1,NoOp(Entrante {$troncal->nombre}: CallerID=\${CALLERID(all)})",
+            "exten = s,1,NoOp(Entrante {$nombre}: CallerID=\${CALLERID(all)})",
             " same = n,Answer()",
             ...self::lineasGrabar(),
             " same = n,Wait(1)",
             " same = n,Set(CDR(userfield)=inbound)",
             " same = n,Goto(grupo-{$grupoId},s,1)",
             "",
-            "exten = _X.,1,NoOp(DID entrante {$troncal->nombre}: \${EXTEN})",
+            "exten = _X.,1,NoOp(DID entrante {$nombre}: \${EXTEN})",
             " same = n,Answer()",
             ...self::lineasGrabar(),
             " same = n,Wait(1)",
@@ -138,7 +142,8 @@ class DialplanGeneratorService
         $ringTime = $grupo->ring_time ?? 20;
         $miembros = $grupo->extensiones;
 
-        $lines[] = ";── Grupo: {$grupo->nombre} (id={$grupo->id}, estrategia={$grupo->estrategia}) ──";
+        $nombre   = TextoAsterisk::dato($grupo->nombre);
+        $lines[] = ";── Grupo: {$nombre} (id={$grupo->id}, estrategia={$grupo->estrategia}) ──";
         $lines[] = "[grupo-{$grupo->id}]";
 
         if ($miembros->isEmpty()) {
@@ -155,7 +160,7 @@ class DialplanGeneratorService
             return implode("\n", array_merge($lines, $this->buildColaExten($grupo, $ringTime)));
         }
 
-        $lines[] = "exten = s,1,NoOp(Grupo {$grupo->id} — {$grupo->nombre} — {$grupo->estrategia})";
+        $lines[] = "exten = s,1,NoOp(Grupo {$grupo->id} — {$nombre} — {$grupo->estrategia})";
         array_push($lines, ...self::lineasInicioVuelta($grupo));
         array_push($lines, ...self::lineasGrabar());
 
@@ -255,7 +260,7 @@ class DialplanGeneratorService
         $botHostPuerto = "{$botHost}:{$botPort}";
 
         return [
-            "exten = s,1,NoOp(Grupo {$grupo->id} — {$grupo->nombre} — cola real, MegaVoz Fase 3)",
+            "exten = s,1,NoOp(Grupo {$grupo->id} — " . TextoAsterisk::dato($grupo->nombre) . " — cola real, MegaVoz Fase 3)",
             ...self::lineasInicioVuelta($grupo),
             " same = n,Answer()",
             ...self::lineasGrabar(),
@@ -322,6 +327,7 @@ class DialplanGeneratorService
     public function planCampanas(string $ctxEntrada, string $ctxBlaster, ?int $grupoId, ?string $grupoNombre): string
     {
         $endpoint = (string) config('voip.trunk_endpoint_id', 'servnet');
+        $grupoNombre = TextoAsterisk::dato($grupoNombre);
 
         $entrada = $grupoId
             ? [
@@ -500,12 +506,19 @@ class DialplanGeneratorService
         if (! $troncal || ! $troncal->host) {
             return ";── Llamadas a la calle: no hay troncal activa de uso general (saliente/ambas, sin propósito) ──\n";
         }
+        // El servidor va dentro de Dial(): solo un nombre o una IP (ver TextoAsterisk).
+        if (! TextoAsterisk::hostValido($troncal->host)) {
+            Log::warning("VoIP: la troncal {$troncal->id} tiene un servidor que no es un nombre ni una IP; no se arma la salida a la calle.");
+
+            return ";── Llamadas a la calle: la troncal #{$troncal->id} tiene un servidor no válido; corrígelo en VoIP → Troncales ──\n";
+        }
 
         $endpoint = $troncal->endpointId();
-        $destino  = 'sip:${EXTEN}@' . $troncal->host . ($troncal->puerto ? ':' . $troncal->puerto : '');
+        $destino  = 'sip:${EXTEN}@' . $troncal->host . ($troncal->puerto ? ':' . (int) $troncal->puerto : '');
+        $nombre   = TextoAsterisk::dato($troncal->nombre);
 
         return implode("\n", [
-            ";── Llamadas a la calle por la troncal «{$troncal->nombre}» ({$endpoint}) ──",
+            ";── Llamadas a la calle por la troncal «{$nombre}» ({$endpoint}) ──",
             '[from-internal]',
             'exten = _[2-9]XXXXXXXXX,1,NoOp(Saliente: ${CALLERID(num)} -> ${EXTEN})',
             ' same = n,Set(CDR(userfield)=saliente)',

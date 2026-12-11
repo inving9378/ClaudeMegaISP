@@ -250,9 +250,11 @@
                             </div>
 
                             <div class="col-md-4">
-                                <label class="form-label small">Contexto Asterisk</label>
-                                <input class="form-control form-control-sm" v-model="form.contexto"
-                                       placeholder="from-internal">
+                                <label class="form-label small">A dónde puede llamar</label>
+                                <select class="form-select form-select-sm tc-select" v-model="form.contexto">
+                                    <option value="from-internal">Puede llamar a la calle</option>
+                                    <option value="from-internal-restringido">Solo internas</option>
+                                </select>
                             </div>
                             <div class="col-md-4" v-if="!esWeb">
                                 <label class="form-label small">Codecs</label>

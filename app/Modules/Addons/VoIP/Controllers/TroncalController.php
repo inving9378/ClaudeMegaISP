@@ -166,17 +166,26 @@ class TroncalController extends Controller
         }
 
         $data = $request->validate([
-            'nombre'            => 'required|string|max:100|unique:voip_troncales,nombre',
-            'proveedor'         => 'nullable|string|max:100',
+            'nombre'            => ['required', 'string', 'max:100', 'unique:voip_troncales,nombre', \App\Modules\Core\Voice\TextoAsterisk::SIN_SALTOS],
+            'proveedor'         => ['nullable', 'string', 'max:100', \App\Modules\Core\Voice\TextoAsterisk::SIN_SALTOS],
             'tipo'              => 'required|in:registro,ip',
             'direccion'         => 'required|in:entrante,saliente,ambas',
             'proposito'         => 'nullable|in:registro_ucm,saliente_cobranza,saliente_avisos,saliente_anuncio,saliente_corte',
-            'host'              => 'required|string|max:255',
+            'host'              => ['required', 'string', 'max:255', function ($attr, $valor, $fail) {
+                if (! \App\Modules\Core\Voice\TextoAsterisk::hostValido(trim((string) $valor))) {
+                    $fail('Escribe solo el nombre del servidor o su IP, sin «sip:», puerto ni espacios (por ejemplo, sip.proveedor.mx).');
+                }
+            }],
             'puerto'            => 'nullable|integer|min:1|max:65535',
             // Una troncal «con usuario y contraseña» sin ellos se guardaba y nunca registraba.
-            'usuario'           => 'nullable|required_if:tipo,registro|string|max:100',
+            'usuario'           => ['nullable', 'required_if:tipo,registro', 'string', 'max:100', 'regex:/^[A-Za-z0-9._\-+*#!~%&=@]+$/'],
             'secret'            => 'nullable|required_if:tipo,registro|string|min:4',
-            'contexto'          => 'nullable|string|max:100',
+            'contexto'          => ['nullable', 'string', 'max:100', function ($campo, $valor, $falla) {
+                if (! Troncal::contextoPermitido($valor)) {
+                    $falla('Las llamadas de la calle solo pueden ir a «from-trunk», «' . config('voip.trunk_context', 'from-servnet')
+                        . '» o un grupo (grupo-N). Para mandarlas a un grupo, mejor elige el grupo de entrada.');
+                }
+            }],
             'did'               => 'nullable|string|max:50',
             'grupo_entrante_id' => 'nullable|integer|exists:voip_grupos_timbrado,id',
             'codecs'            => 'nullable|string|max:100',
@@ -200,20 +209,29 @@ class TroncalController extends Controller
         }
 
         $data = $request->validate([
-            'nombre'            => "required|string|max:100|unique:voip_troncales,nombre,{$troncal->id}",
-            'proveedor'         => 'nullable|string|max:100',
+            'nombre'            => ['required', 'string', 'max:100', "unique:voip_troncales,nombre,{$troncal->id}", \App\Modules\Core\Voice\TextoAsterisk::SIN_SALTOS],
+            'proveedor'         => ['nullable', 'string', 'max:100', \App\Modules\Core\Voice\TextoAsterisk::SIN_SALTOS],
             'tipo'              => 'required|in:registro,ip',
             'direccion'         => 'required|in:entrante,saliente,ambas',
             'proposito'         => 'nullable|in:registro_ucm,saliente_cobranza,saliente_avisos,saliente_anuncio,saliente_corte',
-            'host'              => 'required|string|max:255',
+            'host'              => ['required', 'string', 'max:255', function ($attr, $valor, $fail) {
+                if (! \App\Modules\Core\Voice\TextoAsterisk::hostValido(trim((string) $valor))) {
+                    $fail('Escribe solo el nombre del servidor o su IP, sin «sip:», puerto ni espacios (por ejemplo, sip.proveedor.mx).');
+                }
+            }],
             'puerto'            => 'nullable|integer|min:1|max:65535',
-            'usuario'           => 'nullable|required_if:tipo,registro|string|max:100',
+            'usuario'           => ['nullable', 'required_if:tipo,registro', 'string', 'max:100', 'regex:/^[A-Za-z0-9._\-+*#!~%&=@]+$/'],
             // Al editar, vacía = se queda la que tenía; solo se exige si no tenía ninguna.
             'secret'            => [
                 'nullable', 'string', 'min:4',
                 \Illuminate\Validation\Rule::requiredIf(fn () => $request->input('tipo') === 'registro' && empty($troncal->getAttributes()['secret'] ?? null)),
             ],
-            'contexto'          => 'nullable|string|max:100',
+            'contexto'          => ['nullable', 'string', 'max:100', function ($campo, $valor, $falla) {
+                if (! Troncal::contextoPermitido($valor)) {
+                    $falla('Las llamadas de la calle solo pueden ir a «from-trunk», «' . config('voip.trunk_context', 'from-servnet')
+                        . '» o un grupo (grupo-N). Para mandarlas a un grupo, mejor elige el grupo de entrada.');
+                }
+            }],
             'did'               => 'nullable|string|max:50',
             'grupo_entrante_id' => 'nullable|integer|exists:voip_grupos_timbrado,id',
             'codecs'            => 'nullable|string|max:100',

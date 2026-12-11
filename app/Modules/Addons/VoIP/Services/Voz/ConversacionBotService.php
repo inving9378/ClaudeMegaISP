@@ -150,6 +150,7 @@ class ConversacionBotService
             $saludo = (string) ($historial[0]['contenido'] ?? '');
             $historial = array_slice($historial, 1);
         }
+        $cliente = self::clienteParaTurno($cliente, $historial, $textoUsuario);
         $instrucciones = $this->instrucciones($config, $cliente, $saludo);
 
         try {
@@ -267,6 +268,17 @@ class ConversacionBotService
         }
     }
 
+    /** El cliente de este turno: los datos de la cuenta solo cuentan si ya dijo el nombre del titular. */
+    public static function clienteParaTurno(?array $cliente, array $historial, string $textoUsuario): ?array
+    {
+        if (empty($cliente['found'])) {
+            return $cliente;
+        }
+        $cliente['verificado'] = VerificacionTitular::enLaPlatica($historial, $textoUsuario, $cliente);
+
+        return $cliente;
+    }
+
     /**
      * Quién llama, para que no pida lo que ya se sabe. $cliente es lo de
      * IABotCustomerService::identifyCustomer() + contextoParaBot(); null = número desconocido.
@@ -282,10 +294,19 @@ class ConversacionBotService
         }
 
         $secundario = ($cliente['coincidencia'] ?? 'principal') !== 'principal';
-        $lineas = [$secundario
-            ? 'QUIÉN LLAMA: el número está registrado como teléfono adicional de un cliente de Meganet; puede ser el titular o un familiar.'
-            : 'QUIÉN LLAMA: un cliente de Meganet, identificado por su número de teléfono.'];
         $pila = trim((string) ($cliente['nombre_pila'] ?? ''));
+
+        // Auditoría 11-dic: el número que llama se puede falsificar. Hasta que diga el nombre del
+        // titular (lo revisa VerificacionTitular, no la IA) no se le da a la IA ningún dato de la cuenta.
+        if (empty($cliente['verificado'])) {
+            return "QUIÉN LLAMA: el número está registrado en la ficha de un cliente de Meganet, pero todavía no confirma que es el titular: puede ser él, alguien de su casa o alguien usando su número. No ves los datos de la cuenta.\n"
+                . ($pila !== '' && ! $secundario ? "- Puedes llamarle {$pila}.\n" : '')
+                . "- Si pregunta por su cuenta (saldo, cuánto debe, su pago, su referencia, fechas, su plan) o dice que no tiene internet: pídele el nombre completo del titular, con sus dos apellidos. No le digas el nombre registrado ni le des pistas.\n"
+                . "- Cuando lo diga, el sistema lo revisa: si en tu siguiente respuesta ya tienes los datos de la cuenta, coincidió. Si sigues sin verlos, no coincidió: puedes pedírselo una vez más (nombre y los dos apellidos, nada más); si aún así no los ves, dile que por teléfono no puedes darle esa información y ofrécele comunicarlo con una persona.\n"
+                . '- Para contratar o dudas generales no hace falta: atiéndelo normal.';
+        }
+
+        $lineas = ['QUIÉN LLAMA: un cliente de Meganet; ya dijo el nombre completo del titular.'];
         $lineas[] = '- Nombre: ' . ($cliente['name'] ?? 'sin nombre') . ($pila !== '' && ! $secundario ? " (dile {$pila})" : '') . '.';
 
         $estado = (string) ($cliente['estado'] ?? '');
@@ -327,9 +348,6 @@ class ConversacionBotService
 
         $lineas[] = 'No le pidas datos que ya están aquí ni se los leas todos de golpe: úsalos para contestar lo que pregunte. '
             . 'Si dice que no es el titular, no le des el saldo ni datos de la cuenta.';
-        if ($secundario) {
-            $lineas[] = 'Antes de dar saldo, referencia, fechas o datos del servicio, pregúntale su nombre: solo si coincide con el del titular, continúa; si no, ofrécele comunicarlo con una persona.';
-        }
 
         return implode("\n", $lineas);
     }

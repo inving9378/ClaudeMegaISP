@@ -84,7 +84,7 @@ class GrupoTimbradoController extends Controller
         }
 
         $data = $request->validate([
-            'nombre'           => 'required|string|max:100|unique:voip_grupos_timbrado,nombre',
+            'nombre'           => ['required', 'string', 'max:100', 'unique:voip_grupos_timbrado,nombre', \App\Modules\Core\Voice\TextoAsterisk::SIN_SALTOS],
             'estrategia'       => 'nullable|in:ringall,hunt,memoryhunt',
             'es_cola'          => 'nullable|boolean',
             'ring_time'        => 'nullable|integer|min:5|max:120',
@@ -110,7 +110,7 @@ class GrupoTimbradoController extends Controller
         }
 
         $data = $request->validate([
-            'nombre'           => "required|string|max:100|unique:voip_grupos_timbrado,nombre,{$grupoTimbrado->id}",
+            'nombre'           => ['required', 'string', 'max:100', "unique:voip_grupos_timbrado,nombre,{$grupoTimbrado->id}", \App\Modules\Core\Voice\TextoAsterisk::SIN_SALTOS],
             'estrategia'       => 'nullable|in:ringall,hunt,memoryhunt',
             'es_cola'          => 'nullable|boolean',
             'ring_time'        => 'nullable|integer|min:5|max:120',

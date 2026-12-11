@@ -4,12 +4,14 @@ namespace App\Modules\Addons\CobranzaBlaster\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Modules\Addons\CobranzaBlaster\Models\VoipConfiguracion;
+use App\Modules\Addons\CobranzaBlaster\Services\PruebaLineaCampanas;
 use App\Modules\Addons\VoIP\Services\DialplanGeneratorService;
 use App\Modules\Core\Voice\VoiceGateway;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
 
 class VoipConfiguracionController extends Controller
 {
@@ -101,17 +103,41 @@ class VoipConfiguracionController extends Controller
         $data = $request->validate([
             'sip_host'        => 'required|string|max:255',
             'sip_port'        => 'nullable|integer|min:1|max:65535',
-            'sip_username'    => 'required|string|max:100',
+            'sip_username'    => ['required', 'string', 'max:100', 'regex:/^[A-Za-z0-9._\-+*#!~%&=@]+$/'],
             // sometimes: si el front omite el secret (no lo reescribieron), se conserva
             // el existente; si viene, se valida. Evita 422 al re-guardar sin tocar el secret.
             'sip_secret'      => 'sometimes|required|string|min:4',
             'sip_fromuser'    => 'nullable|string|max:100',
             'sip_fromdomain'  => 'nullable|string|max:255',
-            'callerid_nombre' => 'nullable|string|max:100',
-            'callerid_numero' => 'nullable|string|max:30',
+            // Van en cada llamada de campaña dentro de la acción AMI: sin saltos de línea (11-dic).
+            'callerid_nombre' => ['nullable', 'string', 'max:100', \App\Modules\Core\Voice\TextoAsterisk::SIN_SALTOS],
+            'callerid_numero' => ['nullable', 'string', 'max:30', 'regex:/^\+?[0-9]*$/'],
             'grupo_entrante_id' => 'nullable|integer|exists:voip_grupos_timbrado,id',
             'activa'          => 'nullable|boolean',
         ]);
+
+        // 11-dic: un servidor que no existe se guardaba igual y la línea quedaba «Activa». Se
+        // revisa antes de tocar Asterisk.
+        $data['sip_host'] = trim($data['sip_host']);
+        if (! PruebaLineaCampanas::hostValido($data['sip_host'])) {
+            throw ValidationException::withMessages([
+                'sip_host' => 'Escribe solo el nombre del servidor o su IP, sin «sip:», puerto ni espacios (por ejemplo, sip.proveedor.mx).',
+            ]);
+        }
+        if (! app(PruebaLineaCampanas::class)->ipsDe($data['sip_host'])) {
+            throw ValidationException::withMessages([
+                'sip_host' => "No se encuentra «{$data['sip_host']}» en internet (DNS). Revisa que esté completo; por ejemplo, que termine en .mx.",
+            ]);
+        }
+
+        // 11-dic: sin contraseña escrita se conserva la guardada; si no hay una que se pueda leer
+        // (nunca se guardó, o se cifró con otra llave), la línea quedaba en Asterisk sin
+        // contraseña, Asterisk ni la cargaba y no se avisaba.
+        if (! array_key_exists('sip_secret', $data) && (string) optional(VoipConfiguracion::find(1))->sip_secret === '') {
+            throw ValidationException::withMessages([
+                'sip_secret' => 'Escribe la contraseña: no hay una guardada que se pueda usar.',
+            ]);
+        }
 
         try {
             $config = VoipConfiguracion::updateOrCreate(['id' => 1], $data);
@@ -166,29 +192,41 @@ class VoipConfiguracionController extends Controller
         }
     }
 
+    /**
+     * «Probar conexión» (11-dic): prueba real de la línea de Campañas, paso por paso (servidor,
+     * Servnet contesta, Asterisk la tiene, la cuenta está registrada). Antes leía el estado del
+     * endpoint en ARI, que sale «online» aunque nada funcione. Ver PruebaLineaCampanas.
+     */
     public function testConexion(): JsonResponse
     {
         if (! auth()->user()->can('cobranza.configure')) {
             return response()->json(['error' => 'Forbidden'], 403);
         }
 
-        try {
-            // C4: estado real por PJSIP Realtime/ARI/AMI (ya NO `sip show peers` chan_sip).
-            $status = app(VoiceGateway::class)->testConnection();
+        $config = VoipConfiguracion::find(1);
+        if (! $config) {
+            return response()->json([
+                'ok' => true, 'registrado' => false, 'listo' => false,
+                'titulo' => 'Sin configurar', 'texto' => 'Guarda primero los datos de la línea de Servnet.',
+                'pasos' => [], 'output' => '',
+            ]);
+        }
 
-            // Compatibilidad con el frontend actual (espera `registrado` + `output`).
-            return response()->json(array_merge($status, [
-                'registrado' => $status['registrado'] ?? false,
-                'output'     => $this->formatEstadoOutput($status),
-            ]));
+        try {
+            return response()->json(app(PruebaLineaCampanas::class)->probar(
+                (string) $config->sip_host, $config->sip_port, (string) $config->sip_username,
+            ));
         } catch (\Throwable $e) {
-            Log::error('CobranzaBlaster: fallo al consultar estado de la troncal', ['error' => $e->getMessage()]);
+            Log::error('CobranzaBlaster: fallo al probar la línea de Campañas', ['error' => $e->getMessage()]);
 
             return response()->json([
                 'ok'         => false,
                 'registrado' => false,
-                'output'     => 'No se pudo consultar el estado de la troncal: ' . $e->getMessage(),
-                'msg'        => $e->getMessage(),
+                'listo'      => false,
+                'titulo'     => 'No se pudo probar',
+                'texto'      => 'No se pudo probar la línea: ' . $e->getMessage(),
+                'pasos'      => [],
+                'output'     => $e->getMessage(),
             ], 200);
         }
     }
@@ -217,21 +255,6 @@ class VoipConfiguracionController extends Controller
         } catch (\Throwable) {
             return [];
         }
-    }
-
-    /** Resumen legible del estado de la troncal para el panel "Output de Asterisk". */
-    private function formatEstadoOutput(array $status): string
-    {
-        $lineas = [
-            'Provisionado:   ' . (($status['provisionado'] ?? false) ? 'sí' : 'no'),
-            'Estado endpoint: ' . ($status['estado'] ?? 'desconocido')
-                . (isset($status['source']) ? " ({$status['source']})" : ''),
-            'IPs inbound:    ' . ($status['ips'] ?: '—'),
-        ];
-        foreach (($status['warnings'] ?? []) as $w) {
-            $lineas[] = '⚠ ' . $w;
-        }
-        return implode("\n", $lineas);
     }
 
     /**

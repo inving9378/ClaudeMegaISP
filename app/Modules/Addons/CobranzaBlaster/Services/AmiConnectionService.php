@@ -249,14 +249,8 @@ class AmiConnectionService
             $cfg = null;
         }
 
-        $nombre = trim((string) ($cfg->callerid_nombre ?? ''));
-        $numero = trim((string) ($cfg->callerid_numero ?? ''));
-
-        if ($nombre === '' && $numero === '') {
-            return null;
-        }
-
-        return $numero !== '' ? "{$nombre} <{$numero}>" : $nombre;
+        // Limpio (11-dic): un salto de línea aquí metía otra acción en la conexión AMI.
+        return \App\Modules\Core\Voice\TextoAsterisk::callerId($cfg->callerid_nombre ?? null, $cfg->callerid_numero ?? null);
     }
 
     public function sendRaw(string $action): string

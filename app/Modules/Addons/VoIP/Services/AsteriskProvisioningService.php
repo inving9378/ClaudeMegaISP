@@ -2,6 +2,7 @@
 
 namespace App\Modules\Addons\VoIP\Services;
 
+use App\Modules\Core\Voice\TextoAsterisk;
 use App\Modules\Addons\VoIP\Models\Extension;
 use App\Modules\Addons\VoIP\Models\GrupoTimbrado;
 use App\Modules\Addons\VoIP\Models\Troncal;
@@ -179,11 +180,42 @@ class AsteriskProvisioningService
     /** @return array{estado: string, mensaje: string} */
     public function provisionarRegistracion(Troncal $troncal): array
     {
-        $regId  = "trunk_reg_{$troncal->id}";
-        $authId = $troncal->endpointId() . '_auth';
+        try {
+            $block = self::bloqueRegistracion($troncal);
+        } catch (\InvalidArgumentException $e) {
+            Log::warning("VoIP: no se escribe la registración de la troncal {$troncal->id}: {$e->getMessage()}");
 
-        $block = implode("\n", [
-            "; ── {$troncal->nombre}" . ($troncal->proveedor ? " ({$troncal->proveedor})" : '') . " ──",
+            return ['estado' => 'error', 'mensaje' => $e->getMessage()];
+        }
+
+        $this->mergeBlock("trunk_reg_{$troncal->id}", $block);
+
+        return $this->recargarRegistraciones();
+    }
+
+    /**
+     * Bloque de la troncal en megaisp_registrations.conf. Ese archivo lo lee PJSIP tal cual: un
+     * salto de línea en el nombre, el servidor o el usuario agregaba secciones propias (p. ej. un
+     * endpoint sin contraseña). Servidor y usuario se validan; nombre y proveedor van limpios.
+     *
+     * @throws \InvalidArgumentException  servidor o usuario que no se pueden escribir
+     */
+    public static function bloqueRegistracion(Troncal $troncal): string
+    {
+        if (! TextoAsterisk::hostValido($troncal->host)) {
+            throw new \InvalidArgumentException('El servidor de la troncal no es un nombre ni una IP válidos.');
+        }
+        if (! TextoAsterisk::usuarioValido($troncal->usuario)) {
+            throw new \InvalidArgumentException('El usuario de la troncal tiene caracteres que no se pueden usar.');
+        }
+
+        $regId     = "trunk_reg_{$troncal->id}";
+        $authId    = $troncal->endpointId() . '_auth';
+        $nombre    = TextoAsterisk::dato($troncal->nombre);
+        $proveedor = TextoAsterisk::dato($troncal->proveedor);
+
+        return implode("\n", [
+            "; ── {$nombre}" . ($proveedor !== '' ? " ({$proveedor})" : '') . " ──",
             "[{$regId}]",
             "type=registration",
             "transport=transport-udp",
@@ -194,10 +226,6 @@ class AsteriskProvisioningService
             "expiration=3600",
             "auth_rejection_permanent=no",
         ]);
-
-        $this->mergeBlock($regId, $block);
-
-        return $this->recargarRegistraciones();
     }
 
     /** @return array{estado: string, mensaje: string} */

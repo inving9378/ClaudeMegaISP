@@ -72,7 +72,23 @@ class Troncal extends Model
             return "inbound-trunk-{$this->id}";
         }
 
-        return trim((string) $this->contexto) !== '' ? (string) $this->contexto : 'from-trunk';
+        $contexto = trim((string) $this->contexto);
+
+        // Auditoría 11-dic: la llamada de la calle nunca cae en un contexto desde el que se marca
+        // hacia afuera (from-internal…): sería llamar a costa de la cuenta desde cualquier teléfono.
+        return self::contextoPermitido($contexto) ? $contexto : 'from-trunk';
+    }
+
+    /**
+     * Contextos a los que puede mandar sus llamadas una troncal sin grupo de entrada: el de
+     * siempre, el de la línea de Campañas o un grupo de timbrado. Nunca uno de los internos.
+     */
+    public static function contextoPermitido(?string $contexto): bool
+    {
+        $contexto = trim((string) $contexto);
+
+        return in_array($contexto, ['from-trunk', (string) config('voip.trunk_context', 'from-servnet')], true)
+            || preg_match('/^grupo-\d+$/D', $contexto) === 1;
     }
 
     public function estiProvisionada(): bool

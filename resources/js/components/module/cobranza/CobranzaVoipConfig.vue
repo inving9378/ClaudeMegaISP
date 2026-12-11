@@ -55,6 +55,7 @@
                             </div>
                             <p v-if="errors.sip_secret" class="cp-error">{{ primero('sip_secret') }}</p>
                             <p v-else-if="tieneSecret" id="cvc-secret-ayuda" class="cp-ayuda">Déjala vacía para conservar la que ya está guardada.</p>
+                            <p v-else-if="config.id" id="cvc-secret-ayuda" class="cp-ayuda">No hay una contraseña guardada que se pueda usar: escríbela.</p>
                         </div>
                     </div>
                     <div class="cvc-fila">
@@ -152,11 +153,16 @@
                             <p class="cvc-registro-texto">{{ registro.texto }}</p>
                         </div>
                     </div>
-                    <dl v-if="testResult" class="cvc-datos">
-                        <div><dt>En Asterisk</dt><dd>{{ testResult.provisionado === false ? 'No está dada de alta' : 'Dada de alta' }}</dd></div>
-                        <div v-if="testResult.estado"><dt>Estado</dt><dd class="cp-num">{{ testResult.estado }}</dd></div>
-                        <div v-if="testResult.ips"><dt>IPs de entrada</dt><dd class="cp-num">{{ testResult.ips }}</dd></div>
-                    </dl>
+                    <!-- 11-dic: cada paso de la prueba real (servidor, Servnet contesta, Asterisk, cuenta) -->
+                    <ol v-if="testResult && testResult.pasos && testResult.pasos.length" class="cvc-pasos">
+                        <li v-for="p in testResult.pasos" :key="p.clave" class="cvc-paso" :class="`cvc-paso--${p.ok === true ? 'bien' : (p.ok === false ? 'mal' : 'nada')}`">
+                            <i class="fa" :class="p.ok === true ? 'fa-check' : (p.ok === false ? 'fa-times' : 'fa-minus')" aria-hidden="true"></i>
+                            <div>
+                                <p class="cvc-paso-titulo">{{ p.titulo }}<span class="sr-only">{{ p.ok === true ? ': bien' : (p.ok === false ? ': falla' : ': sin probar') }}</span></p>
+                                <p v-if="p.ok !== true" class="cvc-paso-detalle">{{ p.detalle }}</p>
+                            </div>
+                        </li>
+                    </ol>
                     <details v-if="testResult && testResult.output" class="cvc-detalle">
                         <summary>Ver el detalle técnico</summary>
                         <pre>{{ testResult.output }}</pre>
@@ -286,9 +292,10 @@ export default {
         registro() {
             const t = this.testResult;
             if (this.probando) return { tono: 'neutro', icono: 'fa-spinner fa-spin', titulo: 'Probando…', texto: 'Preguntando a Asterisk por el registro.' };
-            if (!t) return { tono: 'neutro', icono: 'fa-plug', titulo: 'Sin probar', texto: 'Guarda y prueba la conexión para ver si Servnet aceptó el registro.' };
-            if (t.registrado) return { tono: 'bien', icono: 'fa-check-circle', titulo: 'Registrada con Servnet', texto: 'Las campañas pueden llamar y las llamadas pueden entrar.' };
-            return { tono: 'mal', icono: 'fa-times-circle', titulo: 'Sin registro', texto: 'Servnet no aceptó la conexión: revisa el servidor, el usuario y la contraseña.' };
+            if (!t) return { tono: 'neutro', icono: 'fa-plug', titulo: 'Sin probar', texto: 'Prueba la conexión: revisa el servidor, que Servnet conteste, que Asterisk tenga la línea y que la cuenta esté registrada.' };
+            // 11-dic: el título y el motivo los da la prueba real del servidor.
+            if (t.registrado) return { tono: 'bien', icono: 'fa-check-circle', titulo: t.titulo || 'Lista para llamar', texto: t.texto || '' };
+            return { tono: 'mal', icono: 'fa-times-circle', titulo: t.titulo || 'No va a poder llamar', texto: t.texto || t.output || 'No se pudo probar la línea.' };
         },
         gruposSelector() {
             return [{
@@ -418,7 +425,10 @@ export default {
                 const { data } = await axios.get(`${this.baseUrl}/voip/test`);
                 this.testResult = data;
             } catch (e) {
-                this.testResult = { registrado: false, output: e.message };
+                const texto = e.response?.status === 429
+                    ? 'Hiciste muchas pruebas seguidas. Espera un minuto y vuelve a probar.'
+                    : (e.response?.data?.message || e.message);
+                this.testResult = { registrado: false, titulo: 'No se pudo probar', texto, pasos: [] };
             } finally {
                 this.probando = false;
             }
@@ -557,10 +567,16 @@ export default {
 .cvc-registro-titulo { margin: 0; font-size: 15px; font-weight: 600; color: var(--cp-tinta); }
 .cvc-registro-texto { margin: 3px 0 0; font-size: 12.5px; line-height: 1.45; color: var(--cp-tenue); }
 
-.cvc-datos { margin: 14px 0 0; display: grid; gap: 8px; }
-.cvc-datos > div { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 10px; }
-.cvc-datos dt { font-size: 12.5px; font-weight: 600; color: var(--cp-tenue); }
-.cvc-datos dd { margin: 0; font-size: 13px; color: var(--cp-tinta); overflow-wrap: anywhere; }
+.cvc-pasos { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 10px; }
+.cvc-paso { display: flex; align-items: flex-start; gap: 10px; }
+.cvc-paso > .fa { flex: none; width: 16px; margin-top: 2px; text-align: center; font-size: 13px; color: var(--cp-tenue); }
+.cvc-paso--bien > .fa { color: #15803d; }
+.cvc-paso--mal > .fa { color: #b91c1c; }
+.cd-dark .cvc-paso--bien > .fa { color: #86efac; }
+.cd-dark .cvc-paso--mal > .fa { color: #fca5a5; }
+.cvc-paso-titulo { margin: 0; font-size: 13px; font-weight: 600; color: var(--cp-tinta); }
+.cvc-paso--nada .cvc-paso-titulo { color: var(--cp-tenue); font-weight: 500; }
+.cvc-paso-detalle { margin: 2px 0 0; font-size: 12.5px; line-height: 1.45; color: var(--cp-tenue); }
 .cvc-detalle { margin-top: 12px; }
 .cvc-detalle summary { font-size: 12.5px; font-weight: 600; color: var(--cp-acento); cursor: pointer; }
 .cvc-detalle pre {

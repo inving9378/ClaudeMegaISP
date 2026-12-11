@@ -127,6 +127,12 @@ class MiTelefonoController extends Controller
      */
     public function ficha(string $numero): JsonResponse
     {
+        // 11-dic (auditoría): el comentario de arriba lo daba por hecho, pero no se revisaba —
+        // cualquier cuenta del personal, con o sin teléfono, sacaba nombre, correo, saldo y
+        // tickets de un cliente con solo su número.
+        if (! Extension::where('user_id', auth()->id())->where('activo', true)->exists()) {
+            return response()->json(['error' => 'Forbidden'], 403);
+        }
         if (! preg_match('/^[+0-9 ()\-]{3,20}$/', $numero)) {
             return response()->json(['found' => false]);
         }

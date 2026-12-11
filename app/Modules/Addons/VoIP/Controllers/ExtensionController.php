@@ -7,8 +7,10 @@ use App\Models\User;
 use App\Modules\Addons\VoIP\Models\Extension;
 use App\Modules\Addons\VoIP\Models\RangoNumeracion;
 use App\Modules\Addons\VoIP\Services\AsteriskProvisioningService;
+use App\Modules\Addons\VoIP\Services\LiberadorExtensiones;
 use App\Modules\Addons\VoIP\Services\ReclamadorExtensionAutomatico;
 use App\Modules\Addons\VoIP\Services\SegmentosTelefono;
+use App\Modules\Core\Voice\TextoAsterisk;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -16,9 +18,16 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 
 class ExtensionController extends Controller
 {
+    /** Auditoría 11-dic: el contexto decide a dónde puede marcar el teléfono; solo los dos del sistema. */
+    private const MENSAJES = [
+        'contexto.in'        => 'Elige «Puede llamar a la calle» o «Solo internas».',
+        'callerid.not_regex' => 'El CallerID va en una sola línea.',
+    ];
+
     public function __construct(
         private AsteriskProvisioningService $provisioner,
     ) {}
@@ -165,14 +174,14 @@ class ExtensionController extends Controller
             'secret'          => $esWeb ? 'nullable|string|min:4' : 'required|string|min:4',
             'user_id'         => $esWeb ? ['required', 'exists:users,id', $this->reglaUnaPorPersona()] : 'nullable|exists:users,id',
             'tipo_dispositivo'=> 'nullable|in:telefono_ip,softphone',
-            'contexto'        => 'nullable|string|max:100',
+            'contexto'        => ['nullable', Rule::in([LiberadorExtensiones::CONTEXTO_NORMAL, LiberadorExtensiones::CONTEXTO_RESTRINGIDO])],
             'codecs'          => 'nullable|string|max:100',
             'transporte'      => ['nullable', 'string', 'max:100', $this->reglaTransporte()],
-            'callerid'        => 'nullable|string|max:100',
+            'callerid'        => ['nullable', 'string', 'max:100', TextoAsterisk::SIN_SALTOS],
             'activo'          => 'nullable|boolean',
         ], [
             'user_id.required' => 'Un teléfono web es de una persona: elige el agente.',
-        ]);
+        ] + self::MENSAJES);
 
         if ($esWeb) {
             if (trim((string) ($data['numero'] ?? '')) === '') {
@@ -234,12 +243,12 @@ class ExtensionController extends Controller
             'secret'          => 'nullable|string|min:4',
             'user_id'         => $esWeb ? ['required', 'exists:users,id', $this->reglaUnaPorPersona($extension->id)] : 'nullable|exists:users,id',
             'tipo_dispositivo'=> 'nullable|in:telefono_ip,softphone',
-            'contexto'        => 'nullable|string|max:100',
+            'contexto'        => ['nullable', Rule::in([LiberadorExtensiones::CONTEXTO_NORMAL, LiberadorExtensiones::CONTEXTO_RESTRINGIDO])],
             'codecs'          => 'nullable|string|max:100',
             'transporte'      => ['nullable', 'string', 'max:100', $this->reglaTransporte()],
-            'callerid'        => 'nullable|string|max:100',
+            'callerid'        => ['nullable', 'string', 'max:100', TextoAsterisk::SIN_SALTOS],
             'activo'          => 'nullable|boolean',
-        ]);
+        ], self::MENSAJES);
 
         if (empty($data['secret'])) {
             unset($data['secret']);
