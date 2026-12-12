@@ -30,6 +30,11 @@
                 </template>
             </q-banner>
 
+            <!-- #2773: regla documentada de los hilos terminados sin conexión dibujada (#1533) -->
+            <div class="text-caption text-grey-7 q-mb-md">
+                Los hilos terminados en un puerto de ODF cuentan como 1 pigtail + 1 empalme, aunque no tengan la conexión dibujada en el mapa.
+            </div>
+
             <div class="row q-col-gutter-md">
                 <div class="col-12 col-md-8">
                     <q-markup-table flat bordered dense>

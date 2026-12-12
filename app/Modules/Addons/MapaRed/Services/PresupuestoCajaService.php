@@ -130,8 +130,15 @@ class PresupuestoCajaService
         $perdidas = [];
         foreach ($grupos as $tipo => $conceptos) {
             $de = array_filter($calc['pasos'], fn ($p) => in_array($p['concepto'], $conceptos, true));
-            $perdidas[] = ['tipo' => $tipo, 'cantidad' => count($de), 'db' => round(array_sum(array_column($de, 'perdida_db')), 2),
+            $fila = ['tipo' => $tipo, 'cantidad' => count($de), 'db' => round(array_sum(array_column($de, 'perdida_db')), 2),
                 'relaciones' => $tipo === 'splitters' ? array_values(array_map(fn ($p) => $p['detalle']['relacion'], $de)) : []];
+            if ($tipo === 'empalmes') {
+                // #2780 — fusiones del hilo: medida = capturada; sin medir = valor de catálogo (no se oculta como 0).
+                $fus = array_filter($de, fn ($p) => $p['concepto'] === 'fusion_pigtail');
+                $fila['fusiones_medidas'] = count(array_filter($fus, fn ($p) => $p['origen'] === 'capturado'));
+                $fila['fusiones_sin_medir'] = count($fus) - $fila['fusiones_medidas'];
+            }
+            $perdidas[] = $fila;
         }
         $dbm = round($calc['potencia_final_dbm'], 2);
         $metros = array_sum(array_map(fn ($p) => $p['detalle']['longitud_m'] ?? 0, $calc['pasos']));
@@ -348,8 +355,25 @@ class PresupuestoCajaService
         foreach ($ids ? DB::table('mapared_layers')->whereIn('id', $ids)->get(['id', 'data']) : [] as $l) {
             $out[(int) $l->id] = self::ajuste($l->data);
         }
+        // #2787: fibra extra de las raquetas del cable (mapared_cables.ruta_layer_id = capa). Sin raquetas no se agrega nada.
+        foreach ($this->reservasPorCapa(array_keys($out)) as $capa => $m) {
+            $out[$capa]['reserva_m'] = $m;
+        }
 
         return $out;
+    }
+
+    /** @return array<int,float> capa (layer_id) => metros de raquetas; vacío si no hay raquetas o falta la tabla (F1). */
+    private function reservasPorCapa(array $capas): array
+    {
+        if (! $capas || ! \Illuminate\Support\Facades\Schema::hasTable('mapared_raquetas')) {
+            return [];
+        }
+
+        return DB::table('mapared_raquetas as r')->join('mapared_cables as c', 'c.id', '=', 'r.cable_id')
+            ->whereIn('c.ruta_layer_id', $capas)->groupBy('c.ruta_layer_id')
+            ->selectRaw('c.ruta_layer_id as capa, SUM(r.largo_m) as metros')->pluck('metros', 'capa')
+            ->map(fn ($m) => (float) $m)->filter(fn ($m) => $m > 0)->all();
     }
 
     /** Los ajustes de presupuesto guardados en el JSON `data` de un registro. */

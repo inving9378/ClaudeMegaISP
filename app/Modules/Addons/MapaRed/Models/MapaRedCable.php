@@ -37,6 +37,7 @@ class MapaRedCable extends BaseModel
         'bbox_min_lng',
         'bbox_max_lng',
         'empresa_id',
+        'sitio_referencia_id',
     ];
 
     protected $casts = [
@@ -45,6 +46,11 @@ class MapaRedCable extends BaseModel
         'longitud_metros' => 'decimal:2',
         'holgura_metros' => 'decimal:2',
     ];
+
+    public function raquetas(): HasMany
+    {
+        return $this->hasMany(MapaRedRaqueta::class, 'cable_id');
+    }
 
     public function hilos(): HasMany
     {

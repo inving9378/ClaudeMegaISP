@@ -305,6 +305,19 @@ class ConnectionsController extends Controller
         return $respuesta;
     }
 
+    /** #2840 — puerto SFP dual a dos puertos del ODF (A y B): dos líneas, ambos puertos ocupados. */
+    public function conectarDual(Request $request, \App\Modules\Addons\MapaRed\Services\ConexionDualService $servicio)
+    {
+        $d = $request->validate([
+            'layer_id' => 'required|integer',
+            'puerto_id' => 'required|integer',
+            'odf_a_id' => 'required|integer',
+            'odf_b_id' => 'required|integer',
+        ]);
+
+        return $this->respuestaDelta($servicio->conectar($d['layer_id'], $d['puerto_id'], $d['odf_a_id'], $d['odf_b_id']));
+    }
+
     public function connectionsMultiple(Request $request, $id)
     {
         $date = now();

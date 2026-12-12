@@ -9,7 +9,7 @@ namespace App\Modules\Addons\MapaRed\Optica;
  * CatalogoOptico y la razón de los splitters de AdaptadorRamaLuz: no hay otro motor, es la misma cuenta con más detalle.
  *
  * Ajustes (todos opcionales):
- *  - pon: ['dbm' => ?float, 'origen' => 'olt'|'capturado']
+ *  - pon: ['dbm' => ?float, 'origen' => 'olt'|'capturado', 'jumper_hibrido' => ?bool (#2839: suma la pérdida del jumper)]
  *  - organizadores: [puerto_id => ['organizador' => [frontal_trasera_db?, fusion_pigtail_db?], 'puerto' => [frontal_trasera_db?, fusion_pigtail_db?, motivo?]]]
  *    (el valor del puerto gana al del organizador, y este al del catálogo). #2178: 'hilo' => [fusion_pigtail_db] es la
  *    fusión capturada del hilo colocado en ese puerto y gana a los dos
@@ -54,6 +54,9 @@ class PresupuestoOptico
                 case 'olt_pon':
                     $add($n, 'pon', 0.0, $origenPon, ['potencia_salida_dbm' => $inicial]);
                     $add($n, 'latiguillo_olt', $this->cat->valor('latiguillo_olt_db'), 'catalogo');
+                    if (! empty($pon['jumper_hibrido'])) { // #2839: SFP/equipo con forma distinta a la del ODF → un conector más
+                        $add($n, 'jumper_hibrido', $this->cat->valor('jumper_hibrido_db'), 'catalogo');
+                    }
                     break;
                 case 'odf':
                 case 'organizador':
@@ -68,11 +71,12 @@ class PresupuestoOptico
                     $aj = $ajustes['troncales'][$n['cable_id'] ?? 0] ?? [];
                     $manual = $aj['longitud_manual_m'] ?? null;
                     $auto = $n['distancia']['tramo'] ?? null;
+                    $reserva = (float) ($aj['reserva_m'] ?? 0); // #2787: fibra de raquetas; la medida a mano ya la incluye
                     if (is_numeric($manual) && $manual >= 0) {
                         $m = (float) $manual;
                         $oLong = 'capturado';
                     } elseif (is_numeric($auto) && $auto >= 0) {
-                        $m = (float) $auto;
+                        $m = (float) $auto + $reserva;
                         $oLong = 'automatico';
                     } else {
                         $m = 0.0;
@@ -83,7 +87,8 @@ class PresupuestoOptico
                     $propia = isset($aj['atenuacion_db_km']) && is_numeric($aj['atenuacion_db_km']);
                     $dbkm = $propia ? (float) $aj['atenuacion_db_km'] : $this->cat->valor('troncal_db_km');
                     $add($n, 'troncal', $dbkm * $m / 1000, $oLong === 'capturado' || $propia ? 'capturado' : ($oLong === 'sin_dato' ? 'sin_dato' : 'automatico'),
-                        ['longitud_m' => $m, 'longitud_origen' => $oLong, 'atenuacion_db_km' => $dbkm, 'atenuacion_origen' => $propia ? 'capturado' : 'catalogo']);
+                        ['longitud_m' => $m, 'longitud_origen' => $oLong, 'atenuacion_db_km' => $dbkm, 'atenuacion_origen' => $propia ? 'capturado' : 'catalogo']
+                        + ($reserva > 0 && $oLong === 'automatico' ? ['reserva_raquetas_m' => $reserva] : []));
                     break;
                 case 'empalme':
                     $sinCaja = empty($n['caja_id']);

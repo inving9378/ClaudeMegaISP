@@ -19,6 +19,7 @@ use App\Modules\Addons\MapaRed\Controllers\SiteRejillasController;
 use App\Modules\Addons\MapaRed\Controllers\SiteAsignacionesController;
 use App\Modules\Addons\MapaRed\Controllers\SiteTroncalesController;
 use App\Modules\Addons\MapaRed\Controllers\EntradasOdfController;
+use App\Modules\Addons\MapaRed\Controllers\BandejaLlegadaController;
 use App\Modules\Addons\MapaRed\Controllers\DropAltaRapidaController;
 use App\Modules\Addons\MapaRed\Controllers\DropFibraComparativoController;
 use App\Modules\Addons\MapaRed\Controllers\DuctoTunelAltaRapidaController;
@@ -117,6 +118,7 @@ Route::middleware(['web', 'auth', 'check_route_permission'])->prefix('mapa-red/a
     Route::post('/connections/{id}/restaurar', [ConnectionsController::class, 'restaurar'])->whereNumber('id')->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.connections.restaurar');
     Route::post('/layers/{siteId}/connections/quitar-varias', [ConnectionsController::class, 'quitarVarias'])->whereNumber('siteId')->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.connections.quitar-varias');
     Route::post('/layers/{siteId}/connections/restaurar-varias', [ConnectionsController::class, 'restaurarVarias'])->whereNumber('siteId')->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.connections.restaurar-varias');
+    Route::post('/connections/dual', [ConnectionsController::class, 'conectarDual'])->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.connections.dual');
     Route::post('/connections-multiple/{id}', [ConnectionsController::class, 'connectionsMultiple'])->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.connections-multiple');
     Route::post('/connections/cut/{id}', [ConnectionsController::class, 'cutConnections'])->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.connections.cut');
 
@@ -184,6 +186,11 @@ Route::middleware(['web', 'auth', 'check_route_permission'])->prefix('mapa-red/a
     // #2410 — ficha de la caja de empalme (junction_box).
     Route::get('/layers/{caja}/caja-info', [CajaInfoController::class, 'show'])->whereNumber('caja')->name('mapa-red.api.layers.caja-info');
     Route::put('/layers/{caja}/caja-info', [CajaInfoController::class, 'update'])->whereNumber('caja')->middleware('mapa_red.escribe:caja-info')->name('mapa-red.api.layers.caja-info.update');
+    // #2796 — raquetas (reserva de fibra) de un cable; mismo candado que editar cajas.
+    Route::get('/cables/{cable}/raquetas', [\App\Modules\Addons\MapaRed\Controllers\RaquetasController::class, 'index'])->whereNumber('cable')->name('mapa-red.api.cables.raquetas');
+    Route::post('/cables/{cable}/raquetas', [\App\Modules\Addons\MapaRed\Controllers\RaquetasController::class, 'store'])->whereNumber('cable')->middleware('mapa_red.escribe:caja-info')->name('mapa-red.api.cables.raquetas.store');
+    Route::put('/cables/{cable}/raquetas/{raqueta}', [\App\Modules\Addons\MapaRed\Controllers\RaquetasController::class, 'update'])->whereNumber(['cable', 'raqueta'])->middleware('mapa_red.escribe:caja-info')->name('mapa-red.api.cables.raquetas.update');
+    Route::delete('/cables/{cable}/raquetas/{raqueta}', [\App\Modules\Addons\MapaRed\Controllers\RaquetasController::class, 'destroy'])->whereNumber(['cable', 'raqueta'])->middleware('mapa_red.escribe:caja-info')->name('mapa-red.api.cables.raquetas.destroy');
     // #1398 (M-S2) — entradas de fibra, rejillas y rutas de cable del site.
     Route::get('/layers/{site}/rejillas', [SiteRejillasController::class, 'index'])->whereNumber('site')->name('mapa-red.api.site.rejillas');
     Route::middleware('mapa_red.escribe:contenido-site')->whereNumber(['site', 'entrada', 'rejilla'])->group(function () {
@@ -209,6 +216,13 @@ Route::middleware(['web', 'auth', 'check_route_permission'])->prefix('mapa-red/a
     Route::middleware('mapa_red.escribe:contenido-site')->whereNumber('site')->group(function () {
         Route::post('/layers/{site}/conexion-trasera', [SiteAsignacionesController::class, 'conectarTrasero']);
         Route::post('/layers/{site}/conexion-trasera/deshacer', [SiteAsignacionesController::class, 'deshacerConexionTrasera']);
+    });
+    // #2779 (F1b de #2766) — bandeja de llegada: llave OFF = 404, permiso mapa_red_trazar dentro del controller.
+    Route::prefix('/layers/{site}/bandeja-llegada')->whereNumber('site')->group(function () {
+        Route::post('/conectar-buffer', [BandejaLlegadaController::class, 'conectarBuffer']);
+        Route::post('/conectar-hilo', [BandejaLlegadaController::class, 'conectarHilo']);
+        Route::post('/desconectar', [BandejaLlegadaController::class, 'desconectar']);
+        Route::put('/perdida', [BandejaLlegadaController::class, 'perdida']);
     });
     // #1903 — troncales a <= radio (m) de las coordenadas del site. Solo lectura.
     Route::get('/layers/{site}/troncales-cercanas', [SiteAsignacionesController::class, 'troncalesCercanas'])->whereNumber('site');
@@ -315,6 +329,8 @@ Route::middleware(['web', 'auth', 'check_route_permission'])->prefix('mapa-red/a
 
     // Item #1235 — potencia por cliente y de la caja de servicio.
     Route::get('/service-box/{layerId}/potencia', [\App\Modules\Addons\MapaRed\Controllers\PotenciaCajaController::class, 'show'])->name('mapa-red.api.service-box.potencia');
+    // Item #2809 (F1b de #2806) — potencia esperada vs real de la caja (PotenciaCajaCalculoService); mismo grupo y permiso que la ruta de arriba.
+    Route::get('/service-box/{layerId}/potencia-calculo', [\App\Modules\Addons\MapaRed\Controllers\PotenciaCajaController::class, 'calculo'])->whereNumber('layerId')->name('mapa-red.api.service-box.potencia-calculo');
     Route::put('/service-box/puertos/{portId}/potencia-inicial', [\App\Modules\Addons\MapaRed\Controllers\PotenciaCajaController::class, 'corregirInicial'])->middleware('mapa_red.escribe:caja-servicio')->name('mapa-red.api.service-box.potencia-inicial');
 
     // MR-20 (item #956) — semáforo de ocupación de puertos por NAP (D16).
@@ -399,6 +415,8 @@ Route::middleware(['web', 'auth', 'check_route_permission'])->prefix('mapa-red/a
 
     // MR-26 Fase 1 (item #9990522) — motor de cobertura: capa GeoJSON de círculos en vivo.
     Route::get('/cobertura/capa', [CoberturaController::class, 'capa'])->name('mapa-red.api.cobertura.capa');
+    // #2682 — «Cobertura Wi-Fi»: ubicación de cada cliente con ONU (solo lectura).
+    Route::get('/cobertura/wifi', [CoberturaController::class, 'wifi'])->name('mapa-red.api.cobertura.wifi');
 
     // MR-26 Fase 2 (item #9990577) — ¿hay cobertura vendible en este punto?
     Route::get('/cobertura/consultar', [CoberturaController::class, 'consultar'])->name('mapa-red.api.cobertura.consultar');

@@ -85,4 +85,25 @@ class AdaptadorRamaLuzTest extends TestCase
         $this->expectException(ErrorRutaOptica::class);
         (new AdaptadorRamaLuz())->adaptar([['id' => 'a', 'tipo' => 'odf', 'padre' => null]], 'a');
     }
+
+    /** #2798 — la reserva de raquetas del tramo suma metros de fibra (más fibra = más atenuación). */
+    public function test_reserva_de_raquetas_suma_metros_y_atenuacion(): void
+    {
+        $sin = $this->nodos(500.0);
+        $con = $this->nodos(500.0);
+        $con[2]['distancia']['reserva'] = 200.0;
+        $a = new AdaptadorRamaLuz();
+        $this->assertSame(700.0, $a->adaptar($con, 'n6')['elementos'][2]['metros']);
+        $this->assertSame(500.0, $a->adaptar($sin, 'n6')['elementos'][2]['metros']);
+        $p0 = $a->evaluar($sin, 'n6')['bajada']['potencia_dbm'];
+        $p1 = $a->evaluar($con, 'n6')['bajada']['potencia_dbm'];
+        $this->assertEqualsWithDelta(0.2 * 0.28, $p0 - $p1, 0.01);
+    }
+
+    public function test_reserva_no_inventa_distancia_si_el_tramo_no_la_tiene(): void
+    {
+        $n = $this->nodos(null);
+        $n[2]['distancia']['reserva'] = 200.0;
+        $this->assertSame(0.0, (new AdaptadorRamaLuz())->adaptar($n, 'n6')['elementos'][2]['metros']);
+    }
 }

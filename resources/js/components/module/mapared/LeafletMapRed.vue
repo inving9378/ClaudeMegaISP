@@ -4,7 +4,7 @@
             v-model="splitterModel"
             unit="px"
             style="height: 100%"
-            separator-style="width: 8px"
+            separator-style="width: 10px"
             disable
             @pointerdown="iniciarArrastreSeparador"
             :class="[darkMode ? 'bg-grey-10 text-white' : null, { 'mapared-splitter--sin-panel': arbolMin }]"
@@ -40,14 +40,12 @@
                 <div class="mapared-map-container" :class="{ 'mapared-barra-nueva-on': barraNuevaActiva, 'mapared-red-oculta': barraNuevaActiva && !capas.red }" :style="{ marginRight: fichaOcupa + 'px' }">
                     <!-- #2434: barra nueva en paralelo (apagada por defecto) + «Guía de herramientas» -->
                     <barra-herramientas-mapa
-                        :habilitada="barraNuevaEnabled"
                         :activa="barraNuevaActiva"
                         :puede-administrar="permissons.data.canView('mapa_red_trazar')"
                         :rutas="totalRutasEncendidas"
                         :dark="darkMode"
                         :arbol-abierto="!arbolMin"
                         :capas="capas"
-                        @cambiar="cambiarBarraNueva"
                         :geocodificar="buscarDireccion"
                         @elegir-red="onBuscadorElegir"
                         @elegir-direccion="elegirDireccion"
@@ -84,15 +82,6 @@
                     >
                         <q-icon name="chevron_right" size="16px" /><span>Árbol de la red</span>
                     </button>
-                    <!-- #1948: encendido por grupos (zona/colonia/segmento) -->
-                    <arbol-grupos-panel
-                        v-if="!barraNuevaActiva"
-                        :dark="darkMode"
-                        :estado="arbol1948Estado"
-                        :aviso="arbol1948Aviso"
-                        @encender="arbol1948Encender"
-                        @apagar="arbol1948Apagar"
-                    />
                     <!-- #2057: con el árbol oculto o plegado, la lupa abre el mismo buscador del panel. -->
                     <template v-if="sidebarPlegado(splitterModel) || lupaAbierta">
                         <q-btn
@@ -782,6 +771,7 @@ import { separadorArrastrable } from "./helper/arrastreSeparador";
 import { darkMode } from "../../../hook/appConfig";
 
 import { destroyObject, getClientsWithoutProject, getMapRenderConfig, getZona, saveObject, zonaActiva } from "./helper/request";
+import { copiaParaDeshacer, avisarBorradoConDeshacer } from "./helper/deshacerBorrado";
 import { getOcupacionLote, getSaludLote } from "./helper/naps-request";
 import {
     COLOR_SIN_DATO,
@@ -791,8 +781,8 @@ import {
     textoRuta,
 } from "./helper/colorCajas";
 import { getTrazoEnlace } from "./helper/enlaces-request";
-import { getCoberturaCapa, consultarCobertura } from "./helper/cobertura-request";
-import { CAPA_COBERTURA_WIFI, COBERTURA_WIFI_ENCENDIDA_POR_DEFECTO, RADIO_SENAL_INICIAL_M, RADIO_SENAL_MIN_M, RADIO_SENAL_MAX_M, COLOR_COBERTURA_WIFI, normalizarRadioSenal, centroDeCobertura } from "./helper/capaCoberturaWifi"; // #2523, #2525
+import { getCoberturaCapa, consultarCobertura, getCoberturaWifi } from "./helper/cobertura-request";
+import { CAPA_COBERTURA_WIFI, COBERTURA_WIFI_ENCENDIDA_POR_DEFECTO, RADIO_SENAL_INICIAL_M, RADIO_SENAL_MIN_M, RADIO_SENAL_MAX_M, ZOOM_MIN_COBERTURA_WIFI, normalizarRadioSenal, crearCapaCoberturaWifi } from "./helper/capaCoberturaWifi"; // #2523, #2525, #2682
 import { CAPA_COBERTURA_VENDIBLE, COBERTURA_VENDIBLE_ENCENDIDA_POR_DEFECTO, RADIO_VENDIBLE_INICIAL_M, RADIO_VENDIBLE_MIN_M, RADIO_VENDIBLE_MAX_M, COLOR_COBERTURA_VENDIBLE, PANE_RELLENO_VENDIBLE, PANE_CONTORNO_VENDIBLE, PANE_RELLENO_OPACIDAD, CONTORNO_VENDIBLE, normalizarRadioVendible, centrosVendibles } from "./helper/capaCoberturaVendible"; // #2691
 import { CAPA_ZONA_COBERTURA, ZONA_COBERTURA_ENCENDIDA_POR_DEFECTO, estiloZona, zonasVisibles, zonasDeRutas, popupZona } from "./helper/capaZonaCobertura"; // #2529, #2684
 import { getZonasCobertura } from "./helper/zonas-cobertura-request"; // #2529
@@ -829,6 +819,7 @@ import {
     getNearestRoutePoint,
     getNearestCableEndpoint,
     setFlujoAnimadoConfig,
+    permisoDialog,
 } from "./helper/mapUtils";
 import * as mapaRedUtils from "./helper/mapUtils";
 
@@ -855,6 +846,7 @@ import {
     expandedNodes,
     tickedNodes,
     marcadosPorRuta,
+    clicsPropios,
     tocadasPorRuta,
     marcasLeidas,
     selectedNodeId,
@@ -873,13 +865,13 @@ import RevisionMediciones from "./components/RevisionMediciones.vue";
 import ZonasCoberturaAdmin from "./components/ZonasCoberturaAdmin.vue"; // #2529
 import { currentSearch } from "../../../hook/comunValues";
 import { fijarArbolPorDefecto, tienePosicion } from "./helper/arbolLigero";
-import { openElementSidePanel, registrarAlVolver, iniciarRecientes, sidePanelRecientes, volverElementSidePanel, closeElementSidePanel, sidePanelOpen, sidePanelHistorial, sidePanelAncho, sidePanelColapsado, fichaTapada } from "../../../composables/useElementSidePanel";
+import { openElementSidePanel, registrarAlVolver, iniciarRecientes, sidePanelRecientes, volverElementSidePanel, closeElementSidePanel, sidePanelOpen, sidePanelHistorial, sidePanelAncho, sidePanelColapsado, sidePanelFijada, fichaTapada } from "../../../composables/useElementSidePanel";
 import { anchoOcupado } from "../../../composables/fichaPanelEstado";
 import { crearGestorLamparas } from "./helper/lamparas";
 import BarraHerramientasMapa from "./components/BarraHerramientasMapa.vue"; // #2434
 import { contarCajas, avisoFiltroLibres, avisoVistaCajas, avisoArbolDerivado } from "./helper/avisosDatos"; // #2667
 import SelectorProyectoActivo from "./components/SelectorProyectoActivo.vue"; // #2535
-import { destinoDibujo, mensajeGuardado, MENSAJE_SIN_PROYECTO, BOTON_ELEGIR } from "./helper/proyectoActivo";
+import { destinoDibujo, mensajeGuardado, MENSAJE_SIN_PROYECTO, BOTON_ELEGIR, BOTON_VER_EN_ARBOL, ofrecerVerEnArbol, ramasDelNodo } from "./helper/proyectoActivo";
 import { getProyectoActivo, fijarProyectoActivo } from "./helper/proyecto-activo-request";
 import { montarRutasEncendidasMapa, elementosEncendidos, rutasListas, rutasCargando, puntosEncendidos, clientesEncendidos, hayRutasEncendidas, totalRutasEncendidas } from "../../../composables/useRutasEncendidasMapa"; // #1947
 import { conjuntoPermitido, estaPermitida, sincronizarMarcas, nodosPorMarcar, filtrarCobertura, filtrarCortes, filtrarSectores, atenuarCable, cableSoloPorRuta, filtroDeClientes, filtroDeCajas, filtroDeTroncales, visiblePorRutas, recordarElegido, leerSoloDeRutas, guardarSoloDeRutas } from "./helper/permitidoMapa"; // #2048
@@ -896,11 +888,6 @@ defineOptions({
 // MR flujo animado Fase 1a (item roadmap #9990752): feature flag del piloto de flujo
 // animado en los enlaces, leído en el Blade desde config('mapared.*') (OFF por default).
 const props = defineProps({
-    // #2434: config('mapared.barra_nueva'); apagado = el mapa se ve exactamente como siempre.
-    barraNuevaEnabled: {
-        type: Boolean,
-        default: false,
-    },
     // #2226: config('mapared.arbol.esqueleto'); cada navegador puede cambiarlo con ?arbol=ligero|completo.
     arbolEsqueleto: {
         type: Boolean,
@@ -956,13 +943,26 @@ const showDialog = ref(false);
 
 const $q = useQuasar();
 
-const splitterModel = ref(350);
+// #2696: el ancho del árbol elegido se recuerda por usuario (localStorage; el árbol minimizado, 0, no se guarda).
+const claveAnchoArbol = () => `mapared:arbol-ancho:${props.usuarioId ?? ""}`;
+const anchoArbolGuardado = () => {
+    try {
+        const n = Number(localStorage.getItem(claveAnchoArbol()));
+        return Number.isFinite(n) && n >= 250 && n <= 640 ? Math.round(n) : 350;
+    } catch (e) { return 350; }
+};
+const splitterModel = ref(anchoArbolGuardado());
 // #2136: `disable` apaga el arrastre del q-splitter (aplicaba el ancho en cada movimiento).
 const iniciarArrastreSeparador = separadorArrastrable(
     () => splitterModel.value,
     (ancho) => (splitterModel.value = ancho)
 );
-watch(splitterModel, () => nextTick(() => map?.invalidateSize()));
+watch(splitterModel, (ancho) => {
+    if (ancho >= 250) {
+        try { localStorage.setItem(claveAnchoArbol(), String(Math.round(ancho))); } catch (e) { /* sin persistencia */ }
+    }
+    // #2702: el tamaño del mapa lo recalcula un ResizeObserver al TERMINAR el cambio (ver vigilarTamanoMapa).
+});
 
 let map = null;
 
@@ -970,10 +970,25 @@ let map = null;
 // zoom) se encoge lo que ocupa la ficha y Leaflet recalcula su tamaño.
 const anchoVentana = ref(window.innerWidth);
 window.addEventListener("resize", () => (anchoVentana.value = window.innerWidth));
+// #2696: por defecto la ficha FLOTA sobre el mapa y no lo encoge; solo con «Fijar ficha» lo empuja.
 const fichaOcupa = computed(() =>
-    anchoOcupado({ abierta: sidePanelOpen.value, colapsada: sidePanelColapsado.value, ancho: sidePanelAncho.value }, anchoVentana.value)
+    !sidePanelFijada.value ? 0 : anchoOcupado({ abierta: sidePanelOpen.value, colapsada: sidePanelColapsado.value, ancho: sidePanelAncho.value }, anchoVentana.value)
 );
-watch(fichaOcupa, () => nextTick(() => map?.invalidateSize()));
+// #2702: invalidateSize una sola vez, cuando el contenedor deja de cambiar de tamaño (ficha, árbol,
+// barra, ventana o pantalla completa). Llamarlo a media transición dejaba mosaicos a medias (líneas blancas).
+let observadorTamanoMapa = null;
+let esperaTamanoMapa = null;
+const vigilarTamanoMapa = (el) => {
+    if (!el || typeof ResizeObserver === "undefined") return;
+    observadorTamanoMapa = new ResizeObserver(() => {
+        clearTimeout(esperaTamanoMapa);
+        esperaTamanoMapa = setTimeout(() => map?.invalidateSize(), 150);
+    });
+    observadorTamanoMapa.observe(el);
+};
+if (typeof ResizeObserver === "undefined") {
+    watch([splitterModel, fichaOcupa], () => nextTick(() => map?.invalidateSize()));
+}
 
 // === #1948 — encendido por grupos: solo montaje y eventos; la lógica vive en helper/arbolPintado.js ===
 let arbol1948Pintor = null;
@@ -993,15 +1008,8 @@ const arbol1948Apagar = ({ clave }) => {
 let trazoLayer = null;
 let lamparasGestor = null; // #1240: gestor de N lámparas
 let rutasEncendidas = null; // #1947
-// #2434: elección de barra recordada por usuario (solo cuenta si la clave de configuración está encendida).
-const claveBarraNueva = () => `mapared:barra-nueva:${props.usuarioId ?? ""}`;
-const barraNuevaOpcion = ref(false);
-try { barraNuevaOpcion.value = localStorage.getItem(claveBarraNueva()) === "1"; } catch (e) { /* sin persistencia */ }
-const barraNuevaActiva = computed(() => props.barraNuevaEnabled && barraNuevaOpcion.value);
-const cambiarBarraNueva = (v) => {
-    barraNuevaOpcion.value = !!v;
-    try { localStorage.setItem(claveBarraNueva(), v ? "1" : "0"); } catch (e) { /* sin persistencia */ }
-};
+// La barra nueva es la única barra del mapa (siempre activa).
+const barraNuevaActiva = computed(() => true);
 // #2436: árbol lateral minimizable + menú «Capas» (solo con la barra nueva activa; apagada = mapa de siempre).
 const arbolMin = computed(() => sidebarPlegado(splitterModel.value));
 let arbolAnchoPrevio = 350;
@@ -1264,7 +1272,7 @@ const CAPAS_MAPA_RED = [
     { key: "cortes", label: "Cortes de hilo", icon: "mdi-content-cut", dialogs: [] },
 ];
 
-const CAPA_ZOOM_MIN = { drops: 16, clientes: 17 };
+const CAPA_ZOOM_MIN = { drops: 16, clientes: 17, cobertura: ZOOM_MIN_COBERTURA_WIFI };
 
 const DIALOG_A_CAPA = CAPAS_MAPA_RED.reduce((acc, capa) => {
     capa.dialogs.forEach((d) => (acc[d] = capa.key));
@@ -1319,8 +1327,8 @@ const troncalesFiltradas = computed(() =>
         activo: soloDeRutas.value,
         hayRutas: hayRutasEncendidas.value,
         mostrarTodas: mostrarTodasTroncales.value && barraNuevaActiva.value,
-        // Las marcadas a mano en el árbol entran al filtro en ambas barras (la barra vieja no pasa marcados a visiblePorRutas).
-        elementos: [...elementosEncendidos.value, ...tickedNodes.value],
+        // Las troncales con clic propio en el árbol entran al filtro en ambas barras (la barra vieja no pasa marcados a visiblePorRutas).
+        elementos: [...elementosEncendidos.value, ...clicsPropios.value], // #2819: solo el clic propio, no rama/carpeta/sesión anterior
     })
 );
 const marcadosAMano = computed(() => (barraNuevaActiva.value ? new Set(tickedNodes.value) : new Set())); // #2500: con la barra vieja, como hoy
@@ -1705,45 +1713,32 @@ const detenerMonitorRendimientoFlujoAnimado = () => {
 // MR-26 Fase 4 (item roadmap #9990525) — capa "Cobertura Wi-Fi" (#2523) en vivo (Fase 1, #9990522). Se
 // refetch cada vez que se enciende el toggle (no se cachea) para que ocupar el último puerto
 // libre de una NAP la haga desaparecer al re-encender la capa (DoD del item padre #962).
-let coberturaDatos = null;
+// #2682: «Cobertura Wi-Fi» = señal de la ONU de cada cliente (la caja no emite Wi-Fi): un círculo con
+// degradado por cliente con ONU, en UN solo canvas. Se pide al encenderla; respeta «Solo de rutas
+// encendidas» (clientesFiltrados) y el «Radio de señal (m)» (#2525). La de por caja es «Cobertura vendible».
+let coberturaWifiPuntos = [];
 // #2525: radio de dibujo propio («Radio de señal (m)»), no el de la consulta vendible.
 const radioSenalM = ref(RADIO_SENAL_INICIAL_M);
-const cargarCapaCobertura = async () => {
-    coberturaDatos = null;
-    coberturaLayer?.clearLayers();
-    coberturaDatos = await getCoberturaCapa();
-    pintarCobertura();
-};
 const pintarCobertura = () => {
-    if (!coberturaLayer || !capasEncendidas.cobertura) {
-        return;
-    }
-    coberturaLayer.clearLayers();
-    const features = filtrarCobertura(coberturaDatos?.features, permitidos.value);
-    // #2525: un círculo en el centro de cada NAP con el radio visual, ignorando el radio del polígono.
-    features.forEach((feature) => {
-        const centro = centroDeCobertura(feature);
-        if (!centro) return;
-        const { nombre, puertos_libres } = feature.properties ?? {};
-        L.circle([centro.lat, centro.lng], {
-            radius: radioSenalM.value,
-            color: COLOR_COBERTURA_WIFI,
-            weight: 1,
-            fillColor: COLOR_COBERTURA_WIFI,
-            fillOpacity: 0.15,
-        })
-            .bindPopup(`<b>${nombre ?? "Caja de servicio"}</b><br>Puertos libres: ${puertos_libres ?? "?"}`)
-            .addTo(coberturaLayer);
-    });
+    coberturaLayer?.setDatos({ puntos: coberturaWifiPuntos, filtro: clientesFiltrados.value ?? null, radio: radioSenalM.value });
 };
+const cargarCapaCobertura = async () => {
+    if (!map) return;
+    if (!coberturaLayer) coberturaLayer = crearCapaCoberturaWifi(L);
+    if (!map.hasLayer(coberturaLayer)) coberturaLayer.addTo(map);
+    const data = await getCoberturaWifi();
+    coberturaWifiPuntos = data?.puntos ?? [];
+    if (capasEncendidas.cobertura) pintarCobertura();
+};
+watch([clientesFiltrados, radioSenalM], pintarCobertura);
 
 watch(
     () => capasEncendidas.cobertura,
     (encendida) => {
         if (encendida) {
             cargarCapaCobertura();
-        } else if (coberturaLayer) {
-            coberturaLayer.clearLayers();
+        } else if (coberturaLayer && map?.hasLayer(coberturaLayer)) {
+            map.removeLayer(coberturaLayer);
         }
     }
 );
@@ -2113,6 +2108,7 @@ const initMap = async () => {
         maxZoom: 19,
         zoomControl: false,
     });
+    vigilarTamanoMapa(map.getContainer()); // #2702
 
     const lastZoom = getFromLocalStorage("map-zoom");
     const mapCenter = getFromLocalStorage("map-center");
@@ -2169,7 +2165,7 @@ const initMap = async () => {
 
     // MR-26 Fase 4 (#9990525): capa de cobertura comercial, controlada por el checkbox
     // "Cobertura Wi-Fi" del panel propio (capas-panel), no por este control nativo de Leaflet.
-    coberturaLayer = L.layerGroup().addTo(map);
+    coberturaLayer = null;
     if (capasEncendidas.cobertura) {
         cargarCapaCobertura();
     }
@@ -2886,9 +2882,9 @@ const initMap = async () => {
         ],
     }).addTo(map);
 
-    // #2439: «Ducto y túnel» — solo con la barra nueva (MAPARED_BARRA_NUEVA). Reusa el modo de
+    // #2439: «Ducto y túnel». Reusa el modo de
     // dibujo del cable (clics, snap, doble clic) con tipoCableDibujo="ducto"; sin hilos.
-    if (props.barraNuevaEnabled) {
+    {
         ductoBtn = L.easyButton({
             states: [
                 {
@@ -2925,13 +2921,13 @@ const initMap = async () => {
 
         // #2440: «Borrar dibujo» — se elige un elemento dibujado, pide confirmación y borra con el
         // MISMO endpoint y permiso `maps_<dialog>_remove` del menú «Eliminar». El borrado es duro
-        // (sin soft-delete), por eso no hay «Deshacer».
+        // (sin soft-delete); #2657: para dibujos sin conexiones se guarda una copia y se ofrece «Deshacer».
         const alClicBorrar = async (e) => {
             const layer = e.target;
             const obj = layer?.properties;
             if (!obj || obj.dialog === "client") return;
             L.DomEvent.stopPropagation(e);
-            if (!permissons.data.canView(`maps_${obj.dialog}_remove`)) {
+            if (!permissons.data.canView(mapaRedUtils.permisoDialog(obj.dialog, "remove"))) {
                 message("No tienes permiso para eliminar este elemento", "warning");
                 return;
             }
@@ -2947,6 +2943,7 @@ const initMap = async () => {
                 target: isFullScreen.value ? "#map" : "body",
             });
             if (!r.isConfirmed) return;
+            const copia = copiaParaDeshacer(obj);
             const data = await destroyObject(obj);
             if (!data) {
                 message("No se ha podido eliminar este objeto", "error");
@@ -2954,7 +2951,7 @@ const initMap = async () => {
             }
             removeLayerByKey(obj.key);
             deleteNode(obj.key);
-            message("Objeto eliminado correctamente", "success");
+            avisarBorradoConDeshacer(copia);
         };
         const engancharBorrar = (on) => {
             capasDibujadas.eachLayer((l) => {
@@ -2962,7 +2959,10 @@ const initMap = async () => {
                 if (on) l.on("click", alClicBorrar);
             });
         };
+        // #2657: id fijo para que la barra nueva lo encuentre (antes no estaba en su catálogo y no se veía).
+        const avisarBorrado = (on) => window.dispatchEvent(new CustomEvent("mapared:borrar-dibujo", { detail: on }));
         L.easyButton({
+            id: "mapared-borrar-dibujo",
             states: [
                 {
                     stateName: "borrar-apagado",
@@ -2972,6 +2972,7 @@ const initMap = async () => {
                         engancharBorrar(true);
                         message("Haz clic en el elemento que quieres borrar", "info");
                         btn.state("borrar-encendido");
+                        avisarBorrado(true);
                     },
                 },
                 {
@@ -2981,6 +2982,7 @@ const initMap = async () => {
                     onClick: function (btn) {
                         engancharBorrar(false);
                         btn.state("borrar-apagado");
+                        avisarBorrado(false);
                     },
                 },
             ],
@@ -3150,12 +3152,15 @@ const initMap = async () => {
 // no dejarlo corriendo de fondo sin el contenedor del mapa vivo.
 onBeforeUnmount(() => {
     arbol1948Pintor?.destruir(); // #1948
+    observadorTamanoMapa?.disconnect(); // #2702
+    clearTimeout(esperaTamanoMapa);
     usarEstadoMapa(null); // #1850: vuelve al estado por defecto (maps/*)
     window.removeEventListener("keydown", atajosTeclado);
     window.removeEventListener("mapared:lampara", encenderLampara);
     window.removeEventListener("mapared:vista-previa-troncal", vistaPreviaTroncal);
     vistaTroncalLayer?.remove();
     window.removeEventListener("mapared:caja-servicio", abrirCajaServicio);
+    window.removeEventListener("mapared:dibujo-restaurado", alRestaurarDibujo);
     window.removeEventListener("mapared:lampara-puerto", alternarLamparaPuerto);
     window.removeEventListener("mapared:ficha-puerto-pon", abrirFichaPuertoPon);
     window.removeEventListener("mapared:ver-en-mapa", verEnMapa);
@@ -3855,6 +3860,16 @@ const vistaPreviaTroncal = (ev) => {
 };
 window.addEventListener("mapared:vista-previa-troncal", vistaPreviaTroncal);
 
+// #2657: «Deshacer» de un borrado volvió a crear el elemento: se pone en el árbol y se pinta,
+// igual que un alta (onDialogHide).
+const alRestaurarDibujo = (ev) => {
+    const nuevo = ev?.detail;
+    if (!nuevo?.key) return;
+    marcarEnArbol(nuevo);
+    drawLayers([nuevo]);
+};
+window.addEventListener("mapared:dibujo-restaurado", alRestaurarDibujo);
+
 // #1697 (Caja de servicio · S2): abre la ventana nueva por evento, como la ficha del puerto PON.
 // detail: { layerId, clienteId?, volverUrl?, modelo? } — `modelo` permite validar con datos en memoria.
 const cajaServicio = reactive({ objeto: null, modelo: null, clienteId: null, volverUrl: null });
@@ -4178,6 +4193,8 @@ const abrirNodoPorClave = async (pedido) => {
         currentObject.value = nodo;
         dialogs.value[`${nodo.dialog}_config`] = true;
     }
+    // #2696: con la ficha flotante, el mapa se centra PRIMERO y la ficha aparece después.
+    if (punto && !sidePanelFijada.value) await new Promise((r) => setTimeout(r, 350));
     openElementSidePanel(nodo);
     if (pedido.tipo === "caja") verRutaLuz("caja", pedido.id, true); // #1966: sin toast al abrir una caja sin ruta
 };
@@ -4230,6 +4247,17 @@ const onRealoadedProject = (list) => {
     projects.value = list;
 };
 
+// #2725: abre las ramas hasta el elemento, lo selecciona y lo deja a la vista (el scroll lo hace ProjectsComponent).
+const verEnArbol = (key) => {
+    if (!getNodeByKey(key)) {
+        message("El elemento no se encontró en el árbol; actualízalo", "warning");
+        return;
+    }
+    expandedNodes.value = [...new Set([...expandedNodes.value, ...ramasDelNodo(key, getNodeByKey)])];
+    if (arbolMin.value) alternarArbol();
+    nodoEncontrado.value = { key };
+};
+
 const onCreatedObject = (obj, assiggned_routes = [], textoGenerico = null) => {
     currentNode.value = obj;
     // #2703: tras el alta el árbol abre solo la rama del elemento nuevo (la del proyecto activo), lo lleva
@@ -4239,7 +4267,9 @@ const onCreatedObject = (obj, assiggned_routes = [], textoGenerico = null) => {
     });
     // #2535/#2724: un solo aviso de alta — dónde quedó guardado si hay proyecto; si no, el texto del formulario.
     const aviso = mensajeGuardado(currentProject.value) ?? textoGenerico;
-    if (aviso) message(aviso);
+    // #2725: con proyecto, el aviso ofrece «Ver en el árbol».
+    const accion = ofrecerVerEnArbol(currentProject.value, obj) ? { texto: BOTON_VER_EN_ARBOL, alHacer: () => verEnArbol(obj.key) } : null;
+    if (aviso) message(aviso, "success", accion);
     assiggned_routes.forEach((r) => {
         let key = `layer-${r.route}`;
         const node = getNodeByKey(key);
@@ -4321,7 +4351,8 @@ const onNewComponent = (project, type) => {
 const onEditComponent = async (object) => {
     if (!(await conDatos(object))) return;
     currentObject.value = object;
-    dialogs.value[object.dialog] = true;
+    // #2704: los tipos con pantalla nueva abren SIEMPRE «Configurar» (igual que el doble clic), no el diálogo viejo.
+    dialogs.value[`${object.dialog}${["site", "cupboard", "service_box", "junction_box"].includes(object.dialog) ? "_config" : ""}`] = true;
 };
 
 const onDestroyComponent = (object) => {
@@ -5072,6 +5103,17 @@ const toKmlColor = (hexColor, opacity = 1) => {
 #fullscreen-map .q-splitter__before {
     z-index: 1;
 }
+/* #2702: el árbol conserva el ancho que eligió el usuario (splitterModel) pase lo que pase en el mapa:
+   abrir la ficha, la barra o un alta solo le quitan espacio al MAPA. El q-splitter es `.row` y el
+   Bootstrap global (.row > *, .col) mete width/flex propios: se fijan aquí para los dos paneles. */
+#fullscreen-map > .q-splitter > .q-splitter__before {
+    flex: 0 0 auto !important;
+}
+#fullscreen-map > .q-splitter > .q-splitter__after {
+    flex: 1 1 0% !important;
+    width: auto !important;
+    min-width: 0 !important;
+}
 /* #2136: línea arrastrable (el q-splitter va con `disable`, que quita el cursor). */
 #fullscreen-map > .q-splitter > .q-splitter__separator {
     cursor: col-resize;
@@ -5083,6 +5125,18 @@ const toKmlColor = (hexColor, opacity = 1) => {
 #fullscreen-map > .q-splitter.mapared-splitter--sin-panel > .q-splitter__separator {
     display: none;
     pointer-events: none;
+}
+/* #2728: área de agarre invisible de 18 px (8 visibles + 5 a cada lado) sin cambiar el ancho que se
+   ve. El separador ya va encima de los dos paneles (z-index 1 de Quasar), y el puntero sobre el
+   ::before cae en el propio separador, así que `separadorArrastrable` lo reconoce igual. */
+#fullscreen-map > .q-splitter > .q-splitter__separator::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: -5px;
+    right: -5px;
+    cursor: col-resize;
 }
 #fullscreen-map > .q-splitter > .mapared-separador--arrastrando {
     background-color: var(--q-primary);

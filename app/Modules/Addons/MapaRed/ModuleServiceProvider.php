@@ -13,6 +13,7 @@ use App\Modules\Addons\MapaRed\Console\ConciliarNomenclaturaCommand;
 use App\Modules\Addons\MapaRed\Console\CadenaLuzAuditarCommand;
 use App\Modules\Addons\MapaRed\Console\CajasQrCommand;
 use App\Modules\Addons\MapaRed\Console\DisposicionReconfigurarCommand;
+use App\Modules\Addons\MapaRed\Console\ReacomodarURackCommand;
 use App\Modules\Addons\MapaRed\Console\DisposicionInventarioCommand;
 use App\Modules\Addons\MapaRed\Console\DiagnosticoRacksCommand;
 use App\Modules\Addons\MapaRed\Console\EntradasCablesBackfillCommand;
@@ -27,6 +28,8 @@ use App\Modules\Addons\MapaRed\Console\SoloProyectosARedPlanCommand;
 use App\Modules\Addons\MapaRed\Console\NomenclaturaAuditarCommand;
 use App\Modules\Addons\MapaRed\Console\LuzEsperadaVsRealCommand;
 use App\Modules\Addons\MapaRed\Console\ValidarPresupuestoOpticoCommand;
+use App\Modules\Addons\MapaRed\Console\UnionesSinDatoCommand;
+use App\Modules\Addons\MapaRed\Console\CompletarCortesR3Command;
 use App\Modules\Addons\MapaRed\Models\MapaRedEmpalme;
 use App\Modules\Addons\MapaRed\Models\MapaRedHistorial;
 use App\Modules\Addons\MapaRed\Models\MapaRedLayer;
@@ -116,12 +119,17 @@ class ModuleServiceProvider extends BaseModuleServiceProvider
                 RevertirLigadoClientesCommand::class, // #2391
                 AnotarDuenoCatalogoCommand::class, // #2392
                 DisposicionReconfigurarCommand::class,
+                \App\Modules\Addons\MapaRed\Console\EntradasDistanciaRecalcularCommand::class, // #2791
+                \App\Modules\Addons\MapaRed\Console\ProyectosARedCommand::class, // #2859
+                ReacomodarURackCommand::class,
                 DisposicionInventarioCommand::class, // #1667
                 DiagnosticoRacksCommand::class, // #1714
                 EntradasCablesBackfillCommand::class, // #1976
                 EntradasUnirCommand::class, // #1991
                 ValidarPresupuestoOpticoCommand::class,
                 LuzEsperadaVsRealCommand::class,
+                UnionesSinDatoCommand::class, // #2056
+                CompletarCortesR3Command::class, // #2089
                 CadenaLuzAuditarCommand::class,
             ]);
         }

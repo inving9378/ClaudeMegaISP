@@ -3,6 +3,7 @@
 namespace App\Modules\Addons\MapaRed\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Modules\Addons\MapaRed\Services\PotenciaCajaCalculoService;
 use App\Modules\Addons\MapaRed\Services\PotenciaCajaService;
 use Illuminate\Http\Request;
 
@@ -18,6 +19,12 @@ class PotenciaCajaController extends Controller
         return response()->json(
             $this->service->calcular($layerId, !$request->boolean('sin_vivo'))
         );
+    }
+
+    /** Item #2809 — esperada (con desglose), real, diferencia, semáforo y faltantes. Solo lectura. */
+    public function calculo(PotenciaCajaCalculoService $calculo, int $layerId)
+    {
+        return response()->json($calculo->calcular($layerId));
     }
 
     public function corregirInicial(Request $request, int $portId)

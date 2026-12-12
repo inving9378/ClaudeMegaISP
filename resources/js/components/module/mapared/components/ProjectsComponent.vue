@@ -177,6 +177,16 @@
         >
             <q-tooltip>Quita las marcas del árbol. No apaga las rutas encendidas.</q-tooltip>
         </q-btn>
+        <q-btn
+            flat
+            dense
+            no-caps
+            size="sm"
+            :icon="arbolCompacto ? 'unfold_more' : 'unfold_less'"
+            :label="arbolCompacto ? 'Árbol normal' : 'Compactar árbol'"
+            :aria-pressed="arbolCompacto ? 'true' : 'false'"
+            @click="alternarCompacto"
+        />
     </div>
 
     <div v-if="caminoDestino" class="mapared-migaja" :class="{ 'mapared-migaja--oscuro': darkMode }">
@@ -194,6 +204,7 @@
     </div>
 
     <q-virtual-scroll
+        :class="{ 'mapared-arbol--compacto': arbolCompacto }"
         style="max-height: 76vh"
         :items="treeData"
         separator
@@ -258,9 +269,9 @@
                         />
                     </q-item-section>
                     <q-item-section>
-                        <q-item-label lines="1" class="q-ml-sm">
+                        <q-item-label lines="1" class="q-ml-sm" :title="prop.node.name ?? prop.node.text_node ?? prop.node.text">
                             <span :class="{ 'mapared-coincidencia': filtro?.claves.has(prop.node.key) }">
-                                {{ prop.node.name }}
+                                {{ prop.node.name ?? prop.node.text_node ?? prop.node.text }}
                             </span>
                         </q-item-label>
                     </q-item-section>
@@ -280,6 +291,15 @@
                     >
                         <q-badge outline color="amber-9" class="marca-por-ruta">
                             por ruta encendida
+                        </q-badge>
+                    </q-item-section>
+                    <q-item-section
+                        side
+                        style="padding-left: 2px !important"
+                        v-if="rotuloOrigenTroncal(prop.node)"
+                    >
+                        <q-badge outline color="grey-8" class="marca-a-mano" title="Esta troncal está marcada pero no se dibuja mientras «Solo de rutas encendidas» esté activa; marca su casilla o apaga la casilla para verla.">
+                            {{ rotuloOrigenTroncal(prop.node) }}
                         </q-badge>
                     </q-item-section>
                     <q-item-section
@@ -417,6 +437,29 @@
                         side
                         style="padding-left: 2px !important"
                         v-if="
+                            prop.node.dialog === 'folder' &&
+                            prop.node.id !== null &&
+                            prop.node.key !== 'project-root' &&
+                            permissons.data.canView(`mapa_red_view`)
+                        "
+                    >
+                        <q-btn
+                            icon="mdi-file-excel-outline"
+                            size="sm"
+                            flat
+                            dense
+                            color="primary"
+                            @click.stop="descargarMateriales(prop.node)"
+                            ><q-tooltip class="bg-primary" :offset="[10, 10]">
+                                Descargar materiales (Excel)
+                            </q-tooltip></q-btn
+                        >
+                    </q-item-section>
+                    <q-item-section
+                        avatar
+                        side
+                        style="padding-left: 2px !important"
+                        v-if="
                             (prop.node.classification === 'project' ||
                                 prop.node.classification === 'network') &&
                             permissons.data.canView(
@@ -516,6 +559,76 @@
                             </q-menu>
                         </q-btn>
                     </q-item-section>
+                    <!-- #2704: menú propio del elemento (clic derecho) -->
+                    <q-menu
+                        v-if="prop.node.id !== null && prop.node.key !== 'root-node'"
+                        context-menu
+                        touch-position
+                        auto-close
+                        class="menu-elemento-arbol"
+                    >
+                        <q-list dense style="min-width: 220px">
+                            <q-item
+                                v-if="tienePosicion(prop.node)"
+                                clickable
+                                @click="showOnMap(prop.node)"
+                            >
+                                <q-item-section avatar><q-icon size="xs" name="mdi-crosshairs-gps" /></q-item-section>
+                                <q-item-section>Ir al mapa</q-item-section>
+                            </q-item>
+                            <q-item
+                                v-if="prop.node.dialog"
+                                clickable
+                                :disable="!puedeEditarNodo(prop.node) || hasLayerEdit"
+                                @click="editNode(prop.node)"
+                            >
+                                <q-item-section avatar><q-icon size="xs" name="mdi-pencil-outline" /></q-item-section>
+                                <q-item-section>
+                                    <q-item-label>{{ tienePosicion(prop.node) ? "Editar" : "Renombrar" }}</q-item-label>
+                                    <q-item-label caption v-if="!puedeEditarNodo(prop.node)">Sin permiso para editar</q-item-label>
+                                </q-item-section>
+                            </q-item>
+                            <q-item
+                                v-if="!tienePosicion(prop.node) && !prop.node.is_layer && permissons.data.canView('maps_folder_add')"
+                                clickable
+                                :disable="hasLayerEdit"
+                                @click="onNewComponent(prop.node, { dialog: 'folder' })"
+                            >
+                                <q-item-section avatar><q-icon size="xs" name="mdi-folder-plus-outline" /></q-item-section>
+                                <q-item-section>Nueva subcarpeta</q-item-section>
+                            </q-item>
+                            <q-item
+                                v-if="puedeMoverNodo(prop.node)"
+                                clickable
+                                :disable="hasLayerEdit"
+                                @click="abrirMoverNodo(prop.node)"
+                            >
+                                <q-item-section avatar><q-icon size="xs" name="mdi-folder-move-outline" /></q-item-section>
+                                <q-item-section>Mover a otra carpeta</q-item-section>
+                            </q-item>
+                            <q-item v-if="tieneRama(prop.node)" clickable @click="onEncenderRama(prop.node)">
+                                <q-item-section avatar><q-icon size="xs" name="mdi-file-tree" /></q-item-section>
+                                <q-item-section>Encender rama</q-item-section>
+                            </q-item>
+                            <q-item
+                                v-if="tieneRama(prop.node)"
+                                clickable
+                                :disable="!ramaEncendida(prop.node)"
+                                @click="onApagarRama(prop.node)"
+                            >
+                                <q-item-section avatar><q-icon size="xs" name="mdi-file-tree-outline" /></q-item-section>
+                                <q-item-section>Apagar rama</q-item-section>
+                            </q-item>
+                            <q-item
+                                v-if="prop.node.dialog && prop.node.dialog !== 'client' && enlaceNodo(origenUrl, prop.node)"
+                                clickable
+                                @click="copiarEnlaceNodo(prop.node)"
+                            >
+                                <q-item-section avatar><q-icon size="xs" name="mdi-link-variant" /></q-item-section>
+                                <q-item-section>Copiar enlace</q-item-section>
+                            </q-item>
+                        </q-list>
+                    </q-menu>
                     <div
                         v-if="isDropTarget(prop.node, 'child')"
                         class="drop-indicator drop-indicator-child"
@@ -572,8 +685,8 @@
                             />
                         </q-item-section>
                         <q-item-section>
-                            <q-item-label lines="1">
-                                {{ prop.node.name }}
+                            <q-item-label lines="1" :title="prop.node.name ?? prop.node.text_node ?? prop.node.text">
+                                {{ prop.node.name ?? prop.node.text_node ?? prop.node.text }}
                             </q-item-label>
                         </q-item-section>
                         <q-item-section
@@ -669,6 +782,39 @@
         @imported="onImportedKml"
     />
 
+    <!-- #2793: selector de carpeta destino para «Mover a otra carpeta» -->
+    <q-dialog v-model="moverDialog">
+        <q-card style="min-width: 340px; max-width: 90vw">
+            <q-card-section class="text-subtitle1">
+                Mover «{{ moverNodo?.text_node }}» a…
+            </q-card-section>
+            <q-card-section class="q-pt-none" style="max-height: 50vh; overflow: auto">
+                <q-list dense separator>
+                    <q-item
+                        v-for="d in moverDestinos"
+                        :key="d.key"
+                        clickable
+                        :active="moverDestino === d.key"
+                        @click="moverDestino = d.key"
+                    >
+                        <q-item-section :style="{ paddingLeft: d.nivel * 16 + 'px' }">
+                            <q-item-label>
+                                <q-icon size="xs" name="mdi-folder-outline" class="q-mr-xs" />{{ d.nombre }}
+                            </q-item-label>
+                        </q-item-section>
+                    </q-item>
+                    <q-item v-if="!moverDestinos.length">
+                        <q-item-section class="text-grey">No hay otra carpeta disponible.</q-item-section>
+                    </q-item>
+                </q-list>
+            </q-card-section>
+            <q-card-actions align="right">
+                <q-btn flat label="Cancelar" v-close-popup />
+                <q-btn color="primary" label="Mover" :disable="moverDestino === null" @click="confirmarMoverNodo" />
+            </q-card-actions>
+        </q-card>
+    </q-dialog>
+
     <import-csv-wizard
         v-model="showImportCsvWizard"
         :project-id="nodeUploadKmz ? nodeUploadKmz.id : null"
@@ -692,9 +838,12 @@ import {
     zonaActiva,
     getEsqueleto,
 } from "../helper/request";
+import { copiaParaDeshacer, avisarBorradoConDeshacer } from "../helper/deshacerBorrado";
 import { arbolLigeroActivo, tienePosicion } from "../helper/arbolLigero";
 import { message } from "../../../../helpers/toastMsg";
 import { menuOptions, hasLayerEdit, currentMarker } from "../helper/mapUtils";
+import { enlaceNodo } from "../helper/enlaceNodo";
+import { copiarEnlaceNodo } from "../helper/copiarEnlaceNodo";
 import ElementSidePanel from "./others/ElementSidePanel.vue";
 import BuscadorMapaRed from "./BuscadorMapaRed.vue";
 import ImportKmlWizard from "./ImportKmlWizard.vue";
@@ -725,11 +874,12 @@ import {
     deriveThreeLevelTree,
     arbolDerivadoVisible,
     marcadosPorRuta,
+    clicsPropios,
     ramasEncendidas,
     nodoEncontrado,
 } from "../../../../composables/useNodeMap";
-import { hojasDeRama, encenderRama, apagarRama, marcadaAMano } from "../helper/permitidoMapa"; // #2048
-import { hayRutasEncendidas } from "../../../../composables/useRutasEncendidasMapa"; // #2508
+import { hojasDeRama, encenderRama, apagarRama, marcadaAMano, rotuloDeTroncal } from "../helper/permitidoMapa"; // #2048
+import { hayRutasEncendidas, elementosEncendidos } from "../../../../composables/useRutasEncendidasMapa"; // #2508
 import { consultaValida } from "../helper/buscadorArbol";
 import { filtrarArbol, resumenCoincidencias, memoriaDeRamas } from "../helper/filtroArbol"; // #2096
 import { textoMarcados, pideConfirmacion, sinMarcas } from "../helper/marcasArbol"; // #2338
@@ -773,6 +923,13 @@ const excludes = [
 
 const kmzFile = ref(null);
 const treeRef = ref(null);
+// #2696: árbol compacto (valor inicial) o normal; se recuerda por navegador.
+const CLAVE_COMPACTO = "mapared.arbol.compacto";
+const arbolCompacto = ref(localStorage.getItem(CLAVE_COMPACTO) !== "0");
+const alternarCompacto = () => {
+    arbolCompacto.value = !arbolCompacto.value;
+    localStorage.setItem(CLAVE_COMPACTO, arbolCompacto.value ? "1" : "0");
+};
 const dialog = ref(false);
 const loading = ref(false);
 const project = ref(null);
@@ -835,19 +992,26 @@ const aplicarFiltro = () => {
         : memoria.limpiar(expandedNodes.value);
 };
 
-const filtrarConEspera = debounce(async () => {
-    // Con el árbol por ramas hace falta tenerlo completo para buscar en todo.
+// #2814: el árbol completo (miles de nodos, varios MB) NO se baja mientras se escribe: competía con la
+// petición de búsqueda y congelaba el navegador (ruedita girando). Primero se filtra lo ya cargado (barato)
+// y, solo cuando se deja de escribir un rato, se completa el árbol y se reaplica el filtro.
+const ESPERA_ARBOL_COMPLETO_MS = 1500;
+const filtrarConEspera = debounce(() => aplicarFiltro(), ESPERA_FILTRO_MS);
+const completarYFiltrar = debounce(async () => {
+    if (!consultaValida(textoBusqueda.value)) return;
     await asegurarArbolCompleto().catch(() => {});
-    aplicarFiltro();
-}, ESPERA_FILTRO_MS);
+    if (consultaValida(textoBusqueda.value)) aplicarFiltro();
+}, ESPERA_ARBOL_COMPLETO_MS);
 
 const onBuscadorTexto = (texto) => {
     textoBusqueda.value = texto;
     if (consultaValida(texto)) {
         filtrarConEspera();
+        completarYFiltrar();
         return;
     }
     filtrarConEspera.cancel();
+    completarYFiltrar.cancel();
     aplicarFiltro();
 };
 
@@ -1022,11 +1186,25 @@ watch(
 const clavesPorRuta = computed(() => new Set(marcadosPorRuta.value));
 // #2508 — «marcada a mano»: con rutas encendidas, lo marcado por la persona (no por la ruta) que se dibuja fuera de ella.
 const clavesMarcadas = computed(() => new Set(tickedNodes.value));
+const clavesClics = computed(() => new Set(clicsPropios.value));
 const esMarcadaAMano = (node) =>
-    marcadaAMano(node, { marcados: clavesMarcadas.value, porRuta: clavesPorRuta.value, hayRutas: hayRutasEncendidas.value });
+    marcadaAMano(node, { marcados: clavesMarcadas.value, porRuta: clavesPorRuta.value, hayRutas: hayRutasEncendidas.value, clics: clavesClics.value });
+// #2819 — troncal marcada fuera de las rutas encendidas: «por rama», «de otra ruta encendida», «de otra sesión» (no se dibuja con la casilla activa).
+const clavesEnRama = computed(() => new Set(Object.values(ramasEncendidas.value).flat()));
+const rotuloOrigenTroncal = (node) => {
+    if (esMarcadaAMano(node)) return null; // ya lleva «marcada a mano»
+    return rotuloDeTroncal(node, {
+        marcados: clavesMarcadas.value, enRuta: new Set(elementosEncendidos.value), clics: clavesClics.value,
+        enRama: clavesEnRama.value, porRuta: clavesPorRuta.value, hayRutas: hayRutasEncendidas.value,
+    });
+};
 const ramaOcupada = ref(null);
 const ramaDe = (node) =>
     node.dialog === "site" ? nodeMap.value[node.parent_key] : nodeMap.value[node.key];
+// #2812: el Excel de materiales (cables y cajas) del proyecto; la ruta ya existe y exige mapa_red_view.
+const descargarMateriales = (node) => {
+    window.location.href = `/mapa-red/api/projects/${node.id}/export/bom`;
+};
 const tieneRama = (node) => node.dialog === "site" || (!tienePosicion(node) && !node.is_layer);
 const ramaEncendida = (node) => !!ramasEncendidas.value[ramaDe(node)?.key];
 
@@ -1071,6 +1249,10 @@ const desmarcarTodo = () => {
     ramasEncendidas.value = limpio.ramas;
     marcadosPorRuta.value = limpio.porRuta;
     tickedNodes.value = limpio.marcados;
+    // #2820 — se escribe ya, sin esperar a los watch: un F5 justo después no revive marcas recordadas de otras listas.
+    setToLocalStorage("tickeds-nodes", limpio.marcados);
+    setToLocalStorage("tickeds-por-ruta", limpio.porRuta);
+    setToLocalStorage("ramas-encendidas", limpio.ramas);
 };
 
 const onDesmarcarTodo = async () => {
@@ -1370,6 +1552,57 @@ const removeNodeFromTree = (key, nodes) => {
     return false;
 };
 
+// #2704: permiso de edición del elemento (carpetas: maps_folder_edit); sin él la opción sale desactivada con motivo.
+const origenUrl = location.origin;
+const puedeEditarNodo = (node) =>
+    props.permissons.data.canView(`maps_${node.dialog}_edit`) || (!tienePosicion(node) && props.permissons.data.canView("maps_folder_edit"));
+
+// #2793: «Mover a otra carpeta» (menú de clic derecho). Mismo endpoint y permiso (carpeta-edit) que el arrastre.
+const moverDialog = ref(false);
+const moverNodo = ref(null);
+const moverDestino = ref(null);
+const puedeMoverNodo = (node) =>
+    node.dialog && node.id !== null && props.permissons.data.canView("maps_folder_edit") && puedeEditarNodo(node);
+const moverDestinos = computed(() => {
+    const nodo = moverNodo.value;
+    if (!nodo) return [];
+    const out = [];
+    const recorrer = (nodes, nivel) => {
+        for (const n of nodes || []) {
+            // sin el propio nodo ni sus descendientes (evita ciclos); solo carpetas reales
+            if (n.key === nodo.key) continue;
+            if (n.id !== null && n.id !== undefined && !tienePosicion(n) && !n.is_layer && n.key !== "root-node") {
+                if (n.key !== nodo.parent_key) out.push({ key: n.key, nombre: n.text_node ?? n.name ?? String(n.key), nivel });
+            }
+            recorrer(n.children, nivel + 1);
+        }
+    };
+    recorrer(treeData.value, 0);
+    return out;
+});
+const abrirMoverNodo = (node) => {
+    moverNodo.value = node;
+    moverDestino.value = null;
+    moverDialog.value = true;
+};
+const confirmarMoverNodo = () => {
+    const nodeToMove = moverNodo.value;
+    const target = moverDestino.value !== null ? treeRef.value.getNodeByKey(moverDestino.value) : null;
+    if (!nodeToMove || !target || target.key === nodeToMove.key || isDescendant(nodeToMove, target)) {
+        message("Destino no válido.", "error");
+        return;
+    }
+    moverDialog.value = false;
+    removeNodeFromTree(nodeToMove.key, treeData.value);
+    if (!target.children) target.children = [];
+    target.children.push(nodeToMove);
+    const posL = [];
+    const posF = [];
+    target.children.forEach((n, i) => (tienePosicion(n) ? posL : posF).push({ id: n.id, level: i }));
+    moveNode(nodeToMove, target, { layers: posL, folders: posF });
+    treeData.value = [...treeData.value];
+};
+
 const editNode = (node) => {
     if (tienePosicion(node)) {
         treeRef.value.setTicked([node.key], true);
@@ -1493,6 +1726,8 @@ const deleteObject = (node) => {
         if (result.isConfirmed) {
             keyId.value = node.key;
             loading.value = true;
+            // #2657: copia para «Deshacer» (solo dibujos sin conexiones; el resto, solo confirmación).
+            const copia = node.is_layer ? copiaParaDeshacer(node) : null;
             let object = await destroyObject(node);
             loading.value = false;
             if (object) {
@@ -1502,7 +1737,7 @@ const deleteObject = (node) => {
                     deleteNode(node.key);
                 }
                 emits("destroy-component", node);
-                message("Objeto eliminado correctamente", "success");
+                avisarBorradoConDeshacer(copia);
             } else {
                 message("No se ha podido eliminar este objeto", "error");
             }
@@ -1679,6 +1914,14 @@ const isDropTarget = (node, position) => {
 }
 i.q-tree__arrow {
     margin-right: 15px;
+}
+/* #2696: árbol compacto — sangría de 12 px por nivel, filas bajas, 13 px, nombres con puntos suspensivos. */
+.mapared-arbol--compacto {
+    font-size: 13px;
+    .q-tree__node-header { padding: 0 2px; min-height: 24px; margin-top: 0; }
+    .q-tree__children { padding-left: 12px; }
+    i.q-tree__arrow { margin-right: 4px; font-size: 16px; }
+    .q-tree__node-header-content { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 .q-tree__node--selected {
     background: #eeeeee !important;

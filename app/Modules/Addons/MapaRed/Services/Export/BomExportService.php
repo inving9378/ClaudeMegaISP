@@ -4,6 +4,8 @@ namespace App\Modules\Addons\MapaRed\Services\Export;
 
 use App\Modules\Addons\MapaRed\Models\MapaRedProyect;
 use App\Modules\Addons\MapaRed\Models\MapaRedTipoCable;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * MR-25 Fase 4 (item roadmap #9990445) — lista de materiales (BOM) de un proyecto.
@@ -27,12 +29,56 @@ class BomExportService
         $layers = $proyecto->layers()->get();
 
         return [
-            'cables' => $this->cables($layers->where('type', 'polyline')),
+            'cables' => $this->cables($layers->where('type', 'polyline'), $this->reservasPorHilos($proyecto)),
             'cajas' => $this->cajas($layers->where('type', 'marker')),
         ];
     }
 
-    private function cables($polylines): array
+    /**
+     * #2788 (F3b de #2783): metros de reserva (raquetas) por número de hilos de los cables
+     * del proyecto. Vacío si no hay raquetas o si la tabla (F1) aún no existe → salida idéntica.
+     *
+     * @return array<int, float> numero_hilos => metros
+     */
+    private function reservasPorHilos(MapaRedProyect $proyecto): array
+    {
+        if (!Schema::hasTable('mapared_raquetas')) {
+            return [];
+        }
+
+        return DB::table('mapared_raquetas as r')
+            ->join('mapared_cables as c', 'c.id', '=', 'r.cable_id')
+            ->where('c.proyecto_id', $proyecto->getKey())
+            ->groupBy('c.numero_hilos')
+            ->selectRaw('c.numero_hilos as hilos, SUM(r.largo_m) as metros')
+            ->pluck('metros', 'hilos')
+            ->map(fn ($m) => (float) $m)
+            ->all();
+    }
+
+    /**
+     * Suma la reserva de raquetas a los metros de cada tipo (pura, sin BD).
+     * Reserva de un tipo sin tramos en layers crea su grupo (0 tramos).
+     *
+     * @param array<string, array> $grupos  indexado por clave "FO{n}" / "Sin tipo detectado"
+     * @param array<int, float> $reservas   numero_hilos => metros
+     */
+    public function sumarReservas(array $grupos, array $reservas): array
+    {
+        foreach ($reservas as $hilos => $metros) {
+            if ($metros <= 0) {
+                continue;
+            }
+            $hilos = (int) $hilos;
+            $clave = $hilos ? "FO{$hilos}" : 'Sin tipo detectado';
+            $grupos[$clave] ??= ['tipo' => $clave, 'hilos' => $hilos ?: null, 'cantidad_tramos' => 0, 'longitud_metros_aprox' => 0.0];
+            $grupos[$clave]['longitud_metros_aprox'] += $metros;
+        }
+
+        return $grupos;
+    }
+
+    private function cables($polylines, array $reservas = []): array
     {
         $grupos = [];
 
@@ -45,6 +91,8 @@ class BomExportService
             $grupos[$clave]['cantidad_tramos']++;
             $grupos[$clave]['longitud_metros_aprox'] += $this->longitudAproximada($layer->coords);
         }
+
+        $grupos = $this->sumarReservas($grupos, $reservas);
 
         foreach ($grupos as &$grupo) {
             $grupo['longitud_metros_aprox'] = round($grupo['longitud_metros_aprox'], 1);

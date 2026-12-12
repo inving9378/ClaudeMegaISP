@@ -92,3 +92,8 @@ test('#2509: con la lista en el panel la nota no repite «(+N más)»', () => {
     assert.match(notaDeRuta(conCortes(9)), /\(\+8 más\)/);
     assert.equal(notaDeRuta(conCortes(9), { sinDetalle: true }), 'No se sabe cuántos clientes: 9 ramas cortadas por falta de datos');
 });
+
+test('#2771: las ramas sin caja dibujada se cuentan aparte', () => {
+    const nota = notaDeRuta({ total_clientes: 0, avisos: [{ motivo: 'm', ramas: 3 }], cortes: { total: 3, dibujados: 1, sin_geometria: 2 } });
+    assert.equal(nota, 'No se sabe cuántos clientes: 3 ramas cortadas por falta de datos (2 sin geometría visible)');
+});

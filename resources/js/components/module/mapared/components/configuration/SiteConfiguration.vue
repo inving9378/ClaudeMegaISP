@@ -128,12 +128,7 @@
                                         </div>
                                     </div>
                                     <div v-if="!racks.length" class="text-caption text-grey-7 q-pa-sm">Este site aún no tiene racks.</div>
-                                    <div class="mr-leyenda q-mt-sm">
-                                        <div><span class="mr-leyenda__c" style="border-color:#639922"></span> APC (verde)</div>
-                                        <div><span class="mr-leyenda__c" style="border-color:#1e88e5"></span> UPC (azul)</div>
-                                        <div><span class="mr-leyenda__c" style="border-color:#888780"></span> Cobre/SFP (gris)</div>
-                                        <div class="text-caption text-grey-7">Cuadrado: SC · Estrecho: LC</div>
-                                    </div>
+                                    <leyenda-conectores class="q-mt-sm" columna />
                                 </div>
                             </q-menu>
                         </q-btn>
@@ -625,13 +620,7 @@
                                 <q-btn flat dense round size="sm" class="mr-ico-nav" icon="fit_screen" title="Ajustar a pantalla" @click="ajustarAPantalla" />
                             </div>
                             <!-- #1414 — leyenda de conectores -->
-                            <div class="mr-leyenda-lienzo">
-                                <span class="mr-leyenda__c" style="border-color:#639922"></span> APC
-                                <span class="mr-leyenda__c q-ml-sm" style="border-color:#1e88e5"></span> UPC
-                                <span class="mr-leyenda__c q-ml-sm" style="border-color:#888780"></span> Cobre/SFP
-                                <span class="q-ml-sm text-grey-7">Relleno: ocupado</span>
-                                <span class="q-ml-sm text-grey-7">Cuadrado: SC · Estrecho: LC</span>
-                            </div>
+                            <div class="mr-leyenda-lienzo"><leyenda-conectores /><span class="q-ml-sm text-grey-7">Relleno: ocupado</span></div>
                         </div>
                         <div class="mr-minimapa" :style="{ height: `${Math.min(220, Math.max(60, lienzoAlto() * kMinimapa))}px` }" title="Clic para ir a esa zona" @click="irDesdeMinimapa">
                             <div
@@ -838,6 +827,7 @@ import { rutasFijas, todasLasRutas, tituloRutas, alternarTodasRutas, iniciarRuta
 import { textoConector } from "../../helper/trazoSite";
 import EquipoAcercamiento from "./EquipoAcercamiento.vue";
 import PlacaFrontal from "../others/PlacaFrontal.vue";
+import LeyendaConectores from "../others/LeyendaConectores.vue";
 import CableEntradaTrasero from "../others/CableEntradaTrasero.vue";
 import EntradaOdfPanel from "../others/EntradaOdfPanel.vue";
 import { troncalesConColor, troncalesDePlan } from "../../helper/entradasOdf.js";

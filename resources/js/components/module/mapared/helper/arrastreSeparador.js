@@ -4,8 +4,11 @@
 
 export const ANCHO_MINIMO_ARBOL = 50; // el mismo mínimo en px que traía el q-splitter
 
+// #2696: tope del árbol (px) para que el mapa nunca quede aplastado.
+export const ANCHO_MAXIMO_ARBOL = 640;
+
 export const anchoArrastrado = (inicial, desplazamiento, total) =>
-    Math.round(Math.max(ANCHO_MINIMO_ARBOL, Math.min(total, inicial + desplazamiento)));
+    Math.round(Math.max(ANCHO_MINIMO_ARBOL, Math.min(total, ANCHO_MAXIMO_ARBOL, inicial + desplazamiento)));
 
 /** `moverLinea(px)` recibe el desplazamiento de la línea; `aplicar(ancho)`, el ancho final. */
 export const crearArrastre = ({

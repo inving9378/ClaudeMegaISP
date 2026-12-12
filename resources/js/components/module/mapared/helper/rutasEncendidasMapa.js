@@ -77,13 +77,18 @@ export const resultadoDeRuta = (r, { ya = false } = {}) => {
     if (r.error) return { estado: "sin_camino", motivo: r.motivo, ultimoSalto: ultimo, ya };
     return { estado: "dibujada", ya, centrada: !!r.bounds, ultimoSalto: ultimo, cortes: detalleCortes(r.datos), resumen: resumenDeRuta(r.datos) };
 };
+/** #2771 — de las ramas cortadas, las que no tienen caja dibujada en el mapa: «(X sin geometría visible)». */
+export const sinGeometria = (datos) => {
+    const n = datos?.cortes?.sin_geometria ?? 0;
+    return n > 0 ? ` (${n} sin geometría visible)` : "";
+};
 /** `sinDetalle` (#2509): el panel ya lista los cortes caja por caja, así que la nota no repite «— caja (+N más)». */
 export const notaDeRuta = (datos, { sinDetalle = false } = {}) => {
     const total = datos?.total_clientes ?? 0;
     const ramas = ramasSinDato(datos);
     if (ramas) {
         const det = sinDetalle ? [] : detalleCortes(datos);
-        const corte = `${ramas} ${ramas === 1 ? "rama cortada" : "ramas cortadas"} por falta de datos${det.length ? ` — ${det[0]}${det.length > 1 ? ` (+${det.length - 1} más)` : ""}` : ""}`;
+        const corte = `${ramas} ${ramas === 1 ? "rama cortada" : "ramas cortadas"} por falta de datos${sinGeometria(datos)}${det.length ? ` — ${det[0]}${det.length > 1 ? ` (+${det.length - 1} más)` : ""}` : ""}`;
         return total ? `${textoClientes(total)}${notaEnMapa(datos)} y puede haber más: ${corte}` : `No se sabe cuántos clientes: ${corte}`;
     }
     const sinLigar = datos?.cajas?.some((c) => c.ultima && c.sin_clientes_motivo);

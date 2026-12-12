@@ -61,17 +61,32 @@ class Latiguillos
         return ['a' => $de((string) $c->from_type, $c->from_id), 'b' => $de((string) $c->to_type, $c->to_id)];
     }
 
-    /** Aviso si un extremo es APC y el otro UPC (daña la férula y mete pérdida). null si no hay problema. */
+    /**
+     * Aviso si un extremo es APC y el otro UPC unidos DIRECTO (daña la férula y mete pérdida). #2839: si la forma
+     * difiere (LC contra SC) la unión ya lleva un jumper híbrido y APC/UPC es normal → sin aviso. null si no hay problema.
+     */
     public static function avisoPulido(?string $a, ?string $b): ?string
     {
         $p = fn (?string $x) => $x && str_contains($x, '/') ? strtoupper(explode('/', $x)[1]) : null;
+        $f = fn (?string $x) => $x && str_contains($x, '/') ? strtoupper(explode('/', $x)[0]) : null;
         $pa = $p($a);
         $pb = $p($b);
+        if ($f($a) && $f($b) && $f($a) !== $f($b)) {
+            return null;
+        }
         if ($pa && $pb && $pa !== $pb && in_array($pa, ['APC', 'UPC']) && in_array($pb, ['APC', 'UPC'])) {
             return "Los extremos no combinan: $a con $b (APC con UPC daña la férula y mete pérdida).";
         }
 
         return null;
+    }
+
+    /** #2839 — ¿esta unión necesita un jumper híbrido (formas distintas, p. ej. LC en el equipo y SC en el ODF)? */
+    public static function requiereJumperHibrido(?string $a, ?string $b): bool
+    {
+        $f = fn (?string $x) => $x && str_contains($x, '/') ? strtoupper(explode('/', $x)[0]) : null;
+
+        return $f($a) !== null && $f($b) !== null && $f($a) !== $f($b);
     }
 
     /** #2220 — solo para el aviso (no se guarda): un puerto óptico sin dato es APC. */

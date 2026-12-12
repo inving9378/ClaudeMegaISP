@@ -82,6 +82,17 @@ export const closeElementSidePanel = () => {
 // Ancho y colapsado de la ficha (#1995), recordados por usuario (vista «mapared_ficha»).
 export const sidePanelAncho = ref(ANCHO_INICIAL);
 export const sidePanelColapsado = ref(false);
+// #2696: por defecto la ficha flota sobre el mapa (no lo encoge); «Fijar ficha» la deja empujándolo.
+// Preferencia solo visual: localStorage, sin tabla ni migración.
+const CLAVE_FIJADA = "mapared:ficha-fijada";
+const leerFijada = () => {
+    try { return localStorage.getItem(CLAVE_FIJADA) === "1"; } catch (e) { return false; }
+};
+export const sidePanelFijada = ref(leerFijada());
+export const fijarFichaEmpujando = (fijada) => {
+    sidePanelFijada.value = !!fijada;
+    try { localStorage.setItem(CLAVE_FIJADA, fijada ? "1" : "0"); } catch (e) { /* sin persistencia */ }
+};
 const prefs = usePreferenciasVista("mapared_ficha");
 const ventana = () => (typeof window !== "undefined" ? window.innerWidth : 1366);
 

@@ -341,7 +341,7 @@ class RutaEncendidaService
             // #2477 — dónde se detiene la ruta: caja, hilo y qué falta (el motivo). Tope de 10 por motivo.
             $detalle = [];
             foreach (array_slice(array_values($ramas), 0, 10) as $x) {
-                $detalle[] = ['caja_id' => $x['caja_id'], 'caja' => $x['caja_id'] ? ($nombres[$x['caja_id']] ?: 'Caja '.$x['caja_id']) : null, 'hilo_id' => $x['hilo_id']];
+                $detalle[] = ['caja_id' => $x['caja_id'], 'caja' => $x['caja_id'] ? ($nombres[$x['caja_id']] ?? null ?: 'Caja '.$x['caja_id']) : null, 'hilo_id' => $x['hilo_id']];
             }
             // #2476 — además, las cajas distintas donde falta el corte (id y nombre en el mapa), hasta 10.
             $cajas = array_slice(array_values(array_unique(array_filter(array_map(fn ($x) => (int) ($x['caja_id'] ?? 0), $ramas)))), 0, 10);
@@ -355,11 +355,26 @@ class RutaEncendidaService
                 $corte[$c['id']] ??= $a['motivo'];
             }
         }
+        $dibujadas = [];
         foreach ($r['cajas'] ?? [] as $i => $c) {
             if (isset($corte[$c['id']])) {
                 $r['cajas'][$i]['corte_motivo'] = $corte[$c['id']];
             }
+            $dibujadas[(int) $c['id']] = true;
         }
+        // #2771 — una sola cuenta con el mismo conjunto que se pinta: todas las ramas cortadas, cuántas tienen su caja
+        // dibujada (con corte_motivo) y cuántas quedan sin geometría visible (caja ausente del mapa o sin identificar).
+        $total = 0;
+        $visibles = 0;
+        foreach ($avisos as $ramas) {
+            foreach ($ramas as $x) {
+                $total++;
+                if (isset($dibujadas[(int) ($x['caja_id'] ?? 0)])) {
+                    $visibles++;
+                }
+            }
+        }
+        $r['cortes'] = ['total' => $total, 'dibujados' => $visibles, 'sin_geometria' => $total - $visibles];
         if ($avisos && ! $r['motivo']) {
             $r['motivo'] = 'Hay ramas cortadas por datos incompletos: '.array_key_first($avisos);
         }

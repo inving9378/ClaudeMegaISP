@@ -8,6 +8,7 @@ use App\Modules\Addons\MapaRed\Support\SegmentosHilo;
 use App\Modules\Addons\MapaRed\Support\TrazoCable;
 use App\Modules\Addons\MapaRed\Support\UnionesLienzo;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Item #1624 (luz F1) — ruta iluminada desde un puerto PON hacia abajo, como ÁRBOL ordenado.
@@ -43,6 +44,7 @@ class RutaLuzService
     private array $entradasDe = [];  // cable_id => [caja => [números de entrada]]
     private array $cortesDe = [];    // fibra_id => [cajas con corte]
     private array $segmentos = [];   // fibra_id => SegmentosHilo
+    private array $raquetas = [];   // cable_id => raquetas (#2798)
     private array $trazos = [];      // cable_id => puntos
     private bool $lienzo = false;
     private ?array $unionesLienzo = null;
@@ -206,8 +208,13 @@ class RutaLuzService
                     if ($t === 'F') {
                         $sale = $this->extremo($id, (int) $capaUnion, $miEntrada);
                         if ($sale['motivo'] !== null) {
-                            if ($sale['motivo'] === SegmentosHilo::SIN_CORTE && $ot === $F && $oid === $id && $capaUnion === $this->observada) {
-                                $this->anotarPasoSinCorte($id, $capaUnion, $llegada, $miEntrada, $otraEntrada); // #2508
+                            if ($sale['motivo'] === SegmentosHilo::SIN_CORTE && $ot === $F && $oid === $id) {
+                                // #2811: fusión del hilo consigo mismo sin corte = el cable pasa por la caja; no es dato faltante
+                                if ($capaUnion === $this->observada) {
+                                    $this->anotarPasoSinCorte($id, $capaUnion, $llegada, $miEntrada, $otraEntrada); // #2508
+                                }
+
+                                continue;
                             }
                             // unión que quizá cuelga de este segmento: se avisa y no se sigue
                             $clave = 'D'.$id.':'.$capaUnion.':'.$miEntrada;
@@ -752,6 +759,7 @@ class RutaLuzService
             if (count($corte) >= 2) {
                 $nd['segmento_cortado'] = true;
                 $this->ponerRecorte($nd, $pts, $corte, $total);
+                $this->ponerReserva($nd, $total, TrazoCable::largo($pts), $desde ?? 0.0, $hasta ?? TrazoCable::largo($pts));
 
                 return;
             }
@@ -770,13 +778,58 @@ class RutaLuzService
             $corte = array_slice($pts, $a, $b - $a + 1);
             if (count($corte) >= 2) {
                 $this->ponerRecorte($nd, $pts, $corte, $total);
+                $this->ponerReserva($nd, $total, TrazoCable::largo($pts), TrazoCable::largo(array_slice($pts, 0, $a + 1)), TrazoCable::largo(array_slice($pts, 0, $b + 1)));
 
                 return;
             }
         }
         if ($total !== null) {
             $nd['distancia']['tramo'] = $total; // sin cajas ubicables: la ruta completa
+            $this->ponerReserva($nd, $total, 1.0, 0.0, 1.0);
         }
+    }
+
+    /**
+     * #2798 (F2c de #2782): fibra de reserva (raquetas) que cae dentro del tramo, en `distancia.reserva`.
+     * `tramo` NO se toca (regla de distancia única: la reserva se suma al leer, con ReservaFibraService).
+     * $ini/$fin/$completa están en metros del trazo; se escalan a la distancia registrada ($total).
+     */
+    private function ponerReserva(array &$nd, ?float $total, float $completa, float $ini, float $fin): void
+    {
+        $cableId = (int) ($nd['cable_id'] ?? 0);
+        if ($total === null || $cableId <= 0 || $completa <= 0) {
+            return;
+        }
+        $raquetas = $this->raquetasDe($cableId, $total);
+        if ($raquetas === []) {
+            return;
+        }
+        $k = $total / $completa;
+        $ini *= $k;
+        $fin = min($total, $fin * $k);
+        $srv = new ReservaFibraService();
+        $hasta = $fin >= $total ? $srv->total($total, $raquetas) : $srv->distancia($fin, $total, $raquetas);
+        $reserva = $hasta - $srv->distancia($ini, $total, $raquetas) - ($fin - $ini);
+        if ($reserva > 0) {
+            $nd['distancia']['reserva'] = round($reserva, 2);
+        }
+    }
+
+    /** @return array<int,array{posicion:float,largo:float}> raquetas del cable (vacío si no hay tabla). */
+    private function raquetasDe(int $cableId, float $total): array
+    {
+        static $hayTabla = null;
+        $hayTabla ??= Schema::hasTable('mapared_raquetas');
+        if (! $hayTabla) {
+            return [];
+        }
+        if (! isset($this->raquetas[$cableId])) {
+            $this->raquetas[$cableId] = DB::table('mapared_raquetas')->where('cable_id', $cableId)
+                ->get(['posicion_m', 'largo_m'])
+                ->map(fn ($r) => ['posicion' => (float) $r->posicion_m, 'largo' => (float) $r->largo_m])->all();
+        }
+
+        return array_values(array_filter($this->raquetas[$cableId], fn ($r) => $r['posicion'] >= 0 && $r['posicion'] <= $total && $r['largo'] > 0));
     }
 
     private function ponerRecorte(array &$nd, array $pts, array $corte, ?float $total): void

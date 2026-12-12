@@ -14,6 +14,28 @@ export const textoChip = (proyecto) => (proyecto?.name ? `Dibujando en: ${proyec
 /** Aviso de éxito tras guardar un elemento. */
 export const mensajeGuardado = (proyecto) => (proyecto?.name ? `Guardado en ${proyecto.name}` : null);
 
+// #2725: acción del aviso de alta que lleva al elemento recién creado dentro del árbol.
+export const BOTON_VER_EN_ARBOL = "Ver en el árbol";
+
+/** La acción solo se ofrece con proyecto activo y un elemento con clave de árbol. */
+export const ofrecerVerEnArbol = (proyecto, obj) => !!(proyecto?.name && obj?.key);
+
+/**
+ * Claves de las ramas que hay que abrir para ver `key`: sus ancestros por `parent_key`, de la raíz hacia
+ * abajo. `buscar(clave)` devuelve el nodo cargado o null; un ciclo o un padre sin cargar cortan el camino.
+ */
+export function ramasDelNodo(key, buscar) {
+    const ramas = [];
+    const vistos = new Set([key]);
+    let padre = buscar(key)?.parent_key ?? null;
+    while (padre != null && !vistos.has(padre)) {
+        vistos.add(padre);
+        ramas.unshift(padre);
+        padre = buscar(padre)?.parent_key ?? null;
+    }
+    return ramas;
+}
+
 /**
  * Opciones del selector a partir de las filas de `/arbol/hijos?parent_key=project-root`: solo carpetas de
  * «Proyectos» (la red principal nunca es destino de dibujo). El activo va marcado y, si no está entre ellas

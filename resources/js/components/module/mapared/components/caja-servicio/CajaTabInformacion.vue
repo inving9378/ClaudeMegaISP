@@ -13,6 +13,7 @@
         </div>
 
         <potencia-entrada :potencia="vista.caja?.potencia_entrada" />
+        <ficha-potencia-caja :caja-id="cajaId" />
 
         <div class="row items-center q-mb-xs">
             <div class="text-subtitle2">Entradas</div>
@@ -54,6 +55,7 @@
 <script setup>
 import { computed } from "vue";
 import PotenciaEntrada from "./PotenciaEntrada.vue";
+import FichaPotenciaCaja from "./FichaPotenciaCaja.vue";
 import { filasFicha, filasEntradas, barrasHilosPorEntrada, resumenCharolas } from "../../helper/cajaInformacion";
 
 defineOptions({ name: "CajaTabInformacion" });
@@ -61,6 +63,7 @@ const props = defineProps({
     vista: { type: Object, required: true },
     tipo: { type: Object, default: null },
     puedeAgregar: { type: Boolean, default: false },
+    cajaId: { type: [Number, String], default: null },
 });
 defineEmits(["agregar-entrada"]);
 

@@ -64,12 +64,12 @@ test('un clic sin mover no aplica ancho', () => {
 
 test('el ancho respeta el mínimo del separador y el ancho disponible', () => {
     assert.equal(anchoArrastrado(350, -900, 1100), 50);
-    assert.equal(anchoArrastrado(350, 900, 1100), 1100);
+    assert.equal(anchoArrastrado(350, 900, 1100), 640); // #2696: tope del árbol
     assert.equal(anchoArrastrado(350, 10.4, 1100), 360);
 });
 
 test('la pantalla usa el arrastre propio e invalida el mapa al cambiar el ancho', () => {
     const vue = readFileSync(new URL('../../resources/js/components/module/mapared/LeafletMapRed.vue', import.meta.url), 'utf8');
     assert.match(vue, /disable\s+@pointerdown="iniciarArrastreSeparador"/);
-    assert.match(vue, /watch\(splitterModel, \(\) => nextTick\(\(\) => map\?\.invalidateSize\(\)\)\)/);
+    assert.match(vue, /watch\(splitterModel, \(ancho\) => \{[\s\S]*?nextTick\(\(\) => map\?\.invalidateSize\(\)\)/);
 });

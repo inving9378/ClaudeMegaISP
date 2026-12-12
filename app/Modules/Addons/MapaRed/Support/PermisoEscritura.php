@@ -28,8 +28,8 @@ final class PermisoEscritura
         'pole', 'region', 'route', 'service_box', 'site', 'source',
     ];
 
-    /** La acometida no tiene permisos propios: se gobierna como ruta. */
-    private const ALIAS = ['drop' => 'route'];
+    /** La acometida y el ducto/túnel (#2710) no tienen permisos propios: se gobiernan como ruta. */
+    private const ALIAS = ['drop' => 'route', 'ducto_tunel' => 'route'];
 
     /** Grupos fijos; `elemento-add|edit|remove` se arman desde ELEMENTOS. */
     public const GRUPOS = [

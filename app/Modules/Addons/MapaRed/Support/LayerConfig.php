@@ -166,8 +166,12 @@ trait LayerConfig
         $cortes = $fibras->isEmpty() ? collect() : MapaRedCutFiber::where('layer_id', $layer->id)
             ->whereIn('fiber_id', $fibras)->orderBy('id')->get()
             ->groupBy(fn ($c) => $c->fiber_id . '|' . $c->current_input)->map->first();
-        $routes = $routes->map(function ($item) use ($cortes) {
+        $reservas = app(\App\Modules\Addons\MapaRed\Services\ReservaRutaService::class)->raquetasPorRuta($routes->pluck('route'));
+        $routes = $routes->map(function ($item) use ($cortes, $reservas) {
             $route = $item->route;
+            // #2797 — raquetas al LEER (nada se escribe): suman a Total y a «Calculada»; «Real» es medida de campo y no se toca.
+            $refleja = app(\App\Modules\Addons\MapaRed\Services\ReservaRutaService::class)
+                ->reflejar($reservas[$route->id] ?? [], (float) $route->distance, (float) $item->calculate_distance);
             foreach ($route->fibers as &$f) {
                 $current_cut = $cortes->get($f->id . '|' . $item->input);
                 $f['element_id'] = sprintf('polyline-port-%d-%d', $f->id, $item->id);
@@ -182,10 +186,12 @@ trait LayerConfig
                 'direction' => $item->direction,
                 'calculate_distance' => $item->calculate_distance,
                 'real_distance' => $item->real_distance,
+                ...($refleja ? ['reserva_raquetas_m' => $refleja['reserva'], 'calculate_distance' => $refleja['calculada']] : []),
                 // #2177 — sin colocación guardada no viajan: la pantalla reparte por el número de entrada.
                 ...($item->lado ? ['lado' => $item->lado] : []),
                 ...($item->orden ? ['orden' => (int) $item->orden] : []),
-                ...$route->toArray()
+                ...$route->toArray(),
+                ...($refleja ? ['distance' => $refleja['total']] : []),
             ];
         });
         return $routes;

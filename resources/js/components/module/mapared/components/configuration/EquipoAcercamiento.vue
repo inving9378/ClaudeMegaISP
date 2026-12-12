@@ -451,7 +451,7 @@ const pulidoDe = (p) => pulidoDePuerto(datos.value?.equipo?.type, { ...p, conect
 const textoConectorDe = (p, vacio = "—") => {
     if (p.conector) return nombreConector(p.conector);
     const pulido = pulidoDe(p);
-    return pulido ? `${pulido.toUpperCase()} (por defecto)` : vacio;
+    return pulido ? "sin dato" : vacio; // #2772: antes se mostraba APC por defecto
 };
 const bocaEstilo = (p) => {
     const f = formaConector(p.conector);

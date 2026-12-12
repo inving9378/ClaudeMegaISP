@@ -112,14 +112,40 @@ export const filtroDeTroncales = ({ activo, hayRutas, mostrarTodas = false, elem
  */
 export const visiblePorRutas = (props, { clientes = null, cajas = null, troncales = null } = {}, elegidos = new Set(), marcados = new Set()) => {
     const filtro = props?.dialog === "client" ? clientes : DIALOGS_DE_CAJA.includes(props?.dialog) ? cajas : props?.dialog === DIALOG_TRONCAL ? troncales : null;
-    return elegidos.has(props?.key) || marcados.has(props?.key) || clienteVisible(props?.key, filtro);
+    // #2819: una troncal no se libra del filtro por estar marcada (rama, carpeta, sesión anterior): solo cuenta el clic propio, que ya va dentro de `troncales`.
+    const marcada = props?.dialog === DIALOG_TRONCAL ? false : marcados.has(props?.key);
+    return elegidos.has(props?.key) || marcada || clienteVisible(props?.key, filtro);
 };
 
 // #2508 — con rutas encendidas, lo que se ve fuera de la ruta por estar marcado a mano (quizá de una sesión anterior:
 // las marcas se recuerdan) lleva en el árbol el rótulo «marcada a mano», para que se note por qué se dibuja.
 export const DIALOGS_FILTRADOS_POR_RUTA = ["client", DIALOG_TRONCAL, ...DIALOGS_DE_CAJA];
-export const marcadaAMano = (nodo, { marcados = new Set(), porRuta = new Set(), hayRutas = false } = {}) =>
-    !!hayRutas && !!nodo?.key && DIALOGS_FILTRADOS_POR_RUTA.includes(nodo.dialog) && marcados.has(nodo.key) && !porRuta.has(nodo.key);
+export const marcadaAMano = (nodo, { marcados = new Set(), porRuta = new Set(), hayRutas = false, clics = null } = {}) =>
+    !!hayRutas && !!nodo?.key && DIALOGS_FILTRADOS_POR_RUTA.includes(nodo.dialog) && marcados.has(nodo.key) && !porRuta.has(nodo.key)
+    && (clics === null || nodo.dialog !== DIALOG_TRONCAL || clics.has(nodo.key)); // #2819: en troncales, «a mano» = clic propio
+
+/** #2819: rótulo de origen de una troncal marcada, visible o no, fuera de las rutas encendidas; null si no aplica. */
+export const rotuloDeTroncal = (nodo, { marcados = new Set(), enRuta = new Set(), clics = new Set(), enRama = new Set(), porRuta = new Set(), hayRutas = false } = {}) =>
+    hayRutas && nodo?.dialog === DIALOG_TRONCAL && nodo.key && marcados.has(nodo.key) && !enRuta.has(nodo.key)
+        ? ROTULO_DE_ORIGEN[origenDeMarca(nodo.key, { clics, enRama, porRuta })]
+        : null;
+
+// #2819 — origen de las marcas de troncales: solo el clic propio (una sola casilla) pasa el filtro de «Solo de rutas encendidas».
+/** Clics propios vigentes: quita lo desmarcado y suma la casilla que la persona tocó (una sola clave nueva que no puso una ruta). */
+export const registrarClics = ({ antes = [], ahora = [], clics = [], porRuta = [] }) => {
+    const hoy = new Set(ahora);
+    const previas = new Set(antes);
+    const vigentes = clics.filter((k) => hoy.has(k));
+    const nuevas = ahora.filter((k) => !previas.has(k));
+    if (nuevas.length === 1 && !porRuta.includes(nuevas[0]) && !vigentes.includes(nuevas[0])) vigentes.push(nuevas[0]);
+    return vigentes;
+};
+
+/** Por qué una troncal marcada se dibuja o no fuera de ruta: 'mano' | 'rama' | 'otra-ruta' | 'sesion' (marca recordada). */
+export const origenDeMarca = (key, { clics = new Set(), enRama = new Set(), porRuta = new Set() } = {}) =>
+    clics.has(key) ? "mano" : enRama.has(key) ? "rama" : porRuta.has(key) ? "otra-ruta" : "sesion";
+
+export const ROTULO_DE_ORIGEN = { mano: "marcada a mano", rama: "por rama", "otra-ruta": "de otra ruta encendida", sesion: "de otra sesión" };
 
 /**
  * Nuevo conjunto de elegidos tras buscar, abrir o crear `nodo`. Sin rutas solo se guarda el último; con rutas las

@@ -315,7 +315,7 @@ const celda = (p, i, total, extra = {}, etiquetaFija = null) => {
     const conector = conectorDe(props.device.type, p.conector_tipo, p);
     // #1663: en un router/switch con disposición, el tipo del grupo (Cobre, SFP, SFP+, QSFP) dice el conector.
     // #2263: un grupo de fibra (SFP) conserva su APC/UPC.
-    if (extra.tipoGrupo) conector.texto = conector.clase === "cobre" ? extra.tipoGrupo.texto : `${extra.tipoGrupo.texto} · ${conector.clase.toUpperCase()}`;
+    if (extra.tipoGrupo) conector.texto = ["cobre", "sindato"].includes(conector.clase) ? extra.tipoGrupo.texto : `${extra.tipoGrupo.texto} · ${conector.clase.toUpperCase()}`;
     const etiqueta = etiquetaFija ?? etiquetaPuerto(p.name, i, total);
     // #2158: hilo(s) conectados a este puerto; `usado` sigue siendo solo la conexión del lienzo viejo (jumpers).
     const hilos = hilosDePuerto(p.id);
@@ -770,6 +770,7 @@ onBeforeUnmount(() => observador?.disconnect());
 .mr-puerto--apc { --c: #639922; }
 .mr-puerto--upc { --c: #1e88e5; }
 .mr-puerto--cobre { --c: #888780; }
+.mr-puerto--sindato { --c: #b4b2a9; border-style: dashed; }
 /* Estrecho = LC (cuadrado = SC), como dice la leyenda. */
 /* #2079: puerto que no cabe entero a lo ancho: conserva su lugar (ancla de su cable) pero no se dibuja. */
 .mr-puerto--fuera {

@@ -208,6 +208,12 @@ class DevicesController extends Controller
     public function savePort(Request $request, $id)
     {
         $object = MapaRedDevicePort::find($id);
+        // #2830 — SFP activos: valores permitidos (nullable = legacy simple/SC/APC).
+        $request->validate([
+            'transceiver' => 'sometimes|nullable|in:vacio,dual,simple',
+            'conector_forma' => 'sometimes|nullable|in:LC,SC',
+            'pulido' => 'sometimes|nullable|in:UPC,APC',
+        ]);
         $object->fill($request->all());
         $object->save();
         return response()->json($object);

@@ -4,6 +4,7 @@ namespace App\Modules\Addons\MapaRed\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Modules\Addons\MapaRed\Services\MapaRedCoberturaService;
+use App\Modules\Addons\MapaRed\Services\MapaRedCoberturaWifiService;
 use Illuminate\Http\Request;
 
 /**
@@ -20,6 +21,12 @@ class CoberturaController extends Controller
     public function capa()
     {
         return response()->json($this->service->capaGeoJson());
+    }
+
+    /** #2682 — puntos de la capa «Cobertura Wi-Fi»: un cliente con ONU = un círculo de señal. */
+    public function wifi(MapaRedCoberturaWifiService $wifi)
+    {
+        return response()->json($wifi->puntos());
     }
 
     /**

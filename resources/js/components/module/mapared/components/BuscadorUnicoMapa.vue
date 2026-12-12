@@ -89,6 +89,8 @@ import {
     pideDireccion,
     pideClientes,
     moverIndice,
+    elegirExacta,
+    indiceAlEnter,
 } from "../helper/buscadorUnico";
 
 defineOptions({ name: "BuscadorUnicoMapa" });
@@ -114,6 +116,7 @@ const red = ref([]);
 const direcciones = ref([]);
 const clientes = ref([]);
 const resaltado = ref(-1);
+const movido = ref(false); // #2700: el usuario eligió fila con flechas → Enter respeta su elección
 const angosto = ref(false);
 const abierto = ref(true);
 let secuencia = 0;
@@ -152,6 +155,7 @@ const vaciar = () => {
     direcciones.value = [];
     clientes.value = [];
     resaltado.value = -1;
+    movido.value = false;
     error.value = "";
 };
 
@@ -254,18 +258,37 @@ const cerrarLista = () => {
     if (angosto.value && !listaAbierta.value) abierto.value = false;
 };
 
+// #2700: Enter nunca toma una fila de un texto anterior. Si la lista no es la del texto vigente
+// (o sigue buscando y aún no trae la exacta), adelanta la búsqueda pendiente (flush del debounce)
+// y espera su respuesta; luego elige la coincidencia exacta (indiceAlEnter en buscadorUnico.js).
+let esperaEnter = 0;
+const alEnter = async () => {
+    const q = texto.value.trim();
+    if (q.length < MIN_RED) return;
+    listaAbierta.value = true;
+    const mia = ++esperaEnter;
+    const listaVigente = buscado.value === q && !cargando.value;
+    const exactaYa = buscado.value === q && elegirExacta(filas.value, q) >= 0;
+    if (!listaVigente && !exactaYa && !movido.value) {
+        await buscarConEspera.flush();
+        if (mia !== esperaEnter || texto.value.trim() !== q || buscado.value !== q) return;
+    }
+    const i = indiceAlEnter(filas.value, q, resaltado.value, movido.value);
+    if (i >= 0) elegir(filas.value[i]);
+};
+
 const alTecla = (e) => {
     if (!["ArrowDown", "ArrowUp", "Enter"].includes(e.key)) return;
     e.preventDefault();
+    if (e.key === "Enter") {
+        alEnter();
+        return;
+    }
     if (!mostrar.value) {
         listaAbierta.value = true;
         return;
     }
-    if (e.key === "Enter") {
-        const f = filas.value[resaltado.value];
-        if (f) elegir(f);
-        return;
-    }
+    movido.value = true;
     resaltado.value = moverIndice(resaltado.value, e.key, filas.value.length);
     nextTick(() => lista.value?.querySelector(`[data-indice="${resaltado.value}"]`)?.scrollIntoView({ block: "nearest" }));
 };

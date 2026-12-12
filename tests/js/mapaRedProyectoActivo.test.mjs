@@ -78,3 +78,30 @@ test('barra vieja: sin cambios (sin selección no hay destino ni mensaje nuevo)'
     const sel = { id: 77, classification: 'project', name: 'Elegida' };
     assert.equal(destinoDibujo({ barraNueva: false, seleccion: sel }).proyecto, sel);
 });
+
+// #2725: acción «Ver en el árbol» del aviso de alta.
+import { ofrecerVerEnArbol, ramasDelNodo } from '../../resources/js/components/module/mapared/helper/proyectoActivo.js';
+
+test('la acción solo se ofrece con proyecto y elemento con clave', () => {
+    assert.equal(ofrecerVerEnArbol({ id: 10, name: 'Norte' }, { key: 'layer-5' }), true);
+    assert.equal(ofrecerVerEnArbol(null, { key: 'layer-5' }), false);
+    assert.equal(ofrecerVerEnArbol({ id: 10, name: 'Norte' }, null), false);
+    assert.equal(ofrecerVerEnArbol({ id: 10, name: 'Norte' }, {}), false);
+});
+
+test('ramas hasta el nodo, de la raíz hacia abajo; cortan en ciclo o padre sin cargar', () => {
+    const nodos = {
+        'root-node': { key: 'root-node', parent_key: null },
+        'project-10': { key: 'project-10', parent_key: 'root-node' },
+        'folder-3': { key: 'folder-3', parent_key: 'project-10' },
+        'layer-5': { key: 'layer-5', parent_key: 'folder-3' },
+        'layer-9': { key: 'layer-9', parent_key: 'folder-x' },
+        'a': { key: 'a', parent_key: 'b' },
+        'b': { key: 'b', parent_key: 'a' },
+    };
+    const buscar = (k) => nodos[k] ?? null;
+    assert.deepEqual(ramasDelNodo('layer-5', buscar), ['root-node', 'project-10', 'folder-3']);
+    assert.deepEqual(ramasDelNodo('layer-9', buscar), ['folder-x']);
+    assert.deepEqual(ramasDelNodo('nada', buscar), []);
+    assert.deepEqual(ramasDelNodo('a', buscar), ['b']);
+});

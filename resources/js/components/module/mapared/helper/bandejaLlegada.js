@@ -208,3 +208,50 @@ export const lineasDeBandeja = ({ buffers = [], tubo = null, renglones = {}, cab
     }
     return lineas;
 };
+
+/** #2768: id de puerto desde el id del elemento del lienzo (`...-<id>`), o null. */
+export const puertoIdDeElemento = (elId) => {
+    const m = /-(\d+)$/.exec(String(elId ?? ""));
+    return m ? Number(m[1]) : null;
+};
+
+/**
+ * #2768: la fila de doce que contiene `puertoId`. `ids` = ids de los puertos traseros del equipo (el servidor los
+ * parte en filas de doce por id ascendente). Devuelve {inicio, ids} o null si el puerto no está en una fila completa.
+ */
+export const filaDePuerto = (ids = [], puertoId) => {
+    const orden = [...new Set(ids)].sort((a, b) => a - b);
+    const i = orden.indexOf(puertoId);
+    if (i < 0) return null;
+    const fila = orden.slice(i - (i % HILOS_POR_FILA), i - (i % HILOS_POR_FILA) + HILOS_POR_FILA);
+    return fila.length === HILOS_POR_FILA ? { inicio: fila[0], ids: fila } : null;
+};
+
+/** #2768: «Hilo 3 del buffer 2 (Cable X)» de lo que ocupa cada puerto, para los avisos. */
+export const ocupantesDePuertos = (cables = []) => {
+    const mapa = new Map();
+    for (const c of cables ?? []) for (const k of c.conexiones ?? []) if (k.puerto_id) mapa.set(k.puerto_id, `hilo ${k.hilo} del buffer ${k.tubo} (${c.nombre})`);
+    return mapa;
+};
+
+/**
+ * #2768: marcas por puerto. Un buffer con todos sus hilos colocados es «fila» (fondo verde); lo demás es «hilo único»
+ * (borde ámbar; «sin medir» si nadie capturó su pérdida). Devuelve Map puerto_id → {tipo, hex, db, sinMedir, texto}.
+ */
+export const marcasDePuertos = (buffers = [], conexiones = []) => {
+    const porHilo = new Map((conexiones ?? []).map((c) => [`${c.tubo}:${c.hilo}`, c]));
+    const marcas = new Map();
+    for (const b of buffers) {
+        const completo = b.hilos.length > 0 && b.colocados === b.hilos.length;
+        for (const h of b.hilos) {
+            const c = porHilo.get(`${h.tubo}:${h.numero}`);
+            if (!h.puerto_id || !c) continue;
+            const db = c.fusion_db ?? null;
+            marcas.set(h.puerto_id, {
+                tipo: completo ? "fila" : "unico", hex: h.hex, db, sinMedir: !!c.fusion_estimada || db === null, hiloId: h.hilo_id,
+                texto: `Hilo ${h.numero} · Buffer ${h.tubo} · ${db === null ? "sin medir" : `${db} dB${c.fusion_estimada ? " (estimada)" : ""}`}`,
+            });
+        }
+    }
+    return marcas;
+};

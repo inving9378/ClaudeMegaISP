@@ -110,23 +110,10 @@
                                 :key="`port-${port.id}`"
                                 style="padding: 2px !important"
                             >
-                                <q-btn
-                                    :size="currentSize"
-                                    dense
-                                    padding="6px"
-                                    class="shadow-3"
-                                    :label="port.name"
-                                    :color="port.color"
-                                    :text-color="port.textColor"
-                                    :style="port.border"
-                                    :class="{
-                                        'map-port-active': port.selected,
-                                    }"
-                                    :id="port.element_id"
-                                    :disable="
-                                        getConnectionByPort(port) !== null
-                                    "
-                                    @click.stop="emits('toggle', port)"
+                                <PuertoSfp
+                                    :port="port"
+                                    :disable="getConnectionByPort(port) !== null"
+                                    @toggle="emits('toggle', $event)"
                                 />
                             </q-item-section>
                         </q-item>
@@ -146,23 +133,10 @@
                                 :key="`port-${port.id}`"
                                 style="padding: 2px !important"
                             >
-                                <q-btn
-                                    :size="currentSize"
-                                    dense
-                                    padding="6px"
-                                    class="shadow-3"
-                                    :label="port.name"
-                                    :color="port.color"
-                                    :text-color="port.textColor"
-                                    :style="port.border"
-                                    :class="{
-                                        'map-port-active': port.selected,
-                                    }"
-                                    :id="port.element_id"
-                                    :disable="
-                                        getConnectionByPort(port) !== null
-                                    "
-                                    @click.stop="emits('toggle', port)"
+                                <PuertoSfp
+                                    :port="port"
+                                    :disable="getConnectionByPort(port) !== null"
+                                    @toggle="emits('toggle', $event)"
                                 />
                             </q-item-section>
                         </q-item>
@@ -182,23 +156,10 @@
                                 :key="`port-${port.id}`"
                                 style="padding: 2px !important"
                             >
-                                <q-btn
-                                    :size="currentSize"
-                                    dense
-                                    padding="6px"
-                                    class="shadow-3"
-                                    :label="port.name"
-                                    :color="port.color"
-                                    :text-color="port.textColor"
-                                    :style="port.border"
-                                    :class="{
-                                        'map-port-active': port.selected,
-                                    }"
-                                    :id="port.element_id"
-                                    :disable="
-                                        getConnectionByPort(port) !== null
-                                    "
-                                    @click.stop="emits('toggle', port)"
+                                <PuertoSfp
+                                    :port="port"
+                                    :disable="getConnectionByPort(port) !== null"
+                                    @toggle="emits('toggle', $event)"
                                 />
                             </q-item-section>
                         </q-item>
@@ -264,6 +225,7 @@ import { hideLoading, showLoading } from "../../../../../helpers/loading";
 import { message } from "../../../../../helpers/toastMsg";
 import { destroyDevice } from "../../helper/devices-request";
 import FormRouterComponent from "./FormRouterComponent.vue";
+import PuertoSfp from "./PuertoSfp.vue";
 import CabeceraEquipo from "../others/CabeceraEquipo.vue";
 import ChangeConnectionsState from "../others/ChangeConnectionsState.vue";
 import DialogConfirm from "../others/DialogConfirm.vue";

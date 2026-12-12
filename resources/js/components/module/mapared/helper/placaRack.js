@@ -25,7 +25,7 @@ export const MINIMO = { ancho: 36, alto: 30 };
 export const MINIMO_ODF_DENSO = { ancho: 30, alto: 26 };
 export const ODF_DENSO_DESDE = 73;
 
-export const COLOR_CONECTOR = { apc: "#639922", upc: "#1E88E5", cobre: "#888780" };
+export const COLOR_CONECTOR = { apc: "#639922", upc: "#1E88E5", cobre: "#888780", sindato: "#B4B2A9" };
 
 const TIPOS_FIBRA = ["organizer", "splitter"];
 
@@ -367,6 +367,8 @@ export const textoLibres = (t) => (t.n === 1 ? `U${t.desde} libre (1U)` : `U${t.
 export const conectorDe = (tipoEquipo, conectorTipo, puerto = null) => {
     const clase = pulidoDePuerto(tipoEquipo, { ...puerto, conector_tipo: conectorTipo });
     if (!clase) return { clase: "cobre", texto: "Cobre/SFP", forma: "sc" };
+    // #2772: fibra sin conector_tipo guardado → se dibuja «sin dato» (el cálculo de material también lo cuenta sin tipo).
+    if (!conectorTipo) return { clase: "sindato", texto: "Sin dato", forma: "sc" };
     const forma = String(conectorTipo || "sc_apc").toLowerCase().startsWith("lc") ? "lc" : "sc";
     return { clase, texto: `${forma.toUpperCase()}/${clase.toUpperCase()}`, forma };
 };

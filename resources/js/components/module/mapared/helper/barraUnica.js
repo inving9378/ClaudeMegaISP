@@ -26,7 +26,7 @@ export function siguienteNivel({ nivel = 0, disponible, necesario, anchos = {} }
 }
 
 // Icono de cada menú de la barra cuando queda solo con icono (los de Árbol, Ruta de un cliente, Zonas y Rutas ya lo traen).
-export const ICONOS_MENU = { ver: "visibility", dibujar: "edit", datos: "bar_chart", alta: "add_circle_outline", mas: "more_horiz" };
+export const ICONOS_MENU = { ver: "visibility", dibujar: "edit", alta: "add_circle_outline", trazar: "route", analizar: "bar_chart", ayuda: "more_horiz" };
 
 /** Título de la lista desplegable de rutas encendidas. */
 export const tituloRutasEncendidas = (n) => `Rutas encendidas · ${n} de ${TOPE_RUTAS_FIJAS}`;

@@ -42,6 +42,7 @@ const permissions = reactive({
 
 import { dialogs, currentObject } from "./estadoMapaRed";
 import { puntoDe, dibujable } from "./geometriaNodo";
+import { copiaParaDeshacer, avisarBorradoConDeshacer } from "./deshacerBorrado";
 export { dialogs, currentObject };
 export const currentMarker = ref(null);
 
@@ -447,6 +448,127 @@ export const createLayerFromObject = (obj, searched = false) => {
     return layer;
 };
 
+// #2657: «Eliminar» del clic derecho y del globo del trazo — mismo endpoint (destroyObject) y permiso
+// maps_<tipo>_remove que antes; si el tipo lo admite, ofrece «Deshacer» durante unos segundos.
+export const puedeBorrarCapa = (obj) =>
+    !!obj && obj.dialog !== "client" && obj.classification !== "kmz" &&
+    permissions.data.canView(permisoDialog(obj.dialog, "remove"));
+
+export const confirmarYBorrarCapa = (layer) => {
+    const obj = layer?.properties;
+    if (!puedeBorrarCapa(obj)) {
+        message("No tienes permiso para eliminar este elemento", "warning");
+        return;
+    }
+    const titulo = titleLayers[obj.dialog] ?? "elemento";
+    Swal.fire({
+        title: "Confirmación!",
+        text: `Seguro que deseas eliminar este(a) ${titulo}?`,
+        icon: "question",
+        showCancelButton: true,
+        confirmButtonColor: "#3085d6",
+        cancelButtonColor: "#d33",
+        confirmButtonText: "Si",
+        cancelButtonText: "No",
+        target: isFullScreen.value ? "#map" : "body",
+    }).then(async (result) => {
+        if (!result.isConfirmed) return;
+        const copia = copiaParaDeshacer(obj);
+        const data = await destroyObject(obj);
+        if (data) {
+            removedObject.value = data;
+            layer.closePopup?.();
+            if (drawnItems.hasLayer(layer)) {
+                drawnItems.removeLayer(layer);
+            }
+            avisarBorradoConDeshacer(copia, `${titulo} eliminado(a) correctamente`);
+        } else {
+            message(`Error al tratar de eliminar este(a) ${titulo}`, "error");
+        }
+    });
+};
+
+// #2657: botón «Eliminar» del globo (el contenido es HTML, así que se escucha una sola vez en el documento).
+if (typeof document !== "undefined" && !window.__mapaRedPopupBorrar) {
+    window.__mapaRedPopupBorrar = true;
+    document.addEventListener("click", (e) => {
+        const btn = e.target?.closest?.(".mapared-popup-borrar");
+        if (!btn) return;
+        e.preventDefault();
+        const layer = getLayerByKeyProperty(btn.dataset.key);
+        if (layer) confirmarYBorrarCapa(layer);
+    });
+}
+
+// #2710: el ducto/túnel no tiene permisos propios en BD; se gobierna con los de ruta (igual que en el backend).
+export const permisoDialog = (dialog, accion) =>
+    `maps_${dialog === "ducto_tunel" ? "route" : dialog}_${accion}`;
+
+// #2712: «Mover trazo» — arrastra toda la polilínea como bloque (delta de lat/lng) y se guarda
+// con el mismo Guardar/Cancelar de «Cambiar ubicación».
+const iniciarMoverTrazo = (layer) => {
+    if (layerEditing) {
+        resetCoordinates(layerEditing);
+    }
+    const map = layer._map;
+    if (!map) return;
+    layerEditing = layer;
+    hasLayerEdit.value = true;
+    const original = JSON.parse(JSON.stringify(layer.getLatLngs()));
+    layer.properties.coords = layer.properties.coords ?? original;
+    const mover = (delta) => {
+        const desplazar = (ll) =>
+            Array.isArray(ll)
+                ? ll.map(desplazar)
+                : L.latLng(ll.lat + delta.lat, ll.lng + delta.lng);
+        layer.setLatLngs(desplazar(original.map((p) => (Array.isArray(p) ? p : L.latLng(p.lat, p.lng)))));
+    };
+    let inicio = null;
+    const down = (e) => {
+        inicio = e.latlng;
+        map.dragging.disable();
+        map.on("mousemove", move);
+        map.once("mouseup", up);
+    };
+    const move = (e) => {
+        if (inicio) mover({ lat: e.latlng.lat - inicio.lat, lng: e.latlng.lng - inicio.lng });
+    };
+    const up = () => {
+        map.off("mousemove", move);
+        map.dragging.enable();
+        inicio = null;
+    };
+    layer.on("mousedown", down);
+    const terminar = () => {
+        layer.off("mousedown", down);
+        map.off("mousemove", move);
+        map.dragging.enable();
+    };
+    layer.bindContextMenu({
+        contextmenu: true,
+        contextmenuInheritItems: false,
+        contextmenuItems: [
+            {
+                text: "Guardar",
+                iconCls: `mdi mdi-content-save-outline`,
+                callback: async function () {
+                    terminar();
+                    await saveCoordinates(layer);
+                },
+            },
+            {
+                text: "Cancelar",
+                iconCls: `mdi mdi-cancel`,
+                callback: function () {
+                    terminar();
+                    resetCoordinates(layer);
+                },
+            },
+        ],
+    });
+    message("Arrastra el trazo para moverlo; clic derecho para Guardar o Cancelar", "info");
+};
+
 export const setContextMenu = (layer, obj) => {
     let content = [];
 
@@ -455,7 +577,7 @@ export const setContextMenu = (layer, obj) => {
     }
 
     if (
-        permissions.data.canView(`maps_${obj.dialog}_edit`) &&
+        permissions.data.canView(permisoDialog(obj.dialog, "edit")) &&
         obj.dialog !== "client"
     ) {
         content.push(
@@ -502,12 +624,25 @@ export const setContextMenu = (layer, obj) => {
                     });
                 },
             },
+            ...(obj.dialog === "ducto_tunel"
+                ? [
+                      {
+                          text: "Mover trazo",
+                          iconCls: `mdi mdi-cursor-move`,
+                          callback: function () {
+                              iniciarMoverTrazo(layer);
+                          },
+                      },
+                  ]
+                : []),
             {
                 text: "Editar datos",
                 iconCls: `mdi mdi-pencil-outline`,
                 callback: function () {
                     currentObject.value = obj;
-                    dialogs.value[obj.dialog] = true;
+                    // #2704: los tipos con pantalla nueva abren «Configurar» (igual que el doble clic), no el diálogo viejo.
+                    const nueva = ["site", "cupboard", "service_box", "junction_box"].includes(obj.dialog);
+                    dialogs.value[nueva ? `${obj.dialog}_config` : obj.dialog] = true;
                 },
             }
         );
@@ -607,49 +742,14 @@ export const setContextMenu = (layer, obj) => {
         });
     }
     if (
-        permissions.data.canView(`maps_${obj.dialog}_remove`) &&
+        permissions.data.canView(permisoDialog(obj.dialog, "remove")) &&
         obj.dialog !== "client"
     ) {
         content.push({
             text: "Eliminar",
             iconCls: `mdi mdi-delete-outline`,
-            callback: function (e) {
-                Swal.fire({
-                    title: "Confirmación!",
-                    text: `Seguro que deseas eliminar este(a) ${
-                        titleLayers[layer.properties.dialog]
-                    }?`,
-                    icon: "question",
-                    showCancelButton: true,
-                    confirmButtonColor: "#3085d6",
-                    cancelButtonColor: "#d33",
-                    confirmButtonText: "Si",
-                    cancelButtonText: "No",
-                    target: isFullScreen.value ? "#map" : "body",
-                }).then(async (result) => {
-                    if (result.isConfirmed) {
-                        let data = await destroyObject(layer.properties);
-                        if (data) {
-                            removedObject.value = data;
-                            if (drawnItems.hasLayer(layer)) {
-                                drawnItems.removeLayer(layer);
-                                message(
-                                    `${
-                                        titleLayers[layer.properties.dialog]
-                                    } eliminado(a) correctamente`,
-                                    "success"
-                                );
-                            }
-                        } else {
-                            message(
-                                `Error al tratar de eliminar este(a) ${
-                                    titleLayers[layer.properties.dialog]
-                                }`,
-                                "error"
-                            );
-                        }
-                    }
-                });
+            callback: function () {
+                confirmarYBorrarCapa(layer);
             },
         });
     }
@@ -821,6 +921,12 @@ export const getContentPopupFromObject = (object) => {
             key,
             properties[key]
         )} <br/>`;
+    }
+    // #2657: borrar desde el globo, solo si el usuario tiene el permiso de borrar ese tipo.
+    if (object.key && puedeBorrarCapa(object)) {
+        html = `${html}<div style="margin-top:6px;text-align:right"><button type="button" class="mapared-popup-borrar"
+            data-key="${object.key}" title="Eliminar este elemento" style="background:#1E88E5;color:#fff;border:0;border-radius:4px;padding:3px 10px;cursor:pointer">
+            Eliminar</button></div>`;
     }
     return html;
 };

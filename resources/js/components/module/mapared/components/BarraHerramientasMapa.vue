@@ -1,11 +1,7 @@
 <template>
     <div ref="raiz" class="mrb-raiz" :class="{ 'mrb-oscuro': dark, 'mrb-solo-iconos': activa && nivel >= 1, 'mrb-capas-icono': activa && nivel >= 2 }" @keydown.esc="cerrarMenus">
-        <!-- #2510: arriba, la tira «Probar nueva barra» y debajo UNA sola barra con todo (nada flotante abajo ni en la esquina de arriba a la derecha). -->
+        <!-- #2510: arriba, UNA sola barra con todo (nada flotante abajo ni en la esquina de arriba a la derecha). -->
         <div v-if="activa" ref="arriba" class="mrb-arriba" :class="{ 'mrb-arriba--rutas': rutasAbiertas }">
-            <label v-if="habilitada && puedeAdministrar" class="mrb-tira" title="Alterna entre la barra actual y la nueva">
-                <input type="checkbox" :checked="activa" @change="$emit('cambiar', $event.target.checked)" />
-                <span>Probar nueva barra (temporal, se quitará)</span>
-            </label>
         <!-- #2434: barra nueva (en paralelo a la actual). Cada botón le hace clic al botón real de siempre. -->
         <div ref="barra" class="mrb-barra" role="toolbar" aria-label="Herramientas del mapa" @pointerdown="presionLarga">
             <button type="button" class="mrb-btn" :class="{ 'mrb-on': arbolAbierto }" aria-label="Árbol de la red"
@@ -44,14 +40,20 @@
                             <span>Mi red (cajas, cables, rutas)</span>
                         </label>
                     </div>
-                    <button v-if="g === 'mas'" type="button" role="menuitem" class="mrb-item mrb-guia" aria-label="Guía de herramientas" @click="abrirGuia">
+                    <button v-if="g === 'ayuda'" type="button" role="menuitem" class="mrb-item mrb-guia" aria-label="Guía de herramientas" @click="abrirGuia">
                         <q-icon name="menu_book" size="18px" /><span>Guía de herramientas</span>
                     </button>
                 </div>
             </div>
             <!-- #2497: «Zonas» va entre Datos y Agregar elemento -->
-            <slot v-if="g === 'datos'" name="zonas" />
+            <slot v-if="g === 'analizar'" name="zonas" />
             </template>
+            <!-- #2657: «Borrar dibujo» fijo en la barra (también en «Más»); clic al botón real de siempre. -->
+            <button type="button" class="mrb-btn mrb-borrar" :class="{ 'mrb-on': borrando }" aria-label="Borrar dibujo"
+                :aria-pressed="borrando ? 'true' : 'false'" :title="borrando ? 'Desactivar «Borrar dibujo»' : 'Borrar dibujo: elige un elemento del mapa para eliminarlo'"
+                @click.stop="usar(HERRAMIENTAS.find((x) => x.id === 'borrar'))">
+                <q-icon name="delete_outline" size="18px" /><span>Borrar dibujo</span>
+            </button>
             <div class="mrb-menu mrb-rutasayuda">
                 <button type="button" class="mrb-btn" :class="{ 'mrb-on': rutasAyuda || rutasAbiertas }" aria-label="Rutas" title="Rutas"
                     :aria-expanded="rutasAyuda || rutasAbiertas ? 'true' : 'false'" @click="clicRutas">
@@ -89,19 +91,6 @@
             <button v-for="h in porGrupo('zoom')" :key="h.id" type="button" class="mrb-zbtn" :aria-label="h.nombre" :title="h.nombre" @click="usar(h)">
                 <q-icon :name="h.icono" size="20px" />
             </button>
-        </div>
-
-        <!-- Con la barra de siempre: interruptor y acceso discreto a la guía abajo a la izquierda (sin cambios). -->
-        <div v-if="!activa" ref="abajo" class="mrb-abajo">
-            <div class="mrb-esquina">
-                <label v-if="habilitada && puedeAdministrar" class="mrb-interruptor" title="Alterna entre la barra actual y la nueva">
-                    <input type="checkbox" :checked="activa" @change="$emit('cambiar', $event.target.checked)" />
-                    <span>Probar nueva barra</span>
-                </label>
-                <button type="button" class="mrb-enlace" aria-label="Guía de herramientas" @click="abrirGuia">
-                    <q-icon name="menu_book" size="14px" /> Guía de herramientas
-                </button>
-            </div>
         </div>
 
         <q-dialog v-model="guiaAbierta">
@@ -143,7 +132,6 @@ import { avisarMenu, cerrarMenus, alAbrirOtroMenu } from "../helper/menuBarra";
 const AYUDA_RUTAS = "No hay rutas encendidas. Enciéndelas con sus casillas en el árbol de la izquierda.";
 
 const props = defineProps({
-    habilitada: { type: Boolean, default: false },
     activa: { type: Boolean, default: false },
     puedeAdministrar: { type: Boolean, default: false },
     rutas: { type: Number, default: 0 },
@@ -152,7 +140,7 @@ const props = defineProps({
     capas: { type: Object, default: () => ({ base: "calles", lugares: false, nombres: false, red: true }) },
     geocodificar: { type: Function, default: null },
 });
-defineEmits(["cambiar", "buscar", "arbol", "capas", "elegir-red", "elegir-direccion"]);
+defineEmits(["buscar", "arbol", "capas", "elegir-red", "elegir-direccion"]);
 
 // #2478: «Capas» muestra u oculta el panel de capas de la red (el de siempre, que con la barra nueva queda recogido).
 const capasPanelAbierto = ref(false);
@@ -166,6 +154,10 @@ const alternarCapasPanel = () => {
     ponerCapasPanel(!capasPanelAbierto.value);
     if (capasPanelAbierto.value) avisarMenu("capas");
 };
+
+// #2657: el modo «Borrar dibujo» avisa si está encendido para pintar su botón fijo.
+const borrando = ref(false);
+const alCambiarBorrado = (e) => { borrando.value = !!e.detail; };
 
 const abierto = ref(null);
 const guiaAbierta = ref(false);
@@ -388,6 +380,7 @@ const ajustarNivel = () => {
 const observar = (el) => { if (el && observador) observador.observe(el); };
 onMounted(() => {
     document.addEventListener("pointerdown", fueraClic, true); document.addEventListener("keydown", esc);
+    window.addEventListener("mapared:borrar-dibujo", alCambiarBorrado);
     // #2748: la barra escucha con un id propio ("barra", que nunca se avisa). Con `null` el aviso «cerrar todos»
     // (clic en el mapa, Esc) se descartaba por `null !== null` y no cerraba Ver, Dibujar, Datos (Filtrar cajas) ni Más.
     quitarEscucha = alAbrirOtroMenu("barra", cerrarPorOtro);
@@ -402,6 +395,7 @@ onMounted(() => {
 watch([arriba, abajo], ([a, b]) => { observar(a); observar(b); observar(barra.value); publicarAlto(); });
 onBeforeUnmount(() => {
     document.removeEventListener("pointerdown", fueraClic, true); document.removeEventListener("keydown", esc);
+    window.removeEventListener("mapared:borrar-dibujo", alCambiarBorrado);
     quitarEscucha();
     if (observador) observador.disconnect();
     clearInterval(reloj);
@@ -413,11 +407,9 @@ onBeforeUnmount(() => {
 <style>
 .mrb-raiz { --mrb-bg: #fff; --mrb-fg: #1f2937; --mrb-borde: #cbd5e1; --mrb-on: #1e88e5; }
 .mrb-raiz.mrb-oscuro, .mrb-guia-card.mrb-oscuro { --mrb-bg: #1f2937; --mrb-fg: #f1f5f9; --mrb-borde: #475569; }
-/* #2510: franja de arriba = tira «Probar nueva barra» + la barra única (ya no hay nada en la esquina de arriba a la derecha). */
+/* #2510: franja de arriba = la barra única (ya no hay nada en la esquina de arriba a la derecha). */
 .mrb-arriba { position: absolute; top: 6px; left: 56px; right: 10px; z-index: 1002; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; pointer-events: none; }
 .mrb-arriba > * { pointer-events: auto; }
-.mrb-tira { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; line-height: 1.2; padding: 1px 8px; background: var(--mrb-bg); color: var(--mrb-fg); border: 1px solid var(--mrb-borde); border-radius: 6px; cursor: pointer; box-shadow: 0 1px 3px rgba(0,0,0,.25); }
-.mrb-tira input { accent-color: var(--mrb-on); margin: 0; }
 .mrb-barra { position: relative; max-width: 100%; flex-wrap: nowrap; display: flex; gap: 4px; align-items: center;
     background: var(--mrb-bg); color: var(--mrb-fg); border: 1px solid var(--mrb-borde); border-radius: 10px; padding: 3px; box-shadow: 0 1px 5px rgba(0,0,0,.35); }
 /* #2642: un solo renglón: nada se encoge ni se parte; si no cabe, sube el nivel de compactado. */
@@ -429,7 +421,7 @@ onBeforeUnmount(() => {
 .mrb-barra .mrb-btn:hover { background: rgba(30,136,229,.12); }
 /* #2751: botón activo = azul cielo #1E88E5: fondo al 16 % y texto/icono del mismo color, en ambos modos (sin morado). */
 .mrb-barra .mrb-btn.mrb-on { background: rgba(30,136,229,.16); color: var(--mrb-on); border-color: var(--mrb-on); }
-.mrb-btn:focus-visible, .mrb-item:focus-visible, .mrb-zbtn:focus-visible, .mrb-enlace:focus-visible, .mrb-tira input:focus-visible { outline: 2px solid var(--mrb-on); outline-offset: 1px; }
+.mrb-btn:focus-visible, .mrb-item:focus-visible, .mrb-zbtn:focus-visible, .mrb-enlace:focus-visible { outline: 2px solid var(--mrb-on); outline-offset: 1px; }
 .mrb-menu { position: relative; }
 .mrb-lista { position: absolute; top: 40px; left: 0; min-width: 260px; background: var(--mrb-bg); color: var(--mrb-fg); border: 1px solid var(--mrb-borde);
     border-radius: 8px; padding: 4px; box-shadow: 0 4px 12px rgba(0,0,0,.35); display: flex; flex-direction: column; }
@@ -452,7 +444,6 @@ onBeforeUnmount(() => {
 .mrb-abajo { position: absolute; left: 56px; bottom: 8px; z-index: 1002; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; max-width: calc(100% - 72px); }
 .mrb-lista.mrb-ptexto { min-width: 0; width: 260px; padding: 6px 10px; font-size: 12px; }
 .mrb-esquina { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 12px; max-width: 100%; }
-.mrb-interruptor { display: inline-flex; gap: 4px; align-items: center; background: var(--mrb-bg); color: var(--mrb-fg); border: 1px solid var(--mrb-borde); border-radius: 8px; padding: 2px 8px; cursor: pointer; }
 .mrb-enlace { min-height: 24px; background: var(--mrb-bg); color: var(--mrb-on); border: 1px solid var(--mrb-borde); border-radius: 8px; padding: 0 8px; cursor: pointer; }
 .mrb-guia-card { width: 640px; max-width: 95vw; background: var(--mrb-bg, #fff); color: var(--mrb-fg, #1f2937); }
 .mrb-guia-cuerpo { max-height: 60vh; overflow: auto; }

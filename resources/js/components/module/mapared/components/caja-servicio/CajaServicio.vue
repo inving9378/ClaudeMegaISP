@@ -49,7 +49,7 @@
                     </div>
                     <q-tab-panels v-else v-model="pestana" animated>
                         <q-tab-panel name="diagrama" class="q-pa-none"><caja-tab-diagrama :vista="vista" /></q-tab-panel>
-                        <q-tab-panel name="informacion" class="q-pa-none"><caja-tab-informacion :vista="vista" :tipo="tipo" /></q-tab-panel>
+                        <q-tab-panel name="informacion" class="q-pa-none"><caja-tab-informacion :vista="vista" :tipo="tipo" :caja-id="object?.id" /></q-tab-panel>
                         <q-tab-panel name="zona" class="q-pa-none">
                             <caja-tab-zona :vista="vista" :cliente-resaltado="clienteId" />
                         </q-tab-panel>
@@ -185,7 +185,7 @@ watch(
 .caja-cabecera { background: #1565c0; color: #fff; }
 .caja-insignia { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; margin-right: 10px; color: #fff; font-weight: 700; flex: none; }
 .caja-insignia--cuadro { background: #757575; border-radius: 6px; }
-.caja-insignia--circulo { background: var(--mn-700); border-radius: 50%; }
+.caja-insignia--circulo { background: #1E88E5; border-radius: 50%; }
 .caja-insignia--hexagono { background: #2e7d32; clip-path: polygon(25% 3%, 75% 3%, 100% 50%, 75% 97%, 25% 97%, 0 50%); }
 .caja-barra { flex-wrap: nowrap; overflow-x: auto; }
 .caja-sin-modelo { padding: 24px; }

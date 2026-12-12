@@ -342,14 +342,17 @@ class MapaRedProyectRepository extends BaseRepository
 
     public function getLayerData($node)
     {
+        // #2663: la fila del árbol sale vacía si data[label] no existe; respaldo text → data.name.
+        $nombre = $node->data[$node->label] ?? $node->text ?? ($node->data['name'] ?? null);
+
         return [
             'id' => $node->id,
             'key' => sprintf('layer-%d', $node->id),
             'parent_key' => sprintf('%s-%s', $node->classification, $node->project_id ?? 'root'),
-            'name' => $node->data[$node->label],
+            'name' => $nombre,
             'text' => $node->text,
             'level' => $node->level,
-            'text_node' => $node->data[$node->label],
+            'text_node' => $nombre,
             'classification' => $node->classification,
             'parent_id' => $node->project_id,
             'is_layer' => true,
@@ -436,13 +439,18 @@ class MapaRedProyectRepository extends BaseRepository
     public function getNodeData($node, $classification = 'project')
     {
         $is_layer = (bool)$node->is_layer;
+        // #2663: si data[label] no existe, la fila del árbol salía vacía; respaldo text → data.name.
+        $nombre = $node->name ?? null;
+        if (($nombre === null || $nombre === '') && $is_layer) {
+            $nombre = $node->text ?? (json_decode($node->data ?? 'null', true)['name'] ?? null);
+        }
         return [
             'id' => $node->id,
             'key' => sprintf('%s-%d', $is_layer ? 'layer' : $classification, $node->id),
             'parent_key' => sprintf('%s-%s', $classification, $node->parent_id ?? 'root'),
-            'name' => $node->name,
+            'name' => $nombre,
             'text' => $node->text,
-            'text_node' => $node->name,
+            'text_node' => $nombre,
             'classification' => $classification,
             'parent_id' => $node->parent_id,
             'is_layer' => $is_layer,

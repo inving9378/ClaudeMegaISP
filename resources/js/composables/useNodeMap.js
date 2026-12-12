@@ -4,6 +4,7 @@ import { currentSearch } from "../hook/comunValues";
 import * as mapsUtils from "../components/module/maps/helper/mapUtils";
 import { routes } from "./useMapConnections";
 import { getDetalle, getHijos, getProjects, zonaActiva } from "../components/module/mapared/helper/request";
+import { registrarClics } from "../components/module/mapared/helper/permitidoMapa";
 import { completarSobre, enLotes, tienePosicion } from "../components/module/mapared/helper/arbolLigero";
 
 let firstInit = true;
@@ -32,7 +33,14 @@ export const marcasLeidas = ref(false);
 export const marcadosPorRuta = ref(getFromLocalStorage("tickeds-por-ruta") ?? []);
 export const tocadasPorRuta = ref(getFromLocalStorage("tocadas-por-ruta") ?? []);
 watch(marcadosPorRuta, (v) => setToLocalStorage("tickeds-por-ruta", v));
+watch(tickedNodes, (ahora, antes) => {
+    if (!marcasLeidas.value) return; // la carga de marcas recordadas no es un clic
+    const r = registrarClics({ antes: antes ?? [], ahora, clics: clicsPropios.value, porRuta: marcadosPorRuta.value });
+    if (r.length !== clicsPropios.value.length || r.some((k, i) => k !== clicsPropios.value[i])) clicsPropios.value = r;
+});
 watch(tocadasPorRuta, (v) => setToLocalStorage("tocadas-por-ruta", v));
+// #2819: casillas que la persona tocó una por una en esta sesión (no se recuerdan: lo de otra sesión no pasa el filtro de troncales).
+export const clicsPropios = ref([]);
 // Lo que agregó cada «Encender toda la rama», por clave de la carpeta: {key: [claves]}.
 export const ramasEncendidas = ref(getFromLocalStorage("ramas-encendidas") ?? {});
 watch(ramasEncendidas, (v) => setToLocalStorage("ramas-encendidas", v));

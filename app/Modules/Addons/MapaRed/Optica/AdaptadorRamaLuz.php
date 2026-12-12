@@ -85,11 +85,14 @@ class AdaptadorRamaLuz
                     break;
                 case 'tramo':
                     $m = $n['distancia']['tramo'] ?? null;
-                    if (!is_numeric($m) || $m < 0) {
+                    $sinD = !is_numeric($m) || $m < 0;
+                    if ($sinD) {
                         $m = 0;
                         $sinDist++;
                     }
-                    $el[] = ['tipo' => 'fibra', 'metros' => (float) $m];
+                    // #2798: la fibra de reserva (raquetas) del tramo suma atenuación; sin raquetas no cambia nada.
+                    $reserva = is_numeric($n['distancia']['reserva'] ?? null) ? (float) $n['distancia']['reserva'] : 0.0;
+                    $el[] = ['tipo' => 'fibra', 'metros' => (float) $m + ($sinD ? 0.0 : $reserva)];
                     break;
             }
             if (count($el) > $antes) {

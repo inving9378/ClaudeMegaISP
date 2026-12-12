@@ -8,10 +8,11 @@ export const GRUPOS = [
     { clave: "ver", nombre: "Ver" },
     { clave: "rutas", nombre: "Rutas" },
     { clave: "dibujar", nombre: "Dibujar" },
-    { clave: "datos", nombre: "Datos" },
+    { clave: "analizar", nombre: "Analizar" },
     { clave: "zonas", nombre: "Zonas" },
     { clave: "alta", nombre: "Agregar elemento" },
-    { clave: "mas", nombre: "Más" },
+    { clave: "trazar", nombre: "Trazar red" },
+    { clave: "ayuda", nombre: "Exportar y ayuda" },
     { clave: "zoom", nombre: "Zoom" },
 ];
 
@@ -40,20 +41,20 @@ export const HERRAMIENTAS = [
       texto: "Dibuja un círculo: clic en el centro y arrastra hasta el radio que quieras." },
     { id: "linea", grupo: "dibujar", icono: "show_chart", nombre: "Línea", sel: ".leaflet-draw-draw-polyline",
       texto: "Dibuja una línea con varios puntos; termina con doble clic o con «Terminar»." },
-    // ── Datos
-    { id: "filtrar", grupo: "datos", icono: "filter_alt", nombre: "Filtrar cajas de servicio con puertos libres", sel: ".fa-filter", activo: ".solo-naps-libres-on-active",
+    // ── Analizar (y Exportar en «Exportar y ayuda»)
+    { id: "filtrar", grupo: "analizar", icono: "filter_alt", nombre: "Filtrar cajas de servicio con puertos libres", sel: ".fa-filter", activo: ".solo-naps-libres-on-active",
       texto: "Muestra solo las cajas de servicio que tienen puertos libres. Vuelve a usarlo para mostrar todas." },
-    { id: "salud", grupo: "datos", icono: "monitor_heart", nombre: "Ocupación / salud de cajas de servicio", sel: ".fa-signal, .fa-heartbeat", activo: ".vista-salud-active",
+    { id: "salud", grupo: "analizar", icono: "monitor_heart", nombre: "Ocupación / salud de cajas de servicio", sel: ".fa-signal, .fa-heartbeat", activo: ".vista-salud-active",
       texto: "Cambia el color de las cajas de servicio entre ocupación de puertos y salud (señal) de la caja." },
-    { id: "jerarquia", grupo: "datos", icono: "account_tree", nombre: "Árbol derivado del nodo", sel: ".fa-sitemap", activo: ".arbol-derivado-visible-active",
+    { id: "jerarquia", grupo: "analizar", icono: "account_tree", nombre: "Árbol derivado del nodo", sel: ".fa-sitemap", activo: ".arbol-derivado-visible-active",
       texto: "Muestra u oculta, sobre el mapa, la red que cuelga del nodo seleccionado." },
-    { id: "exportar", grupo: "datos", icono: "download", nombre: "Exportar mapa", sel: ".fa-download",
+    { id: "exportar", grupo: "ayuda", icono: "download", nombre: "Exportar mapa", sel: ".fa-download",
       texto: "Abre las opciones para exportar el mapa: KML, KMZ, PDF o imagen." },
-    { id: "cadena", grupo: "datos", icono: "timeline", nombre: "Auditoría de la cadena de luz", sel: ".mapared-cadena-luz-btn",
+    { id: "cadena", grupo: "analizar", icono: "timeline", nombre: "Auditoría de la cadena de luz", sel: ".mapared-cadena-luz-btn",
       texto: "Abre la auditoría de la cadena de luz por puerto PON." },
-    { id: "pendientes", grupo: "datos", icono: "drive_file_rename_outline", nombre: "Pendientes de nombre de caja", sel: ".mapared-pendientes-btn",
+    { id: "pendientes", grupo: "analizar", icono: "drive_file_rename_outline", nombre: "Pendientes de nombre de caja", sel: ".mapared-pendientes-btn",
       texto: "Lista las cajas que aún esperan su nombre definitivo." },
-    { id: "revision", grupo: "datos", icono: "fact_check", nombre: "Revisión de mediciones de potencia", sel: ".mapared-revision-mediciones-btn",
+    { id: "revision", grupo: "analizar", icono: "fact_check", nombre: "Revisión de mediciones de potencia", sel: ".mapared-revision-mediciones-btn",
       texto: "Para supervisores: revisa las mediciones de potencia registradas. Solo aparece con el permiso." },
     // ── Agregar elemento (los 14 botones de alta de la barra actual; solo salen los que tu permiso deja ver)
     { id: "alta0", grupo: "alta", icono: "folder", nombre: "Carpeta", sel: '.leaflet-control-cascadeButtons button[title="Carpeta"]',
@@ -84,27 +85,30 @@ export const HERRAMIENTAS = [
       texto: "Agrega una nota en el mapa. Requiere haber elegido un proyecto (Meganet/Proyectos)." },
     { id: "alta13", grupo: "alta", icono: "library_add", nombre: "Elementos en serie", sel: '.leaflet-control-cascadeButtons button[title="Elementos en serie"]',
       texto: "Agrega varios elementos seguidos, uno tras otro. Requiere haber elegido un proyecto (Meganet/Proyectos)." },
-    // ── Más
-    { id: "marcar", grupo: "mas", icono: "place", nombre: "Marcar punto", sel: ".leaflet-draw-draw-marker",
+    // ── Trazar red / Exportar y ayuda (#2763: agrupación en seis grupos aprobada por Irving)
+    { id: "marcar", grupo: "dibujar", icono: "place", nombre: "Marcar punto", sel: ".leaflet-draw-draw-marker",
       texto: "Pone un marcador en el punto del mapa donde hagas clic." },
-    { id: "nap", grupo: "mas", icono: "add_location_alt", nombre: "Modo: agregar caja de servicio", sel: ".fa-map-marker-alt",
+    { id: "nap", grupo: "trazar", icono: "add_location_alt", nombre: "Modo: agregar caja de servicio", sel: ".fa-map-marker-alt",
       texto: "Enciende el modo para agregar una caja de servicio: haz clic en el mapa y se acomoda sobre el cable más cercano (hasta 15 m). Vuelve a usarlo para apagarlo." },
-    { id: "tipocable", grupo: "mas", icono: "cable", nombre: "Tipo a dibujar (cable, troncal o drop)", sel: ".fa-ethernet, .fa-network-wired, .fa-home",
+    { id: "tipocable", grupo: "trazar", icono: "cable", nombre: "Tipo a dibujar (cable, troncal o drop)", sel: ".fa-ethernet, .fa-network-wired, .fa-home",
       texto: "Cada clic cambia el tipo que se dibujará: cable, troncal o drop (acometida). No dibuja nada por sí mismo." },
-    { id: "cable", grupo: "mas", icono: "route", nombre: "Modo: agregar cable o troncal", sel: ".fa-route",
+    { id: "cable", grupo: "trazar", icono: "route", nombre: "Modo: agregar cable o troncal", sel: ".fa-route",
       texto: "Enciende el modo para trazar un cable o troncal punto por punto sobre el mapa. Esc cancela el trazo en curso." },
-    { id: "ducto", grupo: "mas", icono: "linear_scale", nombre: "Ducto y túnel", sel: ".fa-dungeon",
+    { id: "ducto", grupo: "trazar", icono: "linear_scale", nombre: "Ducto y túnel", sel: ".fa-dungeon",
       texto: "Enciende el modo para dibujar un ducto o un túnel punto por punto (doble clic o Enter para terminar). Al terminar eliges si es ducto o túnel; se guarda como una línea en la capa «Ductos y túneles». Esc cancela el trazo." },
-    { id: "trazar", grupo: "mas", icono: "link", nombre: "Trazar enlace entre 2 nodos", sel: ".fa-link",
+    // #2657: faltaba en el catálogo y por eso la barra nueva (que oculta los botones de siempre) nunca lo mostraba.
+    { id: "borrar", grupo: "dibujar", icono: "delete_outline", nombre: "Borrar dibujo", sel: "#mapared-borrar-dibujo",
+      texto: "Enciende el modo borrar: haz clic en un elemento dibujado, confirma y se borra. En ductos, túneles, notas y regiones tienes 10 segundos para «Deshacer». También puedes borrar con el clic derecho del elemento, con «Eliminar» de su globo o desde su fila del árbol." },
+    { id: "trazar", grupo: "trazar", icono: "link", nombre: "Trazar enlace entre 2 nodos", sel: ".fa-link",
       texto: "Elige dos nodos en el mapa para trazar el enlace entre ellos. Solo aparece con el permiso de trazar." },
-    { id: "flujo", grupo: "mas", icono: "pause_circle", nombre: "Pausar o reanudar flujo animado", sel: ".fa-pause, .fa-play",
+    { id: "flujo", grupo: "ayuda", icono: "pause_circle", nombre: "Pausar o reanudar flujo animado", sel: ".fa-pause, .fa-play",
       texto: "Pausa o reanuda la animación del flujo de luz en los cables. Solo aparece si el flujo animado está activo." },
-    { id: "limpiar", grupo: "mas", icono: "cleaning_services", nombre: "Limpiar búsquedas", sel: ".fa-eraser",
+    { id: "limpiar", grupo: "ayuda", icono: "cleaning_services", nombre: "Limpiar búsquedas", sel: ".fa-eraser",
       texto: "Quita del mapa los resultados de las búsquedas." },
-    { id: "atajos", grupo: "mas", icono: "keyboard", nombre: "Atajos de teclado", sel: ".mapared-ayuda-btn",
+    { id: "atajos", grupo: "ayuda", icono: "keyboard", nombre: "Atajos de teclado", sel: ".mapared-ayuda-btn",
       texto: "Muestra la lista de atajos de teclado del mapa (también con la tecla ?)." },
     // #2642: el botón de #2529 (solo existe con el permiso de administrar zonas de cobertura); en la barra sale solo si existe.
-    { id: "cobertura", grupo: "mas", icono: "mdi-map-marker-radius-outline", nombre: "Administrar zonas de cobertura", sel: ".mapared-zonas-cobertura-btn",
+    { id: "cobertura", grupo: "ayuda", icono: "mdi-map-marker-radius-outline", nombre: "Administrar zonas de cobertura", sel: ".mapared-zonas-cobertura-btn",
       soloSiExiste: true, texto: "Abre la administración de las zonas de cobertura declaradas (solo con el permiso correspondiente)." },
     // ── Zoom
     { id: "acercar", grupo: "zoom", icono: "add", nombre: "Acercar", sel: ".leaflet-control-zoom-in",
@@ -115,5 +119,5 @@ export const HERRAMIENTAS = [
       texto: "Centra y acerca el mapa para que se vean todas las capas actuales." },
 ];
 
-export const MENUS = ["ver", "dibujar", "datos", "alta", "mas"];
+export const MENUS = ["ver", "dibujar", "alta", "trazar", "analizar", "ayuda"];
 export const porGrupo = (g) => HERRAMIENTAS.filter((h) => h.grupo === g);

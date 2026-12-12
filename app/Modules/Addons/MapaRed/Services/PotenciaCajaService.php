@@ -63,12 +63,15 @@ class PotenciaCajaService
 
         $lecturas = array_filter(array_column($filas, 'actual_dbm'), fn ($v) => $v !== null);
         $minimo = $lecturas ? min($lecturas) : null;
+        // #2790 — referencia de la caja en pantalla: la lectura más alta (mejor cliente).
+        $maximo = $lecturas ? max($lecturas) : null;
 
         $contar = fn (array $f) => count(array_unique(array_column($f, 'client_id')));
 
         return [
             'potencia_caja_dbm' => $minimo !== null ? round($minimo + self::MARGEN_CAJA_DB, 2) : null,
             'cliente_mas_debil_dbm' => $minimo,
+            'cliente_mas_fuerte_dbm' => $maximo,
             'margen_db' => self::MARGEN_CAJA_DB,
             // #2435 — respaldo de la vista Banderas: potencia registrada a la salida del splitter (de la caja), sin inventar nada.
             'salida_splitter_dbm' => $this->salidaSplitter($layerId),

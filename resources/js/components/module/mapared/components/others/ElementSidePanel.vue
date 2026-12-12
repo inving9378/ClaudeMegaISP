@@ -64,6 +64,18 @@
                     @click="copiarEnlace"
                 />
                 <q-btn
+                    :icon="'push_pin'"
+                    :color="sidePanelFijada ? 'primary' : undefined"
+                    flat
+                    round
+                    dense
+                    size="sm"
+                    :title="sidePanelFijada ? 'Ficha fijada: empuja al mapa. Clic para que flote sobre él' : 'Fijar ficha: que empuje al mapa en vez de flotar sobre él'"
+                    aria-label="Fijar la ficha"
+                    :aria-pressed="sidePanelFijada ? 'true' : 'false'"
+                    @click="fijarFichaEmpujando(!sidePanelFijada)"
+                />
+                <q-btn
                     icon="chevron_right"
                     flat
                     round
@@ -506,6 +518,8 @@ import { fichaTapada,
     closeElementSidePanel,
     sidePanelAncho,
     sidePanelColapsado,
+    sidePanelFijada,
+    fijarFichaEmpujando,
     fijarAnchoFicha,
     fijarColapsadoFicha,
     cargarPreferenciasFicha,

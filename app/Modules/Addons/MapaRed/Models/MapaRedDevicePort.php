@@ -40,6 +40,9 @@ class MapaRedDevicePort extends Model
         'encendido',
         // #2231 — color TIA-598 de la cola en un splitter pintado.
         'color_cola',
+        // #2829 — SFP activos: forma (LC|SC) y pulido (UPC|APC); NULL = legacy.
+        'conector_forma',
+        'pulido',
     ];
 
     /**
@@ -50,7 +53,9 @@ class MapaRedDevicePort extends Model
      * `dbs` y el nombre del cliente no se copian: el Mapa de Red ya muestra la potencia
      * por su cuenta (ClientComponent → potencia).
      */
-    protected $appends = ['selected', 'model_type', 'element_id', 'device_type'];
+    protected $appends = ['selected', 'model_type', 'element_id', 'device_type',
+        // #2830 — lectura del mapa: NULL sale como simple / SC / APC y la ocupación de hilos ya calculada.
+        'transceiver_modo', 'conector_forma_efectiva', 'pulido_efectivo', 'hilos_ocupados'];
 
     /**
      * El equipo se carga para calcular lo de arriba, pero no se manda en el JSON: la pantalla
@@ -64,6 +69,43 @@ class MapaRedDevicePort extends Model
         'encendido' => 'boolean',
         'data' => 'json',
     ];
+
+    public const TRANSCEIVERS = ['vacio', 'dual', 'simple'];
+
+    /** #2829 — NULL o texto libre legacy = simple; solo vacio|dual|simple (sin importar mayúsculas) se toman tal cual. */
+    public function getTransceiverModoAttribute(): string
+    {
+        $t = strtolower(trim((string) $this->transceiver));
+
+        return in_array($t, self::TRANSCEIVERS, true) ? $t : 'simple';
+    }
+
+    /** #2829 — legacy = SC. */
+    public function getConectorFormaEfectivaAttribute(): string
+    {
+        $f = strtoupper((string) $this->conector_forma);
+
+        return in_array($f, ['LC', 'SC'], true) ? $f : 'SC';
+    }
+
+    /** #2829 — legacy = APC. */
+    public function getPulidoEfectivoAttribute(): string
+    {
+        $p = strtoupper((string) $this->pulido);
+
+        return in_array($p, ['UPC', 'APC'], true) ? $p : 'APC';
+    }
+
+    /** #2829 — hilos que ocupa el puerto: dual=2, simple=1, vacio=0. */
+    public function hilosOcupados(): int
+    {
+        return ['dual' => 2, 'simple' => 1, 'vacio' => 0][$this->transceiver_modo];
+    }
+
+    public function getHilosOcupadosAttribute(): int
+    {
+        return $this->hilosOcupados();
+    }
 
     public function device()
     {

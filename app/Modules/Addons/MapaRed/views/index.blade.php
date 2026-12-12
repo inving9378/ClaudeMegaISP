@@ -10,7 +10,6 @@
             data-ocultar-administrar-clientes="{{ config('mapared.ocultar_administrar_clientes') ? '1' : '0' }}"
             data-bandeja-llegada="{{ config('mapared.bandeja_llegada_habilitada') ? '1' : '0' }}"></div>
         <leaflet-map-red
-            :barra-nueva-enabled="{{ config('mapared.barra_nueva') ? 'true' : 'false' }}"
             usuario-id="{{ auth()->id() }}"
             :arbol-esqueleto="{{ config('mapared.arbol.esqueleto') ? 'true' : 'false' }}"
             :flujo-animado-enabled="{{ config('mapared.flujo_animado_enabled') ? 'true' : 'false' }}"

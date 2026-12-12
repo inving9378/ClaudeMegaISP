@@ -26,3 +26,13 @@ export const consultarCobertura = async (lat, lng) => {
         });
     return data;
 };
+
+// #2682 — puntos de la capa «Cobertura Wi-Fi»: un cliente con ONU = un círculo de señal.
+export const getCoberturaWifi = async () => {
+    try {
+        const { data } = await axios.get(`/mapa-red/api/cobertura/wifi`);
+        return data;
+    } catch (e) {
+        return null;
+    }
+};

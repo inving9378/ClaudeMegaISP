@@ -163,7 +163,8 @@ class MapaRedLayer extends Model
             $client = ClientMainInformation::find($this->data['client_id']);
             return $client->client_name_with_fathers_names ?? 'client-error-' . $this->data['client_id'];
         }
-        return $this->data[$this->label];
+        // #2663: respaldo text → data.name cuando la etiqueta no está en data (fila vacía en el árbol).
+        return $this->data[$this->label] ?? $this->text ?? ($this->data['name'] ?? null);
     }
 
     public function getOriginalClientIdAttribute()

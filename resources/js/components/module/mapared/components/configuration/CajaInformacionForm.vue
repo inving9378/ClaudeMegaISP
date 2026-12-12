@@ -7,7 +7,7 @@
                 <q-card flat bordered class="si-identidad">
                     <q-card-section class="si-identidad__fila">
                         <q-avatar size="40px" class="si-identidad__icono"
-                            :style="{ background: f.color || '#5bc0de', color: f.icon_color || '#fff' }" icon="inventory_2" />
+                            :style="{ background: f.color || '#1E88E5', color: f.icon_color || '#fff' }" icon="inventory_2" />
                         <div class="si-identidad__texto">
                             <div class="text-h6">{{ f.name || "Caja sin nombre" }}</div>
                             <div class="q-gutter-xs">
@@ -78,14 +78,6 @@
                 </q-card>
 
                 <caja-nomenclatura v-if="object?.dialog === 'service_box'" :object="object" :has-edit="hasEdit" />
-            </div>
-
-            <!-- 5. Panel lateral -->
-            <div class="si-lateral">
-                <q-card flat bordered>
-                    <q-card-section class="q-pb-none"><div class="si-titulo">Vista previa del mapa</div></q-card-section>
-                    <mapa-punto :lat="punto.lat" :lng="punto.lng" />
-                </q-card>
                 <q-card flat bordered class="q-mt-md" v-if="conectado">
                     <q-card-section>
                         <div class="si-titulo">Lo conectado</div>
@@ -95,6 +87,16 @@
                         </div>
                     </q-card-section>
                 </q-card>
+            </div>
+
+            <!-- 5. Panel lateral -->
+            <div class="si-lateral">
+                <q-card flat bordered class="si-vista-previa">
+                    <q-card-section class="q-pb-none"><div class="si-titulo">Vista previa del mapa</div></q-card-section>
+                    <mapa-punto :lat="punto.lat" :lng="punto.lng" />
+                </q-card>
+                <!-- Hueco para la ficha (siguiente fase de #2808) -->
+                <div class="si-hueco-ficha"></div>
             </div>
         </div>
 
@@ -287,4 +289,5 @@ onBeforeUnmount(() => {
 @media (max-width: 700px) {
     .si-campos { grid-template-columns: minmax(0, 1fr); }
 }
+.si-vista-previa :deep(.si-mapa) { height: 380px; }
 </style>

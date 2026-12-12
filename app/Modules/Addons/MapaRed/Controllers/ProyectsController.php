@@ -154,6 +154,13 @@ class ProyectsController extends Controller
 
     public function moveFolder(Request $request, $node, $to = null)
     {
+        // #2793: nunca mover una carpeta dentro de sí misma ni de un descendiente (ciclo).
+        for ($p = $to, $n = 0; $p && $n < 100; $n++) {
+            if ((int) $p === (int) $node) {
+                return response()->json(['message' => 'No se puede mover una carpeta dentro de sí misma o de una subcarpeta.'], 422);
+            }
+            $p = MapaRedProyect::where('id', $p)->value('parent_id');
+        }
         $object = MapaRedProyect::find($node)->update(['parent_id' => $to]);
         $positions = $request->positions;
         if (count($positions['folders']) > 0) {

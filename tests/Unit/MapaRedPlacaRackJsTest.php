@@ -144,11 +144,13 @@ class MapaRedPlacaRackJsTest extends TestCase
     public function test_conector_y_color_por_tipo(): void
     {
         $c = $this->r()['conectores'];
-        $this->assertSame(['clase' => 'apc', 'texto' => 'SC/APC', 'forma' => 'sc'], $c['vacio']);
+        // #2772: un puerto de fibra sin conector_tipo guardado ya no se pinta APC por defecto: sale «Sin dato».
+        $this->assertSame(['clase' => 'sindato', 'texto' => 'Sin dato', 'forma' => 'sc'], $c['vacio']);
         $this->assertSame(['clase' => 'upc', 'texto' => 'LC/UPC', 'forma' => 'lc'], $c['lcUpc']);
         $this->assertSame('cobre', $c['router']['clase']);
         // #2263: OLT y puertos SFP salen del punto único del conector.
-        $this->assertSame('apc', $c['olt']['clase']);
+        // #2772: el puerto PON sin conector_tipo también sale «sin dato» (el backfill de #2773 se lo pone a los equipos de catálogo).
+        $this->assertSame('sindato', $c['olt']['clase']);
         $this->assertSame('cobre', $c['oltConsola']['clase']);
         $this->assertSame(['clase' => 'upc', 'texto' => 'LC/UPC', 'forma' => 'lc'], $c['sfpUpc']);
     }

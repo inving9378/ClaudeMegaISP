@@ -23,14 +23,6 @@ return [
     'fuente_olt' => env('MAPARED_FUENTE_OLT', 'smartolt'),
 
     /*
-    | #2434 — barra de herramientas nueva del mapa (iconos agrupados en menús), EN PARALELO a la actual.
-    | ENCENDIDA por defecto desde la V1.126 (orden de Irving, 9-dic), para que producción la tenga sin tocar
-    | su .env. Encendida, aparece el interruptor «Probar nueva barra» (solo con mapa_red_trazar), que
-    | recuerda la elección por usuario. MAPARED_BARRA_NUEVA=false la apaga: el mapa se ve como antes.
-    */
-    'barra_nueva' => filter_var(env('MAPARED_BARRA_NUEVA', true), FILTER_VALIDATE_BOOLEAN),
-
-    /*
     | #2345 — al asignar al cliente un puerto de caja NAP (alta o ficha), ligarlo solo en el mapa a ese puerto del
     | splitter. APAGADO por defecto; encendido solo afecta altas y cambios nuevos. Pide la migración de
     | `mapared_ligados_automaticos`. Deshacer: `php artisan mapared:deshacer-ligados-automaticos`.
@@ -170,6 +162,19 @@ return [
         'empalme_intermedio_db' => (float) env('MAPARED_OPTICA_EMPALME_INTERMEDIO_DB', 0.10),
         'drop_db' => (float) env('MAPARED_OPTICA_DROP_DB', 0.6),
         'splitter_db' => [2 => 3.7, 4 => 7.2, 8 => 10.5, 16 => 13.8, 32 => 17.1, 64 => 20.5],
+    ],
+
+    /*
+    | #2810 (F1a de #2806) — respaldos típicos del servicio PotenciaCajaCalculoService. Solo se usan si el
+    | CatalogoOptico no trae el dato; nunca pisan al catálogo ni a un dato capturado.
+    */
+    'potencia_caja' => [
+        'respaldos' => [
+            'drop_db' => (float) env('MAPARED_POTENCIA_CAJA_RESPALDO_DROP_DB', 0.6),
+            'conectores_acometida' => (int) env('MAPARED_POTENCIA_CAJA_RESPALDO_CONECTORES', 2),
+            'fibra_db_km' => (float) env('MAPARED_POTENCIA_CAJA_RESPALDO_FIBRA_DB_KM', 0.28),
+            'conector_db' => (float) env('MAPARED_POTENCIA_CAJA_RESPALDO_CONECTOR_DB', 0.30),
+        ],
     ],
 
     /*

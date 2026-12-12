@@ -217,7 +217,8 @@ class MaterialSiteService
         $nombresRack = [];
         foreach ($equipos->where('type', 'rack')->sortKeys()->values() as $i => $r) {
             $n = trim((string) $r->name);
-            $nombresRack[$r->id] = $n === '' || mb_strtolower($n) === 'rack' ? 'Rack ' . ($i + 1) : $n;
+            // #2772: un rack sin nombre propio se rotula con su id; el genérico «Rack» sigue numerándose por posición.
+            $nombresRack[$r->id] = $n === '' ? "Rack sin nombre (#{$r->id})" : (mb_strtolower($n) === 'rack' ? 'Rack ' . ($i + 1) : $n);
         }
         $orden = array_flip(array_map(fn ($id) => "rack:$id", array_keys($nombresRack)));
         uksort($buckets, fn ($a, $b) => ($orden[$a] ?? PHP_INT_MAX) <=> ($orden[$b] ?? PHP_INT_MAX));
@@ -295,7 +296,7 @@ class MaterialSiteService
 
     private function tieneTransceiver($t): bool
     {
-        return $t !== null && ! in_array(strtolower(trim((string) $t)), ['', '0', 'no', 'ninguno', 'none', 'false'], true);
+        return $t !== null && ! in_array(strtolower(trim((string) $t)), ['', '0', 'no', 'ninguno', 'none', 'false', 'vacio'], true);
     }
 
     /** Largo en metros sin holgura ni merma; null si no se puede saber. */

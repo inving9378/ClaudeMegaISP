@@ -104,23 +104,28 @@
                     <div
                         v-if="!esPestanaFicha && !(tabCharoles === 'derivacion' && vacia)"
                         class="mr-potencia-chip potencia-caja-badge"
-                        :class="potenciaChip != null ? cajaColor : 'mr-potencia-sin'"
+                        :class="barraEsperada != null || barraSalida != null ? 'mr-potencia-azul' : 'mr-potencia-sin'"
                     >
                         <q-icon name="cell_tower" size="16px" />
-                        <span class="mr-potencia-etq">Caja</span>
-                        <b v-if="potenciaChip != null" class="mr-potencia-valor">{{ potenciaChip.toFixed(1) }} dBm</b>
-                        <span v-else class="mr-potencia-valor">Sin medir</span>
-                        <span v-if="potenciaChip != null && vistaNueva" class="mr-potencia-origen">· {{ leyendaPotencia.replace('cliente más bajo', 'peor cliente') }}</span>
+                        <!-- #2807 — solo Esperada y Salida del splitter (línea vertical fina entre ambas). -->
+                        <span class="mr-potencia-etq">Esperada</span>
+                        <b v-if="barraEsperada != null" class="mr-potencia-valor">{{ barraEsperada.toFixed(1) }} dBm</b>
+                        <span v-else class="mr-potencia-valor">Sin datos suficientes</span>
+                        <span class="mr-potencia-sep"></span>
+                        <span class="mr-potencia-etq">Salida del splitter</span>
+                        <b v-if="barraSalida != null" class="mr-potencia-valor">{{ barraSalida.toFixed(1) }} dBm</b>
+                        <span v-else class="mr-potencia-valor">Sin datos suficientes</span>
                         <q-btn flat round dense size="xs" icon="refresh" :loading="cargandoPotencia" @click.stop="cargarPotencia(true)">
                             <q-tooltip>Actualizar potencia</q-tooltip>
                         </q-btn>
                         <q-btn flat round dense size="xs" icon="show_chart" @click.stop="abrirHistorial">
                             <q-tooltip>Historial de potencia</q-tooltip>
                         </q-btn>
-                        <q-tooltip v-if="potencia?.potencia_caja_dbm != null">
-                            Cliente más débil
-                            {{ potencia.cliente_mas_debil_dbm.toFixed(1) }}
-                            <template v-if="!vistaNueva">+ {{ potencia.margen_db }} dB</template> ·
+                        <q-tooltip v-if="potencia?.cliente_mas_fuerte_dbm != null">
+                            Mejor cliente
+                            {{ potencia.cliente_mas_fuerte_dbm.toFixed(1) }} ·
+                            Peor cliente
+                            {{ potencia.cliente_mas_debil_dbm.toFixed(1) }} ·
                             {{ potencia.con_lectura }} con lectura,
                             {{ potencia.sin_onu }} sin ONU
                         </q-tooltip>
@@ -518,6 +523,7 @@ import {
     setToLocalStorage,
 } from "../../../../../composables/useLocalStorage";
 import { currentNode } from "../../../../../composables/useNodeMap";
+import { valorChip, leyendaChip, peorCliente, colorPotencia, esperadaBarra, salidaSplitterBarra } from "../../helper/potenciaCaja";
 
 defineOptions({
     name: "ServiceBoxConfiguration",
@@ -751,6 +757,7 @@ const createCharole = async () => {
 };
 
 const potencia = ref(null);
+const calculoCaja = ref(null);
 const cargandoPotencia = ref(false);
 
 const cargarPotencia = async (enVivo = true) => {
@@ -763,6 +770,14 @@ const cargarPotencia = async (enVivo = true) => {
         potencia.value = data;
     } catch (e) {
         potencia.value = null;
+    }
+    try {
+        const { data } = await axios.get(
+            `/mapa-red/api/service-box/${props.object.id}/potencia-calculo`
+        );
+        calculoCaja.value = data;
+    } catch (e) {
+        calculoCaja.value = null;
     } finally {
         cargandoPotencia.value = false;
     }
@@ -811,28 +826,23 @@ const potenciaDe = (device) => {
     return potencia.value?.clientes?.find((c) => c.port_id === portId) ?? null;
 };
 
-// #2435 — valor del chip. Vista Banderas: cliente con la señal más baja SIN margen; sin lecturas, salida del splitter.
-// Vista vieja (clave apagada): cliente más débil + margen, como siempre.
-const potenciaChip = computed(() => {
-    const p = potencia.value;
-    if (!vistaNueva.value) return p?.potencia_caja_dbm ?? null;
-    return p?.cliente_mas_debil_dbm ?? p?.salida_splitter_dbm ?? null;
-});
+// #2790 — valor del chip: MEJOR cliente (lectura más alta), sin margen, en ambas vistas; sin lecturas, salida del splitter.
+// El peor cliente queda como dato secundario con su color de aviso. Lógica en helper/potenciaCaja.js.
+const potenciaChip = computed(() => valorChip(potencia.value));
 
 const leyendaPotencia = computed(() => {
     const p = potencia.value;
-    if (p?.cliente_mas_debil_dbm == null) return "salida del splitter";
-    const fila = (p.clientes ?? []).find((c) => c.actual_dbm === p.cliente_mas_debil_dbm);
+    const fila = (p?.clientes ?? []).find((c) => c.actual_dbm === p.cliente_mas_fuerte_dbm);
     const puerto = devices.value.flatMap((d) => d.ports ?? []).find((x) => x.id === fila?.port_id);
-    const id = puerto?.client?.client_id;
-    return id ? `cliente más bajo · ID ${id}` : "cliente más bajo";
+    return leyendaChip(p, puerto?.client?.client_id);
 });
 
-const cajaColor = computed(() => {
-    const v = potenciaChip.value;
-    if (v == null) return "";
-    return v <= -27 ? "text-negative" : v <= -24 ? "text-warning" : "";
-});
+const barraEsperada = computed(() => esperadaBarra(calculoCaja.value));
+const barraSalida = computed(() => salidaSplitterBarra(potencia.value));
+
+const peorClienteChip = computed(() => peorCliente(potencia.value));
+
+const cajaColor = computed(() => colorPotencia(potenciaChip.value));
 
 const loadConfig = async () => {
     showLoading();
@@ -1310,6 +1320,8 @@ const alCrearSplitter = async (d) => {
     background: rgba(255,255,255,0.92); color: #222; border: 1px solid #999; margin-left: 8px;
 }
 .mr-caja-layout .mr-potencia-chip.mr-potencia-sin { color: #555; }
+.mr-caja-layout .mr-potencia-chip.mr-potencia-azul { color: #1E88E5; }
+.mr-caja-layout .mr-potencia-chip .mr-potencia-sep { display: inline-block; width: 1px; height: 14px; background: currentColor; opacity: .4; margin: 0 6px; }
 .mr-caja-layout .mr-potencia-chip .mr-potencia-origen { font-weight: 400; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 1100px) { .mr-caja-layout .mr-potencia-chip .mr-potencia-origen { display: none; } }
 @media (max-width: 600px) { .mr-caja-layout .mr-potencia-chip .mr-potencia-etq { display: none; } }

@@ -29,6 +29,8 @@ class CatalogoOptico
         'olt_sensibilidad_dbm' => -28.0,
         // #1706 (S10) — presupuesto óptico. Latiguillo OLT→organizador: DEFAULT documentado, pendiente de que Irving lo confirme.
         'latiguillo_olt_db' => 0.30,
+        // #2839 — jumper híbrido (LC↔SC, APC↔UPC) en la salida del equipo: pérdida de un conector más, dB. Solo informativo.
+        'jumper_hibrido_db' => 0.30,
         // Organizador/ODF del site: pérdida frontal-trasera y fusión del pigtail con la troncal (cada organizador o puerto la puede sobrescribir).
         'organizador_frontal_trasera_db' => 0.30,
         'organizador_fusion_pigtail_db' => 0.10,

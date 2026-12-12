@@ -59,7 +59,7 @@ export const filtrarArbol = (nodos, texto, tope = TOPE_FILAS) => {
     let sinAbrir = 0;
     nodos.forEach((n) => {
         const tipo = tipoDeNodo(n);
-        if (!tipo || !normalizar(n.name ?? n.text_node).includes(q)) return;
+        if (!tipo || !normalizar(n.name ?? n.text_node ?? n.text).includes(q)) return;
         porTipo[tipo]++;
         claves.add(n.key);
         const padres = camino(n, porClave);

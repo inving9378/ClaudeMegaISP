@@ -42,6 +42,26 @@ class PresupuestoOpticoTest extends TestCase
         $this->assertNull(PresupuestoOptico::esperadaEnCaja($r, 1));
     }
 
+    public function test_jumper_hibrido_suma_su_perdida_solo_si_se_indica(): void
+    {
+        $p = new PresupuestoOptico();
+        $base = $p->calcular($this->cadena());
+        $con = $p->calcular($this->cadena(), ['pon' => ['jumper_hibrido' => true]]);
+        $this->assertEqualsWithDelta($base['perdida_total_db'] + 0.30, $con['perdida_total_db'], 0.0001);
+        $this->assertContains('jumper_hibrido', array_column($con['pasos'], 'concepto'));
+        $this->assertNotContains('jumper_hibrido', array_column($base['pasos'], 'concepto'));
+    }
+
+    public function test_aviso_apc_upc_solo_si_la_union_es_directa(): void
+    {
+        $L = \App\Modules\Addons\MapaRed\Support\Latiguillos::class;
+        $this->assertNotNull($L::avisoPulido('SC/APC', 'SC/UPC'));
+        $this->assertNull($L::avisoPulido('LC/UPC', 'SC/APC'));   // jumper híbrido: normal
+        $this->assertNull($L::avisoPulido('SC/APC', 'SC/APC'));
+        $this->assertTrue($L::requiereJumperHibrido('LC/UPC', 'SC/APC'));
+        $this->assertFalse($L::requiereJumperHibrido('SC/UPC', 'SC/APC'));
+    }
+
     public function test_excepcion_de_puerto_gana_a_la_del_organizador(): void
     {
         $p = new PresupuestoOptico();
@@ -70,6 +90,20 @@ class PresupuestoOpticoTest extends TestCase
         $this->assertSame('capturado', $man['origen']);
         $this->assertSame('capturado', $man['detalle']['longitud_origen']);
         $this->assertSame(3000.0, $man['detalle']['longitud_m']);
+    }
+
+    /** #2787 — la fibra extra de las raquetas se suma a la longitud automática; sin raquetas no cambia nada. */
+    public function test_reserva_de_raquetas_suma_a_la_longitud_automatica(): void
+    {
+        $p = new PresupuestoOptico();
+        $base = $p->calcular($this->cadena())['pasos'][4];
+        $this->assertArrayNotHasKey('reserva_raquetas_m', $base['detalle']);
+        $con = $p->calcular($this->cadena(), ['troncales' => [9 => ['reserva_m' => 500.0]]])['pasos'][4];
+        $this->assertSame(2500.0, $con['detalle']['longitud_m']);
+        $this->assertSame(500.0, $con['detalle']['reserva_raquetas_m']);
+        $this->assertSame(0.625, $con['perdida_db']);
+        $man = $p->calcular($this->cadena(), ['troncales' => [9 => ['reserva_m' => 500.0, 'longitud_manual_m' => 3000]]])['pasos'][4];
+        $this->assertSame(3000.0, $man['detalle']['longitud_m']); // la medida a mano ya incluye la reserva
     }
 
     public function test_tramo_sin_longitud_no_se_inventa(): void

@@ -322,3 +322,26 @@ export const guardarColocacionEntradas = async (id, params) => {
         return null;
     }
 };
+
+// #2768 (F3 de #2755) — bandeja de llegada: conectar buffer/hilo, desconectar y pérdida de fusión (endpoints de #2779).
+const putBandeja = async (url, body) => {
+    huboEscritura();
+    try {
+        return (await axios.put(url, body)).data;
+    } catch (e) {
+        return { error: e.response?.data?.message ?? "No se pudo completar la acción." };
+    }
+};
+// Los 422 traen `ocupados`: se conserva en el error para nombrarlos en pantalla.
+const postBandeja = async (url, body) => {
+    huboEscritura();
+    try {
+        return (await axios.post(url, body)).data;
+    } catch (e) {
+        return { error: e.response?.data?.message ?? "No se pudo completar la acción.", ocupados: e.response?.data?.ocupados ?? [] };
+    }
+};
+export const conectarBufferBandeja = (siteId, body) => postBandeja(`/mapa-red/api/layers/${siteId}/bandeja-llegada/conectar-buffer`, body);
+export const conectarHiloBandeja = (siteId, body) => postBandeja(`/mapa-red/api/layers/${siteId}/bandeja-llegada/conectar-hilo`, body);
+export const desconectarBandeja = (siteId, hiloIds) => postBandeja(`/mapa-red/api/layers/${siteId}/bandeja-llegada/desconectar`, { hilo_ids: hiloIds });
+export const perdidaBandeja = (siteId, hiloIds, perdidaDb) => putBandeja(`/mapa-red/api/layers/${siteId}/bandeja-llegada/perdida`, { hilo_ids: hiloIds, perdida_db: perdidaDb });
