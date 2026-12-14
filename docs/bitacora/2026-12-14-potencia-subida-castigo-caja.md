@@ -56,3 +56,13 @@ al jefe directo + lista fija, la IA lee el medidor.
 ### Pendiente
 - Versión para prod (incluye los tres) y en prod poner a Irving en «Avisar siempre a».
 - Compilado del 80 lanzado (`npm-build.sh` modo prod).
+
+## 2026-12-14 10:54 — El aviso también le llega al supervisor del área (después de la V1.135)
+
+- Hueco encontrado al repasar pendientes: el reporte iba al jefe directo y a la lista fija, pero en la copia de
+  prod los 4 técnicos de Planta externa no tienen jefe directo (el jefe es supervisor del ÁREA) y los 9 de planta
+  interna no tienen área. Con eso al jefe de Planta externa no le llegaba nada.
+- `AvisoPotenciaCaja::destinatarios` suma el supervisor del área activa del técnico (`talento_areas.supervisor_colaborador_id`).
+  Planta interna (sin área) → solo la lista fija («Avisar siempre a», ahí va Irving).
+- 0310316fb, merge 1716ecd00. PotenciaContraCajaTest 7/7 (nueva: sin jefe directo le llega al supervisor del área).
+- NO va en la V1.135: hace falta otra versión.

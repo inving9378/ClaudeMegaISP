@@ -50,6 +50,8 @@ class TalentoAvisosController extends Controller
             'correcciones' => $this->correcciones($col),
             // 13-nov-2026: a quien revisa, las órdenes de su equipo que terminaron y esperan su revisión.
             'por_validar' => app(RevisionOrdenesAppService::class)->avisos($request->user()),
+            // 14-dic-2026 (app 1.62): a quien está al frente de Planta externa, cada pin nuevo que espera su revisión.
+            'pines' => app(\App\Modules\Addons\Talento\Services\EvaluacionHallazgosService::class)->avisosPara($request->user(), $col),
             'proyectos' => TalentoProject::where('lead_colaborador_id', $col->id)
                 ->whereIn('status', ['planning', 'active', 'paused'])
                 ->orderByDesc('id')

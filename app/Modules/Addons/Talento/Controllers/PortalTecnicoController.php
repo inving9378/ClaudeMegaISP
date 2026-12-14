@@ -576,6 +576,11 @@ JS;
         if (! $colaborador) {
             return response()->json(['message' => 'Sin perfil de colaborador activo.'], 403);
         }
+        // 14-dic-2026: la misma regla que la app (TalentoMobileApiController::otEvidencia): la foto de la galería solo la
+        // sube el supervisor del área Planta externa. «Mi día» de la ficha usa la cámara en vivo y no la manda.
+        if (($data['origen_captura'] ?? null) === 'galeria' && ! \App\Modules\Addons\Talento\Support\PermisosApp::galeria($request->user(), $colaborador)) {
+            return response()->json(['message' => 'Solo se aceptan fotos tomadas en el momento con la cámara.', 'code' => 'GALERIA_SIN_PERMISO'], 403);
+        }
 
         $file = $request->file('foto');
 

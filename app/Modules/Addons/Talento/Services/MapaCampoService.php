@@ -133,8 +133,12 @@ class MapaCampoService
 
     /**
      * 10-dic-2026 (plática de la dirección): la red que le toca a la persona. La completa (red()) solo para quien la
-     * administra (veRedCompleta); a los demás, la cobertura sin líneas y, de sus órdenes abiertas, la zona y las cajas
-     * más cercanas. Al cerrar la orden ya no las ve. La versión cambia con lo que ve, así la app vuelve a bajarla.
+     * administra (veRedCompleta); a los demás, la cobertura sin detalle y, alrededor de sus órdenes abiertas, la red.
+     * Al cerrar la orden ya no la ve. La versión cambia con lo que ve, así la app vuelve a bajarla.
+     *
+     * 14-dic-2026 (regla de la dirección): el técnico ve la red solo a tarea_radio_m (300 m) a la redonda de cada orden
+     * abierta suya: cajas, postes, empalmes y la fibra que pasa, recortada al círculo. Antes eran las 3 cajas más
+     * cercanas a menos de 1.5 km y sin líneas. Las apps desde la 1.60 dibujan lo que llegue, sin cambios.
      *
      * @return array{version: string, alcance: string, rutas: array, puntos: array, zonas: array, cobertura?: array, cobertura_m?: int}
      */
@@ -145,44 +149,180 @@ class MapaCampoService
             return ['alcance' => 'completa'] + $red;
         }
 
-        $cajas = array_values(array_filter($red['puntos'], fn ($p) => $p[1] === 'caja'));
-        $porOrden = max(0, (int) config('talento.mapa_campo.cajas_por_orden', 3));
-        $radio = (float) config('talento.mapa_campo.cajas_radio_m', 1500);
-        $puntos = $zonas = [];
-        // 12-dic-2026: el vendedor (Cobertura sin el mapa de trabajo) ve solo el halo, sin cajas ni zonas de órdenes.
-        $deSusOrdenes = $this->veMapa($user, $colaborador) ? $this->ordenesAbiertasDe($user) : [];
-        foreach ($deSusOrdenes as [$lat, $lng]) {
-            $cerca = [];
-            foreach ($cajas as $c) {
-                $d = self::metros($lat, $lng, (float) $c[3], (float) $c[4]);
-                if ($d <= $radio) {
-                    $cerca[] = [$d, $c];
+        $radio = max(0.0, (float) config('talento.mapa_campo.tarea_radio_m', 300));
+        // 12-dic-2026: el vendedor (Cobertura sin el mapa de trabajo) ve solo el halo, sin red ni zonas de órdenes.
+        $centros = $this->veMapa($user, $colaborador) ? $this->centros($this->ordenesAbiertasDe($user)) : [];
+        $puntos = $rutas = $zonas = [];
+        if ($centros !== [] && $radio > 0) {
+            foreach ($red['puntos'] as $p) {
+                foreach ($centros as $c) {
+                    if (self::cerca($c, (float) $p[3], (float) $p[4], $radio)) {
+                        $puntos[$p[0]] = $p;
+                        break;
+                    }
                 }
             }
-            usort($cerca, fn ($a, $b) => $a[0] <=> $b[0]);
-            foreach (array_slice($cerca, 0, $porOrden) as [, $c]) {
-                $puntos[$c[0]] = $c;
+            foreach ($red['rutas'] as $r) {
+                foreach (self::recortar($r[3], $centros, $radio) as $tramo) {
+                    $rutas[] = [$r[0], $r[1], $r[2], $tramo];
+                }
             }
             foreach ($red['zonas'] as $z) {
-                if (self::dentro($lat, $lng, $z[2])) {
-                    $zonas[$z[0]] = $z;
+                foreach ($centros as $c) {
+                    if (self::dentro($c[0], $c[1], $z[2])) {
+                        $zonas[$z[0]] = $z;
+                        break;
+                    }
                 }
             }
         }
         ksort($puntos);
         ksort($zonas);
-        $suyo = substr(md5(json_encode([array_keys($puntos), array_keys($zonas)])), 0, 8);
+        $suyo = substr(md5(json_encode([$radio, array_keys($puntos), array_keys($zonas), array_column($rutas, 0)])), 0, 8);
+        $cajas = array_filter($red['puntos'], fn ($p) => $p[1] === 'caja');
 
         return [
             'version'     => $red['version'] . '-c' . $suyo,
             'alcance'     => 'cobertura',
-            'rutas'       => [],
+            'rutas'       => $rutas,
             'puntos'      => array_values($puntos),
             'zonas'       => array_values($zonas),
             // Solo el centro del halo, sin nombre ni tipo, a ~10 m.
-            'cobertura'   => array_map(fn ($c) => [round((float) $c[3], 4), round((float) $c[4], 4)], $cajas),
+            'cobertura'   => array_values(array_map(fn ($c) => [round((float) $c[3], 4), round((float) $c[4], 4)], $cajas)),
             'cobertura_m' => (int) config('talento.mapa_campo.cobertura_m', 300),
         ];
+    }
+
+    /**
+     * Centros de búsqueda: las órdenes abiertas, sin repetir las que caen en el mismo sitio (~10 m).
+     *
+     * @param  array<int, array{0: float, 1: float}>  $ordenes
+     * @return array<int, array{0: float, 1: float}>
+     */
+    private function centros(array $ordenes): array
+    {
+        $unicos = [];
+        foreach ($ordenes as [$lat, $lng]) {
+            $unicos[round($lat, 4) . ',' . round($lng, 4)] = [$lat, $lng];
+        }
+
+        return array_values($unicos);
+    }
+
+    /** ¿El punto está a menos de $radio metros del centro? Primero el recuadro, que es barato. */
+    private static function cerca(array $c, float $lat, float $lng, float $radio): bool
+    {
+        $dLat = $radio / 111320.0;
+        $dLng = $radio / (111320.0 * max(0.01, cos(deg2rad($c[0]))));
+        if (abs($lat - $c[0]) > $dLat || abs($lng - $c[1]) > $dLng) {
+            return false;
+        }
+
+        return self::metros($c[0], $c[1], $lat, $lng) <= $radio;
+    }
+
+    /**
+     * Los tramos de una línea [[lat, lng], …] que quedan dentro de alguno de los círculos (unión): cada segmento se
+     * corta contra cada círculo en un plano local (a 300 m el error es de centímetros), se juntan los intervalos y los
+     * pedazos seguidos forman un solo tramo.
+     *
+     * @param  array<int, array{0: float, 1: float}>  $linea
+     * @param  array<int, array{0: float, 1: float}>  $centros
+     * @return array<int, array<int, array{0: float, 1: float}>>
+     */
+    private static function recortar(array $linea, array $centros, float $radio): array
+    {
+        // Solo los círculos que tocan el recuadro de la línea.
+        $lats = array_column($linea, 0);
+        $lngs = array_column($linea, 1);
+        [$minLat, $maxLat, $minLng, $maxLng] = [min($lats), max($lats), min($lngs), max($lngs)];
+        $cerca = [];
+        foreach ($centros as $c) {
+            $dLat = $radio / 111320.0;
+            $dLng = $radio / (111320.0 * max(0.01, cos(deg2rad($c[0]))));
+            if ($c[0] + $dLat >= $minLat && $c[0] - $dLat <= $maxLat && $c[1] + $dLng >= $minLng && $c[1] - $dLng <= $maxLng) {
+                $cerca[] = $c;
+            }
+        }
+        if ($cerca === []) {
+            return [];
+        }
+
+        $tramos = [];
+        $actual = null;
+        $eps = 1e-9;
+        for ($i = 0, $n = count($linea) - 1; $i < $n; $i++) {
+            [$aLat, $aLng] = [(float) $linea[$i][0], (float) $linea[$i][1]];
+            [$bLat, $bLng] = [(float) $linea[$i + 1][0], (float) $linea[$i + 1][1]];
+            $intervalos = [];
+            foreach ($cerca as $c) {
+                $kx = 111320.0 * cos(deg2rad($c[0]));
+                $ky = 111320.0;
+                $fx = ($aLng - $c[1]) * $kx;
+                $fy = ($aLat - $c[0]) * $ky;
+                $dx = ($bLng - $aLng) * $kx;
+                $dy = ($bLat - $aLat) * $ky;
+                $a = $dx * $dx + $dy * $dy;
+                $cc = $fx * $fx + $fy * $fy - $radio * $radio;
+                if ($a < $eps) {
+                    if ($cc <= 0) {
+                        $intervalos[] = [0.0, 1.0];
+                    }
+                    continue;
+                }
+                $b = 2 * ($fx * $dx + $fy * $dy);
+                $disc = $b * $b - 4 * $a * $cc;
+                if ($disc < 0) {
+                    continue;
+                }
+                $raiz = sqrt($disc);
+                $t0 = max(0.0, (-$b - $raiz) / (2 * $a));
+                $t1 = min(1.0, (-$b + $raiz) / (2 * $a));
+                if ($t0 <= $t1) {
+                    $intervalos[] = [$t0, $t1];
+                }
+            }
+            if ($intervalos === []) {
+                if ($actual !== null) {
+                    $tramos[] = $actual;
+                    $actual = null;
+                }
+                continue;
+            }
+            usort($intervalos, fn ($x, $y) => $x[0] <=> $y[0]);
+            $unidos = [array_shift($intervalos)];
+            foreach ($intervalos as [$t0, $t1]) {
+                $ultimo = &$unidos[count($unidos) - 1];
+                if ($t0 <= $ultimo[1] + $eps) {
+                    $ultimo[1] = max($ultimo[1], $t1);
+                } else {
+                    $unidos[] = [$t0, $t1];
+                }
+                unset($ultimo);
+            }
+            $en = fn (float $t) => [round($aLat + ($bLat - $aLat) * $t, 6), round($aLng + ($bLng - $aLng) * $t, 6)];
+            foreach ($unidos as [$t0, $t1]) {
+                // Sigue el tramo del segmento anterior si este entra justo donde aquel salió.
+                if ($actual !== null && $t0 <= $eps) {
+                    $actual[] = $en($t1);
+                } else {
+                    if ($actual !== null) {
+                        $tramos[] = $actual;
+                    }
+                    $actual = [$en($t0), $en($t1)];
+                }
+                if ($t1 < 1 - $eps) {
+                    $tramos[] = $actual;
+                    $actual = null;
+                }
+            }
+        }
+        if ($actual !== null) {
+            $tramos[] = $actual;
+        }
+
+        // Un tramo que solo roza el borde (todos sus puntos iguales) no se dibuja.
+        return array_values(array_filter($tramos, fn ($t) => count(array_unique(array_map('json_encode', $t))) >= 2));
     }
 
     /** Quien administra la red: el jefe de planta externa, quien revisa las carpetas de pines y los administradores. */

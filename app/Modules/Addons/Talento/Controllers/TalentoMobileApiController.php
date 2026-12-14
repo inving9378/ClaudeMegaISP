@@ -1624,7 +1624,7 @@ class TalentoMobileApiController extends Controller
             'secciones'    => $user ? SeccionesApp::de($user, $col, $app) : SeccionesApp::BASE,
             // 20-nov-2026: el encargado revisa en la app los pines que le mandan (y cuántos esperan).
             'puede_revisar_pines' => $puedeRevisar,
-            'pines_por_revisar'   => $puedeRevisar ? app(EvaluacionHallazgosService::class)->totalPendientes() : 0,
+            'pines_por_revisar'   => $puedeRevisar ? app(EvaluacionHallazgosService::class)->totalPendientes($user) : 0,
             // 23-nov-2026 (#1314): el aviso de ubicación que acepta antes de grabar su primer recorrido.
             'aviso_ubicacion' => $app['mapa'] && $user ? [
                 'version'  => (int) config('talento.recorridos.aviso_version', 1),

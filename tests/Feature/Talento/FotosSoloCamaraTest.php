@@ -155,6 +155,27 @@ class FotosSoloCamaraTest extends TestCase
         $this->assertMatchesRegularExpression('/^Meganet ISP · \d{2}\/\d{2}\/\d{4} \d{2}:\d{2}:\d{2} · 19\.50000, -99\.20000$/', $dos);
     }
 
+    /** 14-dic-2026: la misma regla por el «Mi día» de la ficha (portal web): la galería solo para el supervisor de Planta externa. */
+    public function test_por_el_portal_web_la_galeria_tampoco_sin_ser_el_supervisor(): void
+    {
+        $permiso = \Spatie\Permission\Models\Permission::firstOrCreate(['name' => 'portal.colaborador', 'guard_name' => 'web']);
+        User::find($this->userId)->givePermissionTo($permiso);
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
+        $subir = fn (string $origen) => $this->actingAs(User::find($this->userId), 'web')->withHeaders(['Accept' => 'application/json'])
+            ->post("/talento/portal/ot/task/{$this->tareaId}/evidencia", [
+                'foto' => $this->blanca(), 'evidence_type_id' => $this->tipoFoto, 'lat' => 19.5, 'lng' => -99.2, 'origen_captura' => $origen,
+            ]);
+
+        $subir('galeria')->assertStatus(403)->assertJsonPath('code', 'GALERIA_SIN_PERMISO');
+        $this->assertSame(0, DB::table('talento_work_order_media')->where('tarea_id', $this->tareaId)->count());
+        $subir('camara')->assertStatus(201);
+
+        $planta = TalentoArea::activas()->get()->first(fn ($a) => Str::lower(Str::ascii(trim($a->nombre))) === 'planta externa')
+            ?? TalentoArea::query()->forceCreate(['nombre' => 'Planta externa', 'active' => true]);
+        $planta->forceFill(['supervisor_colaborador_id' => $this->colaboradorId])->save();
+        $subir('galeria')->assertStatus(201);
+    }
+
     public function test_la_foto_lleva_el_logo_del_servidor_venga_del_portal_web_o_de_la_app(): void
     {
         $servicio = app(OrdenTrabajoUnifiedService::class);

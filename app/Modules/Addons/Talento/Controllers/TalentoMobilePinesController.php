@@ -35,10 +35,10 @@ class TalentoMobilePinesController extends Controller
     /** GET /talento/api/pines/por-revisar */
     public function porRevisar(Request $request)
     {
-        $this->revisor($request);
+        $user = $this->revisor($request);
 
         return response()->json([
-            'pines' => $this->evaluacion->pendientes()->map(fn (TalentoHallazgo $h) => [
+            'pines' => $this->evaluacion->pendientes($user)->map(fn (TalentoHallazgo $h) => [
                 'id'          => $h->id,
                 'carpeta_id'  => $h->recorrido_id,
                 'carpeta'     => $h->recorrido?->titulo,
@@ -50,6 +50,8 @@ class TalentoMobilePinesController extends Controller
                 'lng'         => (float) $h->lng,
                 'fotos'       => $h->fotos->pluck('id')->values(),
                 'enviado'     => $h->recorrido?->enviado_at?->format('d/m H:i'),
+                // 14-dic-2026: el jefe ve el pin desde que se crea, aunque su carpeta no se haya enviado.
+                'sin_enviar'  => (bool) $h->recorrido?->esBorrador(),
             ])->values(),
         ]);
     }

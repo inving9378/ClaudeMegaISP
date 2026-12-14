@@ -131,19 +131,27 @@ class MapaCarpetasAppTest extends TestCase
 
     /**
      * 10-dic-2026 (plática de la dirección): el técnico ya no ve toda la red. Ve la cobertura (el halo de cada caja, sin
-     * líneas ni nombres) y, de sus órdenes abiertas, la zona y las cajas más cercanas; al cerrar la orden ya no.
+     * líneas ni nombres) y, de sus órdenes abiertas, la zona; al cerrar la orden ya no.
+     * 14-dic-2026: y la red a 300 m a la redonda de cada orden abierta: cajas, postes y la fibra recortada al círculo.
      */
-    public function test_frenos_el_tecnico_ve_cobertura_y_solo_las_cajas_de_sus_ordenes_abiertas(): void
+    public function test_frenos_el_tecnico_ve_cobertura_y_la_red_a_300_m_de_sus_ordenes_abiertas(): void
     {
-        config(['talento.mapa_campo.frenos' => true, 'talento.mapa_campo.cajas_por_orden' => 3, 'talento.mapa_campo.cajas_radio_m' => 1500]);
+        config(['talento.mapa_campo.frenos' => true, 'talento.mapa_campo.tarea_radio_m' => 300]);
         $cerca = $this->capa('service_box', 'CAJA-CERCA', 19.7301, -99.0901);
         $lejos = $this->capa('service_box', 'CAJA-LEJOS', 19.80, -99.20);
         $poste = $this->capa('pole', 'POSTE-SINT', 19.7302, -99.0902);
+        // A ~500 m de la orden: antes salía (3 cajas a menos de 1.5 km), con la regla de 300 m ya no.
+        $a500 = $this->capa('service_box', 'CAJA-500M', 19.7350, -99.0905);
         $proyecto = DB::table('mapared_proyects')->insertGetId(['name' => 'SINT-PROYECTO', 'classification' => 'network', 'level' => 1, 'created_at' => now(), 'updated_at' => now()]);
         $ruta = DB::table('mapared_layers')->insertGetId([
             'type' => 'polyline', 'route' => '', 'icon' => '', 'label' => 'name', 'project_id' => $proyecto, 'classification' => 'project',
             'coords' => json_encode([['lat' => 19.73, 'lng' => -99.09], ['lat' => 19.74, 'lng' => -99.10]]), 'dialog' => 'route',
             'data' => json_encode(['name' => 'TRONCAL-SINT']), 'text' => 'TRONCAL-SINT', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $rutaLejos = DB::table('mapared_layers')->insertGetId([
+            'type' => 'polyline', 'route' => '', 'icon' => '', 'label' => 'name', 'project_id' => $proyecto, 'classification' => 'project',
+            'coords' => json_encode([['lat' => 19.80, 'lng' => -99.20], ['lat' => 19.81, 'lng' => -99.21]]), 'dialog' => 'route',
+            'data' => json_encode(['name' => 'RUTA-LEJOS']), 'text' => 'RUTA-LEJOS', 'created_at' => now(), 'updated_at' => now(),
         ]);
         $zona = DB::table('mapared_layers')->insertGetId([
             'type' => 'polygon', 'route' => '', 'icon' => '', 'label' => 'name', 'project_id' => $proyecto, 'classification' => 'project',
@@ -162,18 +170,32 @@ class MapaCarpetasAppTest extends TestCase
         $this->assertSame(300, $sin['cobertura_m']);
         $this->assertStringNotContainsString('CAJA-CERCA', json_encode($sin));
 
-        // Con una orden abierta junto a la caja: esa caja y su zona; la lejana y el poste, no.
+        // Con una orden abierta junto a la caja: lo que está a 300 m (caja, poste, la fibra recortada) y su zona.
         $orden = $this->orden('InProgress', ['geo_data' => '19.7305,-99.0905']);
         $con = $this->getJson('/talento/api/mapa/red')->assertOk()->json();
-        $this->assertSame([$cerca], array_column($con['puntos'], 0));
+        $this->assertSame([$cerca, $poste], array_column($con['puntos'], 0));
         $this->assertSame([$zona], array_column($con['zonas'], 0));
-        $this->assertSame([], $con['rutas']);
+        $this->assertSame([$ruta], array_column($con['rutas'], 0), 'Solo la fibra que pasa por el círculo, en un tramo.');
+        $tramo = $con['rutas'][0][3];
+        $this->assertSame([19.73, -99.09], $tramo[0], 'La ruta arranca dentro del círculo.');
+        $this->assertEqualsWithDelta(300, $this->metros([19.7305, -99.0905], end($tramo)), 2, 'Y se corta en el borde de los 300 m.');
+        foreach ($tramo as $pt) {
+            $this->assertLessThanOrEqual(301, $this->metros([19.7305, -99.0905], $pt));
+        }
         $this->assertNotSame($sin['version'], $con['version'], 'Al abrir la orden la app vuelve a bajar la red.');
+
+        // Dos órdenes cercanas sobre la misma ruta: un solo tramo (la unión de los círculos), sin repetir la fibra.
+        $otra = $this->orden('ToDo', ['geo_data' => '19.7320,-99.0920']);
+        $dos = $this->getJson('/talento/api/mapa/red')->assertOk()->json();
+        $this->assertSame([$ruta], array_column($dos['rutas'], 0));
+        $this->assertEqualsWithDelta(300, $this->metros([19.7320, -99.0920], end($dos['rutas'][0][3])), 2);
+        DB::table('tasks')->where('id', $otra)->update(['status' => 'Done', 'finish_at' => now()]);
 
         // Al cerrar la orden ya no las ve.
         DB::table('tasks')->where('id', $orden)->update(['status' => 'Done', 'finish_at' => now()]);
         $cerrada = $this->getJson('/talento/api/mapa/red')->assertOk()->json();
         $this->assertSame([], $cerrada['puntos']);
+        $this->assertSame([], $cerrada['rutas']);
         $this->assertSame($sin['version'], $cerrada['version']);
 
         // Quien revisa las carpetas (y el jefe de planta externa) ve la red completa.
@@ -185,6 +207,17 @@ class MapaCarpetasAppTest extends TestCase
         $this->assertTrue(collect($completa['puntos'])->pluck(0)->contains($lejos));
         $this->assertTrue(collect($completa['puntos'])->pluck(0)->contains($poste));
         $this->assertTrue(collect($completa['rutas'])->pluck(0)->contains($ruta));
+        $this->assertTrue(collect($completa['rutas'])->pluck(0)->contains($rutaLejos));
+        $this->assertTrue(collect($completa['puntos'])->pluck(0)->contains($a500));
+    }
+
+    private function metros(array $a, array $b): float
+    {
+        $dLat = deg2rad($b[0] - $a[0]);
+        $dLng = deg2rad($b[1] - $a[1]);
+        $h = sin($dLat / 2) ** 2 + cos(deg2rad($a[0])) * cos(deg2rad($b[0])) * sin($dLng / 2) ** 2;
+
+        return 2 * 6371000.0 * asin(min(1.0, sqrt($h)));
     }
 
     public function test_mis_ordenes_salen_con_su_ubicacion_y_solo_las_mias(): void

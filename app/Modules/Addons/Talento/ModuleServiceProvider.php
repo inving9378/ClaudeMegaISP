@@ -29,6 +29,8 @@ class ModuleServiceProvider extends BaseModuleServiceProvider
 
         // Auto-asignación del permiso base del Portal de Colaborador según el estado del colaborador.
         TalentoColaborador::observe(TalentoColaboradorObserver::class);
+        // 14-dic-2026: el supervisor de Planta externa recibe el permiso de revisar pines (Observers/TalentoAreaObserver).
+        \App\Modules\Addons\Talento\Models\TalentoArea::observe(\App\Modules\Addons\Talento\Observers\TalentoAreaObserver::class);
 
         // UNI-T B6 (#875): middleware de cuenta activa + revocar tokens al inactivar users.estado.
         $this->app['router']->aliasMiddleware('talento.cuenta_activa', \App\Modules\Addons\Talento\Middleware\CuentaActivaMiddleware::class);

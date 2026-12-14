@@ -3,6 +3,7 @@
 namespace App\Modules\Addons\Talento\Services;
 
 use App\Models\User;
+use App\Modules\Addons\Talento\Models\TalentoColaborador;
 use App\Modules\Addons\Talento\Models\TalentoHallazgo;
 use App\Modules\Addons\Talento\Models\TalentoRecorrido;
 use App\Modules\Addons\Talento\Models\TalentoWorkOrderType;
@@ -19,13 +20,16 @@ use Illuminate\Support\Str;
  */
 class EvaluacionHallazgosService
 {
+    /** 14-dic-2026: cuántos días atrás entra un pin en el aviso de la app (los más viejos ya se vieron en el mapa). */
+    public const DIAS_AVISO_PIN = 3;
+
     public const PRIORIDAD_POR_SEVERIDAD = ['critica' => 'Alta', 'alta' => 'Alta', 'media' => 'Media', 'baja' => 'Baja'];
 
     private ?Collection $familias = null;
 
     /**
-     * Pines por revisar de carpetas ya enviadas. 23-nov-2026: los pines que el propio encargado ($revisor) puso
-     * no necesitan que mande su carpeta; saca la orden de ahí mismo.
+     * Pines por revisar. 23-nov-2026: los pines que el propio encargado ($revisor) puso no necesitan que mande su
+     * carpeta. 14-dic-2026: los de los demás tampoco; el jefe los ve desde que se crean (salvo si su carpeta se archivó).
      *
      * @return Collection<int, TalentoHallazgo>|string  los pines, o el motivo por el que no se puede
      */
@@ -37,8 +41,11 @@ class EvaluacionHallazgosService
             return 'Uno de los pines ya no existe.';
         }
         $esSuyo = fn (TalentoHallazgo $h) => $revisor && (int) $h->recorrido?->colaborador?->user_id === (int) $revisor->id;
-        if ($pines->contains(fn (TalentoHallazgo $h) => ($h->recorrido?->esBorrador() ?? true) && ! $esSuyo($h))) {
-            return 'El pin es de una carpeta que todavía no se envía.';
+        if ($pines->contains(fn (TalentoHallazgo $h) => $h->recorrido === null)) {
+            return 'Uno de los pines ya no existe.';
+        }
+        if ($pines->contains(fn (TalentoHallazgo $h) => $h->recorrido->esBorrador() && $h->recorrido->archivada_at !== null && ! $esSuyo($h))) {
+            return 'El pin es de una carpeta que se archivó.';
         }
         if ($pines->contains(fn (TalentoHallazgo $h) => $h->estado === 'hecho')) {
             return 'Ese pin ya se cerró como hecho.';
@@ -50,23 +57,58 @@ class EvaluacionHallazgosService
         return $pines;
     }
 
-    /** Pines por revisar de las carpetas enviadas, para el mapa del encargado en la app (20-nov-2026). */
-    public function pendientes(): Collection
+    /**
+     * Pines por revisar, para el mapa del encargado en la app (20-nov-2026). 14-dic-2026 (David: el jefe de planta
+     * externa es quien saca las órdenes): también los de carpetas sin enviar, desde que se crean, salvo si su carpeta
+     * se archivó o se completó. Los de las carpetas sin enviar del propio $revisor no: ya los ve en las suyas.
+     */
+    public function pendientes(?User $revisor = null): Collection
     {
-        return $this->queryPendientes()
+        return $this->queryPendientes($revisor)
             ->with(['categoria:id,nombre', 'recorrido.colaborador.user:id,name,father_last_name', 'fotos:id,hallazgo_id'])
             ->orderBy('id')->limit(500)->get();
     }
 
-    public function totalPendientes(): int
+    public function totalPendientes(?User $revisor = null): int
     {
-        return $this->queryPendientes()->count();
+        return $this->queryPendientes($revisor)->count();
     }
 
-    private function queryPendientes()
+    /**
+     * 14-dic-2026: el aviso de la app «Pin nuevo por revisar» (GET /talento/api/avisos → pines). Le llega a quien está al
+     * frente de Planta externa (el supervisor del área, sea quien sea) y al jefe directo de quien puso el pin si revisa
+     * pines; nunca por su nombre ni a todos los que tienen el permiso. Solo los de los últimos días y nunca los propios.
+     *
+     * @return list<array{id: int, quien: string, categoria: ?string, carpeta: ?string}>
+     */
+    public function avisosPara(User $user, TalentoColaborador $colaborador): array
+    {
+        $area = app(MapaCampoService::class)->area();
+        $alFrente = $area !== null && (int) $area->supervisor_colaborador_id === (int) $colaborador->id;
+        if (! $alFrente && ! $user->can(MapaCampoService::PERMISO_REVISAR)) {
+            return [];
+        }
+
+        return $this->queryPendientes($user)
+            ->where('created_by', '!=', $user->id)
+            ->where('created_at', '>=', now()->subDays(self::DIAS_AVISO_PIN))
+            ->when(! $alFrente, fn ($q) => $q->whereHas('recorrido.colaborador', fn ($c) => $c->where('supervisor_id', $colaborador->id)))
+            ->with(['categoria:id,nombre', 'recorrido.colaborador.user:id,name,father_last_name'])
+            ->orderByDesc('id')->limit(50)->get()
+            ->map(fn (TalentoHallazgo $h) => [
+                'id'        => (int) $h->id,
+                'quien'     => EquiposService::nombreDe($h->recorrido?->colaborador),
+                'categoria' => $h->categoria?->nombre,
+                'carpeta'   => $h->recorrido?->titulo,
+            ])->values()->all();
+    }
+
+    private function queryPendientes(?User $revisor = null)
     {
         return TalentoHallazgo::where('estado', 'pendiente')->whereNotNull('lat')
-            ->whereHas('recorrido', fn ($q) => $q->where('estado', 'enviado'));
+            ->whereHas('recorrido', fn ($q) => $q->where(fn ($w) => $w->where('estado', 'enviado')
+                ->orWhere(fn ($b) => $b->where('estado', 'borrador')->whereNull('archivada_at')->whereNull('completada_at')
+                    ->when($revisor, fn ($r) => $r->whereDoesntHave('colaborador', fn ($c) => $c->where('user_id', $revisor->id))))));
     }
 
     /** Liga la orden nueva a sus pines. Corre dentro de la transacción que crea la orden. */

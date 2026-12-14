@@ -353,6 +353,12 @@ class CarpetasCampoService
             'estado' => 'enviado', 'terminado_at' => $carpeta->grabacion ? ($carpeta->terminado_at ?? now()) : now(), 'enviado_at' => now(),
             'enviado_por' => $por->id, 'updated_by' => $por->id,
         ])->save();
+        // 14-dic-2026: el jefe ya ve los pines desde que se crean; si ya los revisó todos antes del envío, la carpeta
+        // queda evaluada de una vez (antes solo pasaba al revisar el último pin de una carpeta ya enviada).
+        $revisado = $pines->whereNotNull('evaluado_at')->sortByDesc('evaluado_at')->first();
+        if ($pines->isNotEmpty() && ! $pines->contains(fn (TalentoHallazgo $h) => $h->estado === 'pendiente')) {
+            $carpeta->fill(['estado' => 'evaluado', 'evaluado_at' => now(), 'evaluado_por' => $revisado?->evaluado_por, 'updated_by' => $por->id])->save();
+        }
         $this->avisarEncargados($carpeta, $pines->count(), $por);
 
         return null;

@@ -103,10 +103,14 @@ class PinesEncargadoAppTest extends TestCase
         return $pin;
     }
 
+    /** 14-dic-2026: el encargado ve también los pines de carpetas sin enviar, desde que se crean; no los de una archivada. */
     public function test_el_encargado_ve_los_pines_enviados_y_el_tecnico_no(): void
     {
         $enviado = $this->pin();
         $borrador = $this->pin('borrador');
+        $archivado = $this->pin('borrador');
+        DB::table('talento_recorridos')->where('id', DB::table('talento_hallazgos')->where('id', $archivado)->value('recorrido_id'))
+            ->update(['archivada_at' => now()]);
 
         Sanctum::actingAs(User::find($this->tecnico->user_id));
         $this->getJson('/talento/api/pines/por-revisar')->assertForbidden();
@@ -115,7 +119,8 @@ class PinesEncargadoAppTest extends TestCase
         Sanctum::actingAs($this->encargado());
         $ids = collect($this->getJson('/talento/api/pines/por-revisar')->assertOk()->json('pines'))->pluck('id');
         $this->assertTrue($ids->contains($enviado));
-        $this->assertFalse($ids->contains($borrador), 'Un pin de carpeta sin enviar no se revisa.');
+        $this->assertTrue($ids->contains($borrador), 'El jefe ve el pin desde que se crea, aunque la carpeta no se envíe.');
+        $this->assertFalse($ids->contains($archivado), 'El de una carpeta archivada no.');
         $me = $this->getJson('/talento/api/me')->assertOk();
         $this->assertTrue($me->json('puede_revisar_pines'));
         $this->assertGreaterThanOrEqual(1, $me->json('pines_por_revisar'));
@@ -210,7 +215,10 @@ class PinesEncargadoAppTest extends TestCase
         $this->assertFalse($personas->slice($primeraDeFuera)->contains('de_area', true), 'Primero las de planta externa.');
     }
 
-    /** 23-nov-2026: el encargado puso el pin él mismo; no tiene que mandarse la carpeta para sacar la orden. */
+    /**
+     * 23-nov-2026: el encargado puso el pin él mismo; no tiene que mandarse la carpeta para sacar la orden.
+     * 14-dic-2026: tampoco la de su gente; el técnico ya no puede quitar el pin que tiene orden.
+     */
     public function test_el_encargado_saca_la_orden_de_su_propio_pin_sin_enviar_la_carpeta(): void
     {
         $encargado = $this->encargado();
@@ -224,8 +232,12 @@ class PinesEncargadoAppTest extends TestCase
             'scheduled_at' => now()->toDateString(), 'priority' => 'Alta', 'hallazgo_ids' => [$pin],
             'datos' => ['coordenadas' => '19.7301,-99.0902'],
         ]);
-        $orden($ajeno)->assertStatus(422);
+        $orden($ajeno)->assertCreated();
         $orden($suyo)->assertCreated();
+        $carpetaAjena = DB::table('talento_hallazgos')->where('id', $ajeno)->value('recorrido_id');
+        Sanctum::actingAs(User::find($this->tecnico->user_id));
+        $this->deleteJson("/talento/api/carpetas/{$carpetaAjena}/pines/{$ajeno}")->assertStatus(422);
+        Sanctum::actingAs($encargado);
 
         $this->assertSame('convertido', DB::table('talento_hallazgos')->where('id', $suyo)->value('estado'));
         $carpeta = DB::table('talento_hallazgos')->where('id', $suyo)->value('recorrido_id');

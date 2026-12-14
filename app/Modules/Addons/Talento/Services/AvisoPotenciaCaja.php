@@ -18,8 +18,9 @@ use Illuminate\Support\Facades\Schema;
  * 14-dic-2026 (David, regla de Irving): lo que el técnico deja en el cliente contra lo que entrega su caja en el Mapa
  * de Red. Se aceptan 0.2 a 0.3 dB, lo que se pierde en la fusión de la fibra; más que eso se le reporta DIRECTO al
  * supervisor, por la app y por WhatsApp:
- *  - al jefe directo del técnico en Talento (en planta interna hoy es Irving);
- *  - y siempre a las personas elegidas en Configuración de evidencias (ahí se pone a Irving).
+ *  - al jefe directo del técnico y al supervisor de su área en Talento (Planta externa: su jefe);
+ *  - y siempre a las personas elegidas en Configuración de evidencias (ahí se pone a Irving; planta interna no
+ *    tiene área, así que hoy le llega solo a él).
  * También se reporta cuando la IA lee en la foto del medidor un número distinto al que escribió el técnico.
  * Un aviso por orden y por motivo; queda en el historial de la orden.
  */
@@ -94,13 +95,18 @@ class AvisoPotenciaCaja
         return $colaborador ? (TalentoColaborador::whereKey($colaborador)->value('user_id') ?: null) : null;
     }
 
-    /** Jefe directo del técnico y la lista fija; nunca el técnico mismo. @return Collection<int, User> */
+    /** Jefe directo del técnico, supervisor de su área y la lista fija; nunca el técnico mismo. @return Collection<int, User> */
     public function destinatarios(?int $tecnicoId): Collection
     {
         $ids = $this->avisarA();
-        if ($tecnicoId) {
-            $jefe = TalentoColaborador::where('user_id', $tecnicoId)->value('supervisor_id');
-            $jefeUser = $jefe ? TalentoColaborador::whereKey($jefe)->value('user_id') : null;
+        $colaborador = $tecnicoId ? TalentoColaborador::where('user_id', $tecnicoId)->first(['supervisor_id', 'talento_area_id']) : null;
+        $jefes = [$colaborador?->supervisor_id];
+        // 14-dic-2026: «al que esté de supervisor de eso»: el supervisor del área (Planta externa), no solo el jefe directo.
+        if ($colaborador?->talento_area_id && Schema::hasTable('talento_areas')) {
+            $jefes[] = DB::table('talento_areas')->where('id', $colaborador->talento_area_id)->where('active', true)->value('supervisor_colaborador_id');
+        }
+        foreach (array_filter($jefes) as $jefe) {
+            $jefeUser = TalentoColaborador::whereKey($jefe)->value('user_id');
             $jefeUser && $ids[] = (int) $jefeUser;
         }
         $ids = array_values(array_diff(array_unique($ids), [(int) $tecnicoId]));

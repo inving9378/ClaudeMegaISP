@@ -340,4 +340,24 @@ class PotenciaContraCajaTest extends TestCase
         $this->assertStringContainsString('ONU recibe -22.8 dBm', $this->whatsapps[0][1]);
         $this->assertSame(1, $this->reportes());
     }
+
+    /** 14-dic-2026: sin jefe directo, le llega al supervisor de su área (Planta externa) y a la lista fija. */
+    public function test_sin_jefe_directo_le_llega_al_supervisor_de_su_area(): void
+    {
+        $jefeArea = $this->usuario(['talento.work_orders.validate']);
+        DB::table('users')->where('id', $jefeArea)->update(['phone' => '5511112222']);
+        $area = DB::table('talento_areas')->insertGetId([
+            'nombre' => 'Área sintética ' . Str::random(5), 'supervisor_colaborador_id' => $this->colaborador($jefeArea),
+            'active' => true, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        DB::table('talento_colaboradores')->where('user_id', $this->tecnicoId)->update(['supervisor_id' => null, 'talento_area_id' => $area]);
+        $this->cajaConCliente($this->orden);
+        $this->esperada([-22.0]);
+        $this->smartolt($this->lectura('-22.10'));
+        $this->escrita(-23.0);
+
+        $this->cerrar()->assertOk();
+        $this->assertSame(['5215511112222'], collect($this->whatsapps)->pluck(0)->all());
+        $this->assertSame(1, $this->reportes());
+    }
 }

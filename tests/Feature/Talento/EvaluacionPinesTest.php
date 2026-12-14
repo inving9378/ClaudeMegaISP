@@ -143,14 +143,18 @@ class EvaluacionPinesTest extends TestCase
             ->assertJsonPath('error', 'Ese pin ya se cerró como hecho.');
     }
 
-    public function test_no_sale_orden_de_un_pin_en_borrador_ni_de_uno_ya_usado(): void
+    /** 14-dic-2026: del pin de una carpeta sin enviar sí sale (el jefe lo ve desde que se crea); de una archivada no. */
+    public function test_no_sale_orden_de_un_pin_de_carpeta_archivada_ni_de_uno_ya_usado(): void
     {
+        [$archivada, [$deArchivada]] = $this->carpeta('borrador');
+        DB::table('talento_recorridos')->where('id', $archivada)->update(['archivada_at' => now()]);
         [, [$borrador]] = $this->carpeta('borrador');
         [, [$pin]] = $this->carpeta();
         $encargado = $this->encargado();
 
-        $this->crearOrden($encargado, ['hallazgo_ids' => [$borrador]])->assertStatus(422)
-            ->assertJsonPath('error', 'El pin es de una carpeta que todavía no se envía.');
+        $this->crearOrden($encargado, ['hallazgo_ids' => [$deArchivada]])->assertStatus(422)
+            ->assertJsonPath('error', 'El pin es de una carpeta que se archivó.');
+        $this->crearOrden($encargado, ['hallazgo_ids' => [$borrador]])->assertCreated();
         $this->crearOrden($encargado, ['hallazgo_ids' => [$pin]])->assertCreated();
         $this->crearOrden($encargado, ['hallazgo_ids' => [$pin]])->assertStatus(422)
             ->assertJsonPath('error', 'Ese pin ya tiene orden o se descartó.');

@@ -161,12 +161,12 @@ return [
         'carpetas_red' => array_values(array_filter(array_map('trim', explode(',', (string) env('TALENTO_MAPA_CARPETAS_RED', 'ODN MEGA ISP'))))),
         // 10-dic-2026 (plática de la dirección: «los mapas van por capas y jerarquías»): la red completa solo la ve el
         // jefe de planta externa, quien revisa las carpetas y los administradores. Los demás ven la cobertura (un halo
-        // de cobertura_m alrededor de cada caja, sin líneas) y, de sus órdenes abiertas, la zona y las
-        // cajas_por_orden cajas más cercanas (a menos de cajas_radio_m), solo mientras la orden siga abierta.
-        'frenos'          => (bool) env('TALENTO_MAPA_FRENOS', true),
-        'cobertura_m'     => (int) env('TALENTO_MAPA_COBERTURA_M', 300),
-        'cajas_por_orden' => (int) env('TALENTO_MAPA_CAJAS_POR_ORDEN', 3),
-        'cajas_radio_m'   => (int) env('TALENTO_MAPA_CAJAS_RADIO_M', 1500),
+        // de cobertura_m alrededor de cada caja, sin líneas) y, de sus órdenes abiertas, la zona.
+        // 14-dic-2026: y la red (cajas, postes, empalmes y la fibra recortada) a tarea_radio_m a la redonda de cada
+        // orden abierta, solo mientras siga abierta. Antes eran las 3 cajas más cercanas a menos de 1.5 km.
+        'frenos'        => (bool) env('TALENTO_MAPA_FRENOS', true),
+        'cobertura_m'   => (int) env('TALENTO_MAPA_COBERTURA_M', 300),
+        'tarea_radio_m' => (int) env('TALENTO_MAPA_TAREA_RADIO_M', 300),
     ],
 
     /*
