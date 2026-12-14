@@ -333,7 +333,7 @@ export default {
         async borrarContacto(ct) {
             const r = await Swal.fire({
                 icon: 'warning',
-                title: `¿Borrar a «${ct.nombre}»?`,
+                titleText: `¿Borrar a «${ct.nombre}»?`, // texto, no HTML (11-dic, auditoría)
                 text: 'Es un cliente de prueba: sus llamadas de prueba se quedan en la lista, sin su nombre.',
                 showCancelButton: true,
                 confirmButtonText: 'Borrar',

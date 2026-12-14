@@ -42,6 +42,14 @@ class AudioSocketServer
     /** Lo más que se escucha un turno ya empezado a hablar (un dictado largo, una dirección). */
     public const MAX_HABLA_SEGUNDOS = 30;
 
+    /**
+     * Audio de antes de que empiece a hablar que se queda en el turno (12-dic, auditoría): lo justo para
+     * no cortar el arranque de la primera palabra, que suele venir bajo el umbral. Antes entraba todo el
+     * silencio de la espera (hasta timeout_seconds): se pagaba en la transcripción y, largo, la hacía
+     * inventar texto.
+     */
+    public const PREVIO_MS = 300;
+
     /** @var resource */
     private $conn;
 
@@ -53,15 +61,26 @@ class AudioSocketServer
     /** Bytes ya leídos del socket que aún no forman un frame completo (o que no se han usado). */
     private string $entrada = '';
 
+    /** Hasta cuándo se puede seguir leyendo (microtime); null = sin límite propio, el del socket. */
+    private ?float $limiteLectura = null;
+
     public function __construct($conn)
     {
         $this->conn = $conn;
     }
 
-    /** Primer mensaje de la conexión — el UUID que Asterisk asignó a la llamada. */
-    public function leerUuid(): ?string
+    /**
+     * Primer mensaje de la conexión — el UUID que Asterisk asignó a la llamada. Con $maxSegundos, null
+     * si no llegó completo en ese tiempo, aunque vayan llegando bytes sueltos (12-dic, auditoría).
+     */
+    public function leerUuid(?float $maxSegundos = null): ?string
     {
-        $frame = $this->leerFrame();
+        $this->limiteLectura = $maxSegundos !== null ? microtime(true) + $maxSegundos : null;
+        try {
+            $frame = $this->leerFrame();
+        } finally {
+            $this->limiteLectura = null;
+        }
         if (! $frame || $frame['tipo'] !== self::TIPO_UUID) {
             return null;
         }
@@ -125,6 +144,10 @@ class AudioSocketServer
         $framesVozMinimos = (int) (200 / self::MS_POR_FRAME);
         $framesConVoz = 0;
 
+        // Mientras no empieza a hablar, solo los últimos PREVIO_MS (los frames más viejos se tiran).
+        $previo = [];
+        $framesPrevio = (int) (self::PREVIO_MS / self::MS_POR_FRAME);
+
         while ($huboVoz ? $framesDesdeVoz < $framesHablaMax : $frames < $framesEspera) {
             $frame = $this->leerFrame();
             if (! $frame) {
@@ -139,13 +162,25 @@ class AudioSocketServer
                 continue;
             }
 
-            $pcm .= $frame['payload'];
             $frames++;
+            $rms = self::rms($frame['payload']);
+            if (! $huboVoz && $rms < $umbralRms) {
+                $previo[] = $frame['payload'];
+                if (count($previo) > $framesPrevio) {
+                    array_shift($previo);
+                }
+                continue;
+            }
+            if (! $huboVoz) {
+                $pcm = implode('', $previo);
+                $previo = [];
+            }
+
+            $pcm .= $frame['payload'];
             if ($huboVoz) {
                 $framesDesdeVoz++;
             }
 
-            $rms = self::rms($frame['payload']);
             if ($rms >= $umbralRms) {
                 $huboVoz = true;
                 $framesConVoz++;
@@ -459,6 +494,13 @@ class AudioSocketServer
     private function leerExacto(int $bytes): ?string
     {
         while (strlen($this->entrada) < $bytes) {
+            if ($this->limiteLectura !== null) {
+                $resta = $this->limiteLectura - microtime(true);
+                if ($resta <= 0) {
+                    return null;
+                }
+                stream_set_timeout($this->conn, (int) $resta, (int) (($resta - floor($resta)) * 1_000_000));
+            }
             $trozo = fread($this->conn, max(8192, $bytes - strlen($this->entrada)));
             if ($trozo === false || $trozo === '') {
                 $meta = stream_get_meta_data($this->conn);

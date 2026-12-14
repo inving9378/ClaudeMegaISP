@@ -56,7 +56,8 @@ class VoiceGateway
      * Provisiona (idempotente) la troncal Servnet en PJSIP Realtime.
      *
      * @param array $cfg  host, port, username, secret (TEXTO PLANO), fromuser,
-     *                    fromdomain, callerid_nombre, callerid_numero
+     *                    fromdomain, callerid_nombre, callerid_numero, por_ip
+     *                    (14-dic: true = el proveedor la reconoce por IP; sin cuenta ni outbound_auth)
      * @return array{ok:bool, warnings:array<int,string>, ips:string}
      */
     public function configureTrunk(array $cfg): array
@@ -85,13 +86,20 @@ class VoiceGateway
             }
         }
 
-        // AJUSTE-B: password en TEXTO PLANO (credencial de Asterisk). NO base64/bcrypt.
-        $this->upsert('ps_auths', [
-            'id'        => $this->trunkAuthId,
-            'auth_type' => 'userpass',
-            'username'  => (string) ($cfg['username'] ?? ''),
-            'password'  => (string) ($cfg['secret'] ?? ''),
-        ]);
+        // 14-dic: por IP no hay cuenta. Se quita la que hubiera: con ella, si el proveedor pidiera
+        // contraseña, Asterisk contestaría con una vieja en vez de fallar a la vista.
+        $porIp = ! empty($cfg['por_ip']);
+        if ($porIp) {
+            $this->db()->table('ps_auths')->where('id', $this->trunkAuthId)->delete();
+        } else {
+            // AJUSTE-B: password en TEXTO PLANO (credencial de Asterisk). NO base64/bcrypt.
+            $this->upsert('ps_auths', [
+                'id'        => $this->trunkAuthId,
+                'auth_type' => 'userpass',
+                'username'  => (string) ($cfg['username'] ?? ''),
+                'password'  => (string) ($cfg['secret'] ?? ''),
+            ]);
+        }
 
         // qualify_frequency: OPTIONS-ping para que el estado del endpoint sea real
         // (equivale al `qualify=yes` del chan_sip original).
@@ -102,38 +110,78 @@ class VoiceGateway
             'qualify_frequency' => 60,
         ]);
 
+        // 14-dic (Irving): el proveedor reconoce la línea por el remitente (From). Antes, sin «From
+        // User», Asterisk mandaba «asterisk» (o el número del identificador): ni la cuenta ni nada que
+        // la identificara, y Servnet pedía contraseña. Ahora va la cuenta SIP, como en las troncales
+        // de VoIP. Solo en esta línea (la de Blaster). El número que se muestra lo pone Servnet (cambia
+        // por llamada); si se escribe uno fijo en «Número», va aparte en P-Asserted-Identity. Sin número
+        // no se manda ese encabezado: saldría vacío o con datos de Asterisk.
+        $cuenta   = trim((string) ($cfg['username'] ?? ''));
+        $fromUser = trim((string) ($cfg['fromuser'] ?? ''));
+        $fromUser = $fromUser !== '' ? $fromUser : ($cuenta !== '' ? $cuenta : null);
+        // Asterisk no carga la línea si el From lleva un carácter que no va en una dirección SIP (como
+        // «@» o «#», que el campo Usuario sí acepta): mejor llamar sin remitente que quedarse sin línea.
+        if ($fromUser !== null && ! preg_match("/^[A-Za-z0-9\-._~%!$&'()*+,;=:]+$/", $fromUser)) {
+            $fromUser = null;
+            $warnings[] = 'El usuario (o el From User) lleva caracteres que no pueden ir como remitente de la llamada (como @ o #): las llamadas salen sin él. Escribe en «From User» la cuenta sin esos caracteres.';
+        }
+
         $this->upsert('ps_endpoints', [
             'id'            => $this->trunkEndpointId,
             'transport'     => 'transport-udp',
             'aors'          => $this->trunkAorId,
-            'outbound_auth' => $this->trunkAuthId,
+            'outbound_auth' => $porIp ? null : $this->trunkAuthId,
             'context'       => $this->trunkContext,
             'disallow'      => 'all',
             'allow'         => 'ulaw,alaw',
             'direct_media'  => 'no',
-            'from_user'     => $cfg['fromuser'] ?? null,
+            'from_user'     => $fromUser,
             'from_domain'   => $cfg['fromdomain'] ?? null,
+            'send_pai'      => trim((string) ($cfg['callerid_numero'] ?? '')) !== '' ? 'yes' : 'no',
             'callerid'      => $this->buildCallerId($cfg['callerid_nombre'] ?? null, $cfg['callerid_numero'] ?? null),
-            'identify_by'   => 'ip,username',
+            // Solo por IP (11-dic): con «username» entraba cualquiera poniendo «servnet» en el From.
+            'identify_by'   => 'ip',
         ]);
 
         // Servnet NO hace REGISTER → NO ps_registrations. Limpiar restos de un config previo.
         $this->db()->table('ps_registrations')->where('id', $this->trunkEndpointId)->delete();
 
-        // AJUSTE-A: identificación inbound por IP. Vacío → warning explícito, no falla mudo.
+        // AJUSTE-A: identificación inbound por IP. Si el DNS no responde en este momento se identifica
+        // por el nombre del host, como hace AsteriskProvisioningService con las troncales de VoIP
+        // (12-dic, decisión de Irving): antes se BORRABA la fila y, con identify_by=ip, las llamadas
+        // de la calle dejaban de entrar por un tropiezo pasajero del DNS. PJSIP resuelve el nombre.
         if ($match === '') {
-            $warnings[] = "No se resolvió ninguna IP para el host '{$host}'. La identificación inbound por IP queda sin configurar (revisa DNS/host). Las llamadas salientes sí funcionan por el contacto del AOR.";
-            Log::warning("VoiceGateway: resolveProviderIps('{$host}') devolvió vacío; se omite ps_endpoint_id_ips.");
-            $this->db()->table('ps_endpoint_id_ips')->where('id', $this->trunkEndpointId)->delete();
-        } else {
-            $this->upsert('ps_endpoint_id_ips', [
-                'id'       => $this->trunkEndpointId,
-                'endpoint' => $this->trunkEndpointId,
-                'match'    => $match,
-            ]);
+            $match = $host;
+            $warnings[] = "No se resolvió ninguna IP para el host '{$host}' en este momento. Las llamadas que entran se reconocen por ese nombre (Asterisk lo resuelve); revisa el DNS o pon la IP del proveedor.";
+            Log::warning("VoiceGateway: resolveProviderIps('{$host}') devolvió vacío; ps_endpoint_id_ips usa el nombre del host.");
         }
+        $this->upsert('ps_endpoint_id_ips', [
+            'id'       => $this->trunkEndpointId,
+            'endpoint' => $this->trunkEndpointId,
+            'match'    => $match,
+        ]);
 
         return ['ok' => true, 'warnings' => $warnings, 'ips' => $match];
+    }
+
+    /**
+     * Quita la troncal de PJSIP Realtime (11-dic, botón «Desactivar línea» de Campañas).
+     * Solo su namespace (endpoint, auth, AOR, identify): una troncal de VoIP con la misma
+     * cuenta tiene sus propios ids y sigue registrada. Realtime sin caché: Asterisk deja de
+     * verla al momento, sin recargar. Idempotente.
+     */
+    public function removeTrunk(): void
+    {
+        $this->assertNotReserved($this->trunkEndpointId);
+        $this->assertNotReserved($this->trunkAuthId);
+        $this->assertNotReserved($this->trunkAorId);
+
+        $db = $this->db();
+        $db->table('ps_endpoint_id_ips')->where('endpoint', $this->trunkEndpointId)->delete();
+        $db->table('ps_registrations')->where('id', $this->trunkEndpointId)->delete();
+        $db->table('ps_endpoints')->where('id', $this->trunkEndpointId)->delete();
+        $db->table('ps_aors')->where('id', $this->trunkAorId)->delete();
+        $db->table('ps_auths')->where('id', $this->trunkAuthId)->delete();
     }
 
     /**

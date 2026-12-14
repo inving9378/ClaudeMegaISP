@@ -141,10 +141,16 @@
                         <option value="">Todos los trabajadores</option>
                         <option v-for="t in datos.trabajadores" :key="t.user_id" :value="t.user_id">{{ t.nombre }}</option>
                     </select>
-                    <label class="vd-check">
-                        <input class="form-check-input" type="checkbox" v-model="filtros.con_grabacion" @change="cargarLlamadas(1)">
-                        Solo con grabación
-                    </label>
+                    <div class="vd-checks">
+                        <label class="vd-check">
+                            <input class="form-check-input" type="checkbox" v-model="filtros.con_grabacion" @change="cargarLlamadas(1)">
+                            Solo con grabación
+                        </label>
+                        <label class="vd-check" title="Nadie contestó y dejaron un mensaje: se escucha en la grabación">
+                            <input class="form-check-input" type="checkbox" v-model="filtros.con_mensaje" @change="cargarLlamadas(1)">
+                            Solo con mensaje
+                        </label>
+                    </div>
                 </div>
                 <div class="table-responsive">
                     <table class="vd-tabla">
@@ -203,6 +209,9 @@
                                     <td>
                                         <span class="vd-pill" :class="'vd-pill--' + l.estado">
                                             <i class="fa" :class="iconoEstado(l.estado)"></i>{{ nombreEstado(l.estado) }}
+                                        </span>
+                                        <span v-if="l.mensaje" class="vd-pill vd-pill--mensaje" title="Nadie contestó y dejó un mensaje: está en la grabación">
+                                            <i class="fa fa-voicemail"></i>Dejó mensaje
                                         </span>
                                     </td>
                                     <td class="vd-acciones vd-nowrap">
@@ -290,7 +299,7 @@ export default {
             totalLlamadas: 0,
             pagina: 1,
             porPagina: 25,
-            filtros: { buscar: '', direccion: '', estado: '', trabajador: '', con_grabacion: false },
+            filtros: { buscar: '', direccion: '', estado: '', trabajador: '', con_grabacion: false, con_mensaje: false },
             audioAbierto: null,
             errorAudio: null,
             _pausa: null,
@@ -397,6 +406,7 @@ export default {
             if (f.estado) extra.estado = f.estado;
             if (f.trabajador) extra.trabajador = f.trabajador;
             if (f.con_grabacion) extra.con_grabacion = 1;
+            if (f.con_mensaje) extra.con_mensaje = 1;
             try {
                 const r = await this.pedir('dashboard/llamadas', this.params(extra));
                 this.llamadas = r.llamadas || [];
@@ -586,6 +596,8 @@ export default {
 .vd-dark .vd-pill--asistente     { background: rgba(59,130,246,.18); color: #93c5fd; }
 .vd-dark .vd-pill--no_atendida   { background: rgba(239,68,68,.18);  color: #fca5a5; }
 .vd-dark .vd-pill--sin_respuesta { background: rgba(148,163,184,.16); color: #cbd5e1; }
+.vd-pill--mensaje { background: #fef3c7; color: #92400e; margin-top: 4px; }
+.vd-dark .vd-pill--mensaje { background: rgba(245,158,11,.18); color: #fcd34d; }
 
 /* Botones */
 .vd-icono {
@@ -619,6 +631,7 @@ export default {
 .vd-buscar { position: relative; }
 .vd-buscar i { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--vd-tenue); font-size: 12px; }
 .vd-buscar input { padding-left: 30px; }
+.vd-checks { display: flex; flex-direction: column; gap: 4px; }
 .vd-check { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--vd-tinta); white-space: nowrap; margin: 0; cursor: pointer; }
 .vd-check .form-check-input { margin: 0; }
 .vd-vacio { text-align: center; color: var(--vd-tenue); padding: 36px 16px !important; height: auto !important; }

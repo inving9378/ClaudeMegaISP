@@ -82,7 +82,8 @@ class ProcessCallResultJob implements ShouldQueue
      *   como no_contesto / ocupado / fallida.
      * - Eso solo cuenta mientras la llamada está «marcando»: un evento repetido o tardío
      *   no reabre una que ya terminó ni la que ya volvió a la fila.
-     * - El Hangup y el «1» solo quedan en la bitácora de la llamada.
+     * - El Hangup y el «1» solo quedan en la bitácora de la llamada. El Hangup anotado dice además que
+     *   una contestada ya no ocupa canal (12-dic, CobranzaLlamada::canalesEnUso).
      *
      * @return array{estado: string, reintentar: bool}|null
      */

@@ -207,20 +207,67 @@ class ConmutadorCampanasTest extends TestCase
         foreach ($waits as $i) {
             $this->assertSame('same = n,Goto(t,1)', $lineas[$i + 1], 'lo que sigue a WaitExten es ir a «t»');
         }
-        $this->assertSame(DialplanGeneratorService::MARCA_CONMUTADOR, 'plan-campanas: conmutador v2', 'otra versión del plan: la central lo regenera sola');
+        $this->assertSame(DialplanGeneratorService::MARCA_CONMUTADOR, 'plan-campanas: conmutador v3', 'otra versión del plan: la central lo regenera sola');
+    }
+
+    /**
+     * 12-dic (decisión de Irving): la tecla que pasa a un grupo que es cola sin nadie libre ya no le pasa
+     * la llamada (entraba y, con «colgar», se colgaba tras un pitido): «nadie puede atenderle» y de
+     * vuelta a las opciones. La misma revisión que hace el grupo (QUEUE_MEMBER(…,ready)). Los grupos que
+     * no son cola, igual que antes.
+     */
+    public function test_un_grupo_cola_sin_nadie_libre_no_recibe_la_llamada(): void
+    {
+        $plan = (new DialplanGeneratorService())->planCampanas('from-servnet', 'cobranza-blaster', 3, 'Atención', [3 => 'cola_3', 8 => 'cola_8']);
+        [, $blaster] = explode('[cobranza-blaster]', $plan);
+        $lineas = array_values(array_filter(array_map('trim', explode("\n", $blaster))));
+
+        $grupo = array_search('same = n(grupo),GotoIf($[${DIALPLAN_EXISTS(grupo-${COB_DESTINO},s,1)} = 0]?nadie)', $lineas, true);
+        $this->assertNotFalse($grupo);
+        $this->assertSame([
+            'same = n,GotoIf($["${COB_DESTINO}" = "3" & ${QUEUE_MEMBER(cola_3,ready)} < 1]?nadie)',
+            'same = n,GotoIf($["${COB_DESTINO}" = "8" & ${QUEUE_MEMBER(cola_8,ready)} < 1]?nadie)',
+        ], array_slice($lineas, $grupo + 1, 2), 'antes de pasarle la llamada');
+        $pasa = array_search('same = n,Goto(grupo-${COB_DESTINO},s,1)', $lineas, true);
+        $this->assertGreaterThan($grupo + 2, $pasa);
+        $this->assertContains('same = n(nadie),GotoIf($["${COB_NADIE}" = ""]?s,menu)', $lineas, '«nadie» dice el aviso y vuelve a las opciones');
+
+        // Sin colas (o grupos que no son cola), como antes.
+        $sinColas = (new DialplanGeneratorService())->planCampanas('from-servnet', 'cobranza-blaster', 3, 'Atención');
+        $this->assertStringNotContainsString('QUEUE_MEMBER', $sinColas);
+    }
+
+    public function test_solo_los_grupos_que_son_cola_se_revisan(): void
+    {
+        $g = function (int $id, bool $cola) {
+            $grupo = new \App\Modules\Addons\VoIP\Models\GrupoTimbrado(['nombre' => "G{$id}", 'es_cola' => $cola]);
+            $grupo->id = $id;
+
+            return $grupo;
+        };
+
+        $this->assertSame([2 => 'cola_2', 5 => 'cola_5'], DialplanGeneratorService::colasActivas(collect([$g(5, true), $g(1, false), $g(2, true)])));
+        $this->assertSame([], DialplanGeneratorService::colasActivas(collect()));
     }
 
     public function test_lo_que_hace_el_grupo_si_nadie_contesta(): void
     {
         $this->assertSame('cuelga', C::siNadieContesta('colgar'));
-        $this->assertSame('va al buzón de voz', C::siNadieContesta('buzon'));
-        $this->assertSame('vuelve a timbrar al grupo', C::siNadieContesta('repetir'));
+        $this->assertSame('le pide dejar un mensaje, que queda en la grabación de la llamada', C::siNadieContesta('buzon'));
+        $this->assertSame('vuelve a timbrar al grupo hasta 3 veces más y luego regresa a las opciones', C::siNadieContesta('repetir'));
+        $this->assertSame(3, \App\Modules\Addons\VoIP\Services\DialplanGeneratorService::VUELTAS_REPETIR, 'lo que dice el formulario');
         $this->assertSame('cuelga', C::siNadieContesta(null));
     }
 
     public function test_cada_etiqueta_del_plan_existe(): void
     {
-        $plan = (new DialplanGeneratorService())->planCampanas('from-servnet', 'cobranza-blaster', 3, 'Atención');
+        $this->etiquetasExisten((new DialplanGeneratorService())->planCampanas('from-servnet', 'cobranza-blaster', 3, 'Atención'));
+        // Con colas (12-dic): sus revisiones saltan a «nadie».
+        $this->etiquetasExisten((new DialplanGeneratorService())->planCampanas('from-servnet', 'cobranza-blaster', 3, 'Atención', [3 => 'cola_3']));
+    }
+
+    private function etiquetasExisten(string $plan): void
+    {
         [, $blaster] = explode('[cobranza-blaster]', $plan);
 
         // Etiquetas por extensión: «same = n(etiqueta),…» bajo su «exten = X,1».

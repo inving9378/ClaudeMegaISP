@@ -47,8 +47,9 @@ sudo systemctl start megaisp-bot-voz
 # 5. Verificar estado
 sudo systemctl status megaisp-bot-voz
 
-# 6. Seguir el log de la app (transcripciones, costos, decisiones de piloto/horario)
-tail -f /var/www/megaisp/storage/logs/megavoz-bot-voz.log
+# 6. Seguir el log de la app (tiempos, costos, decisiones de piloto/horario; desde el 11-dic sin la
+#    plática ni números completos, un archivo por día). La plática queda en /ia/chats.
+tail -f /var/www/megaisp/storage/logs/megavoz-bot-voz-$(date +%F).log
 #   (systemd además vuelca stdout/stderr a /var/log/megaisp-bot-voz.log)
 ```
 

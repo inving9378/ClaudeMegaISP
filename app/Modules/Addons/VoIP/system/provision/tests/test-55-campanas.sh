@@ -73,6 +73,7 @@ check 'grep -q "OMITIDO (ya existe): ffmpeg" "$T/out"' "ffmpeg ya estaba: no lo 
 check '[[ -f "$UNIT" ]]' "escribe la unit"
 check 'grep -q "^ExecStart=$T/bin/php $T/root/artisan cobranza:ami-listener --max-seconds=3600$" "$UNIT"' "ExecStart con la ruta de esta instalación y salida cada hora"
 check 'grep -q "^User=$YO$" "$UNIT" && grep -q "^Restart=always$" "$UNIT"' "corre con el usuario web y se levanta solo"
+check 'grep -q "^StartLimitIntervalSec=600$" "$UNIT" && grep -q "^StartLimitBurst=60$" "$UNIT"' "aguanta unos minutos de fallas seguidas antes de rendirse"
 check 'grep -q "systemctl daemon-reload" "$FAKE_LOG" && grep -q "systemctl enable megaisp-campanas-ami" "$FAKE_LOG"' "recarga y habilita"
 
 echo "2) Segunda corrida igual (idempotente)"

@@ -58,6 +58,12 @@ class ProbarCampanaJob implements ShouldQueue
             return;
         }
 
+        // 11-dic (auditoría): con el add-on apagado no se marca, tampoco desde el Sandbox.
+        if (! BlastCampanaJob::addonEncendido()) {
+            $this->fallan($llamadas, 'Campañas/Blaster está apagado en Módulos.');
+            return;
+        }
+
         $campana = CobranzaCampana::find($this->campanaId);
         if (! $campana) {
             $this->fallan($llamadas, 'La campaña se eliminó.');
@@ -65,18 +71,19 @@ class ProbarCampanaJob implements ShouldQueue
         }
 
         $config = VoipConfiguracion::first();
-        if ($config?->estado !== 'activa') {
-            $this->fallan($llamadas, 'La troncal de Campañas/Blaster no está aplicada (Config. VoIP).');
+        if ($motivo = VoipConfiguracion::motivoSinLinea($config)) {
+            $this->fallan($llamadas, $motivo);
             return;
         }
-        if (trim((string) $config->callerid_nombre) === '' && trim((string) $config->callerid_numero) === '') {
+        if (\App\Modules\Core\Voice\TextoAsterisk::callerId($config->callerid_nombre, $config->callerid_numero) === null) {
             $this->fallan($llamadas, 'Falta el identificador de llamada (Config. VoIP).');
             return;
         }
 
         // Los canales de la troncal son los mismos del marcador: si no caben todas, las demás esperan.
+        // 12-dic: se cuentan igual que en el marcador (también las contestadas que siguen en la línea).
         $tope = (int) ($campana->max_canales_simultaneos ?: config('cobranza.canales_por_defecto', 10));
-        $lote = max(0, $tope - CobranzaLlamada::where('estado', 'marcando')->count());
+        $lote = max(0, $tope - CobranzaLlamada::canalesEnUso());
         if ($lote === 0) {
             $this->release(20);
             return;
@@ -134,6 +141,16 @@ class ProbarCampanaJob implements ShouldQueue
                 $this->fallan(collect([$llamada]), 'Se perdió la conexión con la central.');
                 continue;
             }
+            // 14-dic (revisión): o el add-on se pudo apagar en Módulos mientras se armaban los audios.
+            if (! BlastCampanaJob::addonEncendido()) {
+                $this->fallan(collect([$llamada]), 'Campañas/Blaster está apagado en Módulos.');
+                continue;
+            }
+            // 11-dic: la línea se pudo desactivar mientras se armaban los audios.
+            if ($motivo = VoipConfiguracion::motivoSinLinea(VoipConfiguracion::find($config->id))) {
+                $this->fallan(collect([$llamada]), $motivo);
+                continue;
+            }
 
             $uniqueid = 'cob-' . $llamada->id . '-' . time();
             $tomada = CobranzaLlamada::whereKey($llamada->id)->where('estado', 'pendiente')->update([
@@ -146,17 +163,23 @@ class ProbarCampanaJob implements ShouldQueue
             try {
                 $result = $ami->originate($llamada->telefono, $audioPath, $llamada->id, $nombre, $uniqueid, $conmutador['variables']);
             } catch (\Throwable $e) {
-                $result = ['success' => false, 'error' => $e->getMessage()];
+                $result = ['success' => false, 'enviada' => null, 'respondio' => null, 'error' => $e->getMessage()];
             }
 
-            CobranzaLlamada::whereKey($llamada->id)->update($result['success']
-                ? ['ami_channel' => $result['channel'] ?? null]
-                : ['estado' => 'fallida', 'ami_channel' => $result['channel'] ?? null]);
+            // 14-dic: como en el marcador. Sin respuesta de la central la llamada pudo salir: se queda «marcando»
+            // con su uniqueid y la resuelve el CDR o la central (recuperarSinNoticias, también desde esta pantalla).
+            // Antes quedaba «fallida» aunque al teléfono le hubiera sonado.
+            $seSabe = BlastCampanaJob::queSeSabeDeLaOrden($result);
+            if ($seSabe !== 'sin_saber') {
+                CobranzaLlamada::whereKey($llamada->id)->update($seSabe === 'salio'
+                    ? ['ami_channel' => $result['channel'] ?? null]
+                    : ['estado' => 'fallida', 'ami_channel' => $result['channel'] ?? null]);
+            }
 
             CobranzaLlamadaEvento::create([
                 'llamada_id'  => $llamada->id,
                 'evento'      => 'Originate',
-                'payload'     => $result + ['prueba' => true],
+                'payload'     => ($seSabe === 'sin_saber' ? ['success' => null, 'sin_respuesta' => true] : []) + $result + ['prueba' => true],
                 'ocurrido_at' => now(),
             ]);
         }

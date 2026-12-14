@@ -97,6 +97,27 @@ ROOT=/srv/otro FAKE_LISTEN=0 FAKE_ACTIVE="megaisp-bot-voz" run 'provision_bot_vo
 check '[[ $rc == 0 ]] && grep -q "FALLA=1" "$T/out"' "lo marca como falla sin detener la instalación"
 check 'cmp -s "$UNIT" "$T/unit-buena"' "deja la unit anterior"
 
+echo "5b) Borra el log viejo de María (solo ese archivo)"
+L="$T/inst-log/storage/logs"; G="$T/inst-log/storage/app/grabaciones"
+mkdir -p "$L" "$G"
+echo "plática completa" > "$L/megavoz-bot-voz.log"
+echo "hoy" > "$L/megavoz-bot-voz-2026-12-12.log"
+echo "otro" > "$L/laravel.log"
+echo "audio" > "$G/llamada.mp3"
+ROOT="$T/inst-log" run provision_bot_voz; rc=$?
+check '[[ $rc == 0 && ! -e "$L/megavoz-bot-voz.log" ]]' "borra storage/logs/megavoz-bot-voz.log"
+check 'grep -q "Log viejo de María borrado" "$T/out"' "lo dice"
+check '[[ -f "$L/megavoz-bot-voz-2026-12-12.log" && -f "$L/laravel.log" && -f "$G/llamada.mp3" ]]' "no toca los logs por día, otros logs ni grabaciones"
+ROOT="$T/inst-log" run provision_bot_voz; rc=$?
+check '[[ $rc == 0 ]] && ! grep -q "Log viejo" "$T/out"' "segunda vez no hay nada que borrar"
+echo "afuera" > "$T/inst-log/fuera.txt"
+ln -s "$T/inst-log/fuera.txt" "$L/megavoz-bot-voz.log"
+ROOT="$T/inst-log" run provision_bot_voz; rc=$?
+check '[[ $rc == 0 && -L "$L/megavoz-bot-voz.log" && -f "$T/inst-log/fuera.txt" ]]' "un enlace con ese nombre no se sigue ni se borra"
+rm -f "$L/megavoz-bot-voz.log"; mkdir "$L/megavoz-bot-voz.log"
+ROOT="$T/inst-log" run provision_bot_voz; rc=$?
+check '[[ $rc == 0 && -d "$L/megavoz-bot-voz.log" ]]' "un directorio con ese nombre tampoco"
+
 echo "6) Desinstalar"
 run quitar_bot_voz; rc=$?
 check '[[ $rc == 0 && ! -f "$UNIT" ]]' "quita la unit"

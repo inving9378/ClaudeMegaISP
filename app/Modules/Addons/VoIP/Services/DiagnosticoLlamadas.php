@@ -148,16 +148,46 @@ class DiagnosticoLlamadas
             ? "Llamadas a la calle (10 dígitos): Dial({$m[1]}) ✔"
             : 'Llamadas a la calle (10 dígitos): NO HAY REGLA ✘';
 
+        // Revisión del 12-dic: la entrada de una troncal con su grupo apagado o borrado va al primer grupo activo, y
+        // sin ninguno avisa y cuelga (DialplanGeneratorService::buildInboundTrunkContext). Antes aquí se revisaba
+        // grupo-N tal cual y salía «NO EXISTE ✘» aunque la llamada sí tuviera a dónde ir.
+        $activos = GrupoTimbrado::where('activo', true)->orderBy('id')->get();
         foreach (Troncal::whereNotNull('grupo_entrante_id')->where('activo', true)->orderBy('id')->get() as $t) {
-            $entrada = $this->cli("dialplan show s@inbound-trunk-{$t->id}");
-            $s[] = "Entrada por «{$t->nombre}» (inbound-trunk-{$t->id}): "
-                . (preg_match('/Goto\((grupo-\d+)/', $entrada, $m) ? "va a {$m[1]} ✔" : 'NO EXISTE ✘');
-            $grupo = $this->cli("dialplan show s@grupo-{$t->grupo_entrante_id}");
-            preg_match_all('/\d+\.\s+([A-Za-z]+)\(/', $grupo, $apps);
-            $s[] = "    grupo-{$t->grupo_entrante_id}: " . ($apps[1] ? implode(' → ', $apps[1]) : 'NO EXISTE ✘');
+            $contexto = $t->contextoEntrante($activos->pluck('id')->all());
+            $pedido   = (int) $t->grupo_entrante_id;
+            $destino  = DialplanGeneratorService::grupoDeEntrada($pedido, $activos);
+            $debe     = $destino ? "grupo-{$destino->id}" : null;
+            $entrada  = $this->cli("dialplan show s@{$contexto}");
+            $pasos    = self::pasos($entrada);
+            $va       = preg_match('/Goto\((grupo-\d+)/', $entrada, $m) ? $m[1] : null;
+
+            if ($va !== null) {
+                $estado = "va a {$va}" . ($va === $debe ? ' ✔' : ' ✘ debería ' . ($debe ? "ir a {$debe}" : 'avisar y colgar (no hay ningún grupo activo)'));
+            } elseif (in_array('Hangup', $pasos, true)) {
+                $estado = 'avisa y cuelga ✘ ' . ($debe ? "debería ir a {$debe}" : 'no hay ningún grupo activo');
+            } else {
+                $estado = $pasos ? 'no pasa a ningún grupo ✘' : 'NO EXISTE ✘';
+            }
+            if ($destino && (int) $destino->id !== $pedido) {
+                $estado .= " · su grupo #{$pedido} está apagado o ya no existe: va al primer grupo activo";
+            }
+            $s[] = "Entrada por «{$t->nombre}» ({$contexto}): {$estado}";
+
+            if ($va !== null) {
+                $grupo = self::pasos($this->cli("dialplan show s@{$va}"));
+                $s[] = "    {$va}: " . ($grupo ? implode(' → ', $grupo) : 'NO EXISTE ✘');
+            }
         }
 
         return $s;
+    }
+
+    /** Las aplicaciones de la extensión que mostró «dialplan show», en orden; [] si no existe. */
+    private static function pasos(string $salida): array
+    {
+        preg_match_all('/\d+\.\s+([A-Za-z]+)\(/', $salida, $apps);
+
+        return $apps[1];
     }
 
     private function telefonos(): array

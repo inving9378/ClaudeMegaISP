@@ -21,6 +21,13 @@ class AmiClient
     private string $user;
     private string $secret;
 
+    /**
+     * Revisión 2 del 12-dic: tope (s) para toda una acción mientras corre conEspera(); null = los plazos de siempre
+     * (5 s conectar, 6 s el socket, 4 s cada bloque, 8 s una lista). $fin es el momento límite de la acción en curso.
+     */
+    private ?float $espera = null;
+    private ?float $fin = null;
+
     public function __construct(?string $host = null, ?int $port = null, ?string $user = null, ?string $secret = null)
     {
         $this->host   = $host   ?? config('voip.ami_host', '127.0.0.1');
@@ -38,12 +45,50 @@ class AmiClient
      */
     public function action(string $action, bool $readAll = false): string
     {
-        $sock = @fsockopen($this->host, $this->port, $errno, $errstr, 5);
+        $this->fin = $this->espera !== null ? microtime(true) + $this->espera : null;
+        try {
+            return $this->accion($action, $readAll);
+        } finally {
+            $this->fin = null;
+        }
+    }
+
+    /**
+     * Corre $que con un tope de $segundos para cada acción (conectar, entrar y leer la respuesta), y deja los
+     * plazos de siempre al terminar (revisión 2 del 12-dic). Para quien solo necesita un dato de más de la central
+     * (la ficha del teléfono a quien ya ve clientes): una central lenta no lo detiene.
+     */
+    public function conEspera(float $segundos, callable $que): mixed
+    {
+        $antes = $this->espera;
+        $this->espera = $segundos;
+        try {
+            return $que($this);
+        } finally {
+            $this->espera = $antes;
+        }
+    }
+
+    /** Segundos para el siguiente paso: los de siempre o, con conEspera(), lo que le queda a la acción. */
+    private function plazo(float $normal): float
+    {
+        return $this->fin === null ? $normal : max(0.05, min($normal, $this->fin - microtime(true)));
+    }
+
+    private function plazoSocket($sock, float $normal): void
+    {
+        $t = $this->plazo($normal);
+        stream_set_timeout($sock, (int) $t, (int) round(fmod($t, 1) * 1000000));
+    }
+
+    private function accion(string $action, bool $readAll): string
+    {
+        $sock = @fsockopen($this->host, $this->port, $errno, $errstr, $this->plazo(5));
         if (!$sock) {
             throw new \RuntimeException("AMI connect failed: [{$errno}] {$errstr}");
         }
 
-        stream_set_timeout($sock, 6);
+        $this->plazoSocket($sock, 6);
         fgets($sock, 1024); // Banner de Asterisk
 
         // Events: off — la sesión solo recibe la respuesta a lo que pide. Sin esto, con la
@@ -164,8 +209,12 @@ class AmiClient
     }
 
     /** Lee un único bloque (termina en línea en blanco \r\n\r\n). */
-    public function readBlock($sock, int $timeout = 4): string
+    public function readBlock($sock, int|float|null $timeout = null): string
     {
+        $timeout = $this->plazo($timeout ?? 4);
+        if ($this->fin !== null) {
+            $this->plazoSocket($sock, 6);
+        }
         $buf      = '';
         $deadline = microtime(true) + $timeout;
         while (microtime(true) < $deadline) {
@@ -182,8 +231,12 @@ class AmiClient
     }
 
     /** Lee hasta "EventList: Complete" (para acciones tipo EventList). */
-    public function readUntilComplete($sock, int $timeout = 8): string
+    public function readUntilComplete($sock, int|float|null $timeout = null): string
     {
+        $timeout = $this->plazo($timeout ?? 8);
+        if ($this->fin !== null) {
+            $this->plazoSocket($sock, 6);
+        }
         $buf      = '';
         $deadline = microtime(true) + $timeout;
         while (microtime(true) < $deadline) {

@@ -2,6 +2,7 @@
 
 namespace App\Modules\Addons\VoIP\Console;
 
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
@@ -21,7 +22,26 @@ class ImportarQueueLogCommand extends Command
 
     protected $description = 'Importa líneas nuevas de queue_log (app_queue) a voip_queue_log para el tablero de KPIs de MegaVoz';
 
+    /** Lo corren el cron y cada vista de KPIs: una a la vez (11-dic). */
+    public const CANDADO = 'megavoz-importar-queue-log';
+
     public function handle(): int
+    {
+        // 11-dic (auditoría de llamadas): el cron y la pantalla de KPIs (o dos pestañas) leían desde el
+        // mismo punto a la vez e insertaban las mismas líneas dos veces: los KPIs salían inflados.
+        $candado = Cache::lock(self::CANDADO, 120);
+        if (! $candado->get()) {
+            $this->info('[megavoz:importar-queue-log] Ya hay otra importación en curso.');
+            return self::SUCCESS;
+        }
+        try {
+            return $this->importar();
+        } finally {
+            $candado->release();
+        }
+    }
+
+    private function importar(): int
     {
         $path = config('voip.queue_log_path', '/var/log/asterisk/queue_log');
 

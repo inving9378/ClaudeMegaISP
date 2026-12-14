@@ -138,6 +138,8 @@ class CobranzaTtsService
         $outputPath = $this->audioBasePath . $cacheKey . '.wav';
 
         if (file_exists($outputPath)) {
+            // Se reusa (11-dic, auditoría): con la fecha al día, la limpieza no lo borra mientras timbra.
+            @touch($outputPath);
             return $outputPath;
         }
         foreach (glob($this->audioBasePath . "blaster_{$llamadaId}_*.wav") ?: [] as $anterior) {
@@ -397,14 +399,17 @@ class CobranzaTtsService
 
         // Volumen parejo (NormalizadorAudio, igual que la voz de la asistente). 29-nov: el loudnorm
         // de antes dejaba casi muda una nota corta («Gracias por su pago.» salía a -35 dB).
-        $proceso = NormalizadorAudio::procesoConvertir($mp3, $wav, NormalizadorAudio::ganancia(NormalizadorAudio::medir($mp3)), false, 'wav');
+        // A un archivo temporal y luego en su lugar (11-dic, auditoría): un worker que muere a media
+        // conversión dejaba un WAV cortado con el nombre final, y ese se reusaba (el compartido, siempre).
+        $tmp = dirname($wav) . '/.tmp-' . getmypid() . '-' . basename($wav);
+        $proceso = NormalizadorAudio::procesoConvertir($mp3, $tmp, NormalizadorAudio::ganancia(NormalizadorAudio::medir($mp3)), false, 'wav');
         try {
             $proceso->run();
         } catch (\Throwable $e) {
             Log::error('CobranzaTtsService: ffmpeg no terminó — ' . $e->getMessage());
         }
-        if (! $proceso->isSuccessful() || ! is_file($wav) || filesize($wav) === 0) {
-            @unlink($wav);
+        if (! $proceso->isSuccessful() || ! is_file($tmp) || filesize($tmp) === 0 || ! @rename($tmp, $wav)) {
+            @unlink($tmp);
             $this->ultimoError = 'No se pudo convertir la voz para la central (ffmpeg). El detalle quedó en el log; ffmpeg lo instala «Instalar dependencias» de VoIP.';
             Log::error('CobranzaTtsService: ffmpeg no pudo convertir la voz a WAV (código ' . $proceso->getExitCode() . ')', [
                 'salida' => mb_substr($proceso->getErrorOutput(), -500),
@@ -430,7 +435,8 @@ class CobranzaTtsService
      */
     public function limpiarAudiosViejos(int $dias = 3): void
     {
-        foreach (['blaster_*.wav' => $dias, 'slot_*.wav' => self::DIAS_AUDIO_COMPARTIDO] as $patron => $d) {
+        // .tmp-*: lo que dejó una conversión cortada (11-dic).
+        foreach (['blaster_*.wav' => $dias, 'slot_*.wav' => self::DIAS_AUDIO_COMPARTIDO, '.tmp-*.wav' => 1] as $patron => $d) {
             $limite = time() - $d * 86400;
             foreach (glob($this->audioBasePath . $patron) ?: [] as $archivo) {
                 if (@filemtime($archivo) < $limite) {

@@ -63,7 +63,13 @@ class AmiEventListenerCommand extends Command
                 $evento = $ami->readEvent(2);
 
                 if ($evento !== null) {
-                    $this->procesarEvento($evento);
+                    // 11-dic (auditoría): un tropiezo de la base o de la cola tumbaba el proceso y, tras
+                    // varios seguidos, systemd ya no lo levantaba. Ese evento lo recupera el CDR.
+                    try {
+                        $this->procesarEvento($evento);
+                    } catch (\Throwable $e) {
+                        Log::error('cobranza:ami-listener: no se pudo registrar un evento; lo recupera el CDR. ' . $e->getMessage());
+                    }
                 }
 
                 if ($seAcabo()) {

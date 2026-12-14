@@ -7,7 +7,7 @@ hacen las cosas; pero para **qué datos pide** una pantalla usa siempre la guía
 
 - `modulos/auditoria` — **Auditoría**: Es el historial que registra cambios en el sistema.
 - `modulos/clientes` — **Clientes**: Gestiona la información integral de los clientes activos del ISP.
-- `modulos/cobranzablaster` — **Campañas/Blaster (antes Cobranza)**: Hace llamadas telefónicas automáticas, con voz generada, a clientes que deben dinero (o a quien tú elijas) para recordarles que paguen o darles un aviso.
+- `modulos/cobranzablaster` — **Campañas/Blaster (antes «Cobranza»)**: llama por teléfono, en automático y con voz generada, a los clientes que deben dinero para recordarles que paguen, y también sirve para avisos y anuncios.
 - `modulos/configuracion` — **Configuración**: Ajustes globales del sistema MegaISP.
 - `modulos/crm` — **CRM**: Es la herramienta para gestionar prospectos y clientes del ISP.
 - `modulos/dashboard` — **Dashboard**: Pantalla de inicio que muestra información operativa clave.
@@ -43,6 +43,6 @@ hacen las cosas; pero para **qué datos pide** una pantalla usa siempre la guía
 - `modulos/usuarios` — **Usuarios**: Administración de cuentas de acceso y roles del personal en MegaISP.
 - `modulos/vendedores` — **Vendedores**: Administrar la fuerza de ventas del ISP, comisiones y prospectos.
 - `modulos/voice` — **Módulo Voice**: Es el conector del sistema con el servicio telefónico.
-- `modulos/voip` — **VoIP (telefonía)**: Es el conmutador telefónico del sistema: aquí se dan de alta las líneas de los proveedores, los internos de cada empleado y a quién le timbra cada llamada entrante.
+- `modulos/voip` — **VoIP (conmutador telefónico)**: Aquí das de alta las líneas de los proveedores, las extensiones de cada empleado y a quién le suena cada llamada entrante, sin tocar nada en el servidor de telefonía.
 - `modulos/warroom` — **War Room**: Es la sala de juntas digital para monitorear el negocio en tiempo real.
 - `modulos/whatsappagent` — **WhatsApp Agent**: Es el sistema de mensajería WhatsApp de la empresa.

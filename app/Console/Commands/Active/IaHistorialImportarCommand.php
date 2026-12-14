@@ -198,7 +198,7 @@ class IaHistorialImportarCommand extends Command
             foreach ($c->messages()->orderBy('id')->get() as $m) {
                 $ctx = is_array($m->context) ? $m->context : [];
                 $esIa = $m->direction !== 'in' && (!empty($ctx['auto_reply']) || !empty($ctx['agente_ventas']));
-                $rol = $m->direction === 'in' ? 'cliente' : ($esIa ? 'ia' : 'persona');
+                $rol = $esIa ? 'ia' : HistorialWhatsApp::rol($m->direction, $ctx);
                 $texto = trim((string) $m->body) !== '' ? (string) $m->body : '(mandó ' . ($m->message_type ?: 'un archivo') . ')';
                 HistorialChats::mensaje($chat, $rol, $texto, $esIa ? ['confianza' => $ctx['confidence'] ?? null] : [], 'wa:' . $m->id, $m->created_at);
                 $borrador = $ctx['ai_draft'] ?? $ctx['agente_ventas_draft'] ?? null;

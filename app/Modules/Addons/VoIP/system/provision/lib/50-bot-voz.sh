@@ -19,6 +19,9 @@
 #   - Si María no queda arriba, NO detiene la instalación: deja BOT_VOZ_FALLA=1,
 #     dice dónde ver el error y sigue (las llamadas van a las personas sin ella).
 #     install.sh termina con error al final, después de la revisión.
+#   - 12-dic: borra el log viejo sin rotar storage/logs/megavoz-bot-voz.log (antes
+#     del 11-dic guardaba las pláticas completas y los números). Solo ese archivo:
+#     ni los logs por día ni nada más; las grabaciones nunca se tocan.
 # =============================================================================
 
 : "${SYSTEMD_DIR:=/etc/systemd/system}"
@@ -49,6 +52,25 @@ RestartSec=5
 [Install]
 WantedBy=multi-user.target
 UNIT
+}
+
+# El log de antes del 11-dic: uno solo, sin rotar, con pláticas completas y números. Desde el
+# 11-dic el servicio escribe megavoz-bot-voz-AAAA-MM-DD.log (14 días) y este ya no se vuelve a
+# crear. Se borra ESE archivo y nada más (no un enlace, no un directorio, no un patrón).
+_bot_voz_borrar_log_viejo() {
+    local viejo="${MEGAISP_ROOT%/}/storage/logs/megavoz-bot-voz.log"
+    if [[ -L "$viejo" || ( -e "$viejo" && ! -f "$viejo" ) ]]; then
+        log_warn "${viejo} no es un archivo normal; no lo toco."
+        return 0
+    fi
+    if [[ ! -f "$viejo" ]]; then
+        return 0
+    fi
+    if rm -f -- "$viejo"; then
+        log_ok "Log viejo de María borrado (${viejo}): guardaba pláticas y números completos"
+    else
+        log_warn "No pude borrar ${viejo}; bórralo cuando puedas (guarda pláticas y números completos)"
+    fi
 }
 
 _bot_voz_escucha() {
@@ -121,6 +143,9 @@ provision_bot_voz() {
         log_skip "${BOT_VOZ_SERVICIO} ya corre"
     fi
 
+    # Después del reinicio: un proceso con el código de antes del 11-dic ya no lo vuelve a escribir.
+    _bot_voz_borrar_log_viejo
+
     if _bot_voz_escucha "$port"; then
         log_ok "María escucha en $(_bot_voz_host):${port}"
         return 0
@@ -141,7 +166,7 @@ provision_bot_voz() {
         systemctl daemon-reload
     fi
     BOT_VOZ_FALLA=1
-    log_err "María no arrancó. Mira el error con: journalctl -u ${BOT_VOZ_SERVICIO} -n 50   y   ${MEGAISP_ROOT%/}/storage/logs/megavoz-bot-voz.log. Lo demás de la central sigue; las llamadas van a las personas."
+    log_err "María no arrancó. Mira el error con: journalctl -u ${BOT_VOZ_SERVICIO} -n 50   y   ${MEGAISP_ROOT%/}/storage/logs/megavoz-bot-voz-<fecha>.log. Lo demás de la central sigue; las llamadas van a las personas."
     return 0
 }
 

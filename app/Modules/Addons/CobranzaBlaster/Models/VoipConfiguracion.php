@@ -10,7 +10,7 @@ class VoipConfiguracion extends BaseModel
     protected $table = 'voip_configuracion';
 
     protected $fillable = [
-        'nombre', 'sip_host', 'sip_port', 'sip_username', 'sip_secret',
+        'nombre', 'sip_host', 'sip_port', 'sip_username', 'sip_secret', 'por_ip',
         'sip_fromuser', 'sip_fromdomain', 'estado', 'ultimo_registro_at',
         'callerid_nombre', 'callerid_numero', 'activa', 'grupo_entrante_id',
         'tarifa_minuto', 'tarifa_cobro_segundos',
@@ -21,6 +21,7 @@ class VoipConfiguracion extends BaseModel
 
     protected $casts = [
         'activa'            => 'boolean',
+        'por_ip'            => 'boolean',   // 14-dic: Servnet la reconoce por IP, sin contraseña
         'sip_port'          => 'integer',
         'grupo_entrante_id' => 'integer',
         'tarifa_minuto'     => 'float',
@@ -46,5 +47,19 @@ class VoipConfiguracion extends BaseModel
     public function scopeActiva($query): ?self
     {
         return $query->where('activa', true)->first();
+    }
+
+    /**
+     * Por qué no se puede llamar por la línea de Campañas, o null si se puede (estado «activa»).
+     * 11-dic: «inactiva» ya es apagada a propósito con su botón, no «sin aplicar».
+     */
+    public static function motivoSinLinea(?self $config): ?string
+    {
+        return match (true) {
+            ! $config                     => 'La línea de Campañas no está configurada: guárdala en Config. VoIP.',
+            $config->estado === 'activa'  => null,
+            $config->estado === 'inactiva' => 'La línea de Campañas está desactivada: actívala en Config. VoIP.',
+            default                       => 'La línea de Campañas no está aplicada en Asterisk: revísala en Config. VoIP.',
+        };
     }
 }

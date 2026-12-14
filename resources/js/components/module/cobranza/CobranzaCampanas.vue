@@ -1481,7 +1481,7 @@ export default {
         async eliminar(c) {
             const r = await Swal.fire({
                 icon: 'warning',
-                title: `¿Eliminar «${c.nombre}»?`,
+                titleText: `¿Eliminar «${c.nombre}»?`, // texto, no HTML: el nombre lo escribe un usuario (11-dic, auditoría)
                 // Toda campaña que no está llamando se puede eliminar (4-dic, pedido de Irving).
                 text: c.estado === 'borrador'
                     ? 'Es un borrador: todavía no tiene llamadas. No se puede deshacer.'

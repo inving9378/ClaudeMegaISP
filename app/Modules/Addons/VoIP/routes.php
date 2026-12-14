@@ -90,9 +90,12 @@ Route::middleware(['web', 'auth'])->prefix('voip')->group(function () {
     // PROPIAS credenciales (el controller resuelve por auth()->id(), nunca por
     // un id que llegue del cliente) — no expone nada de nadie más.
     Route::get('/mi-telefono/credenciales', [MiTelefonoController::class, 'credenciales'])->name('voip.mi-telefono.credenciales');
-    Route::get('/mi-telefono/disponibilidad/{numero}', [MiTelefonoController::class, 'disponibilidad'])->name('voip.mi-telefono.disponibilidad');
-    // MegaVoz Fase 4 — ventana emergente al contestar: identifica al que llama.
-    Route::get('/mi-telefono/ficha/{numero}', [MiTelefonoController::class, 'ficha'])->name('voip.mi-telefono.ficha');
+    Route::get('/mi-telefono/disponibilidad/{numero}', [MiTelefonoController::class, 'disponibilidad'])
+        ->middleware('throttle:120,1,voip-disponibilidad')->name('voip.mi-telefono.disponibilidad');
+    // MegaVoz Fase 4 — ventana emergente al contestar: identifica al que llama. Con tope (11-dic,
+    // auditoría): da nombre, correo y saldo con solo un número; nadie contesta 30 llamadas por minuto.
+    Route::get('/mi-telefono/ficha/{numero}', [MiTelefonoController::class, 'ficha'])
+        ->middleware('throttle:30,1,voip-ficha')->name('voip.mi-telefono.ficha');
 
     // ════════════════════════════════════════════════════════════════════════
     // KPIs (MegaVoz Fase 5)

@@ -199,6 +199,13 @@ class SincronizadorAsterisk
                     fn () => $t->update(['provisionado_at' => now()->toDateTimeString()]));
             }
 
+            // 11-dic (auditoría): reconocerla solo por la IP del proveedor. Con «username» entraba
+            // cualquiera poniendo el nombre de la troncal en el From. Sin IPs que reconocer no se
+            // cambia: se quedarían sin entrar las llamadas del proveedor.
+            if ($ep) {
+                $this->soloPorIp($aplicar, $id, "Troncal «{$t->nombre}»", $ep, $t);
+            }
+
             // Un contexto de entrada equivocado (from-trunk, vacío) deja la troncal
             // registrada pero las llamadas que entran no llegan a nadie.
             $esperado = $t->contextoEntrante();
@@ -210,6 +217,42 @@ class SincronizadorAsterisk
         }
 
         return $adoptadas;
+    }
+
+    /**
+     * 11-dic (auditoría de llamadas): una troncal se reconoce solo por la IP del proveedor. Con
+     * «ip,username» entraba cualquiera que pusiera su nombre en el From (no pide contraseña de
+     * entrada). Sin IPs que reconocer no se cambia: dejarían de entrar las llamadas del proveedor.
+     *
+     * Revisión 4 (14-dic): a una troncal sin IPs se le ponen las de su servidor (asegurarIdentify, como al
+     * provisionarla). Antes solo se avisaba «vuelve a guardarla», y guardarla sin cambiar nada no la tocaba en
+     * Asterisk: el aviso volvía en cada sincronización. La línea de Campañas ($troncal null) se guarda en su
+     * pantalla: aquí no se toca.
+     */
+    private function soloPorIp(bool $aplicar, string $id, string $quien, object $ep, ?Troncal $troncal): void
+    {
+        if ((string) ($ep->identify_by ?? '') === AsteriskProvisioningService::IDENTIFICAR_POR) {
+            return;
+        }
+        $ast = DB::connection('asterisk_rt');
+        $ips = $ast->table('ps_endpoint_id_ips')->where('endpoint', $id)->pluck('match')
+            ->filter(fn ($m) => trim((string) $m) !== '');
+        if ($ips->isEmpty()) {
+            if ($troncal === null) {
+                return;
+            }
+            if (! filter_var($troncal->host, FILTER_VALIDATE_IP) && ! gethostbynamel((string) $troncal->host)) {
+                $this->pendientes[] = "{$quien}: Asterisk no sabe de qué IP llegan sus llamadas y su servidor no se encontró; revisa el servidor de la troncal.";
+
+                return;
+            }
+            $this->hacer($aplicar, "{$quien}: decirle a Asterisk la IP de su servidor y reconocer las llamadas que entran solo por ella",
+                fn () => $this->prov->asegurarIdentify($troncal));
+
+            return;
+        }
+        $this->hacer($aplicar, "{$quien}: reconocer las llamadas que entran solo por la IP del proveedor",
+            fn () => $ast->table('ps_endpoints')->where('id', $id)->update(['identify_by' => AsteriskProvisioningService::IDENTIFICAR_POR]));
     }
 
     /** Si Asterisk no aceptó la recarga, que se vea en el resultado (antes se daba por hecha). */
@@ -247,8 +290,10 @@ class SincronizadorAsterisk
             if (isset($extensiones[$id]) || isset($troncales[$id])) {
                 continue;
             }
-            // La troncal de Campañas/Blaster la da de alta su propio módulo (Config. VoIP).
+            // La troncal de Campañas/Blaster la da de alta su propio módulo (Config. VoIP). Solo se le
+            // corrige cómo se reconoce lo que entra (11-dic): solo por IP, igual que las troncales.
             if ($id === config('voip.trunk_endpoint_id')) {
+                $this->soloPorIp($aplicar, $id, 'Línea de Campañas', $endpoints[$id], null);
                 continue;
             }
             if (preg_match('/^trunk_(\d+)$/', $id, $m)) {
@@ -280,12 +325,9 @@ class SincronizadorAsterisk
         $ast = DB::connection('asterisk_rt');
 
         foreach (GrupoTimbrado::with('extensiones')->where('activo', true)->where('es_cola', true)->get() as $g) {
-            $esperado = $g->extensiones->map(fn ($e) => "PJSIP/{$e->numero}")->sort()->values()->all();
-            $actual   = $ast->table('queue_members')->where('queue_name', $g->nombreCola())->pluck('interface')->sort()->values()->all();
-            $nombres  = $ast->table('queue_members')->where('queue_name', $g->nombreCola())->pluck('membername', 'interface');
-            $malNombre = $g->extensiones->contains(fn ($e) => ($nombres["PJSIP/{$e->numero}"] ?? null) !== $e->nombre);
+            $filas = $ast->table('queue_members')->where('queue_name', $g->nombreCola())->get(['interface', 'membername']);
 
-            if ($esperado !== $actual || $malNombre) {
+            if (! AsteriskProvisioningService::colaAlDia($g, $filas)) {
                 $this->hacer($aplicar, "Cola «{$g->nombre}»: poner en Asterisk los mismos miembros que en MegaISP",
                     fn () => $this->prov->provisionarCola($g->fresh('extensiones')));
             }

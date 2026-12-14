@@ -1,82 +1,69 @@
-<!-- Generada por `php artisan asistente:aprender cobranzablaster` desde docs/modulos/cobranzablaster.md, el menú y las pantallas de alta · huella be2eac12fb2e43eded5057e4d57d5ffed717f2a8 · 2026-12-06. No editar a mano: corregir la documentación del módulo o agregar una nota en resources/asistente/entrenamiento.json y regenerar. -->
-# Campañas/Blaster (antes Cobranza)
-**En pocas palabras:** Hace llamadas telefónicas automáticas, con voz generada, a clientes que deben dinero (o a quien tú elijas) para recordarles que paguen o darles un aviso.
+<!-- Generada por `php artisan asistente:aprender cobranzablaster` desde docs/modulos/cobranzablaster.md, el menú y las pantallas de alta · huella 7d911b560783e15fee48b5a96f942e5c6dce2122 · 2026-12-14. No editar a mano: corregir la documentación del módulo o agregar una nota en resources/asistente/entrenamiento.json y regenerar. -->
+# Campañas/Blaster (antes «Cobranza»)
+**En pocas palabras:** llama por teléfono, en automático y con voz generada, a los clientes que deben dinero para recordarles que paguen, y también sirve para avisos y anuncios.
 
 ## Para qué sirve
-- Evita marcar a mano a cada cliente moroso: creas una campaña, el sistema arma la lista, llama en el horario que configures y reintenta si no contestan.
-- Sirve también para avisos y anuncios, y puede ofrecer un menú de teclas (conmutador) para pasar con un asesor o escuchar promociones.
-- **No suspende el servicio.** Si se agotan los intentos, la llamada solo queda como «no contestó», «ocupado» o «fallida». El corte por adeudo lo sigue haciendo Facturación.
-- Muestra estadísticas de las campañas y cuánto cuestan las llamadas.
+- Arma campañas de llamadas automáticas con los clientes con saldo vencido, servicio activo y teléfono. Las llama en el horario de la campaña y reintenta si no contestan.
+- Registra cómo terminó cada llamada: contestada, ocupado, no contestó, fallida o pagada.
+- **No suspende el servicio.** Al agotar los intentos, la llamada solo queda como «no contestó», «ocupado» o «fallida». El corte por adeudo sigue siendo el de facturación.
+- Muestra estadísticas de las campañas y guarda la configuración de la línea telefónica con la que se llama.
 
 ## Pantallas
-- [Campañas](/cobranza/campanas) — lista de campañas: crear, activar, pausar, ver, editar y eliminar.
-- [Dashboard](/cobranza/dashboard) — estadísticas de las campañas: llamadas, contestadas, clientes, gráficas y saldo consumido.
-- [Sandbox](/cobranza/sandbox) — clientes de prueba y llamadas de prueba.
-- [Config. VoIP](/cobranza/voip) — datos de la línea con la que se llama y costo de las llamadas.
+- [Dashboard](/cobranza/dashboard) — estadísticas de las campañas: llamadas realizadas, contestadas, clientes, saldo consumido y gráficas.
+- [Campañas](/cobranza/campanas) — crear, activar, pausar, ver y eliminar campañas.
+- [Sandbox](/cobranza/sandbox) — probar una campaña con clientes de prueba antes de lanzarla.
+- [Config. VoIP](/cobranza/voip) — datos de la línea del proveedor y costo de las llamadas.
 
 ## Cómo se hace
 ### Crear, activar o pausar una campaña
-Se hace en [Campañas](/cobranza/campanas).
+Se hace en [Campañas](/cobranza/campanas). Al crearla se define:
+- **Tipo:** *Temporal* (a quién llamar sale de condiciones como estado del cliente, zona, caja o «solo los que deben») o *Fija* (clientes elegidos uno por uno, aunque estén cancelados).
+- **Periodo:** *Un día*, *Rango* (el «hasta» es obligatorio) o *Diario* (sin fin, hasta pausarla).
+- **Color en el Dashboard** y, si se quiere, un **Conmutador** (opciones que el cliente marca con el teléfono).
 
-### Elegir el tipo de campaña y el periodo
-Se elige al crear la campaña en [Campañas](/cobranza/campanas).
-- **Temporal:** la lista sale de condiciones (estado del cliente, zona, caja, «solo los que deben»). Cada día arma la lista con quien las cumpla.
-- **Fija:** tú eliges a los clientes uno por uno, sin importar su estado. Se buscan por nombre, número de cliente o teléfono, o se pega una columna de números de cliente. Si dura más de un día, eliges «Una vez» (a cada cliente una vez en todo el periodo) o «Cada día» (toda la lista cada día).
-- **Periodo:** «Un día», «Rango» (del día al día; el «hasta» es obligatorio) o «Diario» (todos los días hasta que la pauses).
+Una campaña fija de más de un día puede llamar a cada cliente «Una vez» en todo el periodo o «Cada día».
 
-### Elegir a qué número se llama
-Al revisar la lista antes de llamar:
-1. Arriba elige «Teléfono», «Teléfono 2» o «Los dos» para toda la lista (aparece si alguien tiene los dos).
-2. En cada renglón puedes cambiar el número cliente por cliente con su casilla.
+### Revisar a qué teléfono se llama
+Al revisar la lista antes de llamar se elige si se llama al Teléfono, al Teléfono 2 o a Los dos. Se puede elegir para toda la lista o cliente por cliente. Por omisión se llama al Teléfono.
 
-Por omisión se llama al Teléfono. Si falta el número elegido, se llama al otro. Con «Los dos», el segundo número suena hasta que termina el primero.
+### Probar una campaña
+1. Entra a [Sandbox](/cobranza/sandbox) y da de alta clientes de prueba. No son clientes reales y no se registran en Clientes.
+2. Elige cualquier campaña, también un borrador, y hasta 10 clientes de prueba.
+3. Se les llama de inmediato, con un solo intento, con el mensaje y la voz de la campaña.
+4. La lista muestra cómo le fue a cada llamada. Las pruebas no cuentan en el Dashboard de la campaña.
 
-### Agregar un menú de teclas (conmutador)
-1. Al crear o editar la campaña (también si ya está activa), abre la sección «Conmutador».
-2. Escribe lo que dice cada opción. Cada tecla (0 a 9, sin repetir) puede pasar a un grupo de timbrado, pasar a una extensión, escuchar promociones o colgar.
-3. Usa «Escuchar» para oír cómo queda el texto con la voz de la campaña.
-
-Si el cliente no marca, las opciones se repiten hasta tres veces y se despide. Quien contesta ve el número y el nombre del cliente.
-
-### Ver las estadísticas
+### Ver estadísticas
 1. Entra a [Dashboard](/cobranza/dashboard).
 2. Elige el rango: Hoy, 7 días, 30 días, Este mes, Mes pasado, o fechas a mano (hasta un año).
 3. Elige una o varias campañas, o «Todas».
 
-Abajo verás cifras, gráficas, el resumen por campaña, las llamadas y los clientes. Puedes filtrar por Contestaron, No contestaron, Ocupado o Fallaron, o buscar por cliente o teléfono.
-
-### Ver una sola campaña
-En [Campañas](/cobranza/campanas), usa la acción **Ver** (el ojo). Se abre en otra pestaña con el tablero de esa campaña, por omisión «Toda la campaña».
-
-### Cambiar el color de una campaña en el Dashboard
-En «Color en el Dashboard», al crearla o editarla. Una campaña nueva toma el color que menos usan las demás.
+Para ver una sola campaña, en [Campañas](/cobranza/campanas) usa la acción **Ver** (el ojo). Se abre en otra pestaña con el tablero de esa campaña, por omisión desde que se creó.
 
 ### Poner el costo de las llamadas
 1. Entra a [Config. VoIP](/cobranza/voip).
-2. En «Costo de las llamadas» captura los pesos por minuto y cómo cobra el proveedor (minuto completo, cada 30 s, cada 6 s o por segundo).
+2. En «Costo de las llamadas» captura los pesos por minuto y cómo cobra el proveedor (por minuto completo, cada 30 s, cada 6 s o por segundo).
+3. Se guarda sola. Sin tarifa, el saldo consumido sale «—». Es un cálculo con la tarifa de hoy; lo que cobra el proveedor está en su estado de cuenta.
 
-Se guarda sola. Sin tarifa, el costo aparece como «—». Es un cálculo con la tarifa de hoy; lo que cobra el proveedor está en su estado de cuenta.
-
-### Probar una campaña sin llamar a clientes reales
-1. Entra a [Sandbox](/cobranza/sandbox).
-2. Crea clientes de prueba (nombre, teléfono, número de cliente y saldo inventados; no son clientes del sistema).
-3. Elige cualquier campaña (también borradores) y hasta 10 clientes de prueba.
-4. Se les llama de inmediato, con el mensaje y la voz de la campaña y un solo intento.
-
-La lista muestra cómo le fue a cada llamada. Las pruebas no cuentan en el resumen ni en el Dashboard. Si no sale la llamada, el motivo te dice qué falta.
+### Conectar la línea
+Se hace en [Config. VoIP](/cobranza/voip). Ahí se elige «Por IP, sin contraseña» o «Con usuario y contraseña». Con «Probar conexión» se revisa el servidor y la línea. En la opción por IP, que el proveedor acepte la IP solo se confirma con una llamada de prueba en el [Sandbox](/cobranza/sandbox).
 
 ### Eliminar una campaña
-Se puede eliminar cualquier campaña que **no esté activa** (en pausa, borrador o terminada). Desaparece de la lista y del Dashboard, pero sus llamadas y grabaciones se conservan. Si tiene una llamada en curso, hay que esperar.
+Se hace en [Campañas](/cobranza/campanas). Solo se puede eliminar una campaña que no esté activa (en pausa, borrador o terminada). Sale de la lista y del Dashboard, pero sus llamadas se conservan. Si hay una llamada en curso, hay que esperar.
 
 ## Qué datos pide
-### Alta de campaña
-- **Obligatorios:** la pantalla no marca qué es obligatorio.
+### Alta dentro de una pantalla del módulo
+- **Obligatorios:** la pantalla no marca cuáles son.
+- **Opcionales:** (ninguno)
+- **Se llenan solos:** (ninguno)
 
-### Datos de la línea (Config. VoIP)
-- **Obligatorios:** Sip host, Sip username, Sip secret
+### Datos de la línea del proveedor (dentro de Config. VoIP)
+- **Obligatorios:** Sip host, Sip username
+- **Opcionales:** (ninguno)
 
 ## Quién lo usa
-Cobranza y administración. Cada persona entra según su permiso: ver, administrar o configurar. El Sandbox pide permiso de administrar y escuchar grabaciones pide uno adicional.
+Cobranza y administración. Para entrar al Sandbox y a Config. VoIP se necesitan permisos aparte de los de ver campañas.
 
 ## Con JARVIS
 Por ahora JARVIS te explica cómo hacerlo y te da el enlace a la pantalla.
+
+**Ojo:** a un cliente o número que ya está en una llamada (de esa campaña, de otra o de una prueba) no se le marca. Espera a que cuelgue y sale en otra pasada. Con dos campañas activas que comparten clientes, la segunda puede tardar en llamarles.

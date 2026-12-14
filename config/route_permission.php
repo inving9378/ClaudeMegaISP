@@ -2480,6 +2480,7 @@ return [
     'cobranza.configure' => [
         '/cobranza/voip',
         '/cobranza/voip/configuracion',
+        '/cobranza/voip/linea',
         '/cobranza/voip/test',
     ],
 

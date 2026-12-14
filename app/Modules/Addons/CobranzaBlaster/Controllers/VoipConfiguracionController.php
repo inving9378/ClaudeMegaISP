@@ -9,12 +9,21 @@ use App\Modules\Addons\VoIP\Services\DialplanGeneratorService;
 use App\Modules\Core\Voice\VoiceGateway;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 
 class VoipConfiguracionController extends Controller
 {
+    /**
+     * 11-dic: guardar y prender/apagar la línea no se cruzan. Sin esto, «activar» y «desactivar» al
+     * mismo tiempo podían dejarla «activa» en MegaISP y fuera de Asterisk (llamadas que fallan).
+     */
+    private const CANDADO_LINEA = 'cobranza-voip-linea';
+
+    private const OCUPADA = 'Alguien más está cambiando la línea en este momento. Espera unos segundos y vuelve a intentarlo.';
+
     public function index()
     {
         if (! auth()->user()->can('cobranza.configure')) {
@@ -46,6 +55,7 @@ class VoipConfiguracionController extends Controller
             'sip_port'        => $config->sip_port,
             'sip_username'    => $config->sip_username,
             'sip_secret'      => $config->sip_secret ? '••••••••' : '',
+            'por_ip'          => (bool) $config->por_ip,
             'sip_fromuser'    => $config->sip_fromuser,
             'sip_fromdomain'  => $config->sip_fromdomain,
             'callerid_nombre' => $config->callerid_nombre,
@@ -100,13 +110,18 @@ class VoipConfiguracionController extends Controller
             return response()->json(['error' => 'Forbidden'], 403);
         }
 
+        // 14-dic (Irving): «Por IP, sin contraseña». La línea de Blaster es aparte: sale por la IP privada
+        // y el NAT la lleva a la que reconoce el proveedor. Sin cuenta ni registro; el usuario es opcional.
+        $porIp = $request->boolean('por_ip');
+
         $data = $request->validate([
             'sip_host'        => 'required|string|max:255',
             'sip_port'        => 'nullable|integer|min:1|max:65535',
-            'sip_username'    => ['required', 'string', 'max:100', 'regex:/^[A-Za-z0-9._\-+*#!~%&=@]+$/'],
+            'por_ip'          => 'nullable|boolean',
+            'sip_username'    => [$porIp ? 'nullable' : 'required', 'string', 'max:100', 'regex:/^[A-Za-z0-9._\-+*#!~%&=@]+$/'],
             // sometimes: si el front omite el secret (no lo reescribieron), se conserva
             // el existente; si viene, se valida. Evita 422 al re-guardar sin tocar el secret.
-            'sip_secret'      => 'sometimes|required|string|min:4',
+            'sip_secret'      => $porIp ? 'nullable' : 'sometimes|required|string|min:4',   // por IP se ignora
             'sip_fromuser'    => 'nullable|string|max:100',
             'sip_fromdomain'  => 'nullable|string|max:255',
             // Van en cada llamada de campaña dentro de la acción AMI: sin saltos de línea (11-dic).
@@ -133,15 +148,123 @@ class VoipConfiguracionController extends Controller
         // 11-dic: sin contraseña escrita se conserva la guardada; si no hay una que se pueda leer
         // (nunca se guardó, o se cifró con otra llave), la línea quedaba en Asterisk sin
         // contraseña, Asterisk ni la cargaba y no se avisaba.
-        if (! array_key_exists('sip_secret', $data) && (string) optional(VoipConfiguracion::find(1))->sip_secret === '') {
+        $data['por_ip'] = $porIp;
+        if ($porIp) {
+            // Sin contraseña de verdad: la que hubiera guardada se borra (no se manda a Asterisk).
+            $data['sip_secret'] = '';
+            $data['sip_username'] = (string) ($data['sip_username'] ?? '');
+        } elseif (! array_key_exists('sip_secret', $data) && (string) optional(VoipConfiguracion::find(1))->sip_secret === '') {
             throw ValidationException::withMessages([
                 'sip_secret' => 'Escribe la contraseña: no hay una guardada que se pueda usar.',
             ]);
         }
 
-        try {
-            $config = VoipConfiguracion::updateOrCreate(['id' => 1], $data);
+        // 11-dic: la línea solo se prende y se apaga con su botón (cambiarLinea). Guardar una
+        // línea desactivada guarda los datos y no la vuelve a dar de alta en Asterisk.
+        unset($data['activa']);
 
+        $candado = Cache::lock(self::CANDADO_LINEA, 120);
+        if (! $candado->get()) {
+            return response()->json(['message' => self::OCUPADA], 409);
+        }
+        try {
+            $apagada = optional(VoipConfiguracion::find(1))->estado === 'inactiva';
+
+            try {
+                $config = VoipConfiguracion::updateOrCreate(['id' => 1], $data);
+            } catch (\Throwable $e) {
+                Log::error('CobranzaBlaster: fallo al guardar la línea de Campañas', ['error' => $e->getMessage()]);
+
+                return response()->json(['ok' => false, 'msg' => 'No se pudo guardar la línea: ' . $e->getMessage()], 200);
+            }
+
+            if ($apagada) {
+                return response()->json([
+                    'ok'       => true,
+                    'aplicada' => false,
+                    'warnings' => [],
+                    'msg'      => 'Datos guardados. La línea sigue desactivada: se aplican en Asterisk al activarla.',
+                ]);
+            }
+
+            return $this->aplicar($config, 'Troncal de Campañas/Blaster aplicada en Asterisk.');
+        } finally {
+            $candado->release();
+        }
+    }
+
+    /**
+     * Botón «Activar / Desactivar línea» (11-dic, pedido de Irving). Recibe el estado deseado,
+     * no un «cambia»: dos clics seguidos no la dejan al revés.
+     *  - Desactivar: primero el estado (el marcador y el Sandbox dejan de llamar; las campañas
+     *    esperan sin gastar intentos) y luego se quita de Asterisk. Las troncales de VoIP, aunque
+     *    usen la misma cuenta, tienen otros ids y no se tocan.
+     *  - Activar: la vuelve a dar de alta con los datos guardados, igual que «Guardar y aplicar».
+     */
+    public function cambiarLinea(Request $request): JsonResponse
+    {
+        if (! auth()->user()->can('cobranza.configure')) {
+            return response()->json(['error' => 'Forbidden'], 403);
+        }
+
+        $activa = (bool) $request->validate(['activa' => 'required|boolean'])['activa'];
+
+        $candado = Cache::lock(self::CANDADO_LINEA, 120);
+        if (! $candado->get()) {
+            return response()->json(['message' => self::OCUPADA], 409);
+        }
+        try {
+            Log::info('CobranzaBlaster: ' . ($activa ? 'activar' : 'desactivar') . ' la línea de Campañas, por ' . auth()->user()->login_user);
+
+            return $this->ponerLinea($activa);
+        } finally {
+            $candado->release();
+        }
+    }
+
+    private function ponerLinea(bool $activa): JsonResponse
+    {
+        $config = VoipConfiguracion::find(1);
+        if (! $config) {
+            return response()->json(['message' => 'Primero guarda los datos de la línea.'], 422);
+        }
+
+        if ($activa) {
+            if (! $config->por_ip && (string) $config->sip_secret === '') {
+                return response()->json([
+                    'message' => 'No hay una contraseña guardada que se pueda usar: escríbela y guarda antes de activar la línea.',
+                ], 422);
+            }
+
+            return $this->aplicar($config, 'Línea activada: ya está en Asterisk y las campañas pueden llamar.');
+        }
+
+        $config->update(['estado' => 'inactiva', 'activa' => false]);
+        try {
+            app(VoiceGateway::class)->removeTrunk();
+        } catch (\Throwable $e) {
+            Log::error('CobranzaBlaster: fallo al quitar la línea de Campañas de Asterisk', ['error' => $e->getMessage()]);
+
+            return response()->json([
+                'ok'     => false,
+                'estado' => 'inactiva',
+                'activa' => false,
+                'msg'    => 'Las campañas ya no llaman, pero no se pudo quitar la línea de Asterisk: ' . $e->getMessage() . ' Vuelve a intentarlo.',
+            ], 200);
+        }
+
+        return response()->json([
+            'ok'     => true,
+            'estado' => 'inactiva',
+            'activa' => false,
+            'msg'    => 'Línea desactivada: se quitó de Asterisk y las campañas esperan hasta que la actives. Las troncales de VoIP no se tocaron.',
+        ]);
+    }
+
+    /** Da de alta la línea en Asterisk con los datos guardados y regenera el plan de marcado. */
+    private function aplicar(VoipConfiguracion $config, string $msg): JsonResponse
+    {
+        try {
             // C4: provisión en PJSIP Realtime vía el VoiceGateway (ya NO se escribe
             // /etc/asterisk/sip.conf ni se hace `sip reload` chan_sip).
             $gateway = app(VoiceGateway::class);
@@ -149,7 +272,8 @@ class VoipConfiguracionController extends Controller
                 'host'            => $config->sip_host,
                 'port'            => $config->sip_port ?: 5060,
                 'username'        => $config->sip_username,
-                'secret'          => $config->sip_secret,      // accessor → texto plano (AJUSTE-B)
+                'secret'          => $config->por_ip ? '' : $config->sip_secret,      // accessor → texto plano (AJUSTE-B)
+                'por_ip'          => (bool) $config->por_ip,   // 14-dic: sin cuenta ni registro
                 'fromuser'        => $config->sip_fromuser,
                 'fromdomain'      => $config->sip_fromdomain,
                 'callerid_nombre' => $config->callerid_nombre,
@@ -175,19 +299,22 @@ class VoipConfiguracionController extends Controller
 
             return response()->json([
                 'ok'       => true,
+                'estado'   => 'activa',
+                'activa'   => true,
                 'reloaded' => $reloaded,
                 'warnings' => $warnings,
                 'ips'      => $result['ips'],
-                'msg'      => 'Troncal de Campañas/Blaster aplicada en Asterisk.',
+                'msg'      => $msg,
             ]);
         } catch (\Throwable $e) {
             // Fallo de infraestructura (Asterisk/AMI/BD realtime): nunca 500 hacia la UI.
             Log::error('CobranzaBlaster: fallo al provisionar troncal VoIP', ['error' => $e->getMessage()]);
-            optional(VoipConfiguracion::find(1))->update(['estado' => 'error']);
+            $config->update(['estado' => 'error']);
 
             return response()->json([
-                'ok'  => false,
-                'msg' => 'No se pudo provisionar la troncal en Asterisk: ' . $e->getMessage(),
+                'ok'     => false,
+                'estado' => 'error',
+                'msg'    => 'No se pudo provisionar la troncal en Asterisk: ' . $e->getMessage(),
             ], 200);
         }
     }
@@ -207,14 +334,22 @@ class VoipConfiguracionController extends Controller
         if (! $config) {
             return response()->json([
                 'ok' => true, 'registrado' => false, 'listo' => false,
-                'titulo' => 'Sin configurar', 'texto' => 'Guarda primero los datos de la línea de Servnet.',
+                'titulo' => 'Sin configurar', 'texto' => 'Guarda primero los datos de la línea.',
+                'pasos' => [], 'output' => '',
+            ]);
+        }
+        // 11-dic: apagada a propósito no es una falla; la prueba diría «Asterisk no la tiene».
+        if ($config->estado === 'inactiva') {
+            return response()->json([
+                'ok' => true, 'registrado' => false, 'listo' => false, 'desactivada' => true,
+                'titulo' => 'Línea desactivada', 'texto' => 'La línea de Campañas está desactivada: actívala para probarla.',
                 'pasos' => [], 'output' => '',
             ]);
         }
 
         try {
             return response()->json(app(PruebaLineaCampanas::class)->probar(
-                (string) $config->sip_host, $config->sip_port, (string) $config->sip_username,
+                (string) $config->sip_host, $config->sip_port, (string) $config->sip_username, porIp: (bool) $config->por_ip,
             ));
         } catch (\Throwable $e) {
             Log::error('CobranzaBlaster: fallo al probar la línea de Campañas', ['error' => $e->getMessage()]);

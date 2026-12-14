@@ -212,7 +212,7 @@ class IaBotController extends Controller
         }
 
         $t0 = microtime(true);
-        $r = $cerebro->responder($historial, $data['texto'], $cliente, $config);
+        $r = $cerebro->responder($historial, $data['texto'], $cliente, $config, esPrueba: true);
         $ms = (int) round((microtime(true) - $t0) * 1000);
 
         $salida = [
@@ -284,6 +284,8 @@ class IaBotController extends Controller
             'telefono'       => $c->phone_number,
             'cliente_id'     => $c->customer_id,
             'cliente'        => $c->customer_name,
+            // true/false si el número es de un cliente (¿dijo el nombre del titular?); null si no lo es.
+            'titular_verificado' => $c->titular_verificado,
             'tipo'           => $c->conversation_type,
             'estado'         => $c->status,
             'categoria'      => $c->problem_category,

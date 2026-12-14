@@ -53,7 +53,7 @@ class DialplanGeneratorService
         $content = $this->buildContent($grupos, $troncales);
         file_put_contents($this->gruposFile, $content, LOCK_EX);
 
-        $this->applyEndpointContexts($troncales);
+        $this->applyEndpointContexts($grupos);
 
         // Sin esto el archivo nuevo quedaba escrito pero Asterisk seguía con el plan
         // anterior hasta la siguiente recarga por otra razón.
@@ -80,13 +80,15 @@ class DialplanGeneratorService
         $lines[] = '; Regenerado: ' . now()->toDateTimeString();
         $lines[] = '';
 
-        // Un contexto de entrada por cada troncal con grupo asignado
+        // Un contexto de entrada por cada troncal con grupo asignado. También si ese grupo está apagado o
+        // ya no existe (12-dic): Troncal::contextoEntrante() le da inbound-trunk-N igual, y sin este
+        // contexto Asterisk rechazaba sus llamadas.
         foreach ($troncales as $troncal) {
-            if (!$troncal->grupoEntrante) {
-                continue;
-            }
-            $lines[] = $this->buildInboundTrunkContext($troncal);
+            $lines[] = $this->buildInboundTrunkContext($troncal, $grupos);
         }
+
+        // Troncales sin grupo de entrada (y las que mandaban a un grupo apagado). Antes no existía.
+        $lines[] = $this->contextoFromTrunk($grupos);
 
         // Contexto del grupo para cada grupo activo
         foreach ($grupos as $grupo) {
@@ -105,30 +107,97 @@ class DialplanGeneratorService
         return implode("\n", $lines);
     }
 
-    private function buildInboundTrunkContext(Troncal $troncal): string
+    /**
+     * Entrada de una troncal con grupo de entrada. Si su grupo está apagado o ya no existe (12-dic), va
+     * al primer grupo activo; sin ninguno, se le avisa y se cuelga (antes saltaba a un grupo-N que no
+     * estaba en el plan: contestaba, grababa un segundo y colgaba).
+     *
+     * @param \Illuminate\Support\Collection<int, GrupoTimbrado> $grupos los grupos activos
+     */
+    private function buildInboundTrunkContext(Troncal $troncal, $grupos): string
     {
-        $ctxName = "inbound-trunk-{$troncal->id}";
-        $grupoId = $troncal->grupoEntrante->id;
+        $pedido  = (int) $troncal->grupo_entrante_id;
+        $destino = self::grupoDeEntrada($pedido, $grupos);
         // Los nombres vienen de la pantalla: limpios, nunca tal cual (ver TextoAsterisk).
-        $nombre      = TextoAsterisk::dato($troncal->nombre);
-        $nombreGrupo = TextoAsterisk::dato($troncal->grupoEntrante->nombre);
+        $nombre = TextoAsterisk::dato($troncal->nombre);
+
+        if ($destino && (int) $destino->id === $pedido) {
+            $titulo = "→ grupo-{$destino->id} (" . TextoAsterisk::dato($destino->nombre) . ')';
+        } elseif ($destino) {
+            $titulo = "→ su grupo #{$pedido} está apagado o ya no existe; va al primer grupo activo, grupo-{$destino->id} ("
+                . TextoAsterisk::dato($destino->nombre) . ')';
+        } else {
+            $titulo = "→ su grupo #{$pedido} está apagado o ya no existe y no hay ningún grupo activo: aviso y cuelga";
+        }
+
+        return $this->contextoEntrada("inbound-trunk-{$troncal->id}", $nombre, $destino, ";── Entrante troncal: {$nombre} {$titulo} ──");
+    }
+
+    /**
+     * [from-trunk] (12-dic): el contexto de las troncales sin grupo de entrada (el de siempre de
+     * voip_troncales.contexto) y al que Troncal::contextoEntrante() manda las que apuntaban a un grupo
+     * apagado. No existía en ningún plan: Asterisk rechazaba esas llamadas. Va al primer grupo activo; sin
+     * ninguno, aviso y cuelga. Si la línea de Campañas usa este mismo nombre, su plan ya lo define.
+     *
+     * @param \Illuminate\Support\Collection<int, GrupoTimbrado> $grupos los grupos activos
+     */
+    private function contextoFromTrunk($grupos): string
+    {
+        if ((string) config('voip.trunk_context', 'from-servnet') === 'from-trunk') {
+            return '';
+        }
+        $destino = self::grupoDeEntrada(null, $grupos);
+        $titulo  = $destino
+            ? "→ primer grupo activo, grupo-{$destino->id} (" . TextoAsterisk::dato($destino->nombre) . ')'
+            : '→ no hay ningún grupo activo: aviso y cuelga';
+
+        return $this->contextoEntrada('from-trunk', 'troncal sin grupo', $destino, ";── Entrante de troncales sin grupo de entrada (from-trunk) {$titulo} ──");
+    }
+
+    /**
+     * El grupo al que va una llamada de la calle: el pedido si está activo; si no (o no se pidió), el
+     * primer grupo activo; null si no hay ninguno. Pura.
+     *
+     * @param \Illuminate\Support\Collection<int, GrupoTimbrado> $grupos los grupos activos
+     */
+    public static function grupoDeEntrada(?int $grupoId, $grupos): ?GrupoTimbrado
+    {
+        $grupos = collect($grupos);
+
+        return ($grupoId ? $grupos->first(fn (GrupoTimbrado $g) => (int) $g->id === $grupoId) : null)
+            ?? $grupos->sortBy('id')->first();
+    }
+
+    /**
+     * Contexto de entrada: contesta, graba, marca la fila como entrante y pasa al grupo; sin grupo, le
+     * dice que nadie puede atenderle y cuelga (nunca cuelga callado).
+     *
+     * @param string $nombre ya limpio (TextoAsterisk::dato)
+     */
+    private function contextoEntrada(string $contexto, string $nombre, ?GrupoTimbrado $destino, string $titulo): string
+    {
+        $hacia = $destino
+            ? [" same = n,Goto(grupo-{$destino->id},s,1)"]
+            : [' same = n,Playback(' . self::AVISO_NADIE . ')', ' same = n,Hangup()'];
 
         return implode("\n", [
-            ";── Entrante troncal: {$nombre} → grupo-{$grupoId} ({$nombreGrupo}) ──",
-            "[{$ctxName}]",
+            $titulo,
+            "[{$contexto}]",
             "exten = s,1,NoOp(Entrante {$nombre}: CallerID=\${CALLERID(all)})",
             " same = n,Answer()",
             ...self::lineasGrabar(),
             " same = n,Wait(1)",
             " same = n,Set(CDR(userfield)=inbound)",
-            " same = n,Goto(grupo-{$grupoId},s,1)",
+            ...$hacia,
             "",
             "exten = _X.,1,NoOp(DID entrante {$nombre}: \${EXTEN})",
             " same = n,Answer()",
             ...self::lineasGrabar(),
             " same = n,Wait(1)",
             " same = n,Set(CDR(userfield)=inbound)",
-            " same = n,Goto(grupo-{$grupoId},s,1)",
+            ...$hacia,
+            // Un DID con «+» (11-dic, auditoría) no entraba a _X. y se colgaba: se le quita el «+».
+            "exten = _+X.,1,Goto(\${EXTEN:1},1)",
             "",
             "exten = i,1,Hangup()",
             "exten = t,1,Hangup()",
@@ -140,11 +209,17 @@ class DialplanGeneratorService
     {
         $lines    = [];
         $ringTime = $grupo->ring_time ?? 20;
-        $miembros = $grupo->extensiones;
+        // 11-dic (auditoría): el número va crudo dentro de Dial(); solo dígitos. Un número con
+        // ${SHELL(...)} o un salto de línea ejecutaba comandos o metía líneas al plan de marcado.
+        $miembros = $grupo->extensiones->filter(fn ($e) => ctype_digit((string) $e->numero))->values();
 
         $nombre   = TextoAsterisk::dato($grupo->nombre);
         $lines[] = ";── Grupo: {$nombre} (id={$grupo->id}, estrategia={$grupo->estrategia}) ──";
         $lines[] = "[grupo-{$grupo->id}]";
+        // Revisión 4 (14-dic): una troncal con contexto «grupo-N» cuyo proveedor manda el número marcado (en la
+        // petición) no tenía a dónde entrar y Asterisk la rechazaba (404). Ese número no cambia a quién timbra.
+        $lines[] = 'exten = _X.,1,Goto(s,1)';
+        $lines[] = 'exten = _+X.,1,Goto(s,1)';
 
         if ($miembros->isEmpty()) {
             $lines[] = "exten = s,1,NoOp(Grupo {$grupo->id} sin miembros)";
@@ -264,11 +339,16 @@ class DialplanGeneratorService
             ...self::lineasInicioVuelta($grupo),
             " same = n,Answer()",
             ...self::lineasGrabar(),
-            " same = n,Playback(beep)  ; contestador — María (si le toca esta llamada) sigue justo después",
+            // Una vez por llamada (11-dic, auditoría): con «volver a timbrar» sonaba otra vez en cada vuelta.
+            " same = n,ExecIf(\$[\"\${PITIDO_HECHO}\" = \"\"]?Playback(beep))  ; contestador — María (si le toca esta llamada) sigue justo después",
+            " same = n,Set(PITIDO_HECHO=1)",
             ...($botHabilitado ? [
                 // Una sola vez por llamada (29-nov): con el respaldo «repetir» la llamada vuelve a s,1 y
                 // la asistente contestaba de nuevo justo después de decir «te comunico con una persona».
                 " same = n,GotoIf(\$[\"\${BOT_HECHO}\" = \"1\"]?sigue_bot)",
+                // Antes del pre-vuelo (11-dic, auditoría): con la asistente caída y «volver a timbrar», cada
+                // vuelta (cada 5 s) volvía a lanzar un proceso del sistema para probarla.
+                " same = n,Set(BOT_HECHO=1)",
                 " same = n,TrySystem(nc -z -w1 {$botHost} {$botPort})  ; Fase 6 — pre-vuelo: sin esto, un AudioSocket() a un daemon caído cuelga el canal en vez de seguir a la cola (ver nota arriba)",
                 " same = n,GotoIf(\$[\"\${SYSTEMSTATUS}\" != \"SUCCESS\"]?sigue_bot)",
                 // AudioSocket solo manda el UUID: ahí va el número del que llama (27-nov) para que
@@ -278,7 +358,6 @@ class DialplanGeneratorService
                 " same = n,Set(BOT_NUM=ffffffffffffffff\${FILTER(0-9,\${CALLERID(num)})})",
                 " same = n,Set(BOT_NUM=\${BOT_NUM:-16})",
                 " same = n,Set(BOT_UUID=\${UUID():0:14}" . AudioSocketServer::MARCA_NUMERO . "-\${BOT_NUM:0:4}-\${BOT_NUM:4:12})",
-                " same = n,Set(BOT_HECHO=1)",
                 " same = n,AudioSocket(\${BOT_UUID},{$botHostPuerto})  ; el daemon decide en vivo si atiende (piloto/horario)",
                 " same = n(sigue_bot),NoOp(Fase 6 — fin del intento de bot)",
             ] : []),
@@ -314,8 +393,23 @@ class DialplanGeneratorService
             (string) config('voip.trunk_context', 'from-servnet'),
             (string) config('voip.ami_context', 'cobranza-blaster'),
             $grupo?->id,
-            $grupo?->nombre
+            $grupo?->nombre,
+            self::colasActivas($grupos)
         );
+    }
+
+    /**
+     * Grupos activos que son cola: id => nombre de la cola. El conmutador revisa que tengan a alguien
+     * libre antes de pasarles la llamada (planConmutador).
+     *
+     * @return array<int, string>
+     */
+    public static function colasActivas($grupos): array
+    {
+        return collect($grupos)->filter(fn (GrupoTimbrado $g) => (bool) $g->es_cola)
+            ->sortBy('id')
+            ->mapWithKeys(fn (GrupoTimbrado $g) => [(int) $g->id => $g->nombreCola()])
+            ->all();
     }
 
     /**
@@ -324,7 +418,10 @@ class DialplanGeneratorService
      * que reproduce el audio de la campaña (antes stubs/extensions-cobranza-blaster.conf,
      * que había que copiar a mano y nunca llegó a ninguna central).
      */
-    public function planCampanas(string $ctxEntrada, string $ctxBlaster, ?int $grupoId, ?string $grupoNombre): string
+    /**
+     * @param array<int, string> $colas grupos activos que son cola (colasActivas): id => nombre de la cola
+     */
+    public function planCampanas(string $ctxEntrada, string $ctxBlaster, ?int $grupoId, ?string $grupoNombre, array $colas = []): string
     {
         $endpoint = (string) config('voip.trunk_endpoint_id', 'servnet');
         $grupoNombre = TextoAsterisk::dato($grupoNombre);
@@ -346,13 +443,22 @@ class DialplanGeneratorService
                 ' same = n,Wait(1)',
                 ' same = n,Set(CDR(userfield)=inbound)',
                 " same = n,Goto(grupo-{$grupoId},s,1)",
+                'exten = _+X.,1,Goto(${EXTEN:1},1)',
             ]
+            // 12-dic: sin ningún grupo activo colgaba sin decir nada; ahora contesta, avisa
+            // («en este momento nadie está libre») y cuelga, como las troncales de VoIP (A4).
             : [
-                ";── Entrante troncal de Campañas/Blaster ({$endpoint}): no hay grupo de timbrado activo ──",
+                ";── Entrante troncal de Campañas/Blaster ({$endpoint}): no hay grupo de timbrado activo: aviso y cuelga ──",
                 "[{$ctxEntrada}]",
                 'exten = s,1,NoOp(Entrante Campañas/Blaster sin grupo de timbrado activo)',
+                ' same = n,Answer()',
+                ...self::lineasGrabar(),
+                ' same = n,Wait(1)',
+                ' same = n,Set(CDR(userfield)=inbound)',
+                ' same = n,Playback(' . self::AVISO_NADIE . ')',
                 ' same = n,Hangup()',
                 'exten = _X.,1,Goto(s,1)',
+                'exten = _+X.,1,Goto(s,1)',
             ];
 
         return implode("\n", array_merge($entrada, [
@@ -363,7 +469,7 @@ class DialplanGeneratorService
             ";── Salientes de Campañas/Blaster: Originate por PJSIP/{$endpoint}/<número> ──",
             '; ' . self::MARCA_CONMUTADOR,
             "[{$ctxBlaster}]",
-            ...$this->planConmutador(),
+            ...$this->planConmutador($colas),
         ]));
     }
 
@@ -371,7 +477,7 @@ class DialplanGeneratorService
      * Marca del plan de Campañas con conmutador. Si el archivo generado no la tiene (una central que no
      * se ha vuelto a generar desde que se publicó), planCampanasAlDia() lo vuelve a generar.
      */
-    public const MARCA_CONMUTADOR = 'plan-campanas: conmutador v2';
+    public const MARCA_CONMUTADOR = 'plan-campanas: conmutador v3';
 
     /**
      * La llamada de campaña (6-dic, pedido de Irving: conmutador por campaña). Lee el mensaje y, si la
@@ -385,15 +491,25 @@ class DialplanGeneratorService
      *   COBRANZA_TELEFONO el número del cliente: al pasarlo, el grupo o la extensión ven quién llama
      *
      * Sin respuesta, las opciones se repiten; a la tercera vez sin marcar (o con teclas que no son opción)
-     * se despide y cuelga. Al pasar a una extensión que no contesta (o a un grupo que ya no existe) se le
-     * dice que nadie puede atenderle y vuelve a las opciones. Escuchar las promociones regresa a las
-     * opciones. La grabación sigue (MixMonitor es del canal del cliente).
+     * se despide y cuelga. Al pasar a una extensión que no contesta (o a un grupo que ya no existe, o a una
+     * cola sin nadie libre) se le dice que nadie puede atenderle y vuelve a las opciones. Escuchar las
+     * promociones regresa a las opciones. La grabación sigue (MixMonitor es del canal del cliente).
      *
+     * 12-dic (decisión de Irving): un grupo que es cola sin nadie libre (QUEUE_MEMBER(…,ready), la misma
+     * revisión que hace el grupo) ya no recibe la llamada: va a «nadie». Antes entraba y, con «colgar», se
+     * colgaba tras un pitido sin decirle nada. Una línea por cola activa: el plan sabe cuáles son al
+     * generarse (cambiar «Es cola» vuelve a generar el plan). Los grupos que no son cola, igual que antes.
+     *
+     * @param array<int, string> $colas id del grupo => nombre de su cola
      * @return string[]
      */
-    private function planConmutador(): array
+    private function planConmutador(array $colas = []): array
     {
         $sinMenu = '$["${COB_MENU}" = ""]';
+        $colaSinNadie = [];
+        foreach ($colas as $id => $cola) {
+            $colaSinNadie[] = ' same = n,GotoIf($["${COB_DESTINO}" = "' . (int) $id . '" & ${QUEUE_MEMBER(' . $cola . ',ready)} < 1]?nadie)';
+        }
 
         return [
             'exten = s,1,NoOp(Campaña: llamada ${COBRANZA_LLAMADA_ID} -> ${COBRANZA_NOMBRE})',
@@ -421,6 +537,7 @@ class DialplanGeneratorService
             ' same = n,GotoIf($["${COB_ACCION}" = "colgar"]?colgar)',
             ' same = n,Goto(t,1)',
             ' same = n(grupo),GotoIf($[${DIALPLAN_EXISTS(grupo-${COB_DESTINO},s,1)} = 0]?nadie)',
+            ...$colaSinNadie,
             ' same = n,Set(CALLERID(num)=${IF($["${COBRANZA_TELEFONO}" != ""]?${COBRANZA_TELEFONO}:${CALLERID(num)})})',
             ' same = n,Set(CALLERID(name)=${COBRANZA_NOMBRE})',
             ' same = n,Goto(grupo-${COB_DESTINO},s,1)',
@@ -534,6 +651,10 @@ class DialplanGeneratorService
             'exten = _+521[2-9]XXXXXXXXX,1,Goto(${EXTEN:4},1)',
             'exten = _04[45][2-9]XXXXXXXXX,1,Goto(${EXTEN:3},1)',
             'exten = _01[2-9]XXXXXXXXX,1,Goto(${EXTEN:2},1)',
+            '; Números 900 (tarifa con cargo extra; 11-dic, auditoría de llamadas): no salen. Le gana a',
+            '; _[2-9]XXXXXXXXX por ser más específico, también si llegan con lada o prefijo.',
+            'exten = _900XXXXXXX,1,NoOp(BLOQUEADO 900: ${CALLERID(num)} -> ${EXTEN})',
+            ' same = n,Hangup(21)',
             '',
         ]);
     }
@@ -603,6 +724,36 @@ class DialplanGeneratorService
     /** Segundos que dura como mínimo una vuelta de un grupo con respaldo «volver a timbrar». */
     public const PAUSA_REPETIR = 5;
 
+    /**
+     * Vueltas de más que da «volver a timbrar» en una llamada (12-dic, decisión de Irving): antes
+     * repetía para siempre y quien llamaba se quedaba oyendo el timbre hasta colgar él.
+     */
+    public const VUELTAS_REPETIR = 3;
+
+    /**
+     * Avisos hablados de la central. Son los de Asterisk en español (core-sounds-es), que instala
+     * «Instalar dependencias» de VoIP en toda central: no dependen de la IA ni de la red, así que
+     * siempre suenan. Las llamadas de Campañas usan su propio «nadie puede atenderle» (COB_NADIE,
+     * con la voz de la campaña), el mismo que dice el conmutador.
+     *
+     *   vm-nobodyavail  «En este momento nadie está libre para responder a su llamada»
+     *   vm-intro        «Por favor deje su mensaje después del tono. Al terminar, cuelgue o presione…»
+     */
+    public const AVISO_NADIE   = 'vm-nobodyavail';
+    public const AVISO_MENSAJE = 'vm-intro';
+
+    /** Lo que se le deja grabar a quien deja un mensaje (respaldo «dejar mensaje»). */
+    public const MENSAJE_MAX_SEGUNDOS = 120;
+
+    /** Silencio con el que se da por terminado el mensaje, en milisegundos. */
+    public const MENSAJE_SILENCIO_MS = 8000;
+
+    /** CDR(userfield) de la llamada en la que dejaron mensaje: el tablero de llamadas la marca. */
+    public const MARCA_MENSAJE = 'mensaje';
+
+    /** Voz seguida con la que se da por empezado el mensaje (WaitForNoise), en milisegundos. */
+    public const MENSAJE_HABLA_MS = 300;
+
     /** Con «volver a timbrar»: la hora en que empezó esta vuelta (la mira lineasRespaldo). */
     private static function lineasInicioVuelta(GrupoTimbrado $grupo): array
     {
@@ -619,6 +770,11 @@ class DialplanGeneratorService
      * la hora y no con DIALSTATUS, que puede venir de otro Dial (la extensión que intentó el conmutador
      * de Campañas antes de pasar al grupo).
      *
+     * 12-dic (decisión de Irving): como mucho VUELTAS_REPETIR vueltas de más por llamada (GRUPO_VUELTAS,
+     * variable del canal: cuenta todas las del mismo que llama). Antes repetía para siempre. Después se le
+     * dice que nadie puede atenderle (lineasNadie) y, si es de Campañas, vuelve a las opciones; si no,
+     * se cuelga.
+     *
      * @param bool $sinVuelta true en el grupo sin miembros: no hay línea de inicio de vuelta antes.
      */
     private function lineasRespaldo(GrupoTimbrado $grupo, bool $sinVuelta = false, string $etiqueta = ''): array
@@ -626,7 +782,7 @@ class DialplanGeneratorService
         $n = $etiqueta !== '' ? "n({$etiqueta})" : 'n';
 
         if ($grupo->destino_fallback === 'buzon') {
-            return [" same = {$n},VoiceMail(default,u)"];
+            return $this->lineasMensaje($grupo, $n);
         }
         if ($grupo->destino_fallback !== 'repetir') {
             return [" same = {$n},Hangup()"];
@@ -634,16 +790,69 @@ class DialplanGeneratorService
 
         $otra = "Goto(grupo-{$grupo->id},s,1)";
         $pausa = self::PAUSA_REPETIR;
+        $tope = self::VUELTAS_REPETIR;
 
-        return $sinVuelta
+        $lineas = [
+            // «0${…}»: la primera vez está vacía (una expresión con un lado vacío es un error de sintaxis).
+            " same = {$n},Set(GRUPO_VUELTAS=\$[0\${GRUPO_VUELTAS} + 1])",
+            " same = n,GotoIf(\$[\${GRUPO_VUELTAS} > {$tope}]?nadie)",
+        ];
+        if (! $sinVuelta) {
             // Sin miembros nunca timbra nadie: siempre la pausa.
-            ? [" same = {$n},Ringing()", " same = n,Wait({$pausa})", " same = n,{$otra}"]
-            : [
-                " same = {$n},GotoIf(\$[\${EPOCH} - \${GRUPO_INICIO} >= {$pausa}]?grupo-{$grupo->id},s,1)",
-                ' same = n,Ringing()',
-                " same = n,Wait({$pausa})",
-                " same = n,{$otra}",
-            ];
+            $lineas[] = " same = n,GotoIf(\$[\${EPOCH} - \${GRUPO_INICIO} >= {$pausa}]?grupo-{$grupo->id},s,1)";
+        }
+        array_push($lineas, ' same = n,Ringing()', " same = n,Wait({$pausa})", " same = n,{$otra}");
+
+        return array_merge($lineas, $this->lineasNadie("Grupo {$grupo->id}: nadie contestó en {$tope} vueltas más"));
+    }
+
+    /**
+     * Respaldo «dejar mensaje» (antes «buzón de voz»; 12-dic, decisión de Irving). Antes era
+     * VoiceMail(default,u), pero la central no tiene buzones: la llamada se colgaba sin decir nada. Ahora
+     * se le pide dejar su mensaje, suena el tono y se le escucha hasta MENSAJE_MAX_SEGUNDOS (o hasta que
+     * deje de hablar MENSAJE_SILENCIO_MS); el mensaje queda en la grabación de la llamada (MixMonitor; se
+     * arranca aquí si aún no se grababa) y CDR(userfield)=mensaje la marca en VoIP → Llamadas («Dejó
+     * mensaje»). Nunca cuelga sin avisar.
+     *
+     * Revisión 4 (14-dic): la marca se pone cuando empieza a hablar (WaitForNoise), no al sonar el tono.
+     * Quien colgaba al oír «deje su mensaje» salía «Dejó mensaje» con una grabación vacía. Si en el mismo
+     * silencio con el que se termina un mensaje no dice nada, se cuelga sin marcarla.
+     *
+     * @return string[]
+     */
+    private function lineasMensaje(GrupoTimbrado $grupo, string $n): array
+    {
+        return [
+            " same = {$n},NoOp(Grupo {$grupo->id}: nadie contestó; se le pide dejar un mensaje)",
+            ...self::lineasGrabar(),
+            ' same = n,Playback(' . self::AVISO_MENSAJE . ')',
+            ' same = n,Playback(beep)',
+            ' same = n,WaitForNoise(' . self::MENSAJE_HABLA_MS . ',1,' . intdiv(self::MENSAJE_SILENCIO_MS, 1000) . ')',
+            ' same = n,GotoIf($["${WAITSTATUS}" = "TIMEOUT"]?sin_mensaje)',
+            ' same = n,Set(CDR(userfield)=' . self::MARCA_MENSAJE . ')',
+            ' same = n,WaitForSilence(' . self::MENSAJE_SILENCIO_MS . ',1,' . self::MENSAJE_MAX_SEGUNDOS . ')',
+            ' same = n(sin_mensaje),Hangup()',
+        ];
+    }
+
+    /**
+     * Nadie puede atender la llamada: se le dice y, si es de Campañas (trae las opciones del conmutador,
+     * COB_MENU), vuelve a ellas como en el «nadie» del conmutador; si no, se cuelga. Con la voz de la
+     * campaña si la trae (COB_NADIE), si no el aviso de Asterisk. Etiqueta «nadie».
+     *
+     * @return string[]
+     */
+    private function lineasNadie(string $motivo): array
+    {
+        $blaster = (string) config('voip.ami_context', 'cobranza-blaster');
+
+        return [
+            ' same = n(nadie),NoOp(' . TextoAsterisk::dato($motivo) . ')',
+            ' same = n,Set(AVISO_NADIE=${IF($["${COB_NADIE}" = ""]?' . self::AVISO_NADIE . ':${CUT(COB_NADIE,.,1)})})',
+            ' same = n,Playback(${AVISO_NADIE})',
+            " same = n,GotoIf(\$[\"\${COB_MENU}\" != \"\"]?{$blaster},s,menu)",
+            ' same = n,Hangup()',
+        ];
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -653,17 +862,21 @@ class DialplanGeneratorService
     /**
      * Actualiza ps_endpoints.context para reflejar el ruteo generado.
      * - Trunk con grupo → context = inbound-trunk-{id}
-     * - Trunk sin grupo → context = valor de voip_troncales.contexto (o from-trunk)
+     * - Trunk sin grupo → context = valor de voip_troncales.contexto (o from-trunk; también si era un
+     *   grupo-N que ya no está activo, 12-dic)
+     *
+     * @param \Illuminate\Support\Collection<int, GrupoTimbrado> $grupos los grupos activos
      */
-    private function applyEndpointContexts($troncalesConGrupo): void
+    private function applyEndpointContexts($grupos): void
     {
         $db = DB::connection('asterisk_rt');
+        $activos = collect($grupos)->pluck('id')->map(fn ($id) => (int) $id)->all();
 
         // Con grupo → inbound-trunk-N; sin grupo → el configurado (Troncal::contextoEntrante).
-        Troncal::all()->each(function (Troncal $t) use ($db) {
+        Troncal::all()->each(function (Troncal $t) use ($db, $activos) {
             $db->table('ps_endpoints')
                ->where('id', $t->endpointId())
-               ->update(['context' => $t->contextoEntrante()]);
+               ->update(['context' => $t->contextoEntrante($activos)]);
         });
     }
 

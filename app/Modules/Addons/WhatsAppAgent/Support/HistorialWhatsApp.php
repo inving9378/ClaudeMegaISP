@@ -53,8 +53,23 @@ class HistorialWhatsApp
         }
         $chat = HistorialChats::existente('whatsapp', $mensaje->conversation_id);
         if ($chat) {
-            self::guardar($chat, $mensaje, $mensaje->direction === 'in' ? 'cliente' : 'persona');
+            self::guardar($chat, $mensaje, self::rol($mensaje->direction, $contexto));
         }
+    }
+
+    /**
+     * Quién habló. Solo lo que escribe una persona del equipo en el panel lleva `sent_by`; lo que
+     * mandan solos otros módulos (avisos de pago, de instalación, de Talento…) queda como nota del
+     * sistema: antes contaba como «persona del equipo» y la base de conocimiento lo tomaba como una
+     * corrección del personal (12-dic, auditoría de llamadas).
+     */
+    public static function rol(?string $direccion, array $contexto): string
+    {
+        if ($direccion === 'in') {
+            return 'cliente';
+        }
+
+        return !empty($contexto['sent_by']) ? 'persona' : 'sistema';
     }
 
     private static function guardar(?IAChat $chat, WhatsAppMessage $m, string $rol): void

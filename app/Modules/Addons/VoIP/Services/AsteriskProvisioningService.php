@@ -28,6 +28,13 @@ use Illuminate\Support\Carbon;
  */
 class AsteriskProvisioningService
 {
+    /**
+     * Cómo reconoce Asterisk una llamada que entra por una troncal (11-dic, auditoría de llamadas):
+     * solo por la IP del proveedor (ps_endpoint_id_ips). Antes también por el usuario del From, y
+     * las troncales no piden contraseña de entrada: bastaba «From: trunk_2» desde cualquier IP.
+     */
+    public const IDENTIFICAR_POR = 'ip';
+
     /** Transporte para teléfonos de fuera de la oficina (pjsip.conf.tpl, config voip.asterisk.bind_externo). */
     public const TRANSPORTE_EXTERNO = 'transport-externo';
 
@@ -129,8 +136,9 @@ class AsteriskProvisioningService
             'endpoint' => $id,
             'match'    => $matchIps,
         ]);
-        // identify_by: ip para coincidir por IP de origen; username como fallback
-        $this->db()->table('ps_endpoints')->where('id', $id)->update(['identify_by' => 'ip,username']);
+        // identify_by: solo por IP de origen (11-dic, auditoría). Con «username» de respaldo, cualquiera en
+        // internet entraba poniendo «trunk_N» en el From: la troncal no pide contraseña de entrada.
+        $this->db()->table('ps_endpoints')->where('id', $id)->update(['identify_by' => self::IDENTIFICAR_POR]);
 
         $troncal->update(['provisionado_at' => now()->toDateTimeString()]);
         Log::info("VoIP: troncal {$troncal->nombre} ({$id}) provisionada; recarga de registraciones: {$recarga['estado']}.");
@@ -407,12 +415,85 @@ class AsteriskProvisioningService
             $this->db()->table('queue_members')
                 ->updateOrInsert(
                     ['queue_name' => $nombreCola, 'interface' => $interface],
-                    ['membername' => $ext->nombre, 'state_interface' => $interface, 'penalty' => 0, 'paused' => 0]
+                    ['membername' => self::nombreMiembro($ext), 'state_interface' => $interface, 'penalty' => 0, 'paused' => 0]
                 );
         }
 
         $this->reloadQueues();
         Log::info("VoIP: cola {$nombreCola} provisionada — " . count($interfaces) . ' miembro(s).');
+    }
+
+    /**
+     * ¿La cola de Asterisk tiene los mismos miembros (y con su nombre) que el grupo en MegaISP? Pura.
+     * Es la misma comparación que hace «Sincronizar con Asterisk».
+     *
+     * @param iterable<object{interface: string, membername: ?string}> $filas queue_members de esa cola
+     */
+    public static function colaAlDia(GrupoTimbrado $grupo, iterable $filas): bool
+    {
+        $filas    = collect($filas);
+        $esperado = $grupo->extensiones->map(fn (Extension $e) => "PJSIP/{$e->numero}")->sort()->values()->all();
+        $actual   = $filas->pluck('interface')->map(fn ($i) => (string) $i)->sort()->values()->all();
+        $nombres  = $filas->pluck('membername', 'interface');
+
+        return $esperado === $actual
+            && ! $grupo->extensiones->contains(fn (Extension $e) => ($nombres["PJSIP/{$e->numero}"] ?? null) !== self::nombreMiembro($e));
+    }
+
+    /** Largo de queue_members.membername en Asterisk (VARCHAR(80)); el nombre de la extensión llega a 100. */
+    public const LARGO_NOMBRE_MIEMBRO = 80;
+
+    /**
+     * El nombre de la extensión como lo guarda Asterisk en la cola (revisión del 12-dic): cortado a 80 caracteres.
+     * Su base no es estricta y cortaba sola un nombre más largo; colaAlDia() comparaba con el completo, nunca
+     * daba «al día» y cada hora se volvía a poner la cola y se recargaba app_queue. Se escribe y se compara así.
+     */
+    public static function nombreMiembro(Extension $ext): string
+    {
+        // Revisión 4 (14-dic): limpio (TextoAsterisk::dato). Asterisk lo escribe como el agente del queue_log
+        // (campos separados por «|»): «Ventas | Turno A» partía la línea y los KPIs de las colas contaban mal, y
+        // un salto de línea agregaba líneas falsas al queue_log y a los eventos de AMI.
+        return mb_substr(TextoAsterisk::dato($ext->nombre), 0, self::LARGO_NOMBRE_MIEMBRO, 'UTF-8');
+    }
+
+    /**
+     * Cada grupo activo que es cola, con los miembros de MegaISP en Asterisk (12-dic, decisión de Irving:
+     * MegaISP manda). Antes solo se ponían al guardar el grupo, al borrar una extensión o al sincronizar
+     * a mano, y en dev la cola llegó a tener miembros que ya no existían y le faltaban los de ahora. Lo
+     * corre `voip:reconciliar-estados` cada hora. Solo toca (y recarga) las colas que no están al día.
+     *
+     * @return array{revisadas: int, corregidas: list<string>, fallas: list<string>}
+     */
+    public function reconciliarColas(bool $aplicar = true): array
+    {
+        $grupos = GrupoTimbrado::with('extensiones')->where('activo', true)->where('es_cola', true)->orderBy('id')->get();
+        $r = ['revisadas' => $grupos->count(), 'corregidas' => [], 'fallas' => []];
+        if ($grupos->isEmpty()) {
+            return $r;
+        }
+
+        $miembros = $this->db()->table('queue_members')
+            ->whereIn('queue_name', $grupos->map(fn (GrupoTimbrado $g) => $g->nombreCola())->all())
+            ->get(['queue_name', 'interface', 'membername'])
+            ->groupBy('queue_name');
+
+        foreach ($grupos as $g) {
+            if (self::colaAlDia($g, $miembros[$g->nombreCola()] ?? [])) {
+                continue;
+            }
+            if (! $aplicar) {
+                $r['corregidas'][] = $g->nombre;
+                continue;
+            }
+            try {
+                $this->provisionarCola($g);
+                $r['corregidas'][] = $g->nombre;
+            } catch (\Throwable $e) {
+                $r['fallas'][] = "{$g->nombre}: {$e->getMessage()}";
+            }
+        }
+
+        return $r;
     }
 
     public function desprovisionarCola(GrupoTimbrado $grupo): void
@@ -683,10 +764,10 @@ class AsteriskProvisioningService
             'endpoint' => $id,
             'match'    => $matchIps,
         ]);
-        $this->db()->table('ps_endpoints')->where('id', $id)->update(['identify_by' => 'ip,username']);
+        $this->db()->table('ps_endpoints')->where('id', $id)->update(['identify_by' => self::IDENTIFICAR_POR]);
 
         Log::info("VoIP: identify asegurado para {$troncal->nombre} ({$id}) → {$matchIps}");
-        return ['endpoint' => $id, 'match' => $matchIps, 'identify_by' => 'ip,username'];
+        return ['endpoint' => $id, 'match' => $matchIps, 'identify_by' => self::IDENTIFICAR_POR];
     }
 
     /**

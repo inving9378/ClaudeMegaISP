@@ -24,6 +24,50 @@ class CobranzaLlamada extends Model
         'proximo_intento_at'  => 'datetime',
     ];
 
+    /** Una contestada sin noticia de que colgó deja de ocupar canal a la hora de marcada (ver canalesEnUso). */
+    public const MINUTOS_MAX_EN_LINEA = 60;
+
+    /**
+     * Canales de la troncal ocupados ahora, de todas las campañas y del Sandbox: las que se están
+     * marcando y las contestadas que siguen en la línea (12-dic, decisión de Irving). Antes solo
+     * contaban las «marcando»: al contestar, la llamada seguía (mensaje, opciones, grupo) y la pasada
+     * siguiente volvía a marcar hasta el tope; la troncal cargaba más llamadas que su tope y el
+     * proveedor rechazaba las de más, gastando intentos.
+     *
+     * Una contestada terminó cuando tiene su «HANGUP» en la bitácora (lo anota el listener al colgar,
+     * o el marcador con el CDR si el listener no se enteró). Si esa noticia se pierde, deja de contar a
+     * la hora de marcada: así una noticia perdida no detiene las campañas para siempre.
+     */
+    public static function canalesEnUso(): int
+    {
+        return self::query()->enLinea()->count();
+    }
+
+    /** Solo las llamadas que están en la línea ahora (la regla de canalesEnUso). */
+    public function scopeEnLinea($query)
+    {
+        return self::condicionEnLinea($query);
+    }
+
+    /**
+     * La regla de «en la línea» sobre cualquier consulta de cobranza_llamadas (12-dic): marcando, o
+     * contestada sin su «HANGUP» desde que se marcó y de menos de MINUTOS_MAX_EN_LINEA. La usan el tope
+     * de canales, «En curso» y el candado de eliminar de Campañas, y «los dos números» del marcador.
+     *
+     * @param \Illuminate\Database\Eloquent\Builder|\Illuminate\Database\Query\Builder $query
+     * @param string $tabla cómo se llama cobranza_llamadas en esa consulta (su alias)
+     */
+    public static function condicionEnLinea($query, string $tabla = 'cobranza_llamadas')
+    {
+        return $query->where(fn ($q) => $q->where("{$tabla}.estado", 'marcando')
+            ->orWhere(fn ($c) => $c->where("{$tabla}.estado", 'contestada')
+                ->where("{$tabla}.ultimo_intento_at", '>=', now()->subMinutes(self::MINUTOS_MAX_EN_LINEA))
+                ->whereNotExists(fn ($e) => $e->selectRaw('1')->from('cobranza_llamada_eventos as fin')
+                    ->whereColumn('fin.llamada_id', "{$tabla}.id")
+                    ->where('fin.evento', 'HANGUP')
+                    ->whereColumn('fin.ocurrido_at', '>=', "{$tabla}.ultimo_intento_at"))));
+    }
+
     /**
      * El número que se marca: 10 dígitos nacionales, o null si no hay uno (25-nov).
      *

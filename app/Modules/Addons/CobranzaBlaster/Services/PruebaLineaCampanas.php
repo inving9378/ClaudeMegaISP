@@ -27,11 +27,17 @@ use Closure;
  *     Servnet solo deja llamar con una cuenta registrada desde esta IP (5-dic). La línea de
  *     Campañas no registra: lo hace la troncal de VoIP que tiene la misma cuenta.
  *
+ * Por IP, sin contraseña (14-dic, Irving): la línea de Blaster es aparte, sale por la IP privada y el
+ * NAT la lleva a la IP que reconoce el proveedor. En el paso 3
+ * la línea debe estar SIN cuenta (si aún la tiene, no se aplicó); el paso 4 no exige registro y
+ * dice la verdad: que el proveedor acepte la IP solo se confirma llamando (Sandbox). Ese paso queda
+ * «sin probar» y no cuenta para «Lista para llamar».
+ *
  * Sin escribir nada: solo consulta. No hace llamadas.
  */
 class PruebaLineaCampanas
 {
-    /** Cuánto se espera la respuesta de Servnet al OPTIONS (segundos). */
+    /** Cuánto se espera la respuesta del proveedor al OPTIONS (segundos). */
     public const ESPERA_PING = 3.0;
 
     private AmiClient $ami;
@@ -79,7 +85,7 @@ class PruebaLineaCampanas
      * @return array{ok: bool, registrado: bool, listo: bool, titulo: string, texto: string,
      *               pasos: array<int, array{clave: string, ok: ?bool, titulo: string, detalle: string}>, output: string}
      */
-    public function probar(string $host, ?int $puerto, string $usuario, ?string $endpoint = null): array
+    public function probar(string $host, ?int $puerto, string $usuario, ?string $endpoint = null, bool $porIp = false): array
     {
         $host     = trim($host);
         $puerto   = $puerto ?: 5060;
@@ -92,7 +98,7 @@ class PruebaLineaCampanas
         $servidor = $ips
             ? self::paso('servidor', true, 'El servidor existe', filter_var($host, FILTER_VALIDATE_IP) ? "{$host} es una IP." : "{$host} existe.")
             : self::paso('servidor', false, 'El servidor no existe', $host === ''
-                ? 'Falta el servidor de Servnet.'
+                ? 'Falta el servidor del proveedor.'
                 : "No se encuentra «{$host}» en internet (DNS). Revisa que esté completo; por ejemplo, que termine en .mx.");
         $tecnico[] = 'DNS:      ' . ($ips ? implode(', ', $ips) : 'sin respuesta');
 
@@ -100,11 +106,11 @@ class PruebaLineaCampanas
         if ($ips) {
             $respuesta = ($this->ping)($host, $ips[0], $puerto);
             $contesta = $respuesta
-                ? self::paso('contesta', true, 'Servnet contesta', "Contestó en {$respuesta['ms']} ms.")
-                : self::paso('contesta', false, 'Servnet no contesta', "{$host}:{$puerto} no contestó en " . (int) self::ESPERA_PING . ' s. Revisa el servidor y el puerto (normalmente 5060), y que esta central tenga salida a internet.');
+                ? self::paso('contesta', true, 'El proveedor contesta', "Contestó en {$respuesta['ms']} ms.")
+                : self::paso('contesta', false, 'El proveedor no contesta', "{$host}:{$puerto} no contestó en " . (int) self::ESPERA_PING . ' s. Revisa el servidor y el puerto (normalmente 5060), y que esta central tenga salida a internet.');
             $tecnico[] = 'OPTIONS:  ' . ($respuesta ? "{$respuesta['codigo']} {$respuesta['texto']} ({$respuesta['ms']} ms)" : 'sin respuesta');
         } else {
-            $contesta = self::paso('contesta', null, 'Servnet contesta', 'No se probó: primero corrige el servidor.');
+            $contesta = self::paso('contesta', null, 'El proveedor contesta', 'No se probó: primero corrige el servidor.');
         }
 
         // 3) Asterisk responde y tiene la línea completa: el endpoint y la cuenta con que llama.
@@ -118,23 +124,32 @@ class PruebaLineaCampanas
                 $tecnico[] = "Endpoint: {$endpoint} no está en Asterisk";
             } else {
                 $authId = self::authDeLinea($salida);
-                $auth = $authId !== null
-                    ? self::leerAuth($this->ami->comando("pjsip show auth {$authId}"))
-                    : ['usuario' => null, 'password' => null];
-                $tecnico[] = "Endpoint: {$endpoint} cargado · cuenta " . ($authId === null ? 'sin outbound_auth' : $authId . ($auth['usuario'] === null ? ' no está en Asterisk' : ' cargada'));
-
-                if ($auth['usuario'] === null) {
-                    $central = self::paso('central', false, 'Asterisk no tiene la cuenta de la línea',
-                        'Asterisk no tiene cargada la cuenta con que llama la línea de Campañas (casi siempre porque quedó sin contraseña). Escribe la contraseña y pulsa «Guardar y aplicar».');
-                } elseif ((string) $auth['password'] === '') {
-                    $central = self::paso('central', false, 'La línea no tiene contraseña',
-                        'La línea de Campañas no tiene contraseña en Asterisk. Escribe la contraseña y pulsa «Guardar y aplicar».');
-                } elseif ($usuario !== '' && $auth['usuario'] !== $usuario) {
-                    $central = self::paso('central', false, 'Asterisk tiene otra cuenta',
-                        'Asterisk tiene en la línea de Campañas otra cuenta que la guardada aquí. Pulsa «Guardar y aplicar».');
+                if ($porIp) {
+                    // Por IP la línea va sin cuenta; si aún la tiene, no se aplicó lo guardado.
+                    $tecnico[] = "Endpoint: {$endpoint} cargado · " . ($authId === null ? 'sin cuenta (por IP)' : "con la cuenta {$authId}");
+                    $central = $authId === null
+                        ? self::paso('central', true, 'Asterisk tiene la línea', 'La línea de Campañas está cargada en Asterisk, por IP (sin contraseña).')
+                        : self::paso('central', false, 'La línea todavía lleva contraseña',
+                            'Asterisk tiene la línea de Campañas con cuenta y contraseña, no por IP. Pulsa «Guardar y aplicar».');
                 } else {
-                    $central = self::paso('central', true, 'Asterisk tiene la línea', 'La línea de Campañas y su cuenta están cargadas en Asterisk.');
-                    $linea = $auth;
+                    $auth = $authId !== null
+                        ? self::leerAuth($this->ami->comando("pjsip show auth {$authId}"))
+                        : ['usuario' => null, 'password' => null];
+                    $tecnico[] = "Endpoint: {$endpoint} cargado · cuenta " . ($authId === null ? 'sin outbound_auth' : $authId . ($auth['usuario'] === null ? ' no está en Asterisk' : ' cargada'));
+
+                    if ($auth['usuario'] === null) {
+                        $central = self::paso('central', false, 'Asterisk no tiene la cuenta de la línea',
+                            'Asterisk no tiene cargada la cuenta con que llama la línea de Campañas (casi siempre porque quedó sin contraseña). Escribe la contraseña y pulsa «Guardar y aplicar».');
+                    } elseif ((string) $auth['password'] === '') {
+                        $central = self::paso('central', false, 'La línea no tiene contraseña',
+                            'La línea de Campañas no tiene contraseña en Asterisk. Escribe la contraseña y pulsa «Guardar y aplicar».');
+                    } elseif ($usuario !== '' && $auth['usuario'] !== $usuario) {
+                        $central = self::paso('central', false, 'Asterisk tiene otra cuenta',
+                            'Asterisk tiene en la línea de Campañas otra cuenta que la guardada aquí. Pulsa «Guardar y aplicar».');
+                    } else {
+                        $central = self::paso('central', true, 'Asterisk tiene la línea', 'La línea de Campañas y su cuenta están cargadas en Asterisk.');
+                        $linea = $auth;
+                    }
                 }
             }
         } catch (\Throwable $e) {
@@ -145,25 +160,35 @@ class PruebaLineaCampanas
 
         // 4) La cuenta está registrada con Servnet desde esta central. Si la línea está mal, se
         //    revisa igual el registro (sin comparar contraseña): así se ven los dos problemas.
-        if ($sinCentral !== null) {
+        if ($porIp) {
+            // Sin registro que revisar. Que Servnet acepte esta IP solo se sabe llamando: no se da por bueno.
+            $cuenta = self::paso('cuenta', null, 'Entra por IP',
+                'Sin contraseña ni registro: sale por la IP privada y el NAT la lleva a la IP que reconoce el proveedor. Que el proveedor la acepte solo se confirma llamando: haz una llamada de prueba en el Sandbox.');
+            $tecnico[] = 'Registro: no aplica (por IP)';
+        } elseif ($sinCentral !== null) {
             $cuenta = self::paso('cuenta', null, 'Cuenta registrada', 'No se probó: Asterisk no responde.');
         } elseif ($usuario === '') {
-            $cuenta = self::paso('cuenta', false, 'Cuenta sin registrar', 'Falta el usuario de la cuenta de Servnet.');
+            $cuenta = self::paso('cuenta', false, 'Cuenta sin registrar', 'Falta el usuario de la cuenta.');
         } else {
             [$cuenta, $lineaRegistro] = $this->pasoCuenta($usuario, $linea['password'] ?? null);
             $tecnico[] = 'Registro: ' . $lineaRegistro;
         }
 
         $pasos = [$servidor, $contesta, $central, $cuenta];
-        $falla = collect($pasos)->first(fn ($p) => $p['ok'] !== true);
+        // Por IP el paso 4 no se puede probar sin llamar: cuentan los tres primeros.
+        $falla = collect($porIp ? [$servidor, $contesta, $central] : $pasos)->first(fn ($p) => $p['ok'] !== true);
         $listo = $falla === null;
 
         return [
             'ok'         => true,
             'registrado' => $listo,   // nombre que ya usaba la pantalla
             'listo'      => $listo,
-            'titulo'     => $listo ? 'Lista para llamar' : 'No va a poder llamar',
-            'texto'      => $listo ? 'Servnet contesta y tiene registrada esta cuenta desde esta central.' : $falla['detalle'],
+            'titulo'     => $listo ? ($porIp ? 'Lista para llamar por IP' : 'Lista para llamar') : 'No va a poder llamar',
+            'texto'      => $listo
+                ? ($porIp
+                    ? 'El proveedor contesta y Asterisk tiene la línea, por IP. Confírmalo con una llamada de prueba en el Sandbox.'
+                    : 'El proveedor contesta y tiene registrada esta cuenta desde esta central.')
+                : $falla['detalle'],
             'pasos'      => $pasos,
             'output'     => implode("\n", $tecnico),
         ];
@@ -213,8 +238,9 @@ class PruebaLineaCampanas
             }
 
             return [self::paso('cuenta', false, 'Cuenta sin registrar',
-                'Asterisk no tiene registrada esta cuenta con Servnet, y Servnet solo deja llamar con una cuenta registrada desde esta central. '
-                . 'Usa aquí la cuenta de una troncal registrada (VoIP → Troncales) o da de alta una troncal con esta cuenta.'), 'Asterisk no registra esta cuenta'];
+                'Asterisk no tiene registrada esta cuenta con el proveedor, y con usuario y contraseña solo deja llamar con una cuenta registrada desde esta central. '
+                . 'Usa aquí la cuenta de una troncal registrada (VoIP → Troncales) o da de alta una troncal con esta cuenta. '
+                . 'Si la línea no tiene contraseña (entra por la IP de esta central), elige «Por IP, sin contraseña».'), 'Asterisk no registra esta cuenta'];
         }
 
         // Si varios registros usan la cuenta, manda el que esté registrado.
@@ -228,10 +254,10 @@ class PruebaLineaCampanas
             // Sin contraseña a la vista (p. ej. md5_cred) no se puede comparar: no se da por mala.
             'Registered' => $secret !== null && ($r['password'] ?? '') !== '' && ! hash_equals($r['password'], $secret)
                 ? [self::paso('cuenta', false, 'Otra contraseña',
-                    "Asterisk registra esta cuenta (troncal «{$nombre}») con otra contraseña: Servnet rechazaría las llamadas. Escribe aquí la misma contraseña."), $linea . ' · contraseña distinta']
-                : [self::paso('cuenta', true, 'Cuenta registrada', "Servnet tiene registrada esta cuenta (troncal «{$nombre}»)."), $linea],
-            'Rejected', 'Stopped' => [self::paso('cuenta', false, 'Servnet rechazó la cuenta',
-                "Servnet rechazó el registro de esta cuenta (troncal «{$nombre}»): revisa el usuario y la contraseña en VoIP → Troncales."), $linea],
+                    "Asterisk registra esta cuenta (troncal «{$nombre}») con otra contraseña: el proveedor rechazaría las llamadas. Escribe aquí la misma contraseña."), $linea . ' · contraseña distinta']
+                : [self::paso('cuenta', true, 'Cuenta registrada', "El proveedor tiene registrada esta cuenta (troncal «{$nombre}»)."), $linea],
+            'Rejected', 'Stopped' => [self::paso('cuenta', false, 'El proveedor rechazó la cuenta',
+                "El proveedor rechazó el registro de esta cuenta (troncal «{$nombre}»): revisa el usuario y la contraseña en VoIP → Troncales."), $linea],
             default => [self::paso('cuenta', false, 'Cuenta registrándose',
                 "Asterisk está pidiendo el registro de esta cuenta (troncal «{$nombre}»). Prueba otra vez en un minuto."), $linea],
         };

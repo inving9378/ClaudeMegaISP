@@ -415,6 +415,7 @@
                                     <span class="ia-fuerte">{{ c.cliente || (c.telefono ? c.telefono : 'Número oculto') }}</span>
                                     <span v-if="c.cliente && c.telefono" class="ia-secundario cp-num">{{ c.telefono }}</span>
                                     <span v-else-if="!c.cliente_id" class="ia-secundario">No es cliente</span>
+                                    <span v-if="titular(c)" class="ia-secundario">{{ titular(c) }}</span>
                                 </td>
                                 <td class="ia-col-resumen">
                                     <span class="ia-fuerte">{{ catalogos.categorias[c.categoria] || 'Sin analizar' }}</span>
@@ -586,6 +587,7 @@
                             <template v-else>No es cliente</template>
                         </dd>
                     </div>
+                    <div v-if="titular(convAbierta)"><dt>¿Es el titular?</dt><dd>{{ titular(convAbierta) }}</dd></div>
                     <div><dt>Costo de IA</dt><dd class="cp-num">{{ dinero(convAbierta.costo_usd) }}</dd></div>
                 </dl>
                 <p v-if="convAbierta.resumen" class="ia-resumen">{{ convAbierta.resumen }}</p>
@@ -1222,7 +1224,18 @@ export default {
         verConversacion(c) {
             this.convAbierta = c;
         },
+        // 12-dic: si quien llamó dijo el nombre del titular (el número se puede falsificar).
+        titular(c) {
+            if (c.titular_verificado === true) return 'Dijo el nombre del titular';
+            if (c.titular_verificado === false) return 'No confirmó ser el titular';
+            return '';
+        },
         resultado(c) {
+            // 12-dic: la llamada nace «en curso». Ninguna dura una hora: si sigue así, el proceso se cortó.
+            if (c.estado === 'in_progress') {
+                const vieja = c.inicio && Date.now() - new Date(c.inicio).getTime() > 3600 * 1000;
+                return vieja ? { texto: 'Se interrumpió', clase: 'ia-insignia--mal' } : { texto: 'En curso', clase: 'ia-insignia--aviso' };
+            }
             if (c.estado === 'transferred') return { texto: 'Pasó a una persona', clase: 'ia-insignia--info' };
             if (c.estado === 'failed') return { texto: 'Falló', clase: 'ia-insignia--mal' };
             if (c.estado === 'timeout') return { texto: 'Sin respuesta', clase: 'ia-insignia--aviso' };

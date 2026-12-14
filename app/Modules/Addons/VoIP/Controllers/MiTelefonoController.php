@@ -4,10 +4,13 @@ namespace App\Modules\Addons\VoIP\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Modules\Addons\VoIP\Models\Extension;
+use App\Modules\Addons\VoIP\Models\IaBotConversation;
 use App\Modules\Addons\VoIP\Services\IABotCustomerService;
+use App\Modules\Addons\VoIP\Services\LlamadasEnVivo;
 use App\Modules\Core\Clientes\Controllers\ClientInformationController;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 
 /**
  * MegaVoz Fase 2 — credenciales para el mini-teléfono WebRTC del navegador.
@@ -78,7 +81,13 @@ class MiTelefonoController extends Controller
      */
     public function disponibilidad(string $numero): JsonResponse
     {
-        if (! preg_match('/^[a-zA-Z0-9]{1,20}$/', $numero)) {
+        // 11-dic (auditoría de llamadas): solo quien tiene teléfono, y solo números. Antes cualquier
+        // cuenta podía preguntar por cualquier nombre de Asterisk (troncales incluidas) y ver si estaba
+        // en línea.
+        if (! self::tieneTelefono()) {
+            return response()->json(['error' => 'Forbidden'], 403);
+        }
+        if (! preg_match('/^\d{1,20}$/', $numero)) {
             return response()->json(['disponible' => false, 'estado' => 'invalido']);
         }
 
@@ -125,16 +134,48 @@ class MiTelefonoController extends Controller
      * `ReclamadorExtensionAutomatico`), y es exactamente el caso de uso
      * — "quién me está llamando ahora".
      */
+    private static function tieneTelefono(): bool
+    {
+        return Extension::where('user_id', auth()->id())->where('activo', true)->exists();
+    }
+
+    /** Con este permiso se ve la ficha de cualquier número, como en Clientes. */
+    public const PERMISO_CLIENTES = 'client_view_client';
+
     public function ficha(string $numero): JsonResponse
     {
         // 11-dic (auditoría): el comentario de arriba lo daba por hecho, pero no se revisaba —
         // cualquier cuenta del personal, con o sin teléfono, sacaba nombre, correo, saldo y
         // tickets de un cliente con solo su número.
-        if (! Extension::where('user_id', auth()->id())->where('activo', true)->exists()) {
+        if (! self::tieneTelefono()) {
             return response()->json(['error' => 'Forbidden'], 403);
         }
         if (! preg_match('/^[+0-9 ()\-]{3,20}$/', $numero)) {
             return response()->json(['found' => false]);
+        }
+        // Ningún cliente tiene un número de menos de 10 dígitos (IABotCustomerService): sin preguntar nada.
+        if (strlen(preg_replace('/\D/', '', $numero)) < 10) {
+            return response()->json(['found' => false]);
+        }
+
+        // 12-dic (auditoría): tener teléfono no basta. Quien no ve clientes en el sistema solo recibe la
+        // ficha del número con el que está en una llamada ahora mismo, en su propio teléfono. La llamada se
+        // busca para todos: de ella sale si la asistente verificó al titular (verificacion()).
+        $extensiones = Extension::where('user_id', auth()->id())->where('activo', true)->pluck('numero')->map(fn ($n) => (string) $n)->all();
+        $vivas = app(LlamadasEnVivo::class);
+        // Revisión 2: a quien ya ve clientes la central solo le da el sello de la asistente; no espera más que eso.
+        $veClientes = auth()->user()->can(self::PERMISO_CLIENTES);
+        $espera = $veClientes ? self::ESPERA_SOLO_SELLO : null;
+        $llamada = $vivas->llamadaDe($extensiones, $numero, $espera);
+        if (! $veClientes) {
+            $enLlamada = $llamada === null ? null : $llamada !== false;
+            if ($enLlamada !== true) {
+                Log::info('VoIP Mi teléfono: ficha negada al usuario #' . auth()->id() . ($enLlamada === null ? ' (no se pudo preguntar a la central)' : ' (no está en llamada con ese número)'));
+
+                return response()->json(['found' => false, 'message' => $enLlamada === null
+                    ? 'No se pudo revisar tu llamada en la central. Para ver la ficha sin estar en llamada necesitas el permiso de ver clientes.'
+                    : 'Solo puedes ver la ficha del número con el que estás en una llamada.'], 403);
+            }
         }
 
         $identidad = app(IABotCustomerService::class)->identifyCustomer($numero);
@@ -144,6 +185,8 @@ class MiTelefonoController extends Controller
         }
 
         $clienteId = $identidad['id'];
+        // Quién vio la ficha de quién (11-dic, auditoría): son datos del cliente y basta un número.
+        Log::info('VoIP Mi teléfono: ficha del cliente #' . $clienteId . ' consultada por el usuario #' . auth()->id());
         $clientInfo = app(ClientInformationController::class);
         $balance = $clientInfo->getClientWithBalance($clienteId);
         $tickets = $clientInfo->getClientTicketsOpen($clienteId);
@@ -156,6 +199,57 @@ class MiTelefonoController extends Controller
             'balance'         => $balance['balance'],
             'active_services' => $identidad['active_services'],
             'tickets_open'    => $tickets['open'],
+            'verificacion'    => self::verificacion(
+                is_array($llamada) ? $vivas->variable($llamada['externo'], self::VARIABLE_ASISTENTE, $espera) : null,
+                (int) $clienteId
+            ),
         ]);
+    }
+
+    /** La variable que el plan de marcado deja en el canal del cliente con el id de su llamada con la asistente. */
+    public const VARIABLE_ASISTENTE = 'BOT_UUID';
+    /** Segundos que espera a la central, por pregunta, quien ya ve clientes (solo le falta el sello). */
+    public const ESPERA_SOLO_SELLO = 1.5;
+
+    /**
+     * ¿La asistente confirmó que quien llama es el titular? (12-dic, auditoría). El número se puede
+     * falsificar: la ventana lo dice antes de que alguien dé datos de la cuenta.
+     *  - 'verificado': en ESTA llamada habló con la asistente y dijo el nombre del titular de esta ficha.
+     *  - 'no_verificado': en esta llamada habló con la asistente y no lo dijo (o ella no lo trató como esta ficha).
+     *  - 'sin_asistente': esta llamada no pasó por la asistente, la hace el personal o no se pudo saber.
+     * Revisión del 12-dic: antes se tomaba la última llamada de ese número con la asistente en 30 minutos;
+     * una llamada nueva que no pasó por ella (piloto, horario, líneas llenas, servicio caído) mostraba el
+     * «Verificado» de la anterior. Ahora se usa el id que el plan de marcado deja en el canal del cliente
+     * (BOT_UUID) de la llamada que está sonando o hablando en el teléfono de esta persona.
+     */
+    public static function verificacion(?string $llamadaAsistente, int $clienteId): string
+    {
+        if ($llamadaAsistente === null || $llamadaAsistente === '') {
+            return 'sin_asistente';
+        }
+
+        // Revisión 2: el plan deja el id con guiones (8-4-4-4-12) y la asistente lo guarda como llega por
+        // AudioSocket, en hexadecimal sin guiones (AudioSocketServer::leerUuid). Comparados tal cual nunca
+        // coincidían y el «Verificado» no salía nunca.
+        $callId = strtolower(str_replace('-', '', $llamadaAsistente));
+        if (! preg_match('/^[0-9a-f]{32}$/D', $callId)) {
+            return 'sin_asistente';
+        }
+
+        try {
+            $conversacion = IaBotConversation::where('call_id', $callId)->first(['customer_id', 'titular_verificado']);
+        } catch (\Throwable $e) {
+            Log::warning('VoIP Mi teléfono: no se pudo revisar la verificación de la asistente (' . get_class($e) . ').');
+            return 'sin_asistente';
+        }
+
+        // Con BOT_UUID pero sin fila: la asistente la declinó (piloto, horario, líneas) y no habló con nadie.
+        if (! $conversacion) {
+            return 'sin_asistente';
+        }
+
+        return $conversacion->titular_verificado === true && (int) $conversacion->customer_id === $clienteId
+            ? 'verificado'
+            : 'no_verificado';
     }
 }

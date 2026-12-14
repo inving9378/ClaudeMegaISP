@@ -70,7 +70,7 @@ class HistorialLlamadasService
             ->orderBy('start')
             ->orderBy('id')
             ->get(['id', 'uniqueid', 'linkedid', 'src', 'dst', 'dcontext', 'channel', 'dstchannel',
-                   'lastapp', 'disposition', 'duration', 'billsec', 'grabacion', 'start', 'answer', 'end'])
+                   'lastapp', 'disposition', 'duration', 'billsec', 'grabacion', 'userfield', 'start', 'answer', 'end'])
             ->map(fn ($f) => (array) $f);
 
         $troncalCampanas = (string) config('voip.trunk_endpoint_id', 'servnet');
@@ -155,6 +155,8 @@ class HistorialLlamadasService
         $fin     = collect($filas)->map(fn ($f) => Carbon::parse($f['end'] ?? $f['start']))->max();
         $id      = $primera['linkedid'] ?: $primera['uniqueid'];
         $conGrabacion = collect($filas)->first(fn ($f) => ! empty($f['grabacion']));
+        // 12-dic: nadie contestó y dejó un mensaje (respaldo del grupo); el mensaje está en la grabación.
+        $mensaje = collect($filas)->contains(fn ($f) => ($f['userfield'] ?? null) === DialplanGeneratorService::MARCA_MENSAJE);
 
         $campana = self::llamadaDeCampana($id);
         if ($campana !== null || ($contextoCampanas && collect($filas)->contains('dcontext', $contextoCampanas))) {
@@ -173,6 +175,7 @@ class HistorialLlamadasService
                 'espera'             => null,
                 'timbro_a'           => [],
                 'grabacion'          => $conGrabacion['uniqueid'] ?? null,
+                'mensaje'            => $mensaje,
                 'campana_llamada_id' => $campana,
                 'grupo_id'           => null,
             ];
@@ -283,6 +286,7 @@ class HistorialLlamadasService
             // strval: PHP vuelve entero la llave "1003" de un arreglo.
             'timbro_a'    => array_map('strval', array_keys($timbro)),
             'grabacion'   => $conGrabacion['uniqueid'] ?? null,
+            'mensaje'     => $mensaje,
             'campana_llamada_id' => null,
             // Grupo de timbrado por el que entró (29-nov, para los puntos de Talento): el de la fila
             // que contestó o, si no, el primero por el que pasó.

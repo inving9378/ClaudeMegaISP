@@ -49,6 +49,16 @@ class LlamadasSalientesTest extends TestCase
         $this->assertStringNotContainsString('X.', $ctx);
     }
 
+    public function test_los_numeros_900_no_salen(): void
+    {
+        // 11-dic (auditoría de llamadas): tarifa con cargo extra; una extensión robada los usaba para cobrar.
+        $ctx = (new DialplanGeneratorService())->contextoSalida($this->troncal());
+
+        $this->assertStringContainsString("exten = _900XXXXXXX,1,NoOp(BLOQUEADO 900: \${CALLERID(num)} -> \${EXTEN})\n same = n,Hangup(21)", $ctx);
+        // Más específico que _[2-9]XXXXXXXXX: Asterisk lo prefiere para 900…; con lada o 01 se recorta y cae aquí.
+        $this->assertLessThan(strpos($ctx, '_900XXXXXXX'), strpos($ctx, '_[2-9]XXXXXXXXX'));
+    }
+
     /**
      * Simula cómo Asterisk empata cada forma de escribir un número de México: debe acabar
      * en los mismos 10 dígitos de la única regla que marca. Un internacional no empata nada.

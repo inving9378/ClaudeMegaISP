@@ -116,9 +116,15 @@
                         </div>
 
                         <!-- MegaVoz Fase 4 — ficha del cliente que llama, si se identificó -->
-                        <div v-if="['entrante', 'saliente', 'activa'].includes(faseVentana) && (cargandoFicha || fichaCliente !== null)" class="mv-info">
+                        <div v-if="['entrante', 'saliente', 'activa'].includes(faseVentana) && (cargandoFicha || fichaCliente !== null || avisoFicha)" class="mv-info">
                             <div v-if="cargandoFicha" class="mv-info-tenue">Buscando cliente…</div>
                             <template v-else-if="fichaCliente">
+                                <!-- 12-dic: el número se puede falsificar; antes de dar datos de la cuenta,
+                                     quien contesta sabe si la asistente confirmó que es el titular. -->
+                                <div v-if="avisoTitular" class="mv-titular" :class="`mv-titular--${avisoTitular.tono}`" role="status">
+                                    <i :class="avisoTitular.icono" aria-hidden="true"></i>
+                                    <span>{{ avisoTitular.texto }}</span>
+                                </div>
                                 <div class="mv-info-fila">
                                     <span>Saldo</span>
                                     <b :class="fichaCliente.balance < 0 ? 'mv-saldo--debe' : 'mv-saldo--ok'">
@@ -142,6 +148,7 @@
                                     </a>
                                 </div>
                             </template>
+                            <div v-else-if="avisoFicha" class="mv-info-tenue">{{ avisoFicha }}</div>
                             <div v-else class="mv-info-tenue">
                                 Número no identificado ·
                                 <a href="/tickets/crear" target="_blank" class="mv-link">Crear ticket</a>
@@ -265,6 +272,9 @@ export default {
             // buscar todavía (o remoto no parece número externo), false =
             // buscado y NO identificado, objeto = cliente encontrado.
             fichaCliente: null,
+            // El porqué cuando el servidor no da la ficha (403): sin permiso de ver clientes y sin
+            // estar en llamada con ese número.
+            avisoFicha: '',
             cargandoFicha: false,
             // Modal en "cerrando…" — true mientras se muestra el motivo por
             // el que terminó la llamada (sin respuesta, colgaron, etc.)
@@ -348,6 +358,13 @@ export default {
             if (this.clienteRemoto?.name) return this.etiquetaNumero(this.numeroRemoto);
             const noEsCliente = this.faseVentana === 'post' ? this.postLlamada?.noEsCliente : this.fichaCliente === false;
             return noEsCliente ? 'No es cliente' : '';
+        },
+        avisoTitular() {
+            const v = this.fichaCliente && this.fichaCliente.verificacion;
+            if (v === 'verificado') return { tono: 'ok', icono: 'fa fa-user-check', texto: 'Verificado por la asistente' };
+            if (v === 'no_verificado') return { tono: 'aviso', icono: 'fa fa-exclamation-triangle', texto: 'Sin verificar: pide su nombre completo antes de dar datos de la cuenta' };
+            if (v === 'sin_asistente') return { tono: 'aviso', icono: 'fa fa-user-shield', texto: 'Confirma su identidad: el número puede no ser del titular' };
+            return null;
         },
         inicialesRemoto() {
             return this.clienteRemoto?.name ? this.iniciales(this.clienteRemoto.name) : '';
@@ -601,6 +618,7 @@ export default {
                 this.estadoLlamada = 'activa';
                 this.inicioLlamada = Date.now();
                 this._timerId = setInterval(this.tick, 1000);
+                this.reintentarFicha();
             };
             this.sesion.on('accepted', marcarActiva);
             this.sesion.on('confirmed', marcarActiva);
@@ -671,7 +689,12 @@ export default {
         // hacer match en client_main_information, y mostrar "no identificado"
         // en cada llamada entre compañeros sería puro ruido.
         async cargarFicha(numero) {
+            // Revisión 4 (14-dic): cada pedido lleva su número y, si mientras tanto colgaron, empezó otra llamada o
+            // se volvió a pedir, la respuesta vieja se tira. Antes una respuesta tardía (la central lenta) ponía en
+            // la llamada nueva el nombre, el saldo y el «Verificado» de la anterior.
+            const pedido = this._pedidoFicha = (this._pedidoFicha || 0) + 1;
             this.fichaCliente = null;
+            this.avisoFicha = '';
             const soloDigitos = (numero || '').replace(/\D/g, '');
             if (soloDigitos.length < 7) return;
 
@@ -681,12 +704,31 @@ export default {
                     headers: { 'Accept': 'application/json' },
                 });
                 const body = await r.json();
+                if (pedido !== this._pedidoFicha) return;
+                // 12-dic: sin permiso de ver clientes, solo se ve la ficha del número con el que se está
+                // hablando. Un 403 no quiere decir «no es cliente»: se muestra el porqué.
+                if (r.status === 403) {
+                    this.avisoFicha = body.message || 'No puedes ver la ficha de este número.';
+                    return;
+                }
                 this.fichaCliente = body.found ? body : false;
             } catch {
-                this.fichaCliente = false;
+                if (pedido === this._pedidoFicha) this.fichaCliente = false;
             } finally {
-                this.cargandoFicha = false;
+                if (pedido === this._pedidoFicha) this.cargandoFicha = false;
             }
+        },
+
+        // 12-dic (revisión): al marcar, la ficha se pide antes de que la llamada exista en la central y, sin
+        // permiso de ver clientes, se niega (solo cuenta una llamada ya unida). Al contestar se pide otra vez,
+        // hasta dos veces, solo si se había negado y sigue siendo la misma llamada.
+        reintentarFicha() {
+            const sesion = this.sesion;
+            const numero = this.remotoId;
+            [800, 2500].forEach((ms) => setTimeout(() => {
+                if (this.sesion !== sesion || this.estadoLlamada !== 'activa' || ! this.avisoFicha || this.cargandoFicha) return;
+                this.cargarFicha(numero);
+            }, ms));
         },
 
         formatoSaldo(balance) {
@@ -931,6 +973,8 @@ export default {
                     });
                     const body = await r.json();
                     if (! this.postLlamada) return;
+                    // Sin permiso de ver clientes, ya colgado no hay ficha (403): no es «no es cliente».
+                    if (r.status === 403) return;
                     if (body.found) this.postLlamada.cliente = { id: body.id, name: body.name };
                     else this.postLlamada.noEsCliente = true;
                 } catch (e) {
@@ -1082,7 +1126,9 @@ export default {
             this.destino = '';
             this.destinoDisponible = null;
             this.fichaCliente = null;
+            this.avisoFicha = '';
             this.cargandoFicha = false;
+            this._pedidoFicha = (this._pedidoFicha || 0) + 1; // la ficha que siga en camino ya no es de esta llamada
             this.finalizando = false;
             this._contestando = false;
             this.mensajeFinal = '';
@@ -1261,6 +1307,13 @@ export default {
 .mv-info-fila b.mv-saldo--debe { color: #ff8a80; }
 .mv-info-fila b.mv-saldo--ok   { color: #6ee7a8; }
 .mv-info-acciones { display: flex; gap: 8px; margin-top: 10px; }
+.mv-titular {
+    display: flex; align-items: flex-start; gap: 8px; margin-bottom: 8px; padding: 7px 10px;
+    border-radius: 10px; font-size: 12.5px; font-weight: 600; line-height: 1.35;
+}
+.mv-titular i { margin-top: 2px; }
+.mv-titular--ok    { background: rgba(37,211,102,.16); color: #8af0b6; }
+.mv-titular--aviso { background: rgba(255,193,7,.16); color: #ffd666; }
 .mv-chip {
     flex: 1; text-align: center; font-size: 12.5px; font-weight: 600; text-decoration: none;
     padding: 8px 10px; border-radius: 999px; color: #e9edef; background: rgba(255,255,255,.1);

@@ -82,6 +82,7 @@ class SandboxController extends Controller
     {
         $this->permiso();
         $contacto = CobranzaSandboxContacto::findOrFail($id);
+        // Sin AMI (12-dic): desde la pantalla no se le pregunta a la central (ver recuperarSinNoticias).
         BlastCampanaJob::recuperarSinNoticias(soloPruebas: true);
         if ($contacto->llamadas()->whereIn('estado', ['pendiente', 'marcando'])->exists()) {
             return response()->json(['error' => 'Se le está llamando: espera a que termine la llamada.'], 422);
@@ -136,10 +137,10 @@ class SandboxController extends Controller
             return response()->json(['error' => $motivo], 422);
         }
         $config = VoipConfiguracion::first();
-        if ($config?->estado !== 'activa') {
-            return response()->json(['error' => 'La troncal de Campañas/Blaster no está aplicada: revísala en Config. VoIP.'], 422);
+        if ($motivo = VoipConfiguracion::motivoSinLinea($config)) {
+            return response()->json(['error' => $motivo], 422);
         }
-        if (trim((string) $config->callerid_nombre) === '' && trim((string) $config->callerid_numero) === '') {
+        if (\App\Modules\Core\Voice\TextoAsterisk::callerId($config->callerid_nombre, $config->callerid_numero) === null) {
             return response()->json(['error' => 'Falta el identificador de llamada en Config. VoIP.'], 422);
         }
 
@@ -168,7 +169,8 @@ class SandboxController extends Controller
     {
         $this->permiso();
         $this->sinCanalATiempo();
-        // Las que se quedaron «marcando» sin noticias de Asterisk: con lo que diga el CDR.
+        // Las que se quedaron «marcando» sin noticias de Asterisk: con lo que diga el CDR. Sin AMI (12-dic): esta
+        // pantalla consulta cada 4 s y no se queda esperando a la central; las que lo necesitan, el blaster o el cron.
         BlastCampanaJob::recuperarSinNoticias(soloPruebas: true);
 
         $filas = DB::table('cobranza_llamadas as l')
@@ -204,7 +206,9 @@ class SandboxController extends Controller
                     'saldo'           => (float) $f->monto_vencido,
                     'creada'          => $f->created_at,
                     'marcada'         => $f->ultimo_intento_at,
-                    'error'           => $originate && empty($originate->payload['success']) ? ($originate->payload['error'] ?? 'La central no aceptó la llamada.') : null,
+                    // 14-dic: solo si la central dijo que no (success false). Sin respuesta (success null) la llamada
+                    // pudo salir y se resuelve después: el aviso rojo se quedaba aunque terminara «Contestó».
+                    'error'           => $originate && ($originate->payload['success'] ?? null) === false ? ($originate->payload['error'] ?? 'La central no aceptó la llamada.') : null,
                     'marco_1'         => $eventos->contains('evento', 'DTMF'),
                     'segundos'        => $cdr[$f->ami_uniqueid]['segundos'] ?? null,
                     'tiene_grabacion' => $grabacion !== null,

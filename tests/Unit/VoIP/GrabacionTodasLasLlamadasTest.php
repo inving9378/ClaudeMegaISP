@@ -86,12 +86,14 @@ class GrabacionTodasLasLlamadasTest extends TestCase
         $grupo = new GrupoTimbrado(['nombre' => 'Atención', 'estrategia' => 'ringall', 'es_cola' => false, 'ring_time' => 20, 'destino_fallback' => 'colgar']);
         $grupo->id = 1;
         $grupo->setRelation('extensiones', collect([new Extension(['numero' => '1001']), new Extension(['numero' => '2001'])]));
-        $troncal = new Troncal(['nombre' => 'Servnet']);
+        $troncal = new Troncal(['nombre' => 'Servnet', 'grupo_entrante_id' => 1]);
         $troncal->id = 4;
         $troncal->setRelation('grupoEntrante', $grupo);
 
-        $entrada = $this->privado('buildInboundTrunkContext', $troncal);
-        $this->assertSame(['s' => 1, '_X.' => 1, 'i' => 0, 't' => 0], $this->grabacionesPorExtension($entrada));
+        $entrada = $this->privado('buildInboundTrunkContext', $troncal, collect([$grupo]));
+        // _+X. (11-dic) le quita el «+» y pasa a _X., que es la que graba.
+        $this->assertSame(['s' => 1, '_X.' => 1, '_+X.' => 0, 'i' => 0, 't' => 0], $this->grabacionesPorExtension($entrada));
+        $this->assertStringContainsString('exten = _+X.,1,Goto(${EXTEN:1},1)', $entrada);
         $this->assertLessThan(strpos($entrada, self::MIXMONITOR), strpos($entrada, 'Answer()'));
 
         $plan = $this->privado('buildGrupoContext', $grupo);
@@ -104,7 +106,8 @@ class GrabacionTodasLasLlamadasTest extends TestCase
         $plan = (new DialplanGeneratorService())->planCampanas('from-servnet', 'cobranza-blaster', 3, 'Atención');
 
         [$entrada, $blaster] = explode('[cobranza-blaster]', $plan);
-        $this->assertSame(['s' => 1, '_X.' => 1, 'i' => 0, 't' => 0], $this->grabacionesPorExtension($entrada));
+        $this->assertSame(['s' => 1, '_X.' => 1, '_+X.' => 0, 'i' => 0, 't' => 0], $this->grabacionesPorExtension($entrada));
+        $this->assertStringContainsString('exten = _+X.,1,Goto(${EXTEN:1},1)', $entrada);
         $this->assertSame(1, $this->grabacionesPorExtension($blaster)['s']);
         $this->assertLessThan(strpos($blaster, 'Background('), strpos($blaster, self::MIXMONITOR), 'se graba el mensaje que oye el cliente');
     }

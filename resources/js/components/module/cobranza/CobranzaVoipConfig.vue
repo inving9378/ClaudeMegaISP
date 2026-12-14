@@ -7,10 +7,42 @@
                 <h1 class="cvc-titulo">Troncal de Campañas</h1>
                 <p class="cvc-sub">Por aquí salen todas las campañas y entra quien regresa la llamada.</p>
             </div>
-            <span class="cvc-estado" :class="`cvc-estado--${estadoTroncal.tono}`">
-                <span class="cvc-punto" aria-hidden="true"></span>{{ estadoTroncal.texto }}
-            </span>
+            <div class="cvc-cabecera-der">
+                <span class="cvc-estado" :class="`cvc-estado--${estadoTroncal.tono}`">
+                    <span class="cvc-punto" aria-hidden="true"></span>{{ estadoTroncal.texto }}
+                </span>
+                <!-- 11-dic: prender o apagar la línea (la da de alta o la quita de Asterisk) -->
+                <button v-if="config.id" type="button" class="cvc-boton"
+                        :class="lineaActiva ? 'cvc-boton--peligro' : 'cvc-boton--primario'"
+                        :disabled="cambiandoLinea || cargando" :aria-expanded="lineaActiva ? String(confirmarApagar) : null"
+                        @click="pulsarLinea">
+                    <i class="fa" :class="cambiandoLinea ? 'fa-spinner fa-spin' : 'fa-power-off'" aria-hidden="true"></i>
+                    {{ cambiandoLinea ? (lineaActiva ? 'Desactivando…' : 'Activando…') : (lineaActiva ? 'Desactivar línea' : 'Activar línea') }}
+                </button>
+            </div>
         </header>
+
+        <div v-if="confirmarApagar" class="cvc-aviso cvc-confirmar" role="alertdialog" aria-labelledby="cvc-confirmar-titulo" aria-describedby="cvc-confirmar-texto"
+             @keydown.esc="confirmarApagar = false">
+            <i class="fa fa-power-off" aria-hidden="true"></i>
+            <div>
+                <p id="cvc-confirmar-titulo" class="cvc-confirmar-titulo">¿Desactivar la línea de Campañas?</p>
+                <p id="cvc-confirmar-texto">Se quita de Asterisk: las campañas y el Sandbox no llaman hasta que la actives otra vez (las campañas esperan, no pierden intentos). Las troncales de VoIP no se tocan.</p>
+                <div class="cvc-confirmar-acciones">
+                    <button ref="botonApagar" type="button" class="cvc-boton cvc-boton--peligro" @click="cambiarLinea(false)">Sí, desactivar</button>
+                    <button type="button" class="cvc-boton" @click="confirmarApagar = false">Cancelar</button>
+                </div>
+            </div>
+        </div>
+        <p v-if="mensajeLinea" class="cvc-aviso cvc-aviso--bien cvc-aviso-linea" role="status">
+            <i class="fa fa-check-circle" aria-hidden="true"></i><span>{{ mensajeLinea }}</span>
+        </p>
+        <p v-for="(w, i) in avisosLinea" :key="`al-${i}`" class="cvc-aviso cvc-aviso-linea" role="status">
+            <i class="fa fa-exclamation-triangle" aria-hidden="true"></i><span>{{ w }}</span>
+        </p>
+        <p v-if="errorLinea" class="cvc-aviso cvc-aviso--error cvc-aviso-linea" role="alert">
+            <i class="fa fa-exclamation-triangle" aria-hidden="true"></i><span>{{ errorLinea }}</span>
+        </p>
 
         <div class="cvc-cuerpo">
             <form class="cvc-panel cvc-form" novalidate @submit.prevent="guardar">
@@ -18,13 +50,17 @@
                     <i class="fa fa-exclamation-triangle" aria-hidden="true"></i>
                     <span>{{ errorCarga }} <button type="button" class="cvc-enlace" @click="cargar">Reintentar</button></span>
                 </p>
+                <p v-if="lineaApagada" class="cvc-aviso" role="status">
+                    <i class="fa fa-power-off" aria-hidden="true"></i>
+                    <span>La línea está desactivada: Asterisk no la tiene y las campañas no llaman. Puedes cambiar los datos; se aplican al activarla.</span>
+                </p>
 
                 <fieldset class="cvc-seccion">
-                    <legend class="cvc-seccion-titulo"><i class="fa fa-server" aria-hidden="true"></i>Conexión con Servnet</legend>
+                    <legend class="cvc-seccion-titulo"><i class="fa fa-server" aria-hidden="true"></i>Conexión de la línea</legend>
                     <div class="cvc-fila cvc-fila--host">
                         <div class="cp-campo-grupo">
                             <label for="cvc-host" class="cp-etiqueta">Servidor SIP</label>
-                            <input id="cvc-host" v-model.trim="form.sip_host" class="cp-campo" placeholder="sip.servnet.com.mx"
+                            <input id="cvc-host" v-model.trim="form.sip_host" class="cp-campo" placeholder="sip.proveedor.mx"
                                    autocomplete="off" spellcheck="false" :aria-invalid="!!errors.sip_host">
                             <p v-if="errors.sip_host" class="cp-error">{{ primero('sip_host') }}</p>
                         </div>
@@ -35,14 +71,31 @@
                             <p v-if="errors.sip_port" class="cp-error">{{ primero('sip_port') }}</p>
                         </div>
                     </div>
+                    <!-- 14-dic: la línea de Blaster es aparte y entra por IP: sale por la IP privada y el NAT la lleva a la que el proveedor reconoce. -->
+                    <div class="cp-campo-grupo">
+                        <span id="cvc-modo-etiqueta" class="cp-etiqueta">Cómo se conecta la línea</span>
+                        <div class="cvc-segmentos" role="radiogroup" aria-labelledby="cvc-modo-etiqueta" aria-describedby="cvc-modo-ayuda">
+                            <label class="cvc-segmento" :class="{ 'cvc-segmento--elegido': !form.por_ip }">
+                                <input v-model="form.por_ip" type="radio" name="cvc-modo" :value="false" class="cvc-oculto">
+                                <i class="fa fa-key" aria-hidden="true"></i>Con usuario y contraseña
+                            </label>
+                            <label class="cvc-segmento" :class="{ 'cvc-segmento--elegido': form.por_ip }">
+                                <input v-model="form.por_ip" type="radio" name="cvc-modo" :value="true" class="cvc-oculto">
+                                <i class="fa fa-network-wired" aria-hidden="true"></i>Por IP, sin contraseña
+                            </label>
+                        </div>
+                        <p id="cvc-modo-ayuda" class="cp-ayuda">{{ form.por_ip
+                            ? 'Sale por la IP privada de esta central y el NAT la lleva a la IP que reconoce el proveedor: no lleva contraseña ni se registra.'
+                            : 'La línea llama con su usuario y contraseña.' }}</p>
+                    </div>
                     <div class="cvc-fila">
                         <div class="cp-campo-grupo">
-                            <label for="cvc-usuario" class="cp-etiqueta">Usuario</label>
+                            <label for="cvc-usuario" class="cp-etiqueta">Usuario <span v-if="form.por_ip" class="cp-opcional">· opcional</span></label>
                             <input id="cvc-usuario" v-model.trim="form.sip_username" class="cp-campo" autocomplete="off" spellcheck="false"
                                    :aria-invalid="!!errors.sip_username">
                             <p v-if="errors.sip_username" class="cp-error">{{ primero('sip_username') }}</p>
                         </div>
-                        <div class="cp-campo-grupo">
+                        <div v-if="!form.por_ip" class="cp-campo-grupo">
                             <label for="cvc-secret" class="cp-etiqueta">Contraseña</label>
                             <div class="cvc-secreto">
                                 <input id="cvc-secret" v-model="form.sip_secret" class="cp-campo" :type="mostrarSecret ? 'text' : 'password'"
@@ -61,7 +114,7 @@
                     <div class="cvc-fila">
                         <div class="cp-campo-grupo">
                             <label for="cvc-fromuser" class="cp-etiqueta">From User <span class="cp-opcional">· opcional</span></label>
-                            <input id="cvc-fromuser" v-model.trim="form.sip_fromuser" class="cp-campo" placeholder="El DID que te asignó Servnet"
+                            <input id="cvc-fromuser" v-model.trim="form.sip_fromuser" class="cp-campo" placeholder="El DID que te asignó el proveedor"
                                    autocomplete="off" spellcheck="false">
                         </div>
                         <div class="cp-campo-grupo">
@@ -138,14 +191,14 @@
                     </button>
                     <button type="submit" class="cvc-boton cvc-boton--primario" :disabled="guardando || cargando">
                         <i class="fa" :class="guardando ? 'fa-spinner fa-spin' : 'fa-check'" aria-hidden="true"></i>
-                        {{ guardando ? 'Aplicando…' : 'Guardar y aplicar' }}
+                        {{ lineaApagada ? (guardando ? 'Guardando…' : 'Guardar') : (guardando ? 'Aplicando…' : 'Guardar y aplicar') }}
                     </button>
                 </footer>
             </form>
 
-            <aside class="cvc-lado" aria-label="Estado del registro con Servnet">
+            <aside class="cvc-lado" aria-label="Estado de la línea">
                 <section class="cvc-panel cvc-registro" aria-live="polite">
-                    <h2 class="cvc-panel-titulo">Registro con Servnet</h2>
+                    <h2 class="cvc-panel-titulo">Estado de la línea</h2>
                     <div class="cvc-registro-estado" :class="`cvc-registro-estado--${registro.tono}`">
                         <span class="cvc-registro-icono" aria-hidden="true"><i class="fa" :class="registro.icono"></i></span>
                         <div>
@@ -153,7 +206,7 @@
                             <p class="cvc-registro-texto">{{ registro.texto }}</p>
                         </div>
                     </div>
-                    <!-- 11-dic: cada paso de la prueba real (servidor, Servnet contesta, Asterisk, cuenta) -->
+                    <!-- 11-dic: cada paso de la prueba real (servidor, el proveedor contesta, Asterisk, cuenta) -->
                     <ol v-if="testResult && testResult.pasos && testResult.pasos.length" class="cvc-pasos">
                         <li v-for="p in testResult.pasos" :key="p.clave" class="cvc-paso" :class="`cvc-paso--${p.ok === true ? 'bien' : (p.ok === false ? 'mal' : 'nada')}`">
                             <i class="fa" :class="p.ok === true ? 'fa-check' : (p.ok === false ? 'fa-times' : 'fa-minus')" aria-hidden="true"></i>
@@ -224,7 +277,7 @@ import CampanasSelector from './CampanasSelector.vue';
 import CampanasGrupoNuevo from './CampanasGrupoNuevo.vue';
 
 const FORM_VACIO = {
-    sip_host: '', sip_port: 5060, sip_username: '', sip_secret: '', sip_fromuser: '', sip_fromdomain: '',
+    sip_host: '', sip_port: 5060, por_ip: false, sip_username: '', sip_secret: '', sip_fromuser: '', sip_fromdomain: '',
     callerid_nombre: 'Meganet Telecomunicaciones', callerid_numero: '', grupo_entrante_id: null,
 };
 const MODO = { ringall: 'Todas a la vez', hunt: 'Una por una, en orden', memoryhunt: 'Una por una, rotando' };
@@ -274,6 +327,12 @@ export default {
             guardandoTarifa: false,
             mensajeTarifa:   '',
             errorTarifa:     '',
+            // Activar / desactivar la línea (11-dic).
+            cambiandoLinea:  false,
+            confirmarApagar: false,
+            mensajeLinea:    '',
+            avisosLinea:     [],
+            errorLinea:      '',
         };
     },
     computed: {
@@ -287,12 +346,21 @@ export default {
             const e = this.config.estado;
             if (e === 'activa') return { tono: 'bien', texto: 'Activa' };
             if (e === 'error') return { tono: 'mal', texto: 'Con error' };
-            return { tono: 'neutro', texto: this.config.id ? 'Sin aplicar' : 'Sin configurar' };
+            return { tono: 'neutro', texto: this.config.id ? 'Desactivada' : 'Sin configurar' };
+        },
+        lineaActiva() {
+            return this.config.estado === 'activa';
+        },
+        lineaApagada() {
+            return !!this.config.id && this.config.estado === 'inactiva';
         },
         registro() {
             const t = this.testResult;
             if (this.probando) return { tono: 'neutro', icono: 'fa-spinner fa-spin', titulo: 'Probando…', texto: 'Preguntando a Asterisk por el registro.' };
-            if (!t) return { tono: 'neutro', icono: 'fa-plug', titulo: 'Sin probar', texto: 'Prueba la conexión: revisa el servidor, que Servnet conteste, que Asterisk tenga la línea y que la cuenta esté registrada.' };
+            if (t && t.desactivada) return { tono: 'neutro', icono: 'fa-power-off', titulo: t.titulo, texto: t.texto };
+            if (!t) return { tono: 'neutro', icono: 'fa-plug', titulo: 'Sin probar', texto: this.config.por_ip
+                ? 'Prueba la conexión: revisa el servidor, que el proveedor conteste y que Asterisk tenga la línea por IP.'
+                : 'Prueba la conexión: revisa el servidor, que el proveedor conteste, que Asterisk tenga la línea y que la cuenta esté registrada.' };
             // 11-dic: el título y el motivo los da la prueba real del servidor.
             if (t.registrado) return { tono: 'bien', icono: 'fa-check-circle', titulo: t.titulo || 'Lista para llamar', texto: t.texto || '' };
             return { tono: 'mal', icono: 'fa-times-circle', titulo: t.titulo || 'No va a poder llamar', texto: t.texto || t.output || 'No se pudo probar la línea.' };
@@ -367,10 +435,13 @@ export default {
             this.mensajeGuardado = '';
             this.avisos = [];
             this.errorGuardado = '';
+            this.mensajeLinea = '';
+            this.avisosLinea = [];
+            this.errorLinea = '';
 
-            // Sin contraseña nueva se conserva la guardada (el servidor no la pide).
+            // Sin contraseña nueva se conserva la guardada (el servidor no la pide). Por IP no va ninguna.
             const payload = { ...this.form };
-            if (!payload.sip_secret) delete payload.sip_secret;
+            if (!payload.sip_secret || payload.por_ip) delete payload.sip_secret;
 
             try {
                 const { data } = await axios.post(`${this.baseUrl}/voip/configuracion`, payload, {
@@ -433,6 +504,54 @@ export default {
                 this.probando = false;
             }
         },
+        // Desactivar pide confirmación; activar no (no corta nada).
+        pulsarLinea() {
+            this.mensajeLinea = '';
+            this.avisosLinea = [];
+            this.errorLinea = '';
+            if (this.lineaActiva) {
+                this.confirmarApagar = !this.confirmarApagar;
+                if (this.confirmarApagar) this.$nextTick(() => this.$refs.botonApagar?.focus());
+                return;
+            }
+            // Se activa con los datos guardados: lo que no se ha guardado no entraría.
+            if (this.hayCambios) {
+                this.errorLinea = 'Tienes cambios sin guardar: guárdalos primero, la línea se activa con los datos guardados.';
+                return;
+            }
+            this.cambiarLinea(true);
+        },
+        async cambiarLinea(activa) {
+            if (this.cambiandoLinea) return;
+            this.cambiandoLinea = true;
+            this.confirmarApagar = false;
+            this.mensajeLinea = '';
+            this.avisosLinea = [];
+            this.errorLinea = '';
+            this.mensajeGuardado = '';
+            this.avisos = [];
+            this.errorGuardado = '';
+            try {
+                const { data } = await axios.post(`${this.baseUrl}/voip/linea`, { activa }, {
+                    headers: { 'X-CSRF-TOKEN': this.csrfToken },
+                });
+                if (data && data.estado) this.config = { ...this.config, estado: data.estado, activa: !!data.activa };
+                if (data && data.ok === false) {
+                    this.errorLinea = data.msg || (activa ? 'No se pudo activar la línea.' : 'No se pudo desactivar la línea.');
+                } else {
+                    this.mensajeLinea = data?.msg || (activa ? 'Línea activada.' : 'Línea desactivada.');
+                    this.avisosLinea = (data && data.warnings) || [];
+                }
+                // La prueba anterior ya no dice cómo está la línea.
+                this.testResult = null;
+            } catch (e) {
+                this.errorLinea = e.response?.status === 429
+                    ? 'Hiciste muchos cambios seguidos. Espera un minuto y vuelve a intentarlo.'
+                    : (e.response?.data?.message || e.response?.data?.error || 'No se pudo cambiar la línea. Intenta de nuevo.');
+            } finally {
+                this.cambiandoLinea = false;
+            }
+        },
         abrirNuevoGrupo(nombre) {
             this.nombreGrupoInicial = typeof nombre === 'string' ? nombre : '';
             this.dialogoGrupo = true;
@@ -487,6 +606,19 @@ export default {
 .cvc-fila--callerid { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
 
 .cvc-secreto { position: relative; }
+
+/* Cómo se conecta la línea (14-dic): mismo control que «Si nadie contesta» del grupo nuevo. */
+.cvc-oculto { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
+.cvc-segmentos { display: inline-flex; flex-wrap: wrap; padding: 3px; border-radius: 9px; background: var(--cp-cabecera); border: 1px solid var(--cp-borde); }
+.cvc-segmento {
+    position: relative; display: inline-flex; align-items: center; gap: 7px; margin: 0; padding: 6px 12px; border-radius: 7px;
+    font-size: 13px; font-weight: 500; color: var(--cp-tenue); cursor: pointer; transition: background-color .15s, color .15s;
+}
+.cvc-segmento i { font-size: 12px; }
+.cvc-segmento:hover { color: var(--cp-tinta); }
+.cvc-segmento--elegido { background: var(--cp-superficie); color: var(--cp-tinta); box-shadow: 0 1px 2px rgba(16, 24, 40, .12); }
+.cd-dark .cvc-segmento--elegido { background: rgba(255, 255, 255, .12); box-shadow: none; }
+.cvc-segmento:has(input:focus-visible) { box-shadow: 0 0 0 2px var(--cp-acento); }
 .cvc-secreto .cp-campo { padding-right: 42px; }
 .cvc-ojo {
     position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 32px; height: 30px; border: 0; border-radius: 6px;
@@ -543,9 +675,18 @@ export default {
 .cvc-boton--primario { background: var(--cp-acento); border-color: var(--cp-acento); color: var(--cp-acento-texto); font-weight: 600; }
 .cvc-boton--primario:hover:not(:disabled) { filter: brightness(1.08); color: var(--cp-acento-texto); }
 .cvc-boton--ancho { width: 100%; margin-top: 14px; }
+.cvc-boton--peligro { border-color: #fca5a5; color: #b91c1c; font-weight: 600; }
+.cvc-boton--peligro:hover:not(:disabled) { border-color: #b91c1c; color: #991b1b; background: #fef2f2; }
+.cd-dark .cvc-boton--peligro { border-color: rgba(239, 68, 68, .45); color: #fca5a5; }
+.cd-dark .cvc-boton--peligro:hover:not(:disabled) { border-color: #fca5a5; color: #fecaca; background: rgba(239, 68, 68, .12); }
+.cvc-cabecera-der { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.cvc > .cvc-aviso-linea, .cvc > .cvc-confirmar { margin: -8px 0 16px; }
+.cvc-confirmar-titulo { margin: 0 0 4px; font-weight: 600; }
+.cvc-confirmar p { margin: 0; }
+.cvc-confirmar-acciones { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
 .cvc-enlace { border: 0; background: none; padding: 0; color: var(--cp-acento); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 
-/* Lado: el registro con Servnet */
+/* Lado: el estado de la línea */
 .cvc-lado { position: sticky; top: 16px; display: grid; gap: 12px; }
 .cvc-registro { padding: 18px 20px; }
 .cvc-tarifa { padding: 18px 20px; }

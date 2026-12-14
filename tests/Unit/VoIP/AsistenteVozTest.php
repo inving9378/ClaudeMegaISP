@@ -147,7 +147,8 @@ class AsistenteVozTest extends TestCase
 
         $this->assertSame('Quiere contratar 200 megas', $a['resumen']);
         $this->assertSame('ventas', $a['categoria']);
-        $this->assertFalse($a['resuelto']);
+        // 12-dic: «resuelto» ya no lo decide la IA (ConversacionBotService::resuelta).
+        $this->assertArrayNotHasKey('resuelto', $a);
         $this->assertTrue($a['lead']['interesado']);
         $this->assertSame('', $a['lead']['email']);
         $this->assertSame(100, mb_strlen($a['lead']['plan']));
@@ -314,5 +315,32 @@ class AsistenteVozTest extends TestCase
         $this->assertNotFalse($guarda, 'el plan de marcado salta a la asistente si ya contestó');
         $this->assertLessThan(strpos($src, ' same = n,TrySystem(nc'), $guarda);
         $this->assertLessThan(strpos($src, ' same = n,AudioSocket('), strpos($src, 'Set(BOT_HECHO=1)'));
+        // 11-dic (auditoría): también antes del pre-vuelo; con la asistente caída y «volver a timbrar»,
+        // cada vuelta lanzaba otro proceso del sistema para probarla.
+        $this->assertLessThan(strpos($src, ' same = n,TrySystem(nc'), strpos($src, 'Set(BOT_HECHO=1)'));
+    }
+
+    public function test_el_pitido_suena_una_sola_vez_por_llamada(): void
+    {
+        // 11-dic (auditoría): con «volver a timbrar» quien esperaba oía el pitido cada 5 segundos.
+        $src = file_get_contents(dirname(__DIR__, 3) . '/app/Modules/Addons/VoIP/Services/DialplanGeneratorService.php');
+        $this->assertStringNotContainsString('" same = n,Playback(beep)', $src);
+        $this->assertStringContainsString('${PITIDO_HECHO}\\" = \\"\\"]?Playback(beep))', $src);
+        $this->assertLessThan(strpos($src, '" same = n,Set(PITIDO_HECHO=1)"'), strpos($src, '?Playback(beep))'));
+    }
+
+    public function test_el_log_de_la_asistente_no_guarda_numeros_completos_ni_lo_que_se_dijo(): void
+    {
+        // 11-dic (auditoría): el log traía la plática completa (nombres, saldos, referencias) y los números.
+        $this->assertSame('••••••0001', \App\Modules\Addons\VoIP\Console\BotVozEscucharCommand::oculto('5500000001'));
+        $this->assertSame('123', \App\Modules\Addons\VoIP\Console\BotVozEscucharCommand::oculto('123'));
+        $src = file_get_contents(dirname(__DIR__, 3) . '/app/Modules/Addons/VoIP/Console/BotVozEscucharCommand.php');
+        $this->assertStringNotContainsString('«{$texto}»', $src);
+        $this->assertStringNotContainsString('"llama {$numero}"', $src);
+        $this->assertStringContainsString("'driver' => 'daily'", $src);
+        // El UUID de la llamada lleva el número (ca11-…): en el log solo va su parte al azar.
+        $this->assertSame('3f2a9c1e4b7d', \App\Modules\Addons\VoIP\Console\BotVozEscucharCommand::idCorto('3f2a9c1e-4b7d-ca11-ffff-ff5500000001'));
+        $this->assertSame('3f2a9c1e4b7d', \App\Modules\Addons\VoIP\Console\BotVozEscucharCommand::idCorto('3f2a9c1e4b7dca11ffffff5500000001'));
+        $this->assertStringNotContainsString('$this->log("{$uuid}', $src);
     }
 }

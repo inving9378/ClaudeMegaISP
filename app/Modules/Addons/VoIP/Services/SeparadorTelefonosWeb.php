@@ -3,6 +3,7 @@
 namespace App\Modules\Addons\VoIP\Services;
 
 use App\Modules\Addons\VoIP\Models\Extension;
+use App\Modules\Addons\VoIP\Models\GrupoTimbrado;
 use App\Modules\Addons\VoIP\Seeders\PlanNumeracionSeeder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -32,6 +33,8 @@ class SeparadorTelefonosWeb
 {
     private array $tareas = [];
     private array $fallas = [];
+    /** Grupos cuyos miembros cambiaron de número o de línea: su cola se pone al día al final. */
+    private array $gruposTocados = [];
 
     public function __construct(private AsteriskProvisioningService $prov)
     {
@@ -40,7 +43,7 @@ class SeparadorTelefonosWeb
     /** @return array{tareas: list<string>, fallas: list<string>} */
     public function revisar(bool $aplicar): array
     {
-        $this->tareas = $this->fallas = [];
+        $this->tareas = $this->fallas = $this->gruposTocados = [];
 
         $gemelas = Extension::with('agente')->where('es_webrtc', true)->orderBy('id')->get()
             ->filter(fn (Extension $e) => SegmentosTelefono::baseDeGemela($e->numero) !== null)
@@ -100,7 +103,36 @@ class SeparadorTelefonosWeb
                 fn () => $this->renumerar($w, $nuevo));
         }
 
+        $this->colasAlDia();
+
         return ['tareas' => $this->tareas, 'fallas' => $this->fallas];
+    }
+
+    /**
+     * 12-dic: las colas de los grupos que cambiaron, con sus miembros de ahora. Antes la liga del grupo se
+     * pasaba directo en la base y la cola de Asterisk seguía timbrándole al número viejo (o a la línea
+     * que se quitó) hasta que alguien guardara el grupo. Solo grupos activos que son cola; los demás
+     * timbran por el plan de marcado, que SincronizadorAsterisk vuelve a generar después.
+     */
+    private function colasAlDia(): void
+    {
+        if ($this->gruposTocados === []) {
+            return;
+        }
+        $grupos = GrupoTimbrado::with('extensiones')->whereIn('id', array_keys($this->gruposTocados))
+            ->where('activo', true)->where('es_cola', true)->orderBy('id')->get();
+        foreach ($grupos as $g) {
+            $this->hacer(true, "Cola «{$g->nombre}»: poner en Asterisk sus miembros de ahora",
+                fn () => $this->prov->provisionarCola($g));
+        }
+    }
+
+    /** Anota los grupos de la línea (antes de cambiarla o quitarla). */
+    private function tocarGrupos(Extension $e): void
+    {
+        foreach (DB::table('voip_grupo_extension')->where('extension_id', $e->id)->pluck('grupo_id') as $id) {
+            $this->gruposTocados[(int) $id] = true;
+        }
     }
 
     /**
@@ -140,6 +172,7 @@ class SeparadorTelefonosWeb
 
     private function renumerar(Extension $g, string $nuevo): void
     {
+        $this->tocarGrupos($g);
         $viejo = $g->numero;
         // El número que se veía: el del aparato en una gemela (web1011 → 1011), si no el propio.
         $visible = SegmentosTelefono::baseDeGemela($viejo) ?? $viejo;
@@ -173,6 +206,7 @@ class SeparadorTelefonosWeb
     /** Quita una línea web; si `$queda` viene, antes le pasa sus grupos de timbrado. */
     private function quitar(Extension $g, ?Extension $queda): void
     {
+        $this->tocarGrupos($g);
         if ($queda) {
             foreach (DB::table('voip_grupo_extension')->where('extension_id', $g->id)->get() as $m) {
                 DB::table('voip_grupo_extension')->insertOrIgnore([

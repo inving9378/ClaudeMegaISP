@@ -5,6 +5,7 @@ namespace App\Modules\Addons\CobranzaBlaster\Controllers;
 use App\Http\Controllers\Controller;
 use App\Modules\Addons\CobranzaBlaster\Models\CobranzaCampana;
 use App\Modules\Addons\CobranzaBlaster\Services\EstadisticasCampanas;
+use App\Modules\Addons\CobranzaBlaster\Services\TableroCampanas;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -23,12 +24,16 @@ use Illuminate\Support\Facades\Route;
  * 6-dic (pedido de Irving): cada campaña tiene su página («Ver» en la lista de Campañas, se abre en
  * otra pestaña) con el mismo tablero fijo en ella; los clientes que contestaron y los que no, y lo
  * que costó cada llamada, aquí y en el Dashboard general.
+ *
+ * 12-dic (decisión de Irving, auditoría #6): filtrar, contar y paginar lo hace la base de datos
+ * (TableroCampanas); antes se traían a memoria todos los intentos del rango (hasta 366 días). Las
+ * respuestas son las mismas de antes.
  */
 class DashboardController extends Controller
 {
     public const RESULTADOS = EstadisticasCampanas::RESULTADOS;
 
-    public function __construct(private EstadisticasCampanas $estadisticas)
+    public function __construct(private EstadisticasCampanas $estadisticas, private TableroCampanas $tablero)
     {
     }
 
@@ -71,34 +76,20 @@ class DashboardController extends Controller
         [$desde, $hasta] = $this->rango($request);
         $campanas = $this->estadisticas->campanas();
         $elegidas = $this->elegidas($request, $campanas);
-        $todos    = $this->estadisticas->intentos($desde, $hasta);
-        $intentos = $elegidas ? $todos->whereIn('campana_id', $elegidas)->values() : $todos;
-
-        // En el rango: cuántas marcó cada campaña (con o sin filtro, para poder elegirlas).
-        $enRango = $todos->countBy('campana_id');
-        $campanas = $campanas->map(fn ($c) => $c + ['en_rango' => (int) ($enRango[$c['id']] ?? 0)]);
-
-        // Se muestran las elegidas; sin filtro, las que marcaron en el rango y las activas.
-        $visibles = $campanas->filter(fn ($c) => $elegidas
-            ? in_array($c['id'], $elegidas, true)
-            : ($c['en_rango'] > 0 || $c['estado'] === 'activa'))
-            ->sortByDesc(fn ($c) => sprintf('%09d|%09d', $c['en_rango'], $c['id']))
-            ->values();
+        // En «campanas», cuántas marcó cada una en el rango (con o sin filtro, para poder elegirlas);
+        // en «por_campana», las elegidas o, sin filtro, las que marcaron en el rango y las activas.
+        $t = $this->tablero->tablero($desde, $hasta, $campanas, $elegidas);
 
         return response()->json([
             'desde'       => $desde->toDateString(),
             'hasta'       => $hasta->toDateString(),
             'central'     => $this->estadisticas->centralDisponible(),
-            'campanas'    => $campanas->values(),
+            'campanas'    => $t['campanas'],
             'elegidas'    => $elegidas,
-            'resumen'     => EstadisticasCampanas::resumen($intentos),
-            'por_campana' => EstadisticasCampanas::porCampana(
-                $intentos,
-                $visibles->all(),
-                $this->estadisticas->estadoActual($visibles->pluck('id')->all())
-            ),
-            'por_dia'     => EstadisticasCampanas::porDia($intentos, $desde, $hasta),
-            'por_hora'    => EstadisticasCampanas::porHora($intentos),
+            'resumen'     => $t['resumen'],
+            'por_campana' => $t['por_campana'],
+            'por_dia'     => $t['por_dia'],
+            'por_hora'    => $t['por_hora'],
             'tarifa'      => $this->estadisticas->tarifa(),
             'puede_tarifa' => auth()->user()->can('cobranza.configure'),
         ]);
@@ -115,40 +106,18 @@ class DashboardController extends Controller
         }
         [$desde, $hasta] = $this->rango($request);
         $elegidas = $this->elegidas($request, $this->estadisticas->campanas());
-        $intentos = $this->estadisticas->intentos($desde, $hasta);
-        if ($elegidas) {
-            $intentos = $intentos->whereIn('campana_id', $elegidas);
-        }
-        if ($request->filled('buscar')) {
-            $intentos = EstadisticasCampanas::buscar($intentos, (string) $request->get('buscar'));
-        }
 
-        $clientes = EstadisticasCampanas::porCliente($intentos);
-        $cuentas = [
-            'todos'          => $clientes->count(),
-            'contestaron'    => $clientes->where('contesto', true)->count(),
-            'no_contestaron' => $clientes->where('contesto', false)->count(),
-        ];
-        // La columna «Saldo» se ve en todos los filtros o en ninguno.
-        $conSaldo = $clientes->contains(fn ($c) => $c['saldo'] !== null && $c['saldo'] > 0);
-        if ($request->get('contesto') === 'si') {
-            $clientes = $clientes->where('contesto', true);
-        } elseif ($request->get('contesto') === 'no') {
-            $clientes = $clientes->where('contesto', false);
-        }
-
-        $porPagina = min(100, max(10, (int) $request->get('por_pagina', 25)));
-        $total     = $clientes->count();
-        $pagina    = min(max(1, (int) $request->get('pagina', 1)), max(1, (int) ceil($total / $porPagina)));
-
-        return response()->json([
-            'total'      => $total,
-            'pagina'     => $pagina,
-            'por_pagina' => $porPagina,
-            'cuentas'    => $cuentas,
-            'con_saldo'  => $conSaldo,
-            'clientes'   => $clientes->values()->slice(($pagina - 1) * $porPagina, $porPagina)->values(),
-        ]);
+        // Las cuentas de los tres filtros y «con_saldo» (la columna «Saldo» se ve en todos los
+        // filtros o en ninguno) no dependen de contesto=si|no; la página sí.
+        return response()->json($this->tablero->clientes(
+            $desde,
+            $hasta,
+            $elegidas,
+            $request->filled('buscar') ? (string) $request->get('buscar') : '',
+            in_array($request->get('contesto'), ['si', 'no'], true) ? $request->get('contesto') : null,
+            (int) $request->get('pagina', 1),
+            min(100, max(10, (int) $request->get('por_pagina', 25)))
+        ));
     }
 
     /** Las llamadas (intentos) del rango, con filtros y paginadas, para revisarlas y escucharlas. */
@@ -160,41 +129,22 @@ class DashboardController extends Controller
         [$desde, $hasta] = $this->rango($request);
         $campanas = $this->estadisticas->campanas();
         $elegidas = $this->elegidas($request, $campanas);
-        $intentos = $this->estadisticas->intentos($desde, $hasta);
 
-        if ($elegidas) {
-            $intentos = $intentos->whereIn('campana_id', $elegidas);
-        }
-        if (in_array($request->get('resultado'), self::RESULTADOS, true)) {
-            $intentos = $intentos->where('resultado', $request->get('resultado'));
-        } elseif ($request->get('resultado') === 'no_contestadas') {
-            $intentos = $intentos->whereIn('resultado', ['no_contesto', 'ocupado', 'fallida']);
-        }
-        if ($request->boolean('marco_1')) {
-            $intentos = $intentos->where('marco_1', true);
-        }
-        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $request->get('dia'))) {
-            $dia = $request->get('dia');
-            $intentos = $intentos->filter(fn ($i) => str_starts_with($i['inicio'], $dia));
-        }
-        if ($request->boolean('con_grabacion')) {
-            $intentos = $intentos->whereNotNull('grabacion');
-        }
-        if ($request->filled('buscar')) {
-            $intentos = EstadisticasCampanas::buscar($intentos, (string) $request->get('buscar'));
-        }
-
-        $porPagina = min(100, max(10, (int) $request->get('por_pagina', 25)));
-        $total     = $intentos->count();
-        $pagina    = min(max(1, (int) $request->get('pagina', 1)), max(1, (int) ceil($total / $porPagina)));
+        $r = $this->tablero->llamadas($desde, $hasta, $elegidas, [
+            'resultado'     => $request->get('resultado'),
+            'marco_1'       => $request->boolean('marco_1'),
+            'dia'           => $request->get('dia'),
+            'con_grabacion' => $request->boolean('con_grabacion'),
+            'buscar'        => $request->filled('buscar') ? (string) $request->get('buscar') : '',
+        ], (int) $request->get('pagina', 1), min(100, max(10, (int) $request->get('por_pagina', 25))));
         $puedeEscuchar = $this->puedeEscuchar();
         $maxIntentos = $campanas->pluck('max_intentos', 'id');
 
         return response()->json([
-            'total'      => $total,
-            'pagina'     => $pagina,
-            'por_pagina' => $porPagina,
-            'llamadas'   => $intentos->values()->slice(($pagina - 1) * $porPagina, $porPagina)->values()
+            'total'      => $r['total'],
+            'pagina'     => $r['pagina'],
+            'por_pagina' => $r['por_pagina'],
+            'llamadas'   => collect($r['llamadas'])
                 ->map(function (array $i) use ($puedeEscuchar, $maxIntentos) {
                     $i['de_intentos'] = (int) ($maxIntentos[$i['campana_id']] ?? 1);
                     $i['tiene_grabacion'] = $i['grabacion'] !== null;

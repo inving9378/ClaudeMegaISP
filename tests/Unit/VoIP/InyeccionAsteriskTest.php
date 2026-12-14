@@ -99,12 +99,42 @@ class InyeccionAsteriskTest extends TestCase
         $this->assertStringContainsString('NoOp(Grupo 7 — Atención a Clientes — ringall)', $plan);
     }
 
+    public function test_extension_con_numero_que_no_son_digitos_no_entra_al_grupo(): void
+    {
+        // 11-dic (auditoría de llamadas): el número va crudo dentro de Dial(PJSIP/…).
+        $g = self::grupo('Soporte');
+        $g->setRelation('extensiones', collect([
+            new Extension(['numero' => '1001']),
+            new Extension(['numero' => '10${SHELL(id)}']),
+            new Extension(['numero' => "1002\n[evil]\nexten => s,1,System(id)"]),
+        ]));
+        $plan = self::invocar('buildGrupoContext', $g);
+
+        $this->assertSinInyeccion($plan);
+        $this->assertStringContainsString('PJSIP/1001', $plan);
+        $this->assertStringNotContainsString('PJSIP/1002', $plan);
+    }
+
+    public function test_el_numero_de_una_extension_solo_acepta_digitos(): void
+    {
+        $regla = (new \ReflectionClassConstant(\App\Modules\Addons\VoIP\Controllers\ExtensionController::class, 'NUMERO'))->getValue();
+        $patron = substr($regla, strlen('regex:'));
+        foreach (['1005', '2010', '10'] as $bien) {
+            $this->assertSame(1, preg_match($patron, $bien), $bien);
+        }
+        foreach (['10${SHELL(id)}', "1005\n", 'servnet', '1', '12a4', '+1005', '1 005', '12345678901'] as $mal) {
+            $this->assertSame(0, preg_match($patron, $mal), json_encode($mal));
+        }
+    }
+
     public function test_troncal_entrante_con_nombres_maliciosos_no_inyecta(): void
     {
         $t = self::troncal(self::MALO);
+        $t->grupo_entrante_id = 7;
         $t->setRelation('grupoEntrante', self::grupo(self::MALO));
 
-        $plan = self::invocar('buildInboundTrunkContext', $t);
+        // Los grupos activos (12-dic): el de la troncal está entre ellos.
+        $plan = self::invocar('buildInboundTrunkContext', $t, collect([self::grupo(self::MALO)]));
 
         $this->assertSinInyeccion($plan);
         // Lo que sí tiene que quedar: el contexto y el salto al grupo.
@@ -190,5 +220,13 @@ class InyeccionAsteriskTest extends TestCase
         foreach (['', "a\nb", 'a b', 'a;b', 'a:b', '[evil]'] as $mal) {
             $this->assertFalse(TextoAsterisk::usuarioValido($mal), json_encode($mal));
         }
+    }
+
+    /** Revisión 4 (14-dic): el nombre del miembro de la cola es el «agente» del queue_log, separado por «|». */
+    public function test_el_nombre_del_miembro_de_la_cola_va_limpio(): void
+    {
+        $e = new \App\Modules\Addons\VoIP\Models\Extension(['nombre' => "Ventas | Turno A\n1765|cola|PJSIP/1001|CONNECT|1"]);
+        $nombre = \App\Modules\Addons\VoIP\Services\AsteriskProvisioningService::nombreMiembro($e);
+        $this->assertSame('Ventas Turno A 1765 cola PJSIP/1001 CONNECT 1', $nombre);
     }
 }

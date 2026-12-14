@@ -146,7 +146,8 @@ class CampanaController extends Controller
         return response()->json([
             'campanas_activas'     => CobranzaCampana::where('estado', 'activa')->count(),
             'campanas_pausadas'    => CobranzaCampana::where('estado', 'pausada')->count(),
-            'en_curso'             => $reales()->where('estado', 'marcando')->count(),
+            // 12-dic: también las contestadas que siguen en la línea (la regla de canalesEnUso).
+            'en_curso'             => $reales()->enLinea()->count(),
             'por_marcar'           => $reales()->where('estado', 'pendiente')
                                         ->whereIn('campana_id', CobranzaCampana::where('estado', 'activa')->select('id'))->count(),
             'marcadas_hoy'         => $marcadasHoy,
@@ -556,11 +557,18 @@ class CampanaController extends Controller
         return DB::transaction(function () use ($id) {
             $campana = CobranzaCampana::whereKey($id)->lockForUpdate()->firstOrFail();
 
+            // 11-dic (auditoría): una de corte de servicio la elimina quien puede lanzarlas, igual que
+            // activarla o reanudarla. Pausar no lo pide: detener llamadas no debe costar trabajo.
+            if (! auth()->user()->can($this->permisoPara($campana))) {
+                return response()->json(['error' => $this->sinPermiso($campana)], 403);
+            }
+
             if ($campana->estado === 'activa') {
                 return response()->json(['error' => 'Está llamando: ponla en pausa antes de eliminarla.'], 422);
             }
-            if (CobranzaLlamada::where('campana_id', $campana->id)->where('estado', 'marcando')->exists()) {
-                return response()->json(['error' => 'Tiene una llamada en curso: espera a que termine (unos segundos) y vuelve a intentarlo.'], 422);
+            // 12-dic: también una contestada que sigue en la línea (antes solo las «marcando»).
+            if (CobranzaLlamada::where('campana_id', $campana->id)->enLinea()->exists()) {
+                return response()->json(['error' => 'Tiene una llamada en curso: espera a que termine y vuelve a intentarlo.'], 422);
             }
 
             $campana->delete();

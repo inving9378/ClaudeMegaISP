@@ -15,7 +15,10 @@ class TroncalContextoEntradaTest extends TestCase
 {
     protected function setUp(): void
     {
-        Container::setInstance(new Container());
+        // contextoPermitido() lee el contexto de la línea de Campañas de la configuración (11-dic).
+        $app = new Container();
+        $app->instance('config', new \Illuminate\Config\Repository(['voip' => ['trunk_context' => 'from-servnet']]));
+        Container::setInstance($app);
     }
 
     protected function tearDown(): void
@@ -36,9 +39,14 @@ class TroncalContextoEntradaTest extends TestCase
         $this->assertSame('inbound-trunk-2', $this->troncal(['grupo_entrante_id' => 1, 'contexto' => 'from-trunk'])->contextoEntrante());
     }
 
-    public function test_sin_grupo_usa_el_configurado(): void
+    public function test_sin_grupo_usa_el_configurado_si_es_seguro(): void
     {
-        $this->assertSame('mi-contexto', $this->troncal(['contexto' => 'mi-contexto'])->contextoEntrante());
+        // Con los ids de los grupos activos (12-dic: uno apagado o borrado no está en el plan).
+        $this->assertSame('grupo-3', $this->troncal(['contexto' => 'grupo-3'])->contextoEntrante([3, 5]));
+        $this->assertSame('from-servnet', $this->troncal(['contexto' => 'from-servnet'])->contextoEntrante());
+        // Auditoría 11-dic: nunca uno desde el que se marca a la calle, ni uno que no se conoce.
+        $this->assertSame('from-trunk', $this->troncal(['contexto' => 'from-internal'])->contextoEntrante());
+        $this->assertSame('from-trunk', $this->troncal(['contexto' => 'mi-contexto'])->contextoEntrante());
     }
 
     public function test_recien_creada_sin_contexto_no_queda_vacio(): void

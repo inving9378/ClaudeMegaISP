@@ -133,8 +133,8 @@ const MODOS = [
 ];
 const FALLBACK = [
     { id: 'colgar', titulo: 'Colgar', icono: 'fa-phone-slash' },
-    { id: 'buzon', titulo: 'Buzón de voz', icono: 'fa-voicemail' },
-    { id: 'repetir', titulo: 'Volver a sonar', icono: 'fa-redo' },
+    { id: 'buzon', titulo: 'Dejar mensaje', icono: 'fa-voicemail' },
+    { id: 'repetir', titulo: 'Volver a sonar (3 veces más)', icono: 'fa-redo' },
 ];
 const plano = t => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const vacio = (nombre = '') => ({ nombre, estrategia: 'ringall', ring_time: 20, destino_fallback: 'colgar', es_cola: false });

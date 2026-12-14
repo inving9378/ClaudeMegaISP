@@ -66,7 +66,7 @@ class Troncal extends Model
      * el plan, o vacío al crear) encima del que había dejado el plan, y las llamadas
      * de entrada se perdían aunque la troncal estuviera registrada.
      */
-    public function contextoEntrante(): string
+    public function contextoEntrante(?array $gruposActivos = null): string
     {
         if ($this->grupo_entrante_id) {
             return "inbound-trunk-{$this->id}";
@@ -76,7 +76,21 @@ class Troncal extends Model
 
         // Auditoría 11-dic: la llamada de la calle nunca cae en un contexto desde el que se marca
         // hacia afuera (from-internal…): sería llamar a costa de la cuenta desde cualquier teléfono.
-        return self::contextoPermitido($contexto) ? $contexto : 'from-trunk';
+        if (! self::contextoPermitido($contexto)) {
+            return 'from-trunk';
+        }
+
+        // 12-dic: un grupo apagado o borrado no tiene contexto en el plan y Asterisk rechazaba la llamada;
+        // from-trunk la pasa al primer grupo activo (o avisa y cuelga). $gruposActivos: ids de los grupos
+        // activos, si ya se tienen (el plan de marcado); si no, se leen.
+        if (preg_match('/^grupo-(\d+)$/D', $contexto, $m)) {
+            $activos = $gruposActivos ?? GrupoTimbrado::where('activo', true)->pluck('id')->all();
+            if (! in_array((int) $m[1], array_map('intval', $activos), true)) {
+                return 'from-trunk';
+            }
+        }
+
+        return $contexto;
     }
 
     /**
@@ -88,7 +102,9 @@ class Troncal extends Model
         $contexto = trim((string) $contexto);
 
         return in_array($contexto, ['from-trunk', (string) config('voip.trunk_context', 'from-servnet')], true)
-            || preg_match('/^grupo-\d+$/D', $contexto) === 1;
+            // Sin ceros a la izquierda (revisión 2, 12-dic): el plan define «grupo-7», no «grupo-07»; con ese
+            // texto Asterisk no encontraba el contexto y rechazaba todas las llamadas de la troncal.
+            || preg_match('/^grupo-[1-9]\d*$/D', $contexto) === 1;
     }
 
     public function estiProvisionada(): bool

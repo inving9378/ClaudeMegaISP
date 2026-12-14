@@ -114,7 +114,9 @@
                             <div class="col-md-4">
                                 <label class="form-label small">Ring time (seg)</label>
                                 <input class="form-control form-control-sm" v-model.number="form.ring_time"
-                                       type="number" min="5" max="120" placeholder="20">
+                                       type="number" min="5" max="120" placeholder="20"
+                                       :class="{'is-invalid': errores.ring_time}">
+                                <div class="invalid-feedback">{{ errores.ring_time }}</div>
                             </div>
 
                             <div class="col-md-6">
@@ -129,8 +131,8 @@
                                 <label class="form-label small">Destino si no contesta</label>
                                 <select class="form-select form-select-sm tc-select" v-model="form.destino_fallback">
                                     <option value="colgar">Colgar</option>
-                                    <option value="buzon">Buzón de voz</option>
-                                    <option value="repetir">Repetir</option>
+                                    <option value="buzon">Dejar mensaje (queda en la grabación de la llamada)</option>
+                                    <option value="repetir">Volver a timbrar (hasta 3 veces más)</option>
                                 </select>
                             </div>
 
@@ -182,6 +184,14 @@
                                 <div class="form-check form-switch">
                                     <input class="form-check-input" type="checkbox" v-model="form.activo" id="chkActivoGrupo">
                                     <label class="form-check-label" for="chkActivoGrupo">Grupo activo</label>
+                                </div>
+                                <div v-if="errores.activo" class="text-danger small mt-1">{{ errores.activo }}</div>
+                            </div>
+
+                            <!-- Errores de campos sin lugar propio (estrategia, destino, miembros…) -->
+                            <div v-if="otrosErrores.length" class="col-12">
+                                <div class="alert alert-danger py-2 small mb-0" role="alert">
+                                    <div v-for="(m, i) in otrosErrores" :key="i">{{ m }}</div>
                                 </div>
                             </div>
                         </div>
@@ -278,6 +288,12 @@ export default {
         canCreate() { return this.$store?.getters?.hasPermission?.('voip.grupos.create') ?? false; },
         canEdit()   { return this.$store?.getters?.hasPermission?.('voip.grupos.edit')   ?? false; },
         canDelete() { return this.$store?.getters?.hasPermission?.('voip.grupos.delete') ?? false; },
+        // Los errores que no tienen su lugar bajo un campo (12-dic): que no se pierdan.
+        otrosErrores() {
+            return Object.entries(this.errores)
+                .filter(([campo]) => ! ['nombre', 'ring_time', 'activo'].includes(campo))
+                .map(([, mensaje]) => mensaje);
+        },
     },
 
     mounted() {
@@ -392,7 +408,13 @@ export default {
                 });
                 const body = await r.json();
 
-                if (r.status === 422) { this.errores = body.errors ?? {}; return; }
+                // Laravel manda una lista por campo; en pantalla, el primer mensaje como texto (12-dic).
+                if (r.status === 422) {
+                    this.errores = Object.fromEntries(Object.entries(body.errors ?? {})
+                        .map(([campo, v]) => [campo, Array.isArray(v) ? v[0] : v]));
+                    if (! Object.keys(this.errores).length) this.errores = { general: body.message ?? 'Revisa los datos.' };
+                    return;
+                }
                 if (!r.ok)           { this.toast('Error: ' + (body.error ?? r.statusText), 'error'); return; }
 
                 bootstrap.Modal.getOrCreateInstance(this.$refs.modalEl).hide();
@@ -417,7 +439,11 @@ export default {
                 });
                 bootstrap.Modal.getOrCreateInstance(this.$refs.modalEliminarEl).hide();
                 if (r.ok) { this.toast('Grupo eliminado'); await this.cargar(); }
-                else      { this.toast('Error al eliminar', 'error'); }
+                else {
+                    // 422: el grupo recibe las llamadas de una troncal; el servidor dice cuál.
+                    const body = await r.json().catch(() => ({}));
+                    this.toast(body.error ?? 'Error al eliminar', 'error');
+                }
             } finally {
                 this.eliminando = false;
             }

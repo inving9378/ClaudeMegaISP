@@ -7,6 +7,7 @@ use App\Modules\Addons\VoIP\Models\IaBotConversation;
 use App\Modules\Addons\VoIP\Services\IABotCustomerService;
 use App\Modules\Addons\VoIP\Services\Voz\AudioSocketServer;
 use App\Modules\Addons\VoIP\Services\Voz\ConversacionBotService;
+use App\Modules\Addons\VoIP\Services\Voz\ErrorSinDatos;
 use App\Modules\Addons\VoIP\Services\Voz\VoiceSttService;
 use App\Modules\Addons\VoIP\Services\Voz\VoiceTtsService;
 use Illuminate\Console\Command;
@@ -48,6 +49,25 @@ class BotVozEscucharCommand extends Command
     /** Cada cuánto revisa si llegó una versión nueva o cambió la voz (segundos). */
     private const REVISAR_CADA = 5;
 
+    /** Cada cuánto se cierran las llamadas que quedaron «en curso» porque su proceso murió (12-dic). */
+    private const CERRAR_INTERRUMPIDAS_CADA = 300;
+
+    /**
+     * Procesos de llamada a la vez, además de las líneas (12-dic, auditoría del puerto 9099): los que
+     * declinan (piloto, horario, líneas ocupadas) también son un proceso un momento. Lo que pase de ahí
+     * se suelta sin atender y sigue a la cola. Antes cada conexión abría un proceso sin límite.
+     */
+    public const MARGEN_PROCESOS = 2;
+
+    /** Lo más que se espera el UUID que Asterisk manda al conectar (segundos). Antes, 30. */
+    public const ESPERA_UUID = 2.0;
+
+    /**
+     * Lo más que el proceso principal espera a que Asterisk cierre una conexión que suelta sin atender
+     * (segundos). Asterisk cierra en cuanto recibe el aviso; el tope es para que nadie lo detenga.
+     */
+    private const SOLTAR_SIN_ATENDER = 0.5;
+
     /** Silencio que marca que la persona terminó de hablar (ms). Más corto partía frases en una pausa. */
     private const SILENCIO_FIN_TURNO_MS = 1000;
 
@@ -67,6 +87,21 @@ class BotVozEscucharCommand extends Command
 
     /** @var array<int, true> procesos de llamadas y del precalentado que siguen vivos */
     private array $hijos = [];
+
+    /** @var array<int, true> de esos, los que atienden (o declinan) una llamada: los que cuenta el tope */
+    private array $llamadas = [];
+
+    /**
+     * @var array<int, resource> por cada proceso de llamada, el lado del padre del aviso «ya solté la línea».
+     * 12-dic (revisión): el análisis de después de colgar tarda (hasta 80 s o más) y ese proceso seguía
+     * contando para el tope; varias llamadas terminando juntas dejaban fuera a las nuevas con líneas libres.
+     */
+    private array $avisos = [];
+
+    /** @var resource|null en el proceso de la llamada: por dónde avisa al padre que ya soltó la línea */
+    private $avisoAlPadre = null;
+
+    private int $ultimoAvisoTope = 0;
 
     private ?string $ultimaFrase = null;
 
@@ -89,8 +124,11 @@ class BotVozEscucharCommand extends Command
         }
 
         $this->log("Servicio iniciado en {$host}:{$port}");
+        $this->cerrarInterrumpidas();
+        $ultimoCierre = time();
 
         $marcaReinicio = $this->marcaReinicio();
+        $lineas = (new IaBotConfig())->lineasEfectivas();
         $firmaVoz = null;
         $ultimaRevision = 0;
         $detener = false;
@@ -112,6 +150,13 @@ class BotVozEscucharCommand extends Command
                     break;
                 }
 
+                $lineas = $this->lineasConfiguradas($lineas);
+
+                if (time() - $ultimoCierre >= self::CERRAR_INTERRUMPIDAS_CADA) {
+                    $ultimoCierre = time();
+                    $this->cerrarInterrumpidas();
+                }
+
                 // La voz o los saludos cambiaron en la pantalla (o recién arrancó): se precalientan
                 // en otro proceso para que el saludo y las frases de espera suenen al instante.
                 $firma = $this->firmaVoz();
@@ -125,7 +170,7 @@ class BotVozEscucharCommand extends Command
             $this->recogerHijos();
 
             if ($conn) {
-                $this->atenderEnHijo($server, $conn, (string) $peer);
+                $this->atenderEnHijo($server, $conn, (string) $peer, $lineas);
             }
         }
 
@@ -135,7 +180,8 @@ class BotVozEscucharCommand extends Command
             if ($pid <= 0) {
                 break;
             }
-            unset($this->hijos[$pid]);
+            unset($this->hijos[$pid], $this->llamadas[$pid]);
+            $this->cerrarAviso($pid);
         }
         $this->log('Servicio detenido.');
 
@@ -161,7 +207,7 @@ class BotVozEscucharCommand extends Command
             $c = IaBotConfig::current();
             $firma = md5(json_encode([$c->opcionesVoz(), $c->greeting_lead, $c->greeting_customer, VoiceTtsService::modeloAsignado()]));
         } catch (\Throwable $e) {
-            $this->log('No se pudo leer la configuración: ' . $e->getMessage(), 'warning');
+            $this->log('No se pudo leer la configuración: ' . ErrorSinDatos::texto($e), 'warning');
             $firma = null;
         }
         // El padre no se queda con la conexión: los hijos nacen sin ella y abren la suya.
@@ -170,23 +216,124 @@ class BotVozEscucharCommand extends Command
         return $firma;
     }
 
-    private function recogerHijos(): void
+    /**
+     * Las llamadas que quedaron «en curso» porque su proceso murió (un SIGKILL, un reinicio) se cierran
+     * como fallidas; nunca una que pueda seguir viva (IaBotConversation::cerrarInterrumpidas).
+     */
+    protected function cerrarInterrumpidas(): void
     {
-        while (($pid = pcntl_waitpid(-1, $estado, WNOHANG)) > 0) {
-            unset($this->hijos[$pid]);
+        try {
+            $cerradas = IaBotConversation::cerrarInterrumpidas();
+            if ($cerradas > 0) {
+                $this->log("Se cerraron {$cerradas} llamada(s) que quedaron «en curso» porque su proceso se detuvo.", 'warning');
+            }
+        } catch (\Throwable $e) {
+            $this->log('No se pudieron cerrar las llamadas interrumpidas: ' . ErrorSinDatos::texto($e), 'warning');
+        } finally {
+            // El padre no se queda con la conexión: los hijos nacen sin ella y abren la suya.
+            DB::disconnect();
         }
     }
 
-    private function atenderEnHijo($server, $conn, string $peer): void
+    /** Las líneas de la pantalla; si no se pueden leer, las que ya se tenían. */
+    private function lineasConfiguradas(int $antes): int
     {
+        try {
+            return IaBotConfig::current()->lineasEfectivas();
+        } catch (\Throwable) {
+            return $antes;
+        } finally {
+            DB::disconnect();
+        }
+    }
+
+    private function recogerHijos(): void
+    {
+        while (($pid = pcntl_waitpid(-1, $estado, WNOHANG)) > 0) {
+            unset($this->hijos[$pid], $this->llamadas[$pid]);
+            $this->cerrarAviso($pid);
+        }
+        // Las que ya soltaron su línea (siguen con el análisis) dejan de contar para el tope. Un aviso
+        // cerrado sin nada (el proceso murió) también: ya no está en una llamada.
+        foreach ($this->avisos as $pid => $aviso) {
+            $dato = @fread($aviso, 16);
+            if (($dato !== false && $dato !== '') || feof($aviso)) {
+                unset($this->llamadas[$pid]);
+                $this->cerrarAviso($pid);
+            }
+        }
+    }
+
+    private function cerrarAviso(int $pid): void
+    {
+        if (isset($this->avisos[$pid])) {
+            @fclose($this->avisos[$pid]);
+            unset($this->avisos[$pid]);
+        }
+    }
+
+    /** En el proceso de la llamada: la línea ya quedó libre (lo que sigue es el análisis). */
+    protected function lineaLibre(): void
+    {
+        if (is_resource($this->avisoAlPadre)) {
+            @fwrite($this->avisoAlPadre, '1');
+            @fclose($this->avisoAlPadre);
+        }
+        $this->avisoAlPadre = null;
+    }
+
+    /**
+     * ¿Cabe otra llamada? Las líneas de la pantalla más un margen para las que solo se declinan. Y un
+     * techo para todos los procesos juntos (los que siguen analizando también ocupan memoria).
+     */
+    public static function aceptaOtraLlamada(int $llamadasVivas, int $lineas, int $procesosVivos = 0): bool
+    {
+        $tope = max(1, $lineas) + self::MARGEN_PROCESOS;
+
+        return $llamadasVivas < $tope && $procesosVivos < $tope * self::VECES_TOPE_PROCESOS;
+    }
+
+    /** Cuántas veces el tope de llamadas pueden ser todos los procesos (llamadas + análisis + precalentado). */
+    public const VECES_TOPE_PROCESOS = 3;
+
+    /** Sale del proceso de la llamada (aparte para que las pruebas no corran el cierre de PHPUnit). */
+    protected function terminarHijo(): void
+    {
+        exit(0);
+    }
+
+    /** pcntl_fork(), aparte para que las pruebas simulen que falla. */
+    protected function bifurcar(): int
+    {
+        return pcntl_fork();
+    }
+
+    private function atenderEnHijo($server, $conn, string $peer, int $lineas): void
+    {
+        // 12-dic (auditoría): con el tope lleno, o si no se pudo abrir el proceso, la conexión se suelta
+        // sin atender (aviso de colgar: Asterisk sigue a la cola, como con «todas las líneas ocupadas»).
+        // Nunca se atiende en el proceso principal: una llamada ahí detenía a todas las demás.
+        if (! self::aceptaOtraLlamada(count($this->llamadas), $lineas, count($this->hijos))) {
+            if (time() - $this->ultimoAvisoTope >= self::REVISAR_CADA) {
+                $this->ultimoAvisoTope = time();
+                $this->log('Demasiadas conexiones a la vez (' . count($this->llamadas) . ' en llamada, ' . count($this->hijos) . " procesos, {$lineas} líneas): se sueltan sin atender y siguen a la cola.", 'warning');
+            }
+            AudioSocketServer::soltarConexion($conn, self::SOLTAR_SIN_ATENDER);
+            return;
+        }
+
         DB::disconnect();
-        $pid = pcntl_fork();
+        // Sin el par (raro), el proceso cuenta para el tope hasta que termine, como antes.
+        $par = @stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP) ?: null;
+        $pid = $this->bifurcar();
 
         if ($pid === -1) {
-            $this->log('pcntl_fork falló: la llamada se atiende en el proceso principal.', 'error');
-            $this->atenderLlamada($conn, $peer);
-            AudioSocketServer::soltarConexion($conn);   // si quedó abierta: que siga a la cola
-            DB::disconnect();
+            if ($par) {
+                @fclose($par[0]);
+                @fclose($par[1]);
+            }
+            $this->log('pcntl_fork falló: la llamada se suelta sin atender (sigue a la cola).', 'error');
+            AudioSocketServer::soltarConexion($conn, self::SOLTAR_SIN_ATENDER);
             return;
         }
 
@@ -194,20 +341,22 @@ class BotVozEscucharCommand extends Command
             pcntl_signal(SIGTERM, SIG_DFL);
             pcntl_signal(SIGINT, SIG_DFL);
             @fclose($server);
-            try {
-                $this->atenderLlamada($conn, $peer);
-            } catch (\Throwable $e) {
-                $this->log("ERROR en llamada {$peer}: " . $e->getMessage(), 'error');
-            } finally {
-                // Si quedó abierta (declinó, falló o tronó), se suelta para que siga a la cola: un
-                // fclose() sin más, con audio llegando, colgaba la llamada (9-dic). Si atenderLlamada()
-                // ya la cerró, no hace nada.
-                AudioSocketServer::soltarConexion($conn);
+            if ($par) {
+                @fclose($par[0]);
+                $this->avisoAlPadre = $par[1];
             }
-            exit(0);
+            $this->atenderEnEsteProceso($conn, $peer);
+            $this->terminarHijo();
+            return;
         }
 
         $this->hijos[$pid] = true;
+        $this->llamadas[$pid] = true;
+        if ($par) {
+            @fclose($par[1]);
+            stream_set_blocking($par[0], false);
+            $this->avisos[$pid] = $par[0];
+        }
         @fclose($conn);
     }
 
@@ -225,7 +374,7 @@ class BotVozEscucharCommand extends Command
             try {
                 $this->precalentar();
             } catch (\Throwable $e) {
-                $this->log('No se pudo precalentar la caché de audio: ' . $e->getMessage(), 'warning');
+                $this->log('No se pudo precalentar la caché de audio: ' . ErrorSinDatos::texto($e), 'warning');
             }
             exit(0);
         }
@@ -312,7 +461,7 @@ class BotVozEscucharCommand extends Command
             $clientes = app(IABotCustomerService::class);
             $cliente = $clientes->identificarParaAsistente($numero);
             if (! empty($cliente['ambiguo'])) {
-                $this->log("{$numero} está en {$cliente['fichas']} fichas de personas distintas: se atiende sin datos de ninguna.");
+                $this->log(self::oculto($numero) . " está en {$cliente['fichas']} fichas de personas distintas: se atiende sin datos de ninguna.");
             }
             if (empty($cliente['found'])) {
                 return null;
@@ -320,21 +469,22 @@ class BotVozEscucharCommand extends Command
 
             return $cliente + $clientes->contextoParaBot((int) $cliente['id']);
         } catch (\Throwable $e) {
-            $this->log("No se pudo identificar al cliente: {$e->getMessage()}", 'warning');
+            $this->log('No se pudo identificar al cliente: ' . ErrorSinDatos::texto($e), 'warning');
             return null;
         }
     }
 
-    private function atenderLlamada($conn, string $peer): void
+    protected function atenderLlamada($conn, string $peer): void
     {
-        stream_set_timeout($conn, 30);
         $socket = new AudioSocketServer($conn);
 
-        $uuid = $socket->leerUuid();
+        // Asterisk manda el UUID al conectar: si en ESPERA_UUID segundos no llegó, no es una llamada.
+        $uuid = $socket->leerUuid(self::ESPERA_UUID);
         if (! $uuid) {
             $this->log("{$peer}: no llegó UUID — cerrando.", 'warning');
             return;
         }
+        stream_set_timeout($conn, 30);
 
         $config = IaBotConfig::current();
 
@@ -342,7 +492,7 @@ class BotVozEscucharCommand extends Command
         // decir nada y el plan de marcado sigue a la cola. No se crea conversación:
         // solo ensuciaría la lista con llamadas que la asistente nunca atendió.
         if (! $config->debeAtenderAhora()) {
-            $this->log("{$uuid}: fuera del piloto/horario, se declina (sigue a la cola).");
+            $this->log(self::idCorto($uuid) . ": fuera del piloto/horario, se declina (sigue a la cola).");
             $socket->soltar();
             return;
         }
@@ -351,7 +501,7 @@ class BotVozEscucharCommand extends Command
         // El candado se suelta solo si el proceso truena.
         $linea = $this->tomarLinea($config->lineasEfectivas());
         if ($linea === null) {
-            $this->log("{$uuid}: todas las líneas ocupadas ({$config->lineasEfectivas()}), pasa a la cola.");
+            $this->log(self::idCorto($uuid) . ": todas las líneas ocupadas ({$config->lineasEfectivas()}), pasa a la cola.");
             $socket->soltar();
             return;
         }
@@ -360,18 +510,23 @@ class BotVozEscucharCommand extends Command
         $cliente = $this->identificar($numero);
         $voz = $config->opcionesVoz();
 
-        $this->log("{$uuid}: inicia — " . ($numero ? "llama {$numero}" : 'sin número') . ($cliente ? ", cliente #{$cliente['id']}" : ''));
+        $this->log(self::idCorto($uuid) . ": inicia — " . ($numero ? 'llama ' . self::oculto($numero) : 'sin número') . ($cliente ? ", cliente #{$cliente['id']}" : ''));
 
         $saludo = self::saludo($config, $cliente);
+        // 12-dic: nace «en curso» y al final queda completed / transferred / failed. Antes nacía como
+        // completed y, si algo tronaba a media llamada, se quedaba así, sin fin ni transferencia.
         $conversacion = IaBotConversation::create([
             'call_id'           => $uuid,
             'phone_number'      => $numero ? substr($numero, -20) : null,
             'customer_id'       => $cliente['id'] ?? null,
             'customer_name'     => $cliente['name'] ?? null,
             'customer_email'    => $cliente['email'] ?? null,
+            // 12-dic: si el número es de un cliente, empieza sin verificar; turno() lo marca al decir el
+            // nombre del titular. Así la persona que la recibe sabe si se confirmó quién es.
+            'titular_verificado' => $cliente ? false : null,
             'conversation_type' => $cliente ? 'customer_support' : 'sales_lead',
             'started_at'        => now(),
-            'status'            => 'completed',
+            'status'            => 'in_progress',
             // El saludo va en la conversación: así la IA no vuelve a saludar en su primera respuesta.
             'transcript'        => $saludo !== '' ? [['rol' => 'assistant', 'contenido' => $saludo]] : [],
         ]);
@@ -383,117 +538,156 @@ class BotVozEscucharCommand extends Command
         $turno = 0;
         $silencios = 0;
         $colgar = false;
+        $sinVoz = false;
         $inicio = time();
-        // Sin voz no hay conversación: si ni el saludo sale, la llamada sigue directo a la cola.
-        $transferido = ! $this->decir($socket, $tts, $saludo, $voz, $conversacion, true);
-        $sinVoz = $transferido;
+        $fondo = null;   // la frase de espera que está sonando: se detiene pase lo que pase
+        $falla = null;
 
-        while (! $transferido && ! $socket->colgado() && $turno < $config->max_turns && (time() - $inicio) < $config->max_duration_seconds) {
-            $wav = $socket->escucharTurno(self::SILENCIO_FIN_TURNO_MS, (int) $config->timeout_seconds);
-            if ($socket->colgado()) {
-                if ($wav) {
-                    @unlink($wav);
+        try {
+            // Sin voz no hay conversación: si ni el saludo sale, la llamada sigue directo a la cola.
+            $transferido = ! $this->decir($socket, $tts, $saludo, $voz, $conversacion, true);
+            $sinVoz = $transferido;
+
+            while (! $transferido && ! $socket->colgado() && $turno < $config->max_turns && (time() - $inicio) < $config->max_duration_seconds) {
+                $wav = $socket->escucharTurno(self::SILENCIO_FIN_TURNO_MS, (int) $config->timeout_seconds);
+                if ($socket->colgado()) {
+                    if ($wav) {
+                        @unlink($wav);
+                    }
+                    break;
                 }
-                break;
-            }
 
-            if (! $wav && $socket->vozCorta()) {
-                // Dijo algo muy corto o con mucho ruido: no es silencio, se le pide que lo repita.
-                $this->decir($socket, $tts, self::NO_TE_ESCUCHE, $voz, $conversacion, true);
-                $turno++;
-                continue;
-            }
-            if (! $wav) {
-                // Silencio total: una vez se pregunta si sigue ahí; la segunda pasa a una persona.
-                if (++$silencios >= 2) {
+                if (! $wav && $socket->vozCorta()) {
+                    // Dijo algo muy corto o con mucho ruido: no es silencio, se le pide que lo repita.
+                    $this->decir($socket, $tts, self::NO_TE_ESCUCHE, $voz, $conversacion, true);
+                    $turno++;
+                    continue;
+                }
+                if (! $wav) {
+                    // Silencio total: una vez se pregunta si sigue ahí; la segunda pasa a una persona.
+                    if (++$silencios >= 2) {
+                        $transferido = true;
+                        break;
+                    }
+                    $this->decir($socket, $tts, self::SIGUES_AHI, $voz, $conversacion, true);
+                    $turno++;
+                    continue;
+                }
+                $silencios = 0;
+
+                // La frase de espera arranca YA y suena mientras se transcribe, se piensa y se
+                // genera la voz de la respuesta.
+                $finDelCliente = microtime(true);
+                $fondo = $socket->reproducirDeFondo($tts->sintetizarCacheadoSiExiste($this->fraseDeEspera(), $voz));
+
+                $r = $stt->transcribir($wav, (string) $config->language);
+                @unlink($wav);
+                $msStt = (int) round((microtime(true) - $finDelCliente) * 1000);
+                $texto = trim((string) ($r['texto'] ?? ''));
+
+                if (! ($r['success'] ?? false)) {
+                    // El oído falló (sin IA, sin saldo, sin red): no tiene caso seguir preguntando.
+                    $socket->detenerFondo($fondo);
+                    $fondo = null;
+                    $this->log(self::idCorto($uuid) . ": falló la transcripción, pasa a una persona — " . ($r['error'] ?? '?'), 'warning');
                     $transferido = true;
                     break;
                 }
-                $this->decir($socket, $tts, self::SIGUES_AHI, $voz, $conversacion, true);
-                $turno++;
-                continue;
-            }
-            $silencios = 0;
+                if ($texto === '') {
+                    $socket->detenerFondo($fondo);
+                    $fondo = null;
+                    $this->log(self::idCorto($uuid) . ": no se entendió el turno (silencio/ruido) — STT={$msStt}ms");
+                    $this->decir($socket, $tts, self::NO_TE_ESCUCHE, $voz, $conversacion, true);
+                    $turno++;
+                    continue;
+                }
 
-            // La frase de espera arranca YA y suena mientras se transcribe, se piensa y se
-            // genera la voz de la respuesta.
-            $finDelCliente = microtime(true);
-            $fondo = $socket->reproducirDeFondo($tts->sintetizarCacheadoSiExiste($this->fraseDeEspera(), $voz));
+                $t0 = microtime(true);
+                $respuesta = $cerebro->turno($conversacion, $texto, $cliente);
+                $msLlm = (int) round((microtime(true) - $t0) * 1000);
 
-            $r = $stt->transcribir($wav, (string) $config->language);
-            @unlink($wav);
-            $msStt = (int) round((microtime(true) - $finDelCliente) * 1000);
-            $texto = trim((string) ($r['texto'] ?? ''));
+                $t0 = microtime(true);
+                $audio = $respuesta['texto_hablado'] !== '' ? $tts->sintetizarFrases($respuesta['texto_hablado'], $voz) : ['success' => false];
+                $msTts = (int) round((microtime(true) - $t0) * 1000);
 
-            if (! ($r['success'] ?? false)) {
-                // El oído falló (sin IA, sin saldo, sin red): no tiene caso seguir preguntando.
                 $socket->detenerFondo($fondo);
-                $this->log("{$uuid}: falló la transcripción, pasa a una persona — " . ($r['error'] ?? '?'), 'warning');
+                $fondo = null;
+                $msEspera = (int) round((microtime(true) - $finDelCliente) * 1000);
+
+                // Sin lo que se dijo (11-dic, auditoría): traía nombres, saldos y referencias. La plática queda
+                // en el historial de la IA (/ia/chats), con sus permisos.
+                $this->log(self::idCorto($uuid) . ": turno de " . mb_strlen($texto) . ' → ' . mb_strlen((string) $respuesta['texto_hablado']) . ' caracteres'
+                    . ($respuesta['transferir'] ? ' [TRANSFERIR]' : '') . (($respuesta['colgar'] ?? false) ? ' [COLGAR]' : '')
+                    . " — STT={$msStt}ms IA={$msLlm}ms voz={$msTts}ms, espera total={$msEspera}ms");
+
+                if ($audio['success'] ?? false) {
+                    $this->sumarCosto($conversacion, (float) ($audio['costo_usd'] ?? 0));
+                    $socket->enviarAudio($audio['pcm_path']);
+                    @unlink($audio['pcm_path']);
+                } else {
+                    // Sin voz no puede contestar: mejor una persona que una línea muda.
+                    $this->log(self::idCorto($uuid) . ": la voz de la respuesta falló, pasa a una persona — " . ($audio['error'] ?? '?'), 'warning');
+                    $transferido = true;
+                    break;
+                }
+
+                if ($respuesta['transferir']) {
+                    $transferido = true;
+                    break;
+                }
+                if ($respuesta['colgar'] ?? false) {
+                    $colgar = true;
+                    break;
+                }
+
+                $turno++;
+            }
+
+            // Se acabaron los turnos o el tiempo, o dos silencios: se avisa antes de pasar a la cola.
+            if (! $socket->colgado() && ! $transferido && ! $colgar) {
                 $transferido = true;
-                break;
             }
-            if ($texto === '') {
-                $socket->detenerFondo($fondo);
-                $this->log("{$uuid}: no se entendió el turno (silencio/ruido) — STT={$msStt}ms");
-                $this->decir($socket, $tts, self::NO_TE_ESCUCHE, $voz, $conversacion, true);
-                $turno++;
-                continue;
+            if ($transferido && ! $socket->colgado() && ! $conversacion->escalated) {
+                if (! $sinVoz) {
+                    $this->decir($socket, $tts, self::PASO_A_PERSONA, $voz, $conversacion, true);
+                }
+                $conversacion->escalated = true;
+                $conversacion->transferred_at = now();
             }
 
-            $t0 = microtime(true);
-            $respuesta = $cerebro->turno($conversacion, $texto, $cliente);
-            $msLlm = (int) round((microtime(true) - $t0) * 1000);
-
-            $t0 = microtime(true);
-            $audio = $respuesta['texto_hablado'] !== '' ? $tts->sintetizarFrases($respuesta['texto_hablado'], $voz) : ['success' => false];
-            $msTts = (int) round((microtime(true) - $t0) * 1000);
-
+            $conversacion->status = ($socket->colgado() || $colgar) ? 'completed' : 'transferred';
+        } catch (\Throwable $e) {
+            // 12-dic: algo tronó a media llamada (la base, la voz, el oído…). Queda como fallida y, si
+            // sigue en la línea, pasa a una persona con el aviso de siempre.
+            $falla = $e;
+            $colgar = false;
+            $conversacion->status = 'failed';
+            $this->log(self::idCorto($uuid) . ': falló a media llamada, pasa a una persona — ' . ErrorSinDatos::texto($e), 'error');
+        } finally {
+            // Pase lo que pase, la frase de espera deja de sonar antes de volver a usar la llamada.
             $socket->detenerFondo($fondo);
-            $msEspera = (int) round((microtime(true) - $finDelCliente) * 1000);
+            $fondo = null;
 
-            $this->log("{$uuid}: «{$texto}» → «{$respuesta['texto_hablado']}»" . ($respuesta['transferir'] ? ' [TRANSFERIR]' : '') . (($respuesta['colgar'] ?? false) ? ' [COLGAR]' : '')
-                . " — STT={$msStt}ms IA={$msLlm}ms voz={$msTts}ms, espera total={$msEspera}ms");
-
-            if ($audio['success'] ?? false) {
-                $this->sumarCosto($conversacion, (float) ($audio['costo_usd'] ?? 0));
-                $socket->enviarAudio($audio['pcm_path']);
-                @unlink($audio['pcm_path']);
-            } else {
-                // Sin voz no puede contestar: mejor una persona que una línea muda.
-                $this->log("{$uuid}: la voz de la respuesta falló, pasa a una persona — " . ($audio['error'] ?? '?'), 'warning');
-                $transferido = true;
-                break;
+            if ($falla !== null && ! $socket->colgado() && ! $conversacion->escalated) {
+                try {
+                    if (! $sinVoz) {
+                        $this->decir($socket, $tts, self::PASO_A_PERSONA, $voz, $conversacion, true);
+                    }
+                } catch (\Throwable) {
+                    // Sin el aviso: igual sigue a la cola.
+                }
+                $conversacion->escalated = true;
+                $conversacion->transferred_at = now();
             }
 
-            if ($respuesta['transferir']) {
-                $transferido = true;
-                break;
+            $conversacion->ended_at = now();
+            $conversacion->duration = time() - $inicio;
+            try {
+                $conversacion->save();
+            } catch (\Throwable $e) {
+                $this->log(self::idCorto($uuid) . ': no se pudo guardar cómo terminó — ' . ErrorSinDatos::texto($e), 'error');
             }
-            if ($respuesta['colgar'] ?? false) {
-                $colgar = true;
-                break;
-            }
-
-            $turno++;
         }
-
-        // Se acabaron los turnos o el tiempo, o dos silencios: se avisa antes de pasar a la cola.
-        if (! $socket->colgado() && ! $transferido && ! $colgar) {
-            $transferido = true;
-        }
-        if ($transferido && ! $socket->colgado() && ! $conversacion->escalated) {
-            if (! $sinVoz) {
-                $this->decir($socket, $tts, self::PASO_A_PERSONA, $voz, $conversacion, true);
-            }
-            $conversacion->escalated = true;
-            $conversacion->transferred_at = now();
-        }
-
-        $colgado = $socket->colgado() || $colgar;
-        $conversacion->ended_at = now();
-        $conversacion->duration = time() - $inicio;
-        $conversacion->status   = $colgado ? 'completed' : 'transferred';
-        $conversacion->save();
 
         // Primero se suelta la llamada (sigue a la cola sin esperar, o se cuelga si se despidió)
         // y la línea; luego el análisis.
@@ -504,13 +698,32 @@ class BotVozEscucharCommand extends Command
         }
         flock($linea, LOCK_UN);
         fclose($linea);
+        $this->lineaLibre();
 
-        $this->log("{$uuid}: termina — {$conversacion->status}" . ($colgar ? ' (se despidió y colgó)' : '') . ", {$turno} turnos, $" . number_format((float) $conversacion->cost_usd, 6));
+        $this->log(self::idCorto($uuid) . ": termina — {$conversacion->status}" . ($colgar ? ' (se despidió y colgó)' : '') . ", {$turno} turnos, $" . number_format((float) $conversacion->cost_usd, 6));
 
         try {
-            $cerebro->analizar($conversacion);
+            // Resuelta solo si se despidió y colgó ella (12-dic): no lo decide la IA del análisis.
+            $cerebro->analizar($conversacion, $colgar);
         } catch (\Throwable $e) {
-            $this->log("{$uuid}: no se pudo analizar: {$e->getMessage()}", 'warning');
+            $this->log(self::idCorto($uuid) . ': no se pudo analizar: ' . ErrorSinDatos::texto($e), 'warning');
+        }
+    }
+
+    /** Lo que corre en el proceso de la llamada: atenderla y, pase lo que pase, soltar la conexión. */
+    protected function atenderEnEsteProceso($conn, string $peer): void
+    {
+        try {
+            $this->atenderLlamada($conn, $peer);
+        } catch (\Throwable $e) {
+            // Sin el mensaje (12-dic): el de un error de la base trae el SQL con sus valores (número,
+            // nombre, lo que se dijo). Queda el tipo de falla, la clase y dónde pasó.
+            $this->log("ERROR en llamada {$peer}: " . ErrorSinDatos::texto($e), 'error');
+        } finally {
+            // Si quedó abierta (declinó, falló o tronó), se suelta para que siga a la cola: un
+            // fclose() sin más, con audio llegando, colgaba la llamada (9-dic). Si atenderLlamada()
+            // ya la cerró, no hace nada.
+            AudioSocketServer::soltarConexion($conn);
         }
     }
 
@@ -542,8 +755,12 @@ class BotVozEscucharCommand extends Command
         }
 
         $fondo = $socket->reproducirDeFondo(null);
-        $audio = $cacheable ? $tts->sintetizarCacheado($texto, $voz) : $tts->sintetizar($texto, $voz);
-        $socket->detenerFondo($fondo);
+        try {
+            $audio = $cacheable ? $tts->sintetizarCacheado($texto, $voz) : $tts->sintetizar($texto, $voz);
+        } finally {
+            // 12-dic: también si la voz truena; si no, el silencio seguía sonando sobre la llamada.
+            $socket->detenerFondo($fondo);
+        }
 
         if (! ($audio['success'] ?? false)) {
             $this->log('La voz falló: ' . ($audio['error'] ?? '?'), 'warning');
@@ -567,12 +784,28 @@ class BotVozEscucharCommand extends Command
         $conversacion->save();
     }
 
+    /**
+     * La llamada en el log: solo la parte al azar del UUID. El resto lleva el número de quien llama
+     * (lo arma el plan de marcado para que la asistente lo sepa) y se habría visto completo.
+     */
+    public static function idCorto(string $uuid): string
+    {
+        return substr(str_replace('-', '', $uuid), 0, 12);
+    }
+
+    /** Para el log basta saber los últimos 4 dígitos. */
+    public static function oculto(string $numero): string
+    {
+        return str_repeat('•', max(0, strlen($numero) - 4)) . substr($numero, -4);
+    }
+
     private function log(string $message, string $level = 'info'): void
     {
         $pid = function_exists('posix_getpid') ? posix_getpid() : getmypid();
         $this->line('[' . now()->format('Y-m-d H:i:s') . "] [{$pid}] {$message}");
         try {
-            Log::build(['driver' => 'single', 'path' => storage_path(self::LOG_CHANNEL_PATH)])->{$level}($message);
+            // Un archivo por día y 14 días (11-dic, auditoría): antes era uno solo que crecía para siempre.
+            Log::build(['driver' => 'daily', 'path' => storage_path(self::LOG_CHANNEL_PATH), 'days' => 14])->{$level}($message);
         } catch (\Throwable) {
             Log::{$level}('[megavoz-bot-voz] ' . $message);
         }

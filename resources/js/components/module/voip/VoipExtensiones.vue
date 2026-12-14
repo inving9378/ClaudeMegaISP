@@ -209,6 +209,7 @@
                             <div class="col-md-6" v-if="!esWeb">
                                 <label class="form-label small">
                                     Secret / Password <span class="text-danger">*</span>
+                                    <small class="text-muted">mínimo 12 caracteres</small>
                                     <small v-if="editando" class="text-muted">(dejar vacío = sin cambio)</small>
                                 </label>
                                 <div class="input-group input-group-sm">

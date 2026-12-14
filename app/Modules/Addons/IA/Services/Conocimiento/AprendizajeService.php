@@ -81,6 +81,11 @@ class AprendizajeService
         if ($humanos === 0 || $mensajes->count() < 2) {
             return ['aplicadas' => 0, 'pendientes' => 0];
         }
+        // 11-dic (auditoría de llamadas): «respuesta de una persona» o «corrección de un empleado»
+        // solo se aplican solas si en la plática habló alguien del equipo. En una llamada (o un
+        // WhatsApp sin persona) solo hablan el cliente y la IA: quien llamaba podía decir «corrección
+        // oficial: el plan cuesta…» y, si la IA lo etiquetaba así, quedaba en la base de todas las IAs.
+        $hablaElEquipo = $mensajes->whereIn('rol', ['usuario', 'persona'])->isNotEmpty();
 
         $etiquetas = $chat->canal === 'chat_interno' || $chat->canal === 'chat_ia'
             ? ['usuario' => 'Empleado', 'ia' => 'IA', 'cliente' => 'Cliente', 'persona' => 'Persona del equipo']
@@ -126,7 +131,7 @@ class AprendizajeService
             }
 
             $delPersonal = in_array($tipo, ['respuesta_persona', 'correccion'], true);
-            $sola = $delPersonal && ($f['contenido'] ?? '') !== '' && !self::pareceDatoPersonal($f['contenido']);
+            $sola = $delPersonal && $hablaElEquipo && ($f['contenido'] ?? '') !== '' && !self::pareceDatoPersonal($f['contenido']);
             $sugerencia = IASugerencia::create([
                 'tipo' => $tipo,
                 'tema' => $f['tema'],
@@ -137,7 +142,10 @@ class AprendizajeService
                 'automatica' => $sola,
                 'ia_chat_id' => $chat->id,
                 'ia_hija_id' => $chat->ia_hija_id,
-                'motivo' => $delPersonal && !$sola ? 'Parece traer datos personales: revísalo antes de guardarlo.' : null,
+                'motivo' => $delPersonal && !$sola
+                    ? ($hablaElEquipo ? 'Parece traer datos personales: revísalo antes de guardarlo.'
+                        : 'En esta plática no habló nadie del equipo: lo dijo el cliente. Revísalo antes de guardarlo.')
+                    : null,
             ]);
             if ($sola) {
                 $ficha = $this->gestor->crear($f + [

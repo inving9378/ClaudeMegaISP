@@ -65,7 +65,9 @@ class GeneradorGuias
     public function generar(string $slug, bool $forzar = false): array
     {
         $material = $this->material($slug);
-        $huella = sha1(self::VERSION_PROMPT . json_encode($material));
+        // Con un tope propio del módulo, el tope entra en la huella (cambiarlo regenera solo esa guía).
+        $propio = $this->config['max_caracteres_guia_por_modulo'][$slug] ?? null;
+        $huella = sha1(self::VERSION_PROMPT . json_encode($material) . ($propio !== null ? "|tope {$propio}" : ''));
         $archivo = $this->carpeta() . "/{$slug}.md";
         if (!$forzar && is_file($archivo) && str_contains((string) file_get_contents($archivo), "huella {$huella}")) {
             return ['estado' => 'igual', 'detalle' => 'sin cambios en su material'];
@@ -78,7 +80,7 @@ class GeneradorGuias
         for ($intento = 1; $intento <= 2; $intento++) {
             // 8000: los modelos que razonan antes de responder gastan parte del tope en eso; con 2500 la
             // guía llegaba cortada a media frase (2026-11-10, Talento con claude-sonnet-5-5).
-            $r = IA::enviar($clave, $prompt, [], $this->system(), [], ['max_tokens' => 8000]);
+            $r = IA::enviar($clave, $prompt, [], $this->system($slug), [], ['max_tokens' => 8000]);
             if (($r['fin'] ?? null) === 'max_tokens') {
                 $guia = null;   // cortada: nunca se escribe una guía a medias
                 continue;
@@ -151,9 +153,18 @@ class GeneradorGuias
         return $this->formularios ??= $this->fuentes->formularios();
     }
 
-    private function system(): string
+    /**
+     * Largo máximo de la guía de un módulo: el suyo (entrenamiento.json → max_caracteres_guia_por_modulo) o el de
+     * todas. 14-dic: VoIP ya no cabía en 5000 y cada regeneración dejaba fuera algo distinto.
+     */
+    public static function tope(array $config, string $slug): int
     {
-        $max = $this->config['max_caracteres_guia'] ?? 5000;
+        return (int) ($config['max_caracteres_guia_por_modulo'][$slug] ?? $config['max_caracteres_guia'] ?? 5000);
+    }
+
+    private function system(string $slug): string
+    {
+        $max = self::tope($this->config, $slug);
 
         return <<<TXT
 Escribes la guía interna de JARVIS, el asistente del sistema MegaISP de Meganet (proveedor de internet en México).

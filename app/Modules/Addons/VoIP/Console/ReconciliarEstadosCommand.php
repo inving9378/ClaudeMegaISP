@@ -3,6 +3,7 @@
 namespace App\Modules\Addons\VoIP\Console;
 
 use App\Modules\Addons\VoIP\Models\Extension;
+use App\Modules\Addons\VoIP\Services\AsteriskProvisioningService;
 use App\Modules\Addons\VoIP\Services\LiberadorExtensiones;
 use Illuminate\Console\Command;
 
@@ -14,22 +15,28 @@ use Illuminate\Console\Command;
  * al momento; esto atrapa lo que se le haya escapado (Asterisk sin responder, cambios por script, restore
  * de la base, o lo de antes de que existiera esta regla). Una extensión en llamada se deja para la vuelta
  * siguiente.
+ *
+ * Desde el 12-dic (decisión de Irving) también deja cada cola con los miembros que tiene su grupo en
+ * MegaISP (AsteriskProvisioningService::reconciliarColas): en dev la cola llegó a timbrarle a extensiones
+ * que ya no existían y no a las de ahora. Solo toca las colas que no están al día.
  */
 class ReconciliarEstadosCommand extends Command
 {
     protected $signature = 'voip:reconciliar-estados {--dry-run : Muestra cambios sin aplicarlos}';
-    protected $description = 'Libera las extensiones de usuarios bloqueados, inactivos o eliminados';
+    protected $description = 'Libera las extensiones de usuarios bloqueados, inactivos o eliminados y pone las colas al día';
 
     private bool $dry;
     private int $fixes    = 0;
     private int $reportes = 0;
+    private int $colas    = 0;
 
-    public function handle(LiberadorExtensiones $liberador): int
+    public function handle(LiberadorExtensiones $liberador, AsteriskProvisioningService $provisionador): int
     {
         $this->dry = (bool) $this->option('dry-run');
         // La instancia del comando se reusa en el mismo proceso (Artisan::call): los contadores, desde cero.
         $this->fixes = 0;
         $this->reportes = 0;
+        $this->colas = 0;
 
         $this->info($this->dry
             ? 'Modo DRY-RUN: sin cambios en la base ni en Asterisk'
@@ -78,12 +85,37 @@ class ReconciliarEstadosCommand extends Command
             }
         }
 
-        $this->info('Resumen: ' . $this->fixes . ($this->dry ? ' por liberar' : ' liberada(s)') . ", {$this->reportes} para revisar a mano.");
-        if ($this->dry && $this->fixes > 0) {
+        // Después de liberar: así la cola ya ve lo que cambió.
+        $this->colas($provisionador);
+
+        $this->info('Resumen: ' . $this->fixes . ($this->dry ? ' por liberar' : ' liberada(s)') . ", {$this->reportes} para revisar a mano, "
+            . $this->colas . ($this->dry ? ' cola(s) por poner al día.' : ' cola(s) puesta(s) al día.'));
+        if ($this->dry && ($this->fixes > 0 || $this->colas > 0)) {
             $this->warn('Modo dry-run: corre sin --dry-run para aplicar los cambios.');
         }
 
         return Command::SUCCESS;
+    }
+
+    /** Las colas con los miembros de MegaISP. Sin central (o sin poder leerla) solo se avisa. */
+    private function colas(AsteriskProvisioningService $provisionador): void
+    {
+        try {
+            $r = $provisionador->reconciliarColas(! $this->dry);
+        } catch (\Throwable $e) {
+            $this->warn('  Colas: no se pudieron revisar (' . $e->getMessage() . ').');
+
+            return;
+        }
+
+        foreach ($r['corregidas'] as $nombre) {
+            $this->warn("  Cola «{$nombre}»: " . ($this->dry ? 'sus miembros en Asterisk no son los de MegaISP; se pondrían.' : 'se pusieron en Asterisk los miembros de MegaISP.'));
+            $this->colas++;
+        }
+        foreach ($r['fallas'] as $falla) {
+            $this->error("  Cola {$falla}");
+        }
+        $this->line("  Colas revisadas: {$r['revisadas']}.");
     }
 
     private function enLlamada(Extension $ext, array $canalesActivos): bool

@@ -3,6 +3,7 @@
 namespace App\Modules\Addons\VoIP\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Modules\Addons\VoIP\Models\GrupoTimbrado;
 use App\Modules\Addons\VoIP\Models\Troncal;
 use App\Modules\Addons\VoIP\Services\AsteriskProvisioningService;
 use App\Modules\Addons\VoIP\Services\DialplanGeneratorService;
@@ -180,26 +181,119 @@ class TroncalController extends Controller
             // Una troncal «con usuario y contraseña» sin ellos se guardaba y nunca registraba.
             'usuario'           => ['nullable', 'required_if:tipo,registro', 'string', 'max:100', 'regex:/^[A-Za-z0-9._\-+*#!~%&=@]+$/'],
             'secret'            => 'nullable|required_if:tipo,registro|string|min:4',
-            'contexto'          => ['nullable', 'string', 'max:100', function ($campo, $valor, $falla) {
-                if (! Troncal::contextoPermitido($valor)) {
-                    $falla('Las llamadas de la calle solo pueden ir a «from-trunk», «' . config('voip.trunk_context', 'from-servnet')
-                        . '» o un grupo (grupo-N). Para mandarlas a un grupo, mejor elige el grupo de entrada.');
-                }
-            }],
+            'contexto'          => ['nullable', 'string', 'max:100', $this->reglaContexto()],
             'did'               => 'nullable|string|max:50',
-            'grupo_entrante_id' => 'nullable|integer|exists:voip_grupos_timbrado,id',
+            // 14-dic: una troncal «Solo salientes» no recibe llamadas: no tiene grupo de entrada (ver sinGrupoSiSoloSale).
+            'grupo_entrante_id' => ['exclude_if:direccion,saliente', 'nullable', 'bail', 'integer', 'exists:voip_grupos_timbrado,id', $this->reglaGrupoActivo()],
             'codecs'            => 'nullable|string|max:100',
             'transporte'        => 'nullable|string|max:100',
             'activo'            => 'nullable|boolean',
         ], self::MENSAJES);
 
-        $troncal = Troncal::create($data);
+        $troncal = Troncal::create(self::sinGrupoSiSoloSale(self::sinVacios($data)));
         $this->generarDialplan();
 
         // fresh() dentro de aplicar(): con los valores por omisión de la base (contexto, transporte…).
         $asterisk = $troncal->fresh()->activo ? $this->aplicar($troncal) : null;
 
         return $this->respuesta($troncal, $asterisk, 201);
+    }
+
+    /**
+     * 12-dic: solo un grupo activo recibe las llamadas de una troncal. Un grupo apagado no está en el plan
+     * de marcado (sus llamadas caían al primer grupo activo sin que nadie lo supiera). Al editar, el grupo
+     * que la troncal ya tenía se deja pasar aunque esté apagado (datos de antes de esta regla): así no se
+     * traba otro cambio urgente, y el plan ya manda esas llamadas al primer grupo activo.
+     */
+    private function reglaGrupoActivo(?Troncal $troncal = null): \Closure
+    {
+        return function (string $campo, $valor, \Closure $falla) use ($troncal) {
+            if ($troncal && (int) $troncal->grupo_entrante_id === (int) $valor && self::respetaLoQueYaTenia($troncal)) {
+                return;
+            }
+            if (! GrupoTimbrado::whereKey($valor)->where('activo', true)->exists()) {
+                $falla('Ese grupo está apagado: solo un grupo activo puede recibir las llamadas de una troncal. '
+                    . 'Préndelo en VoIP → Grupos de timbrado o elige otro.');
+            }
+        };
+    }
+
+    /** El valor de siempre (el de la base) de cada dato técnico de una troncal. */
+    private const POR_OMISION = ['puerto' => 5060, 'contexto' => 'from-trunk', 'codecs' => 'ulaw,alaw', 'transporte' => 'transport-udp'];
+
+    /**
+     * Revisión 4 (14-dic): un dato técnico que se deja vacío toma su valor de siempre, y «activo» vacío no se toca
+     * (al crear queda activa, como en la base). Antes el vacío llegaba como null a una columna que no lo acepta y
+     * guardar daba error 500 (la pantalla deja borrar el puerto y las opciones técnicas).
+     */
+    private static function sinVacios(array $data): array
+    {
+        foreach (self::POR_OMISION as $campo => $valor) {
+            if (array_key_exists($campo, $data) && $data[$campo] === null) {
+                $data[$campo] = $valor;
+            }
+        }
+        if (array_key_exists('activo', $data) && $data['activo'] === null) {
+            unset($data['activo']);
+        }
+
+        return $data;
+    }
+
+    /**
+     * Una troncal «Solo salientes» no recibe llamadas: no guarda grupo de entrada (14-dic). El formulario
+     * mandaba el que tenía escondido: ese grupo no estaba protegido (se podía apagar o borrar) y, si se
+     * borraba, editar la troncal fallaba en un campo que no se ve. Las que ya lo tenían guardado lo pierden
+     * al guardarse; mientras, reglaGrupoActivo no las deja volver a recibir con un grupo apagado. Si una
+     * «Solo salientes» pasa a recibir sin mandar grupo (JARVIS o una petición sin el campo), tampoco se queda
+     * con el escondido: sus llamadas van a from-trunk (el primer grupo activo).
+     */
+    private static function sinGrupoSiSoloSale(array $data, ?Troncal $antes = null): array
+    {
+        if (($data['direccion'] ?? null) === 'saliente'
+            || ($antes?->direccion === 'saliente' && ! array_key_exists('grupo_entrante_id', $data))) {
+            $data['grupo_entrante_id'] = null;
+        }
+
+        return $data;
+    }
+
+    /**
+     * ¿Se deja pasar el grupo que la troncal ya tenía aunque esté apagado? Sí, salvo cuando una troncal «Solo
+     * salientes» pasa a recibir llamadas (revisión 2, 12-dic): su grupo escondido no estaba protegido (se pudo
+     * apagar o borrar sin aviso) y, sin esto, volvía a recibir con un grupo apagado sin que nadie lo eligiera.
+     */
+    private static function respetaLoQueYaTenia(Troncal $troncal): bool
+    {
+        return $troncal->direccion !== 'saliente' || request()->input('direccion') === 'saliente';
+    }
+
+    /**
+     * A dónde manda sus llamadas una troncal sin grupo de entrada: «from-trunk», el de la línea de Campañas
+     * o un grupo (Troncal::contextoPermitido). 12-dic: un «grupo-N» tiene que ser un grupo activo, igual que
+     * el grupo de entrada (reglaGrupoActivo). Antes se aceptaba uno apagado o que ya no existía: las llamadas
+     * caían calladas al primer grupo activo y ese grupo ya no se podía borrar. Al editar, el que la troncal
+     * ya tenía se deja pasar (datos de antes de esta regla), como en reglaGrupoActivo.
+     */
+    private function reglaContexto(?Troncal $troncal = null): \Closure
+    {
+        return function (string $campo, $valor, \Closure $falla) use ($troncal) {
+            $contexto = trim((string) $valor);
+            if (! Troncal::contextoPermitido($contexto)) {
+                $falla('Las llamadas de la calle solo pueden ir a «from-trunk», «' . config('voip.trunk_context', 'from-servnet')
+                    . '» o un grupo (grupo-N). Para mandarlas a un grupo, mejor elige el grupo de entrada.');
+
+                return;
+            }
+            if (! preg_match('/^grupo-(\d+)$/D', $contexto, $m)
+                || ($troncal && trim((string) $troncal->contexto) === $contexto && self::respetaLoQueYaTenia($troncal))) {
+                return;
+            }
+            if (! GrupoTimbrado::whereKey((int) $m[1])->where('activo', true)->exists()) {
+                $falla("«{$contexto}» no es un grupo activo (está apagado o ya no existe): solo un grupo activo puede recibir "
+                    . 'las llamadas de una troncal. Préndelo en VoIP → Grupos de timbrado o, mejor, elige el grupo de entrada.');
+            }
+        };
     }
 
     public function update(Request $request, Troncal $troncal): JsonResponse
@@ -226,14 +320,9 @@ class TroncalController extends Controller
                 'nullable', 'string', 'min:4',
                 \Illuminate\Validation\Rule::requiredIf(fn () => $request->input('tipo') === 'registro' && empty($troncal->getAttributes()['secret'] ?? null)),
             ],
-            'contexto'          => ['nullable', 'string', 'max:100', function ($campo, $valor, $falla) {
-                if (! Troncal::contextoPermitido($valor)) {
-                    $falla('Las llamadas de la calle solo pueden ir a «from-trunk», «' . config('voip.trunk_context', 'from-servnet')
-                        . '» o un grupo (grupo-N). Para mandarlas a un grupo, mejor elige el grupo de entrada.');
-                }
-            }],
+            'contexto'          => ['nullable', 'string', 'max:100', $this->reglaContexto($troncal)],
             'did'               => 'nullable|string|max:50',
-            'grupo_entrante_id' => 'nullable|integer|exists:voip_grupos_timbrado,id',
+            'grupo_entrante_id' => ['exclude_if:direccion,saliente', 'nullable', 'bail', 'integer', 'exists:voip_grupos_timbrado,id', $this->reglaGrupoActivo($troncal)],
             'codecs'            => 'nullable|string|max:100',
             'transporte'        => 'nullable|string|max:100',
             'activo'            => 'nullable|boolean',
@@ -243,6 +332,8 @@ class TroncalController extends Controller
         if (empty($data['secret'])) {
             unset($data['secret']);
         }
+
+        $data = self::sinVacios($data);
 
         // Detectar cambios en campos que afectan Asterisk (ANTES de update, pues update() sincroniza originals)
         $asteriskKeys   = ['host', 'puerto', 'usuario', 'tipo', 'codecs', 'transporte'];
@@ -257,7 +348,7 @@ class TroncalController extends Controller
         }
 
         $estabaActiva = (bool) $troncal->activo;
-        $troncal->update($data);
+        $troncal->update(self::sinGrupoSiSoloSale($data, $troncal));
         $this->generarDialplan();
 
         // Se toca Asterisk si cambió algo que él usa, si se prendió o apagó, o si la troncal

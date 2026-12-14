@@ -103,6 +103,7 @@
         { "method": "GET",    "path": "/cobranza/sandbox/llamadas",       "description": "Últimas llamadas de prueba del Sandbox con su resultado y grabación", "scope": "cobranza.manage", "permission": "cobranza.manage" },
         { "method": "GET",    "path": "/cobranza/voip/configuracion",     "description": "Configuración VoIP",    "scope": "cobranza.configure", "permission": "cobranza.configure" },
         { "method": "POST",   "path": "/cobranza/voip/configuracion",     "description": "Guardar VoIP",          "scope": "cobranza.configure", "permission": "cobranza.configure" },
+        { "method": "POST",   "path": "/cobranza/voip/linea",             "description": "Activar o desactivar la línea de Campañas en Asterisk", "scope": "cobranza.configure", "permission": "cobranza.configure" },
         { "method": "GET",    "path": "/cobranza/voip/test",              "description": "Probar conexión AMI",   "scope": "cobranza.configure", "permission": "cobranza.configure" },
         { "method": "POST",   "path": "/cobranza/campanas/{id}/activar-por-zona", "description": "Activa aviso/anuncio/corte por distrito/zona/caja", "scope": "cobranza.manage", "permission": "cobranza.manage" },
         { "method": "GET",    "path": "/cobranza/zonas/distritos",        "description": "Lista distritos",       "scope": "cobranza.view",      "permission": "cobranza.view" }

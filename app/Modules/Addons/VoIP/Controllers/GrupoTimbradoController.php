@@ -5,11 +5,14 @@ namespace App\Modules\Addons\VoIP\Controllers;
 use App\Http\Controllers\Controller;
 use App\Modules\Addons\VoIP\Models\Extension;
 use App\Modules\Addons\VoIP\Models\GrupoTimbrado;
+use App\Modules\Addons\VoIP\Models\Troncal;
 use App\Modules\Addons\VoIP\Services\AsteriskProvisioningService;
 use App\Modules\Addons\VoIP\Services\DialplanGeneratorService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 
 class GrupoTimbradoController extends Controller
 {
@@ -77,6 +80,25 @@ class GrupoTimbradoController extends Controller
         );
     }
 
+    /**
+     * Revisión 4 (14-dic): «Tiempo de timbre» vacío toma el de siempre (20 s, el de la base); estrategia, cola, «si
+     * nadie contesta» y activo vacíos no se tocan (al crear, los de la base). Antes el vacío llegaba como null a una
+     * columna que no lo acepta y guardar daba error 500.
+     */
+    private static function sinVacios(array $data): array
+    {
+        if (array_key_exists('ring_time', $data) && $data['ring_time'] === null) {
+            $data['ring_time'] = 20;
+        }
+        foreach (['estrategia', 'es_cola', 'destino_fallback', 'activo'] as $campo) {
+            if (array_key_exists($campo, $data) && $data[$campo] === null) {
+                unset($data[$campo]);
+            }
+        }
+
+        return $data;
+    }
+
     public function store(Request $request): JsonResponse
     {
         if (! auth()->user()?->can('voip.grupos.create')) {
@@ -95,7 +117,7 @@ class GrupoTimbradoController extends Controller
             'miembros.*.orden' => 'nullable|integer|min:0',
         ]);
 
-        $grupo = GrupoTimbrado::create($data);
+        $grupo = GrupoTimbrado::create(self::sinVacios($data));
         $this->sincronizarMiembros($grupo, $data['miembros'] ?? []);
         $this->sincronizarCola($grupo);
         $this->generarDialplan();
@@ -121,6 +143,14 @@ class GrupoTimbradoController extends Controller
             'miembros.*.orden' => 'nullable|integer|min:0',
         ]);
 
+        $data = self::sinVacios($data);
+
+        // Apagar el grupo de entrada de una troncal dejaba sus llamadas sin a dónde ir (12-dic).
+        if ($grupoTimbrado->activo && array_key_exists('activo', $data) && ! $data['activo']
+            && ($aviso = $this->recibeLlamadasDeTroncal($grupoTimbrado))) {
+            return response()->json(['message' => $aviso, 'errors' => ['activo' => [$aviso]]], 422);
+        }
+
         $eraCola = $grupoTimbrado->es_cola;
         $grupoTimbrado->update($data);
         $this->sincronizarMiembros($grupoTimbrado, $data['miembros'] ?? []);
@@ -136,6 +166,11 @@ class GrupoTimbradoController extends Controller
             return response()->json(['error' => 'Forbidden'], 403);
         }
 
+        // Borrar el grupo de entrada de una troncal dejaba sus llamadas sin a dónde ir (12-dic).
+        if ($aviso = $this->recibeLlamadasDeTroncal($grupoTimbrado)) {
+            return response()->json(['error' => $aviso, 'message' => $aviso], 422);
+        }
+
         if ($grupoTimbrado->es_cola) {
             try {
                 $this->provisioner->desprovisionarCola($grupoTimbrado);
@@ -149,6 +184,38 @@ class GrupoTimbradoController extends Controller
         $this->generarDialplan();
 
         return response()->json(['ok' => true]);
+    }
+
+    /**
+     * Si el grupo recibe las llamadas de una troncal (es su grupo de entrada, o la troncal sin grupo de
+     * entrada manda a «grupo-N») o de la línea de Campañas (su grupo en Config. VoIP), lo que se le dice
+     * a quien lo quiere borrar o apagar; null si ninguna.
+     *
+     * Una troncal «Solo salientes» no cuenta (revisión del 12-dic): la pantalla le esconde el grupo de entrada
+     * y el 422 mandaba a cambiar un campo que no se ve. Si aun así le entrara una llamada no se pierde: con el
+     * grupo apagado el plan la pasa al primer grupo activo, y al borrarlo la troncal lo suelta (nullOnDelete)
+     * y va a from-trunk (Troncal::contextoEntrante).
+     */
+    private function recibeLlamadasDeTroncal(GrupoTimbrado $grupo): ?string
+    {
+        $troncal = Troncal::where('direccion', '!=', 'saliente')
+            ->where(fn ($q) => $q->where('grupo_entrante_id', $grupo->id)
+                ->orWhere(fn ($q) => $q->whereNull('grupo_entrante_id')->where('contexto', "grupo-{$grupo->id}")))
+            ->orderBy('id')
+            ->first();
+
+        if ($troncal) {
+            return "Este grupo recibe las llamadas de la troncal «{$troncal->nombre}». Cambia primero su grupo de entrada en VoIP → Troncales.";
+        }
+
+        // La línea de Campañas: la misma fila que lee el plan de marcado (DialplanGeneratorService::contextosCampanas).
+        $campanas = Schema::hasTable('voip_configuracion') && Schema::hasColumn('voip_configuracion', 'grupo_entrante_id')
+            ? DB::table('voip_configuracion')->orderBy('id')->value('grupo_entrante_id')
+            : null;
+
+        return (int) $campanas === (int) $grupo->id
+            ? 'Este grupo recibe las llamadas de la línea de Campañas. Cambia primero su grupo en Campañas/Blaster → Config. VoIP («Llamadas que entran»).'
+            : null;
     }
 
     /**

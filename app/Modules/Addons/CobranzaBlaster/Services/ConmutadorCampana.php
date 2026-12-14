@@ -342,8 +342,10 @@ class ConmutadorCampana
     public static function siNadieContesta(?string $respaldo): string
     {
         return match ($respaldo) {
-            'repetir' => 'vuelve a timbrar al grupo',
-            'buzon'   => 'va al buzón de voz',
+            // Como mucho 3 vueltas más (DialplanGeneratorService::VUELTAS_REPETIR); luego regresa a las opciones.
+            'repetir' => 'vuelve a timbrar al grupo hasta 3 veces más y luego regresa a las opciones',
+            // No hay buzones (12-dic): se le pide dejar un mensaje y queda en la grabación de la llamada.
+            'buzon'   => 'le pide dejar un mensaje, que queda en la grabación de la llamada',
             default   => 'cuelga',
         };
     }

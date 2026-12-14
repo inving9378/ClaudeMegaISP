@@ -107,6 +107,70 @@ class PruebaLineaCampanasTest extends TestCase
         $this->assertStringContainsString('troncal «Prueba»', $r['pasos'][3]['detalle']);
     }
 
+    /** La línea por IP (14-dic) como la deja «Guardar y aplicar»: el endpoint sin outbound_auth. */
+    private static function centralPorIp(bool $conCuenta = false): array
+    {
+        $central = self::central();
+        $central['pjsip show endpoint servnet'] = " Endpoint:  servnet                                              Not in use    0 of inf\n        Aor:  servnet-aor   1\n"
+            . " ParameterName                      : ParameterValue\n ==========================================================\n"
+            . " allow                              : (ulaw)\n outbound_auth                      : " . ($conCuenta ? 'servnet-auth' : '') . "\n outbound_proxy                     : \n";
+
+        return $central;
+    }
+
+    /** Pedido de Irving (14-dic): la línea de Blaster es aparte y sin contraseña; sale por la IP privada con NAT. */
+    public function test_por_ip_no_pide_registro_y_dice_que_se_confirma_llamando(): void
+    {
+        $asterisk = self::asterisk(self::centralPorIp());
+        $prueba = new PruebaLineaCampanas($asterisk, fn () => ['10.0.0.5'], fn () => ['codigo' => 200, 'texto' => 'Keepalive', 'ms' => 2], fn () => []);
+
+        $r = $prueba->probar('sip.proveedor.test', 5060, 'cuenta-sin-clave', porIp: true);
+
+        $this->assertTrue($r['listo']);
+        $this->assertTrue($r['registrado'], 'la pantalla la pinta en verde');
+        $this->assertSame('Lista para llamar por IP', $r['titulo']);
+        $this->assertStringContainsString('Sandbox', $r['texto']);
+        $this->assertSame(['servidor' => true, 'contesta' => true, 'central' => true, 'cuenta' => null], self::pasos($r),
+            'que el proveedor acepte la IP no se da por probado');
+        $this->assertSame('Entra por IP', $r['pasos'][3]['titulo']);
+        $this->assertNotContains('pjsip show registrations', $asterisk->pedidos, 'por IP no se busca registro');
+        $this->assertStringContainsString('sin cuenta (por IP)', $r['output']);
+    }
+
+    public function test_por_ip_con_la_linea_aun_con_cuenta_pide_aplicar(): void
+    {
+        $r = self::prueba(self::centralPorIp(conCuenta: true))->probar('sip.proveedor.test', 5060, '', porIp: true);
+
+        $this->assertFalse($r['listo']);
+        $this->assertFalse(self::pasos($r)['central']);
+        $this->assertStringContainsString('Guardar y aplicar', $r['texto']);
+    }
+
+    public function test_por_ip_sigue_pidiendo_que_servnet_conteste(): void
+    {
+        $r = self::prueba(self::centralPorIp(), ping: null)->probar('sip.proveedor.test', 5060, '', porIp: true);
+
+        $this->assertFalse($r['listo']);
+        $this->assertSame('No va a poder llamar', $r['titulo']);
+        $this->assertFalse(self::pasos($r)['contesta']);
+    }
+
+    public function test_por_ip_con_asterisk_caido_no_esta_lista(): void
+    {
+        $r = self::prueba(self::centralPorIp(), caido: true)->probar('sip.proveedor.test', 5060, '', porIp: true);
+
+        $this->assertFalse($r['listo']);
+        $this->assertFalse(self::pasos($r)['central']);
+    }
+
+    /** Con usuario y contraseña, una cuenta que no se registra sugiere la opción por IP. */
+    public function test_cuenta_sin_registrar_sugiere_por_ip(): void
+    {
+        $r = self::prueba(self::central(lineaUsuario: 'cuenta-sin-registro'))->probar('sip.proveedor.test', 5060, 'cuenta-sin-registro');
+
+        $this->assertStringContainsString('«Por IP, sin contraseña»', $r['texto']);
+    }
+
     /** El caso del 11-dic: «sip-proxy-02.serv.net.» (sin el «mx») salía «Registrada con Servnet». */
     public function test_servidor_que_no_existe_no_pasa(): void
     {
@@ -169,7 +233,7 @@ class PruebaLineaCampanasTest extends TestCase
         $r = self::prueba(self::central('Rejected'))->probar('sip.proveedor.test', 5060, self::USUARIO);
 
         $this->assertFalse($r['registrado']);
-        $this->assertSame('Servnet rechazó la cuenta', $r['pasos'][3]['titulo']);
+        $this->assertSame('El proveedor rechazó la cuenta', $r['pasos'][3]['titulo']);
     }
 
     public function test_cuenta_registrandose_pide_esperar(): void

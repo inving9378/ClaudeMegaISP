@@ -64,12 +64,13 @@ class GrupoRespaldoRepetirTest extends TestCase
             $pasos = $this->pasos($this->contexto('repetir', ['1001', '1002'], $estrategia));
 
             $this->assertSame('Set(GRUPO_INICIO=${EPOCH})', $pasos[0], 'la hora de la vuelta, antes de timbrar');
+            $repite = array_search('Goto(grupo-7,s,1)', $pasos, true);
             $this->assertSame([
                 "GotoIf(\$[\${EPOCH} - \${GRUPO_INICIO} >= {$pausa}]?grupo-7,s,1)",
                 'Ringing()',
                 "Wait({$pausa})",
                 'Goto(grupo-7,s,1)',
-            ], array_slice($pasos, -4), $estrategia);
+            ], array_slice($pasos, $repite - 3, 4), $estrategia);
             $this->assertLessThan(array_search('Ringing()', $pasos), max(array_keys(array_filter($pasos, fn ($p) => str_starts_with($p, 'Dial(')))));
         }
     }
@@ -77,12 +78,66 @@ class GrupoRespaldoRepetirTest extends TestCase
     public function test_sin_miembros_siempre_espera(): void
     {
         $pausa = DialplanGeneratorService::PAUSA_REPETIR;
-        $this->assertSame(['Ringing()', "Wait({$pausa})", 'Goto(grupo-7,s,1)'], $this->pasos($this->contexto('repetir', [])));
+        $pasos = $this->pasos($this->contexto('repetir', []));
+        $this->assertSame(['Ringing()', "Wait({$pausa})", 'Goto(grupo-7,s,1)'], array_slice($pasos, 2, 3));
+        $this->assertStringNotContainsString('GRUPO_INICIO', implode("\n", $pasos), 'sin miembros no hay hora de vuelta');
+    }
+
+    /**
+     * 12-dic (decisión de Irving): «volver a timbrar» repetía para siempre. Ahora como mucho
+     * VUELTAS_REPETIR vueltas de más por llamada; luego se le dice que nadie puede atenderle y, si es
+     * de Campañas, vuelve a las opciones; si no, se cuelga. Con y sin miembros, y en la cola.
+     */
+    public function test_vuelve_a_timbrar_como_mucho_tres_veces_y_luego_avisa(): void
+    {
+        $this->assertSame(3, DialplanGeneratorService::VUELTAS_REPETIR);
+
+        foreach (['con miembros' => ['1001', '1002'], 'sin miembros' => []] as $caso => $miembros) {
+            $pasos = $this->pasos($this->contexto('repetir', $miembros));
+            $cuenta = array_search('Set(GRUPO_VUELTAS=$[0${GRUPO_VUELTAS} + 1])', $pasos, true);
+            $this->assertNotFalse($cuenta, "{$caso}: cuenta las vueltas (vacía = 0)");
+            $this->assertSame('GotoIf($[${GRUPO_VUELTAS} > 3]?nadie)', $pasos[$cuenta + 1], $caso);
+            $repite = array_search('Goto(grupo-7,s,1)', $pasos, true);
+            $this->assertGreaterThan($cuenta + 1, $repite, "{$caso}: se cuenta antes de volver a timbrar");
+
+            // Lo que sigue a la última vuelta: el aviso y, de Campañas, de vuelta a las opciones.
+            $this->assertSame([
+                'NoOp(Grupo 7: nadie contestó en 3 vueltas más)',
+                'Set(AVISO_NADIE=${IF($["${COB_NADIE}" = ""]?vm-nobodyavail:${CUT(COB_NADIE,.,1)})})',
+                'Playback(${AVISO_NADIE})',
+                'GotoIf($["${COB_MENU}" != ""]?cobranza-blaster,s,menu)',
+                'Hangup()',
+            ], array_slice($pasos, $repite + 1), $caso);
+            $this->assertStringContainsString(' same = n(nadie),NoOp(', $this->contexto('repetir', $miembros), $caso);
+        }
+    }
+
+    /** La etiqueta a la que vuelve una llamada de Campañas existe en el plan del conmutador. */
+    public function test_la_llamada_de_campanas_vuelve_a_una_etiqueta_que_existe(): void
+    {
+        $plan = (new DialplanGeneratorService())->planCampanas('from-servnet', 'cobranza-blaster', 7, 'Atención');
+        [, $blaster] = explode('[cobranza-blaster]', $plan);
+        $s = explode("\nexten = ", explode('exten = s,1,', $blaster, 2)[1])[0];
+        $this->assertStringContainsString(' same = n(menu),', $s);
+    }
+
+    /** Una vez por vuelta: la cola (con la asistente apagada) también cuenta y avisa. */
+    public function test_la_cola_tambien_tiene_tope(): void
+    {
+        $g = new GrupoTimbrado(['nombre' => 'Cola', 'estrategia' => 'ringall', 'es_cola' => true, 'ring_time' => 20, 'destino_fallback' => 'repetir']);
+        $g->id = 7;
+        $m = new \ReflectionMethod(DialplanGeneratorService::class, 'lineasRespaldo');
+        $m->setAccessible(true);
+        $lineas = $m->invoke(new DialplanGeneratorService(), $g, false, 'fallback');
+
+        $this->assertSame(' same = n(fallback),Set(GRUPO_VUELTAS=$[0${GRUPO_VUELTAS} + 1])', $lineas[0], 'la etiqueta de la cola sigue en la primera línea');
+        $this->assertContains(' same = n(nadie),NoOp(Grupo 7: nadie contestó en 3 vueltas más)', $lineas);
     }
 
     public function test_los_otros_respaldos_no_cambian(): void
     {
-        foreach (['colgar' => 'Hangup()', 'buzon' => 'VoiceMail(default,u)'] as $respaldo => $ultima) {
+        // «buzon» (dejar mensaje) tiene su prueba: RespaldoDejarMensajeTest.
+        foreach (['colgar' => 'Hangup()'] as $respaldo => $ultima) {
             $pasos = $this->pasos($this->contexto($respaldo, ['1001']));
             $this->assertSame($ultima, end($pasos), $respaldo);
             $plan = $this->contexto($respaldo, ['1001']);

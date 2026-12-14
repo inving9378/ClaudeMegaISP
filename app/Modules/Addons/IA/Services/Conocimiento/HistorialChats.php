@@ -65,7 +65,7 @@ class HistorialChats
                 array_filter($datos, fn ($v) => $v !== null) + ['ia_hija_id' => $hijaId, 'ultimo_at' => $datos['inicio_at'] ?? null]
             );
         } catch (\Throwable $e) {
-            Log::warning('[Historial IA] no se pudo abrir la plática', ['origen' => "{$origenTipo}:{$origenId}", 'error' => $e->getMessage()]);
+            Log::warning('[Historial IA] no se pudo abrir la plática', ['origen' => "{$origenTipo}:{$origenId}", 'error' => self::falla($e)]);
 
             return null;
         }
@@ -91,7 +91,7 @@ class HistorialChats
         try {
             $chat->fill(array_filter($datos, fn ($v) => $v !== null))->save();
         } catch (\Throwable $e) {
-            Log::warning('[Historial IA] no se pudo actualizar la plática', ['chat' => $chat->id, 'error' => $e->getMessage()]);
+            Log::warning('[Historial IA] no se pudo actualizar la plática', ['chat' => $chat->id, 'error' => self::falla($e)]);
         }
     }
 
@@ -134,7 +134,7 @@ class HistorialChats
 
             return (bool) $insertado;
         } catch (\Throwable $e) {
-            Log::warning('[Historial IA] no se pudo guardar el mensaje', ['chat' => $chat->id, 'error' => $e->getMessage()]);
+            Log::warning('[Historial IA] no se pudo guardar el mensaje', ['chat' => $chat->id, 'error' => self::falla($e)]);
 
             return false;
         }
@@ -147,6 +147,19 @@ class HistorialChats
         self::mensaje($chat, $rol, $contenido, $meta, $origenMensajeId, $fecha);
 
         return $chat;
+    }
+
+    /**
+     * Qué falló, sin el mensaje (12-dic, revisión): el de una consulta trae el SQL con sus valores, o sea lo
+     * que escribió o dijo el cliente.
+     */
+    public static function falla(\Throwable $e): string
+    {
+        $estado = $e instanceof \PDOException || $e instanceof \Illuminate\Database\QueryException
+            ? ' [' . (is_array($e->errorInfo ?? null) ? ($e->errorInfo[0] ?? $e->getCode()) : $e->getCode()) . ']'
+            : '';
+
+        return get_class($e) . $estado . ' en ' . basename($e->getFile()) . ':' . $e->getLine();
     }
 
     private static function q($fecha): string

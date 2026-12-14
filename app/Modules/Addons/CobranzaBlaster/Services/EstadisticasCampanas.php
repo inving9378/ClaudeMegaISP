@@ -33,18 +33,22 @@ use Throwable;
  * El proveedor cobra el tiempo hablado (billsec del CDR), redondeado hacia arriba a su paso de
  * cobro, por la tarifa por minuto de la troncal de Campañas (Config. VoIP). Las que no se
  * contestaron no cuestan. Es un cálculo con la tarifa de hoy, no la factura del proveedor.
+ *
+ * ─── 12-dic: EL DASHBOARD SALE DE SQL ──────────────────────────────────────────
+ *
+ * Los intentos ya no se traen a memoria: TableroCampanas los arma, filtra, cuenta y pagina en la base
+ * con las mismas reglas de armarIntentos(), resumen(), porCliente(), porDia() y porHora(), que se quedan
+ * aquí como la regla escrita (probadas en tests/Unit).
  */
 class EstadisticasCampanas
 {
-    /** Tope del rango (son filas de la base del sistema, no del CDR completo). */
+    /** Tope del rango (lo cuenta la base de datos; a PHP solo llega una página o las cuentas). */
     public const MAX_DIAS = 366;
 
     public const RESULTADOS = ['contestada', 'no_contesto', 'ocupado', 'fallida', 'en_curso', 'sin_dato'];
 
     /** Si un intento juntó varias señales, gana la primera: contestada > ocupado > sin contestar > falló. */
     private const PRIORIDAD = ['ANSWER' => 'contestada', 'BUSY' => 'ocupado', 'NOANSWER' => 'no_contesto', 'FAILED' => 'fallida'];
-
-    private const EVENTOS = ['Originate', 'ANSWER', 'BUSY', 'NOANSWER', 'FAILED', 'DTMF'];
 
     public function __construct(private HistorialLlamadasService $historial)
     {
@@ -71,64 +75,6 @@ class EstadisticasCampanas
                 'fecha_fin'     => $c->fecha_fin ? substr((string) $c->fecha_fin, 0, 10) : null,
                 'creada'        => $c->created_at ? substr((string) $c->created_at, 0, 10) : null,
             ]);
-    }
-
-    /**
-     * Los intentos marcados en el rango, de la más reciente a la más vieja, con su resultado, el
-     * cliente y (si hay central) cuánto duró y su grabación.
-     */
-    public function intentos(Carbon $desde, Carbon $hasta): Collection
-    {
-        // Sin las llamadas de prueba del Sandbox ni las de campañas eliminadas (4-dic).
-        $ids = DB::table('cobranza_llamada_eventos as e')
-            ->join('cobranza_llamadas as l', 'l.id', '=', 'e.llamada_id')
-            ->join('cobranza_campanas as c', 'c.id', '=', 'l.campana_id')
-            ->where('e.evento', 'Originate')
-            ->whereBetween('e.ocurrido_at', [$desde->toDateTimeString(), $hasta->toDateTimeString()])
-            ->where('l.prueba', false)
-            ->whereNull('c.deleted_at')
-            ->distinct()
-            ->pluck('e.llamada_id');
-
-        if ($ids->isEmpty()) {
-            return collect();
-        }
-
-        $llamadas = [];
-        $eventos  = [];
-        foreach ($ids->chunk(1000) as $lote) {
-            $filas = DB::table('cobranza_llamadas as l')
-                ->leftJoin('client_main_information as cmi', 'cmi.client_id', '=', 'l.client_id')
-                ->whereIn('l.id', $lote->all())
-                ->get([
-                    'l.id', 'l.campana_id', 'l.client_id', 'l.telefono', 'l.estado', 'l.ami_uniqueid', 'l.monto_vencido',
-                    DB::raw("TRIM(CONCAT(COALESCE(cmi.name,''), ' ', COALESCE(cmi.father_last_name,''))) as cliente"),
-                ]);
-            foreach ($filas as $f) {
-                $llamadas[(int) $f->id] = (array) $f;
-            }
-
-            // Todos los eventos de esas llamadas, también los de otros días: el número de intento
-            // cuenta desde el primero.
-            $filas = DB::table('cobranza_llamada_eventos')
-                ->whereIn('llamada_id', $lote->all())
-                ->whereIn('evento', self::EVENTOS)
-                ->get([
-                    'id', 'llamada_id', 'evento', 'ocurrido_at',
-                    DB::raw("JSON_UNQUOTE(COALESCE(JSON_EXTRACT(payload, '$.Uniqueid'), JSON_EXTRACT(payload, '$.uniqueid'))) as uniqueid"),
-                    DB::raw("JSON_EXTRACT(payload, '$.success') as exito"),
-                ]);
-            foreach ($filas as $f) {
-                $eventos[] = (array) $f;
-            }
-        }
-
-        $desdeTxt = $desde->toDateTimeString();
-        $hastaTxt = $hasta->toDateTimeString();
-        $intentos = collect(self::armarIntentos($eventos, $llamadas))
-            ->filter(fn ($i) => $i['inicio'] >= $desdeTxt && $i['inicio'] <= $hastaTxt);
-
-        return $this->conLoDelCdr($intentos)->sortByDesc(fn ($i) => $i['inicio'] . '|' . str_pad((string) $i['llamada_id'], 12, '0', STR_PAD_LEFT))->values();
     }
 
     /**
@@ -388,24 +334,31 @@ class EstadisticasCampanas
     {
         $grupos = $intentos->groupBy('campana_id');
 
-        return array_values(array_map(function (array $c) use ($grupos, $estadoHoy) {
-            $hoy = $estadoHoy[$c['id']] ?? [];
-            $total = array_sum($hoy);
-            $porMarcar = ($hoy['pendiente'] ?? 0) + ($hoy['marcando'] ?? 0);
+        return array_values(array_map(fn (array $c) => $c + [
+            'rango' => self::resumen($grupos[$c['id']] ?? collect()),
+            'hoy'   => self::hoy($estadoHoy[$c['id']] ?? []),
+        ], $campanas));
+    }
 
-            return $c + [
-                'rango' => self::resumen($grupos[$c['id']] ?? collect()),
-                'hoy'   => [
-                    'clientes'     => $total,
-                    'por_marcar'   => $porMarcar,
-                    'contestaron'  => $hoy['contestada'] ?? 0,
-                    'no_contesto'  => ($hoy['no_contesto'] ?? 0) + ($hoy['ocupado'] ?? 0) + ($hoy['fallida'] ?? 0),
-                    'pagaron'      => $hoy['pagada'] ?? 0,
-                    'excluidos'    => $hoy['excluida'] ?? 0,
-                    'avance_pct'   => $total > 0 ? (int) floor(($total - $porMarcar) * 100 / $total) : null,
-                ],
-            ];
-        }, $campanas));
+    /**
+     * Cómo va hoy una campaña, de lo que da estadoActual() para ella (estado → clientes).
+     *
+     * @param array<string, int> $hoy
+     */
+    public static function hoy(array $hoy): array
+    {
+        $total = array_sum($hoy);
+        $porMarcar = ($hoy['pendiente'] ?? 0) + ($hoy['marcando'] ?? 0);
+
+        return [
+            'clientes'     => $total,
+            'por_marcar'   => $porMarcar,
+            'contestaron'  => $hoy['contestada'] ?? 0,
+            'no_contesto'  => ($hoy['no_contesto'] ?? 0) + ($hoy['ocupado'] ?? 0) + ($hoy['fallida'] ?? 0),
+            'pagaron'      => $hoy['pagada'] ?? 0,
+            'excluidos'    => $hoy['excluida'] ?? 0,
+            'avance_pct'   => $total > 0 ? (int) floor(($total - $porMarcar) * 100 / $total) : null,
+        ];
     }
 
     /**
@@ -462,26 +415,6 @@ class EstadisticasCampanas
     }
 
     // ── Apoyo ─────────────────────────────────────────────────────────────────
-
-    /**
-     * Duración y grabación de los contestados, del CDR (si se puede leer), y lo que costó cada
-     * intento con la tarifa (6-dic).
-     */
-    private function conLoDelCdr(Collection $intentos): Collection
-    {
-        $cdr = $this->cdrDe($intentos->where('resultado', 'contestada')->pluck('id')->all());
-        $tarifa = $this->tarifa();
-
-        return $intentos->map(function (array $i) use ($cdr, $tarifa) {
-            if ($i['resultado'] === 'contestada' && isset($cdr[$i['id']])) {
-                $i['segundos']  = (int) $cdr[$i['id']]['segundos'];
-                $i['grabacion'] = $cdr[$i['id']]['grabacion'];
-            }
-            $i['costo'] = self::costoDelIntento($i, $tarifa);
-
-            return $i;
-        });
-    }
 
     /**
      * Contestada: lo que duró (sin su duración, null). No contestada, ocupado o falló: 0, el

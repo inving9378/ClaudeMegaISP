@@ -84,6 +84,9 @@ class DashboardLlamadasController extends Controller
         if ($request->boolean('con_grabacion')) {
             $llamadas = $llamadas->whereNotNull('grabacion');
         }
+        if ($request->boolean('con_mensaje')) {
+            $llamadas = $llamadas->where('mensaje', true);
+        }
         if ($request->filled('buscar')) {
             $q = mb_strtolower(trim((string) $request->get('buscar')));
             $digitos = preg_replace('/\D/', '', $q);

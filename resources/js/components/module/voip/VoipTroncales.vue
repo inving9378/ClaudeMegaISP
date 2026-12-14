@@ -273,13 +273,15 @@
                                 <div class="col-12" v-if="form.direccion !== 'saliente'">
                                     <label class="form-label" for="vt-f-grupo">Dónde timbran las llamadas que entran</label>
                                     <select id="vt-f-grupo" class="form-select form-select-sm tc-select" v-model="form.grupo_entrante_id"
-                                            aria-describedby="vt-a-grupo">
+                                            :class="{ 'is-invalid': errores.grupo_entrante_id }" :aria-invalid="!! errores.grupo_entrante_id"
+                                            aria-describedby="vt-a-grupo vt-e-grupo">
                                         <option :value="null">En ningún grupo (las reparte el plan de marcado)</option>
-                                        <option v-for="g in grupos" :key="g.id" :value="g.id">
-                                            {{ g.nombre }} — {{ g.miembros?.length ?? 0 }} {{ (g.miembros?.length ?? 0) === 1 ? 'teléfono' : 'teléfonos' }}
+                                        <option v-for="g in gruposEntrada" :key="g.id" :value="g.id">
+                                            {{ g.nombre }} — {{ g.miembros?.length ?? 0 }} {{ (g.miembros?.length ?? 0) === 1 ? 'teléfono' : 'teléfonos' }}{{ g.activo ? '' : ' (apagado: elige otro)' }}
                                         </option>
                                     </select>
-                                    <div id="vt-a-grupo" class="form-text">Los grupos se arman en VoIP → Grupos de timbrado.</div>
+                                    <div id="vt-e-grupo" class="invalid-feedback">{{ errores.grupo_entrante_id }}</div>
+                                    <div id="vt-a-grupo" class="form-text">Solo los grupos activos. Se arman en VoIP → Grupos de timbrado.</div>
                                 </div>
                             </div>
                         </fieldset>
@@ -500,6 +502,11 @@ export default {
     },
 
     computed: {
+        // Solo un grupo activo recibe las llamadas de una troncal (12-dic). El que ya tenía, aunque esté
+        // apagado, se sigue viendo para que el selector no quede en blanco.
+        gruposEntrada() {
+            return this.grupos.filter(g => g.activo || g.id === this.form.grupo_entrante_id);
+        },
         canCreate()    { return this.$store?.getters?.hasPermission?.('voip.troncales.create')    ?? false; },
         canEdit()      { return this.$store?.getters?.hasPermission?.('voip.troncales.edit')      ?? false; },
         canDelete()    { return this.$store?.getters?.hasPermission?.('voip.troncales.delete')    ?? false; },
@@ -813,7 +820,9 @@ export default {
                 this.guardando = false;
                 const errs = res.datos.errors ?? {};
                 this.errores = Object.fromEntries(Object.entries(errs).map(([k, v]) => [k, Array.isArray(v) ? v[0] : v]));
-                const sinCampo = Object.keys(this.errores).filter(k => ! ['nombre', 'host', 'puerto', 'usuario', 'secret'].includes(k));
+                // Con «Solo salientes» el grupo de entrada no se ve (12-dic): su error va arriba, no a un campo escondido.
+                const conLugar = ['nombre', 'host', 'puerto', 'usuario', 'secret'].concat(this.form.direccion !== 'saliente' ? ['grupo_entrante_id'] : []);
+                const sinCampo = Object.keys(this.errores).filter(k => ! conLugar.includes(k));
                 if (sinCampo.length) this.errorModal = sinCampo.map(k => this.errores[k]).join(' ');
                 this.enfocarPrimerError();
                 return;

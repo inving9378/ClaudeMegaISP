@@ -91,13 +91,13 @@ class VoiceSttService
                 $noSpeechProbs = array_column($segments, 'no_speech_prob');
                 $maxNoSpeech = $noSpeechProbs === [] ? 0.0 : max($noSpeechProbs);
                 if ($maxNoSpeech >= 0.6) {
-                    Log::info("VoiceSttService: descartado por no_speech_prob={$maxNoSpeech} — texto habría sido: \"{$texto}\"");
+                    Log::info("VoiceSttService: descartado por no_speech_prob={$maxNoSpeech} (" . mb_strlen($texto) . ' caracteres)');
                     return ['success' => true, 'texto' => '', 'costo_usd' => $costo];
                 }
             }
 
             if (self::esAlucinacion($texto)) {
-                Log::info("VoiceSttService: descartado por frase alucinada conocida — texto: \"{$texto}\"");
+                Log::info('VoiceSttService: descartado por frase alucinada conocida (' . mb_strlen($texto) . ' caracteres)');
                 return ['success' => true, 'texto' => '', 'costo_usd' => $costo];
             }
 

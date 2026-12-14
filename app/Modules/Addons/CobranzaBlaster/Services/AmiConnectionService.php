@@ -26,6 +26,12 @@ class AmiConnectionService
     /** @var resource|false */
     protected $socket = false;
 
+    /**
+     * Segundos para conectar y para esperar cada respuesta. 12-dic: el cron le pregunta a la central con menos
+     * (conEspera); marcar conserva estos 5 s.
+     */
+    protected float $espera = 5.0;
+
     public function __construct()
     {
         $this->host     = config('voip.ami_host');
@@ -50,14 +56,14 @@ class AmiConnectionService
      */
     public function connect(bool $eventos = true): bool
     {
-        $this->socket = @fsockopen($this->host, $this->port, $errno, $errstr, 5);
+        $this->socket = @fsockopen($this->host, $this->port, $errno, $errstr, $this->espera);
 
         if (!$this->socket) {
             Log::error("AMI connect failed: [{$errno}] {$errstr}");
             return false;
         }
 
-        stream_set_timeout($this->socket, 5);
+        stream_set_timeout($this->socket, (int) $this->espera, (int) round(fmod($this->espera, 1) * 1000000));
 
         // Leer banner de Asterisk
         fgets($this->socket, 1024);
@@ -96,6 +102,26 @@ class AmiConnectionService
     }
 
     /**
+     * Corre $que con otra espera para conectar y para cada respuesta, y deja la de antes al terminar (12-dic).
+     * Para preguntarle a la central desde el cron: una central lenta no lo detiene. La espera queda en el
+     * socket que se abra dentro: ciérralo dentro.
+     *
+     * @template T
+     * @param callable(self): T $que
+     * @return T
+     */
+    public function conEspera(float $segundos, callable $que): mixed
+    {
+        $antes = $this->espera;
+        $this->espera = $segundos;
+        try {
+            return $que($this);
+        } finally {
+            $this->espera = $antes;
+        }
+    }
+
+    /**
      * @param array<string, string> $variables más variables de canal (6-dic: las del conmutador de la
      *        campaña, ConmutadorCampana::paraLlamar). Nombre en MAYÚSCULAS, dígitos y guion bajo.
      */
@@ -108,70 +134,97 @@ class AmiConnectionService
         // depender del timing del evento OriginateResponse (que es asíncrono).
         // El blaster lo pasa ya guardado en la fila (25-nov).
         $channelId ??= 'cob-' . $llamadaId . '-' . time();
-        // C5: troncal unificada a PJSIP Realtime (identidad configurable, ver
-        // config/voip.php), provisionada por VoiceGateway::configureTrunk. Antes:
-        // SIP/servnet-trunk (chan_sip). Item #9990714: el endpoint id ya no viaja
-        // hardcodeado aquí — el default vive únicamente en config/voip.php.
-        // Siempre la troncal del módulo (Config. VoIP); las campañas ya no eligen otra
-        // (pedido de Irving, 23-nov).
-        [$host, $puerto] = $this->proveedor();
-        $channel   = self::canal((string) config('voip.trunk_endpoint_id'), $telefono, $host, $puerto);
+        // 12-dic: lo que se sepa de la orden aunque algo falle a medio camino (p. ej. escribir en la bitácora). Un
+        // error después de escribirla no puede borrar que se escribió: la llamada pudo salir y quien marca no
+        // debe volver a marcarle. «enviada» = false solo si seguro no se escribió nada.
+        $enviada = false;
+        $raw = '';
+        $success = false;
+        $channel = null;
+        try {
+            // C5: troncal unificada a PJSIP Realtime (identidad configurable, ver
+            // config/voip.php), provisionada por VoiceGateway::configureTrunk. Antes:
+            // SIP/servnet-trunk (chan_sip). Item #9990714: el endpoint id ya no viaja
+            // hardcodeado aquí — el default vive únicamente en config/voip.php.
+            // Siempre la troncal del módulo (Config. VoIP); las campañas ya no eligen otra
+            // (pedido de Irving, 23-nov).
+            [$host, $puerto] = $this->proveedor();
+            $channel   = self::canal((string) config('voip.trunk_endpoint_id'), $telefono, $host, $puerto);
 
-        // #277: sin CallerID configurado, resolveCallerId() ya no cae al placeholder
-        // 'Meganet Telecomunicaciones <5551234567>'. Se ABORTA el originate (fallback duro,
-        // aprobado por Irving) en vez de dejar salir un número placeholder a un cliente real.
-        $callerId = $this->resolveCallerId();
+            // #277: sin CallerID configurado, resolveCallerId() ya no cae al placeholder
+            // 'Meganet Telecomunicaciones <5551234567>'. Se ABORTA el originate (fallback duro,
+            // aprobado por Irving) en vez de dejar salir un número placeholder a un cliente real.
+            $callerId = $this->resolveCallerId();
 
-        if ($callerId === null) {
-            Log::error('AMI Originate abortado: VoipConfiguracion sin callerid_nombre/callerid_numero configurado; no se llama con un CallerID placeholder.', [
-                'llamada_id' => $llamadaId,
+            if ($callerId === null) {
+                Log::error('AMI Originate abortado: VoipConfiguracion sin callerid_nombre/callerid_numero configurado; no se llama con un CallerID placeholder.', [
+                    'llamada_id' => $llamadaId,
+                ]);
+
+                return [
+                    'success'   => false,
+                    'enviada'   => false,
+                    'respondio' => false,
+                    'actionid'  => $actionId,
+                    'channel'   => $channel,
+                    'uniqueid'  => $channelId,
+                ];
+            }
+
+            $action = implode("\r\n", [
+                'Action: Originate',
+                'Channel: ' . $channel,
+                'ChannelId: ' . $channelId,
+                'Context: ' . config('voip.ami_context'),
+                'Exten: s',
+                'Priority: 1',
+                'Timeout: 30000',
+                'CallerID: ' . $callerId,
+                ...self::lineasVariables([
+                    'COBRANZA_LLAMADA_ID' => (string) $llamadaId,
+                    'COBRANZA_NOMBRE'     => $clienteNombre,
+                    'COBRANZA_AUDIO'      => $audioPath,
+                    // El número del cliente (6-dic): al pasarlo a un grupo o extensión, el que contesta ve quién es.
+                    'COBRANZA_TELEFONO'   => preg_replace('/\D/', '', $telefono),
+                ] + $variables),
+                'ActionID: ' . $actionId,
+                'Async: true',
+                '', '',
             ]);
 
+            // 12-dic (auditoría, doble llamada): quien marca necesita saber si la orden llegó a la central.
+            // «enviada» = se escribió completa (sin la línea en blanco final Asterisk no la ejecuta);
+            // «respondio» = llegó su respuesta. Enviada y sin respuesta, la llamada pudo salir.
+            $enviada = $this->escribir($action);
+            $raw = $enviada ? $this->readResponse($actionId) : '';
+            $parsed = $this->parseResponse($raw);
+
+            $success = isset($parsed['Response']) && $parsed['Response'] === 'Success';
+
+            if (!$success) {
+                Log::warning('AMI Originate falló', ['llamada_id' => $llamadaId, 'enviada' => $enviada, 'response' => $parsed]);
+            }
+
             return [
-                'success'  => false,
-                'actionid' => $actionId,
-                'channel'  => $channel,
-                'uniqueid' => $channelId,
+                'success'   => $success,
+                'enviada'   => $enviada,
+                'respondio' => $raw !== '',
+                'actionid'  => $actionId,
+                'channel'   => $channel,
+                // Uniqueid determinista: el ChannelId que asignamos arriba.
+                'uniqueid'  => $channelId,
+            ];
+        } catch (\Throwable $e) {
+            return [
+                'success'   => $success,
+                'enviada'   => $enviada,
+                'respondio' => $raw !== '',
+                'error'     => $e->getMessage(),
+                'actionid'  => $actionId,
+                'channel'   => $channel,
+                'uniqueid'  => $channelId,
             ];
         }
-
-        $action = implode("\r\n", [
-            'Action: Originate',
-            'Channel: ' . $channel,
-            'ChannelId: ' . $channelId,
-            'Context: ' . config('voip.ami_context'),
-            'Exten: s',
-            'Priority: 1',
-            'Timeout: 30000',
-            'CallerID: ' . $callerId,
-            ...self::lineasVariables([
-                'COBRANZA_LLAMADA_ID' => (string) $llamadaId,
-                'COBRANZA_NOMBRE'     => $clienteNombre,
-                'COBRANZA_AUDIO'      => $audioPath,
-                // El número del cliente (6-dic): al pasarlo a un grupo o extensión, el que contesta ve quién es.
-                'COBRANZA_TELEFONO'   => preg_replace('/\D/', '', $telefono),
-            ] + $variables),
-            'ActionID: ' . $actionId,
-            'Async: true',
-            '', '',
-        ]);
-
-        $raw = $this->sendRaw($action);
-        $parsed = $this->parseResponse($raw);
-
-        $success = isset($parsed['Response']) && $parsed['Response'] === 'Success';
-
-        if (!$success) {
-            Log::warning('AMI Originate falló', ['llamada_id' => $llamadaId, 'response' => $parsed]);
-        }
-
-        return [
-            'success'  => $success,
-            'actionid' => $actionId,
-            'channel'  => $channel,
-            // Uniqueid determinista: el ChannelId que asignamos arriba.
-            'uniqueid' => $channelId,
-        ];
     }
 
     /**
@@ -253,15 +306,94 @@ class AmiConnectionService
         return \App\Modules\Core\Voice\TextoAsterisk::callerId($cfg->callerid_nombre ?? null, $cfg->callerid_numero ?? null);
     }
 
-    public function sendRaw(string $action): string
+    /**
+     * Los canales vivos en la central, solo lectura (12-dic): CoreShowChannels no cambia nada en
+     * Asterisk. Cada canal con su Uniqueid, su Linkedid y su estado («Up» = contestado, «Ringing»…).
+     * null si no se pudo preguntar (sin conexión, sin respuesta o la lista llegó cortada).
+     *
+     * @return array<int, array{uniqueid: string, linkedid: ?string, estado: string}>|null
+     */
+    public function canalesVivos(): ?array
     {
         if (!$this->isConnected()) {
+            return null;
+        }
+
+        $actionId = $this->nuevoActionId('canales');
+        $respuesta = $this->sendRaw("Action: CoreShowChannels\r\nActionID: {$actionId}\r\n\r\n");
+        if (!preg_match('/^Response:\s*Success\s*$/mi', $respuesta)) {
+            return null;
+        }
+
+        $canales = [];
+        $limite = microtime(true) + $this->espera;
+        while (microtime(true) < $limite) {
+            $bloque = $this->leerBloque($limite);
+            if ($bloque === null) {
+                return null;   // se cerró o ya no llegó nada: la lista no está completa
+            }
+            $p = $this->parseResponse($bloque);
+            if (($p['ActionID'] ?? null) !== $actionId) {
+                continue;      // un evento de otra cosa
+            }
+            if (($p['Event'] ?? '') === 'CoreShowChannelsComplete') {
+                return $canales;
+            }
+            if (($p['Event'] ?? '') === 'CoreShowChannel' && ($p['Uniqueid'] ?? '') !== '') {
+                $canales[] = [
+                    'uniqueid' => $p['Uniqueid'],
+                    'linkedid' => $p['Linkedid'] ?? null,
+                    'estado'   => $p['ChannelStateDesc'] ?? '',
+                ];
+            }
+        }
+
+        return null;
+    }
+
+    /** ActionID para una acción: único en esta conexión. */
+    protected function nuevoActionId(string $prefijo): string
+    {
+        return $prefijo . '-' . getmypid() . '-' . time() . '-' . mt_rand(1000, 9999);
+    }
+
+    public function sendRaw(string $action): string
+    {
+        if (!$this->escribir($action)) {
             return '';
         }
 
-        fwrite($this->socket, $action);
-
         return $this->readResponse(preg_match('/^ActionID:\s*(\S+)/mi', $action, $m) ? $m[1] : null);
+    }
+
+    /**
+     * Escribe la acción completa en la conexión (12-dic). false si no hay conexión o no se pudo escribir
+     * toda (la conexión se cayó): Asterisk no ejecuta una acción sin su línea en blanco final. Antes un
+     * tubo roto lanzaba un error y no se distinguía de una orden que sí salió.
+     *
+     * Si quedó a medias se cierra la conexión sin despedirse: lo siguiente que se escribiera completaría
+     * esa orden cortada.
+     */
+    private function escribir(string $action): bool
+    {
+        if (!$this->isConnected()) {
+            return false;
+        }
+
+        try {
+            $escritos = fwrite($this->socket, $action);
+        } catch (\Throwable $e) {
+            Log::warning('AMI: no se pudo escribir en la conexión: ' . $e->getMessage());
+            $escritos = false;
+        }
+
+        if ($escritos === strlen($action)) {
+            return true;
+        }
+        @fclose($this->socket);
+        $this->socket = false;
+
+        return false;
     }
 
     /**
@@ -271,9 +403,9 @@ class AmiConnectionService
      * La mitad de las llamadas quedaban como fallidas mientras timbraban y se volvían a
      * marcar. Ahora se saltan los eventos y se espera la respuesta con el mismo ActionID.
      */
-    private function readResponse(?string $actionId = null, float $segundos = 5.0): string
+    private function readResponse(?string $actionId = null, ?float $segundos = null): string
     {
-        $limite = microtime(true) + $segundos;
+        $limite = microtime(true) + ($segundos ?? $this->espera);
 
         while (microtime(true) < $limite) {
             $bloque = $this->leerBloque($limite);

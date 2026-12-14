@@ -25,8 +25,24 @@ class ExtensionController extends Controller
     /** Auditoría 11-dic: el contexto decide a dónde puede marcar el teléfono; solo los dos del sistema. */
     private const MENSAJES = [
         'contexto.in'        => 'Elige «Puede llamar a la calle» o «Solo internas».',
+        'secret.min'         => 'La contraseña lleva al menos 12 caracteres (el botón de generar arma una segura).',
         'callerid.not_regex' => 'El CallerID va en una sola línea.',
+        'numero.regex'       => 'El número de la extensión lleva solo dígitos (por ejemplo, 1005).',
     ];
+
+    /**
+     * 11-dic (auditoría de llamadas): el número de la extensión va crudo al plan de marcado
+     * (Dial(PJSIP/<número>)) y es el id de su fila en Asterisk. Solo dígitos: con letras se podía
+     * ejecutar un comando al timbrar el grupo (${SHELL(...)}) o pisar una troncal («servnet»).
+     */
+    private const NUMERO = 'regex:/^\d{2,10}$/D';
+
+    /**
+     * 12-dic (decisión de Irving): una contraseña nueva de extensión lleva al menos 12 caracteres. Con 4
+     * se adivinaba por fuerza bruta desde internet y se llamaba a la calle a costa de la cuenta. Las
+     * extensiones que ya tienen una más corta siguen funcionando: solo se pide al poner una nueva.
+     */
+    public const SECRETO_MINIMO = 12;
 
     public function __construct(
         private AsteriskProvisioningService $provisioner,
@@ -168,10 +184,10 @@ class ExtensionController extends Controller
         $esWeb = $request->boolean('es_webrtc');
         $data = $request->validate([
             // Teléfono web sin número: se le da el primero disponible del área de la persona.
-            'numero'          => [$esWeb ? 'nullable' : 'required', 'string', 'max:20', 'unique:voip_extensiones,numero', $this->reglaSegmento($esWeb)],
-            'nombre'          => 'required|string|max:100',
+            'numero'          => [$esWeb ? 'nullable' : 'required', 'string', 'max:20', self::NUMERO, 'unique:voip_extensiones,numero', $this->reglaSegmento($esWeb)],
+            'nombre'          => ['required', 'string', 'max:100', TextoAsterisk::SIN_SALTOS],
             // El teléfono web no se configura a mano: el navegador la recibe sola.
-            'secret'          => $esWeb ? 'nullable|string|min:4' : 'required|string|min:4',
+            'secret'          => ($esWeb ? 'nullable' : 'required') . '|string|min:' . self::SECRETO_MINIMO,
             'user_id'         => $esWeb ? ['required', 'exists:users,id', $this->reglaUnaPorPersona()] : 'nullable|exists:users,id',
             'tipo_dispositivo'=> 'nullable|in:telefono_ip,softphone',
             'contexto'        => ['nullable', Rule::in([LiberadorExtensiones::CONTEXTO_NORMAL, LiberadorExtensiones::CONTEXTO_RESTRINGIDO])],
@@ -237,10 +253,11 @@ class ExtensionController extends Controller
 
         $esWeb = (bool) $extension->es_webrtc;
         $data = $request->validate([
-            'numero'          => ['required', 'string', 'max:20', "unique:voip_extensiones,numero,{$extension->id}",
+            'numero'          => ['required', 'string', 'max:20', self::NUMERO, "unique:voip_extensiones,numero,{$extension->id}",
                                   $this->reglaSegmento($esWeb, $extension->numero)],
-            'nombre'          => 'required|string|max:100',
-            'secret'          => 'nullable|string|min:4',
+            'nombre'          => ['required', 'string', 'max:100', TextoAsterisk::SIN_SALTOS],
+            // Vacía = se queda la que tenía (aunque sea de antes y más corta).
+            'secret'          => 'nullable|string|min:' . self::SECRETO_MINIMO,
             'user_id'         => $esWeb ? ['required', 'exists:users,id', $this->reglaUnaPorPersona($extension->id)] : 'nullable|exists:users,id',
             'tipo_dispositivo'=> 'nullable|in:telefono_ip,softphone',
             'contexto'        => ['nullable', Rule::in([LiberadorExtensiones::CONTEXTO_NORMAL, LiberadorExtensiones::CONTEXTO_RESTRINGIDO])],
@@ -280,7 +297,32 @@ class ExtensionController extends Controller
             Log::warning("VoIP: re-provisión falló para ext {$extension->numero}: {$e->getMessage()}");
         }
 
+        // 11-dic (auditoría de llamadas): con número nuevo, la cola y el plan de marcado de sus grupos
+        // seguían llamando al viejo, que ya no existe; nadie del grupo contestaba por ese miembro.
+        if ($extension->numero !== $anterior) {
+            $this->refrescarGrupos(\App\Modules\Addons\VoIP\Models\GrupoTimbrado::whereHas('extensiones',
+                fn ($q) => $q->where('voip_extensiones.id', $extension->id))->get(), $extension->numero);
+        }
+
         return response()->json(['ok' => true]);
+    }
+
+    /** Que la cola y el plan de marcado de estos grupos llamen a quien les toca ahora. */
+    private function refrescarGrupos($grupos, string $numero): void
+    {
+        if ($grupos->isEmpty()) {
+            return;
+        }
+        try {
+            foreach ($grupos as $g) {
+                if ($g->es_cola) {
+                    $this->provisioner->provisionarCola($g->fresh('extensiones'));
+                }
+            }
+            app(\App\Modules\Addons\VoIP\Services\DialplanGeneratorService::class)->regenerar();
+        } catch (\Throwable $e) {
+            Log::warning("VoIP: con la ext {$numero} no se pudo actualizar la cola o el plan: {$e->getMessage()}");
+        }
     }
 
     public function destroy(Extension $extension): JsonResponse
@@ -308,18 +350,7 @@ class ExtensionController extends Controller
         }
 
         // Que la cola y el plan de marcado dejen de llamarla.
-        if ($grupos->isNotEmpty()) {
-            try {
-                foreach ($grupos as $g) {
-                    if ($g->es_cola) {
-                        $this->provisioner->provisionarCola($g->fresh('extensiones'));
-                    }
-                }
-                app(\App\Modules\Addons\VoIP\Services\DialplanGeneratorService::class)->regenerar();
-            } catch (\Throwable $e) {
-                Log::warning("VoIP: al eliminar ext {$extension->numero} no se pudo actualizar la cola o el plan: {$e->getMessage()}");
-            }
-        }
+        $this->refrescarGrupos($grupos, $extension->numero);
 
         return response()->json(['ok' => true, 'borradas' => collect($aBorrar)->pluck('numero')]);
     }

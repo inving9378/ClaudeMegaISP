@@ -316,10 +316,20 @@ class Kernel extends ConsoleKernel
             ->onOneServer()
             ->name('pagos:verificar-recurrentes');
 
-        // CobranzaBlaster (Fase 6) — dispara el blast cada 5 minutos en campañas activas
+        // CobranzaBlaster (Fase 6) — dispara el blast cada 5 minutos en campañas activas.
+        // 11-dic (auditoría de llamadas): con el add-on apagado no se marca; sin campañas activas
+        // igual se resuelven las llamadas que se quedaron «marcando».
         $schedule->call(function () {
-            \App\Modules\Addons\CobranzaBlaster\Models\CobranzaCampana::activa()->get()
-                ->each(fn ($campana) => \App\Modules\Addons\CobranzaBlaster\Jobs\BlastCampanaJob::dispatch($campana->id));
+            $blast = \App\Modules\Addons\CobranzaBlaster\Jobs\BlastCampanaJob::class;
+            if (! $blast::addonEncendido()) {
+                return;
+            }
+            $activas = \App\Modules\Addons\CobranzaBlaster\Models\CobranzaCampana::activa()->get();
+            if ($activas->isEmpty()) {
+                // 12-dic: le pregunta a la central con espera corta; una central lenta no detiene al cron.
+                $blast::recuperarDesdeElCron();
+            }
+            $activas->each(fn ($campana) => $blast::dispatch($campana->id));
         })->everyFiveMinutes()->name('cobranza:blast-activas')->withoutOverlapping(10);
 
         // Domiciliación — cobro recurrente mensual; corre diario a las 10:00 para reintentos

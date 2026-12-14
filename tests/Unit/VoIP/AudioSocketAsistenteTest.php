@@ -133,8 +133,59 @@ class AudioSocketAsistenteTest extends TestCase
         $wav = $this->socket->escucharTurno(1000, 2);
 
         $this->assertNotNull($wav);
-        // 75 de silencio inicial + 150 de voz + 50 de silencio que cierran el turno.
-        $this->assertSame(44 + (75 + 150 + 50) * 320, filesize($wav));
+        // 300 ms (15 frames) de lo que había antes de hablar + 150 de voz + 50 de silencio que cierran el
+        // turno. 12-dic: antes entraban los 75 de silencio inicial completos.
+        $this->assertSame(44 + (15 + 150 + 50) * 320, filesize($wav));
+    }
+
+    /** 20 ms de ruido de línea: con energía, pero bajo el umbral de voz (RMS ~ 200). */
+    private function ruido(): string
+    {
+        $pcm = '';
+        for ($i = 0; $i < 160; $i++) {
+            $pcm .= pack('v', (int) (280 * sin($i / 3)) & 0xFFFF);
+        }
+        return $this->frame(0x10, $pcm);
+    }
+
+    public function test_de_la_espera_antes_de_hablar_solo_quedan_300_ms(): void
+    {
+        // 1.7 s de silencio, luego 300 ms de ruido de línea justo antes de hablar, 0.5 s de voz y 1 s de silencio.
+        $this->mandarDespues(str_repeat($this->silencio(), 85) . str_repeat($this->ruido(), 15)
+            . str_repeat($this->voz(), 25) . str_repeat($this->silencio(), 50));
+
+        $wav = $this->socket->escucharTurno(800, 10);
+
+        $this->assertNotNull($wav);
+        $this->assertSame(44 + (15 + 25 + 40) * 320, filesize($wav), 'solo 300 ms de antes de hablar');
+        // Y son los ÚLTIMOS 300 ms (el arranque de la palabra), no los primeros: el WAV empieza con el ruido.
+        $datos = file_get_contents($wav);
+        $ruido = substr($this->ruido(), 3);
+        $this->assertSame(str_repeat($ruido, 15), substr($datos, 44, 15 * 320));
+        $this->assertSame(substr($this->voz(), 3), substr($datos, 44 + 15 * 320, 320));
+    }
+
+    public function test_si_empieza_a_hablar_enseguida_no_se_agrega_nada(): void
+    {
+        // Solo 100 ms antes de hablar: entran esos 5 frames y nada más.
+        $this->mandarDespues(str_repeat($this->silencio(), 5) . str_repeat($this->voz(), 25) . str_repeat($this->silencio(), 50));
+
+        $wav = $this->socket->escucharTurno(800, 10);
+
+        $this->assertNotNull($wav);
+        $this->assertSame(44 + (5 + 25 + 40) * 320, filesize($wav));
+    }
+
+    public function test_el_fin_del_turno_no_cambia_con_el_recorte(): void
+    {
+        // Mucha espera y una pausa de 600 ms a media frase (menos que el corte de 800): sigue siendo un turno.
+        $this->mandarDespues(str_repeat($this->silencio(), 60) . str_repeat($this->voz(), 20) . str_repeat($this->silencio(), 30)
+            . str_repeat($this->voz(), 20) . str_repeat($this->silencio(), 50));
+
+        $wav = $this->socket->escucharTurno(800, 10);
+
+        $this->assertNotNull($wav);
+        $this->assertSame(44 + (15 + 20 + 30 + 20 + 40) * 320, filesize($wav));
     }
 
     public function test_un_si_rapido_no_cuenta_como_silencio(): void

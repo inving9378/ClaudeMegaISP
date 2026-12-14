@@ -44,6 +44,12 @@ _campanas_unit() {
 [Unit]
 Description=MegaISP — estado de las llamadas de Campañas/Blaster (cobranza:ami-listener)
 After=network.target mysql.service mariadb.service asterisk.service
+# Tope de arranques holgado (11-dic, auditoría): con el de systemd (5 en 10 s) unos tropiezos
+# seguidos (la base reiniciándose, una versión a medio desplegar) lo dejaban apagado; ahora aguanta
+# unos 5 minutos de fallas seguidas. Sin ningún tope, con Campañas apagado (su comando no existe)
+# arrancaría Laravel cada 5 s para siempre.
+StartLimitIntervalSec=600
+StartLimitBurst=60
 
 [Service]
 Type=simple
@@ -54,7 +60,7 @@ WorkingDirectory=${MEGAISP_ROOT%/}
 # que pase en ese segundo lo recupera el blaster con el CDR.
 ExecStart=${php} ${MEGAISP_ROOT%/}/artisan cobranza:ami-listener --max-seconds=3600
 Restart=always
-RestartSec=1
+RestartSec=5
 
 [Install]
 WantedBy=multi-user.target

@@ -117,6 +117,11 @@ Route::middleware(['web', 'auth'])->prefix('cobranza')->group(function () {
     Route::post('/voip/configuracion', [VoipConfiguracionController::class, 'store'])
         ->name('cobranza.voip.store');
 
+    // Activar / desactivar la línea de Campañas (11-dic): la da de alta o la quita de Asterisk.
+    Route::post('/voip/linea',         [VoipConfiguracionController::class, 'cambiarLinea'])
+        ->middleware('throttle:20,1,cobranza-voip-linea')
+        ->name('cobranza.voip.linea');
+
     // Con límite (11-dic): la prueba compara contraseñas con las de las troncales de VoIP.
     Route::get('/voip/test',           [VoipConfiguracionController::class, 'testConexion'])
         ->middleware('throttle:20,1,cobranza-voip-probar')
