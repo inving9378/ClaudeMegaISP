@@ -1614,6 +1614,10 @@ class TalentoMobileApiController extends Controller
             'puede_validar_ordenes' => $user ? app(RevisionOrdenesAppService::class)->disponible($user) : false,
             // 20-nov-2026: pestaña «Mapa» solo para planta externa y su supervisor.
             've_mapa'      => $app['mapa'],
+            // 12-dic-2026 (app 1.61): el mapa de trabajo se llama «P. externa» para el área (y quien revisa sus pines);
+            // al encargado de otra área que lo tiene por «Mi gente» se le llama así.
+            'es_planta_externa' => \App\Modules\Addons\Talento\Support\PlantaExterna::esDelArea($col)
+                || \App\Modules\Addons\Talento\Support\PlantaExterna::esJefe($col),
             // 21-nov-2026: qué hace en la app, por su puesto o por los permisos «App de campo» de su rol.
             'app'          => $app,
             // 24-nov-2026: las secciones de Talento que le tocan (las demás no le salen en la app).

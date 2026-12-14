@@ -70,6 +70,21 @@ class MapaCampoService
         return AreaColaborador::pertenece($colaborador, $area) || (int) $area->supervisor_colaborador_id === (int) $colaborador->id;
     }
 
+    /**
+     * 12-dic-2026 (plática de la dirección: «la cobertura es para vendedores y para técnicos»): quién ve la pestaña
+     * «Cobertura», que es solo el Mapa de red para ver (GET /mapa/red con redPara). La tienen quienes ya veían el mapa
+     * y los vendedores (PermisosApp::prospecta). El mapa de trabajo de planta externa (carpetas, pines, rutas) sigue
+     * siendo solo de veMapa.
+     */
+    public function veCobertura(?User $user, ?TalentoColaborador $colaborador): bool
+    {
+        if (! $user || ! $colaborador || $colaborador->status !== 'active') {
+            return false;
+        }
+
+        return $this->veMapa($user, $colaborador) || PermisosApp::prospecta($user);
+    }
+
     public function area(): ?TalentoArea
     {
         return TalentoArea::activas()->get()
@@ -134,7 +149,9 @@ class MapaCampoService
         $porOrden = max(0, (int) config('talento.mapa_campo.cajas_por_orden', 3));
         $radio = (float) config('talento.mapa_campo.cajas_radio_m', 1500);
         $puntos = $zonas = [];
-        foreach ($this->ordenesAbiertasDe($user) as [$lat, $lng]) {
+        // 12-dic-2026: el vendedor (Cobertura sin el mapa de trabajo) ve solo el halo, sin cajas ni zonas de órdenes.
+        $deSusOrdenes = $this->veMapa($user, $colaborador) ? $this->ordenesAbiertasDe($user) : [];
+        foreach ($deSusOrdenes as [$lat, $lng]) {
             $cerca = [];
             foreach ($cajas as $c) {
                 $d = self::metros($lat, $lng, (float) $c[3], (float) $c[4]);

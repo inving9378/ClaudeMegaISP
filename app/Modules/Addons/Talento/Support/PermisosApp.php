@@ -25,18 +25,21 @@ final class PermisosApp
 
     public const ROL_VENDEDOR = 'Vendedor';
 
-    /** @return array{ordenes: bool, mapa: bool, prospectos: bool, galeria: bool, pin_sin_foto: bool} */
+    /** @return array{ordenes: bool, mapa: bool, cobertura: bool, prospectos: bool, galeria: bool, pin_sin_foto: bool} */
     public static function de(?User $user, ?TalentoColaborador $colaborador): array
     {
         if (! $user) {
-            return ['ordenes' => false, 'mapa' => false, 'prospectos' => false, 'galeria' => false, 'pin_sin_foto' => false];
+            return ['ordenes' => false, 'mapa' => false, 'cobertura' => false, 'prospectos' => false, 'galeria' => false, 'pin_sin_foto' => false];
         }
         $actor = Actor::for($user);
 
         return [
             // Trabajar sus órdenes: pestaña Órdenes, las órdenes en «Hoy» y las secciones de campo.
             'ordenes'    => $actor->esTecnico() || $user->can(self::ORDENES),
+            // 12-dic-2026 (app 1.61): «mapa» es el mapa de trabajo de planta externa (pestaña «P. externa»); «cobertura»
+            // es el Mapa de red solo para ver (pestaña «Cobertura»), que también tienen los vendedores.
             'mapa'       => app(MapaCampoService::class)->veMapa($user, $colaborador),
+            'cobertura'  => app(MapaCampoService::class)->veCobertura($user, $colaborador),
             'prospectos' => self::prospecta($user),
             'galeria'    => self::galeria($user, $colaborador),
             'pin_sin_foto' => self::pinSinFoto($user, $colaborador),

@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
+use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
 use Tests\CreatesApplication;
@@ -311,6 +312,48 @@ class MapaCarpetasAppTest extends TestCase
         $this->como($supervisor);
         $this->getJson('/talento/api/me')->assertOk()->assertJsonPath('ve_mapa', true);
         $this->getJson('/talento/api/mapa/ordenes')->assertOk();
+    }
+
+    /**
+     * 12-dic-2026 (plática de la dirección: la cobertura «es para vendedores y para técnicos»): el vendedor tiene la
+     * pestaña «Cobertura» (la red solo para ver: el halo, sin líneas, sin cajas, aunque tenga órdenes) y no el mapa de
+     * trabajo de planta externa (carpetas, pines, órdenes).
+     */
+    public function test_el_vendedor_ve_solo_la_cobertura_y_no_el_mapa_de_planta_externa(): void
+    {
+        config(['talento.mapa_campo.frenos' => true]);
+        $this->capa('service_box', 'CAJA-VENTAS', 19.7301, -99.0901);
+        Permission::firstOrCreate(['name' => 'crm_add_crm', 'guard_name' => 'web']);
+        $vendedor = $this->usuario('Ventas');
+        User::find($vendedor)->removeRole('TECNICO_PLANTA');
+        User::find($vendedor)->assignRole(Role::findOrCreate('Vendedor', 'web'));
+        User::find($vendedor)->givePermissionTo('crm_add_crm');
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
+        $this->orden('ToDo', ['geo_data' => '19.7305,-99.0905'], $vendedor);
+        $this->como($vendedor);
+
+        $this->getJson('/talento/api/me')->assertOk()
+            ->assertJsonPath('ve_mapa', false)->assertJsonPath('app.mapa', false)->assertJsonPath('app.cobertura', true)
+            ->assertJsonPath('es_planta_externa', false);
+        $red = $this->getJson('/talento/api/mapa/red')->assertOk()->json();
+        $this->assertSame('cobertura', $red['alcance']);
+        $this->assertSame([], $red['rutas']);
+        $this->assertSame([], $red['puntos'], 'El vendedor no ve cajas, aunque tenga una orden junto a una.');
+        $this->assertSame([], $red['zonas']);
+        $this->assertContains([19.7301, -99.0901], $red['cobertura']);
+        $this->assertStringNotContainsString('CAJA-VENTAS', json_encode($red));
+        $this->getJson('/talento/api/carpetas')->assertForbidden();
+        $this->getJson('/talento/api/mapa/ordenes')->assertForbidden();
+
+        // Planta externa sigue con las dos: su mapa de trabajo y la cobertura.
+        $this->como($this->tecnicoId);
+        $this->getJson('/talento/api/me')->assertOk()->assertJsonPath('app.mapa', true)->assertJsonPath('app.cobertura', true)
+            ->assertJsonPath('es_planta_externa', true);
+
+        // Quien no es de planta externa ni vendedor no tiene ninguna.
+        $this->como($this->usuario('Planta interna'));
+        $this->getJson('/talento/api/me')->assertOk()->assertJsonPath('app.cobertura', false);
+        $this->getJson('/talento/api/mapa/red')->assertForbidden();
     }
 
     /** 30-nov-2026 (Irving): el encargado de planta interna también tiene el mapa, para ver dónde va su gente. */

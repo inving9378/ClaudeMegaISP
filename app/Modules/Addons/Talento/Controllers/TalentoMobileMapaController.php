@@ -28,7 +28,8 @@ class TalentoMobileMapaController extends Controller
     /** GET /talento/api/mapa/red?version= — con la versión que ya tiene la app, solo confirma que no cambió. */
     public function red(Request $request)
     {
-        $colaborador = $this->colaborador($request);
+        // 12-dic-2026: la red también la piden los vendedores para la pestaña «Cobertura» (MapaCampoService::veCobertura).
+        $colaborador = $this->colaborador($request, cobertura: true);
         // 10-dic-2026: cada quien recibe solo la red que le toca (MapaCampoService::redPara).
         $red = $this->mapa->redPara($request->user(), $colaborador);
         $version = $red['version'];
@@ -335,11 +336,15 @@ class TalentoMobileMapaController extends Controller
         return response()->json(['ok' => true]);
     }
 
-    private function colaborador(Request $request): TalentoColaborador
+    private function colaborador(Request $request, bool $cobertura = false): TalentoColaborador
     {
         $colaborador = TalentoColaborador::where('user_id', $request->user()->id)->where('status', 'active')->first();
         abort_unless($colaborador, 403, 'Sin perfil de colaborador activo.');
-        abort_unless($this->mapa->veMapa($request->user(), $colaborador), 403, 'El mapa es solo para planta externa.');
+        if ($cobertura) {
+            abort_unless($this->mapa->veCobertura($request->user(), $colaborador), 403, 'La cobertura es para vendedores y planta externa.');
+        } else {
+            abort_unless($this->mapa->veMapa($request->user(), $colaborador), 403, 'El mapa es solo para planta externa.');
+        }
 
         return $colaborador;
     }
