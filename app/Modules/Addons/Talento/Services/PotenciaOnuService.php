@@ -25,6 +25,15 @@ use Illuminate\Support\Facades\Schema;
  * 2-dic-2026 (David): también la subida, lo que la OLT recibe de la ONU (1310 nm), con su propio límite (por defecto
  * -28 dBm; la subida sale 3 a 4 dB más baja que la bajada). Igual que la bajada: peor que su límite, no se cierra. Si
  * SmartOLT no da la subida, se decide solo con la bajada.
+ *
+ * 14-dic-2026 (David): la subida ya NO frena el cierre. La penalización de Irving (≤ -27) es de la bajada, la que mide
+ * el técnico; la subida sale 3 a 4 dB más baja en una línea sana y el técnico no la ve ni la mide, así que con -28 se
+ * atoraban órdenes con la bajada bien. Si la subida sale fuera de su límite, la orden cierra y el supervisor recibe
+ * un aviso amarillo («potencia_subida», uno por orden). La bajada sigue frenando igual que antes.
+ *
+ * 14-dic-2026 (David, regla de Irving): contra su caja del Mapa de Red se aceptan 0.3 dB (la fusión), configurable;
+ * se compara la ONU y también lo que escribió el técnico. Más que eso, además del aviso en la revisión, se le reporta
+ * directo al supervisor por la app y por WhatsApp (AvisoPotenciaCaja), solo cuando la orden sí cierra.
  */
 class PotenciaOnuService
 {
@@ -39,6 +48,11 @@ class PotenciaOnuService
     public const OK = 'ok';
     public const FUERA = 'fuera';
     public const SIN_VERIFICAR = 'sin_verificar';
+
+    /** 14-dic-2026: aviso al supervisor cuando la subida sale fuera de su límite (no frena el cierre). */
+    public const REGLA_SUBIDA = 'potencia_subida';
+    /** 14-dic-2026: lo que escribió el técnico, lejos de lo que entrega su caja. */
+    public const REGLA_TECNICO_CAJA = 'potencia_tecnico_caja';
 
     public const MENSAJE_FUERA = 'La potencia de la ONU no está dentro de lo permitido. Revisa la conexión, vuelve a ponchar si hace falta e intenta cerrar otra vez.';
 
@@ -129,7 +143,10 @@ class PotenciaOnuService
         }
 
         // 30-nov-2026 (David): con lectura, se compara contra lo que su caja del Mapa de Red debería entregar.
-        $caja = $r['dbm'] !== null ? $this->contraCaja($fichaId, $onu?->id, (float) $r['dbm']) : null;
+        // 14-dic-2026: también lo que escribió el técnico (si la orden va a cerrar), contra la misma referencia.
+        $escrita = $r['resultado'] !== self::FUERA ? $this->lecturaEscrita($origen, $ordenId) : null;
+        $ref = $r['dbm'] !== null || $escrita !== null ? $this->referenciaCaja($fichaId, $onu?->id) : null;
+        $caja = $r['dbm'] !== null ? $this->contraCaja($ref, (float) $r['dbm']) : null;
 
         try {
             DB::table(self::TABLA)->insert([
@@ -146,8 +163,28 @@ class PotenciaOnuService
             Log::warning('[PotenciaOnu] no se guardó el intento de ' . $origen . '#' . $ordenId . ': ' . $e->getMessage());
         }
 
-        if ($caja && abs($caja['dif_db']) > ReferenciaCajaService::TOLERANCIA_DB) {
+        // 14-dic-2026: se aceptan 0.3 dB (la fusión de la fibra, configurable); más se reporta directo al supervisor.
+        $avisos = app(AvisoPotenciaCaja::class);
+        $tolerancia = $avisos->tolerancia();
+        $reportar = [];
+        if ($caja && abs($caja['dif_db']) > $tolerancia) {
             $this->avisoCaja($origen, $ordenId, (float) $r['dbm'], $caja, $userId);
+            $reportar[] = 'la ONU recibe ' . $r['dbm'] . ' dBm y ' . $this->deLaCaja($caja) . ' (diferencia ' . abs($caja['dif_db']) . ' dB)';
+        }
+        $cajaTecnico = $escrita !== null ? $this->contraCaja($ref, $escrita) : null;
+        if ($cajaTecnico && abs($cajaTecnico['dif_db']) > $tolerancia) {
+            $this->avisoTecnicoCaja($origen, $ordenId, $escrita, $cajaTecnico, $tolerancia, $userId);
+            $reportar[] = 'el técnico reportó ' . $escrita . ' dBm y ' . $this->deLaCaja($cajaTecnico) . ' (diferencia ' . abs($cajaTecnico['dif_db']) . ' dB)';
+        }
+        // Con la bajada fuera la orden no cierra y el técnico todavía la arregla: se reporta cuando sí cierra.
+        if ($reportar && $r['resultado'] !== self::FUERA) {
+            $avisos->avisar($origen, $ordenId, AvisoPotenciaCaja::MOTIVO_CAJA,
+                ucfirst(implode('; ', $reportar)) . '. Se aceptan hasta ' . $tolerancia . ' dB (la fusión de la fibra).', $userId);
+        }
+
+        // 14-dic-2026: la subida fuera de su límite ya no frena el cierre; queda como aviso para el supervisor.
+        if ($r['resultado'] === self::OK && ! empty($r['subida_fuera'])) {
+            $this->avisoSubida($origen, $ordenId, (float) $r['dbm'], (float) $r['dbm_subida'], (float) $limiteSubida, $userId);
         }
 
         // 30-nov-2026: sin verificar queda también como aviso para el supervisor (uno por orden).
@@ -166,20 +203,25 @@ class PotenciaOnuService
         return $r;
     }
 
-    /**
-     * Cuánto se aleja la lectura de lo que su caja debería entregar. dif_db positivo = recibe de menos (se pierde en
-     * la acometida o los conectores); negativo = recibe de más. null sin caja o sin referencia.
-     * @return array{layer_id:int, ref_dbm:float, fuente:string, dif_db:float, clientes?:int}|null
-     */
-    private function contraCaja(?int $fichaId, ?int $onuId, float $dbm): ?array
+    /** Lo que su caja del Mapa de Red debería entregar (ReferenciaCajaService), o null sin caja o sin referencia. */
+    private function referenciaCaja(?int $fichaId, ?int $onuId): ?array
     {
         try {
-            $ref = app(ReferenciaCajaService::class)->para($fichaId, $onuId);
+            return app(ReferenciaCajaService::class)->para($fichaId, $onuId);
         } catch (\Throwable $e) {
             Log::info('[PotenciaOnu] sin referencia de caja: ' . $e->getMessage());
 
             return null;
         }
+    }
+
+    /**
+     * Cuánto se aleja la lectura de lo que su caja debería entregar. dif_db positivo = recibe de menos (se pierde en
+     * la acometida o los conectores); negativo = recibe de más. null sin caja o sin referencia.
+     * @return array{layer_id:int, ref_dbm:float, fuente:string, dif_db:float, clientes?:int}|null
+     */
+    private function contraCaja(?array $ref, float $dbm): ?array
+    {
         if (! $ref) {
             return null;
         }
@@ -189,29 +231,80 @@ class PotenciaOnuService
             'fuente' => $ref['fuente'], 'dif_db' => round($dif, 2)] + (isset($ref['clientes']) ? ['clientes' => $ref['clientes']] : []);
     }
 
-    /** Aviso al supervisor (uno por orden, con el mensaje al día): la ONU se aleja de lo que da su caja. */
-    private function avisoCaja(string $origen, int $ordenId, float $dbm, array $caja, ?int $userId): void
+    /** «su caja debería entregar …» o «los demás clientes de su caja reciben …». */
+    private function deLaCaja(array $caja): string
     {
-        $de = $caja['fuente'] === 'esperada'
+        return $caja['fuente'] === 'esperada'
             ? 'su caja debería entregar ' . $caja['ref_dbm'] . ' dBm (potencia esperada en el Mapa de Red)'
             : 'los demás clientes de su caja reciben ' . $caja['ref_dbm'] . ' dBm' . (isset($caja['clientes']) ? ' (mediana de ' . $caja['clientes'] . ')' : '');
+    }
+
+    /** La lectura que escribió el técnico (bajada, del medidor), la más reciente. null si no hay. */
+    private function lecturaEscrita(string $origen, int $ordenId): ?float
+    {
+        try {
+            $q = DB::table('talento_work_order_media as m')->join('talento_evidence_types as e', 'e.id', '=', 'm.evidence_type_id')
+                ->where($origen === 'task' ? 'm.tarea_id' : 'm.work_order_id', $ordenId)
+                ->where('e.es_lectura_dbm', true)->whereNotNull('m.potencia_dbm');
+            if (Schema::hasColumn('talento_work_order_media', 'longitud_onda_nm')) {
+                $q->where(fn ($w) => $w->whereNull('m.longitud_onda_nm')->orWhere('m.longitud_onda_nm', 1490));
+            }
+            $v = $q->orderByDesc('m.id')->value('m.potencia_dbm');
+
+            return is_numeric($v) && (float) $v < 0 ? round((float) $v, 2) : null;
+        } catch (\Throwable $e) {
+            Log::info('[PotenciaOnu] sin lectura escrita de ' . $origen . '#' . $ordenId . ': ' . $e->getMessage());
+
+            return null;
+        }
+    }
+
+    /** Aviso en la revisión (uno por orden, con el mensaje al día): lo que escribió el técnico se aleja de su caja. */
+    private function avisoTecnicoCaja(string $origen, int $ordenId, float $dbm, array $caja, float $tolerancia, ?int $userId): void
+    {
         $mensaje = $caja['dif_db'] > 0
-            ? 'La ONU recibe ' . $dbm . ' dBm y ' . $de . ': pierde ' . $caja['dif_db'] . ' dB de más en la acometida o los conectores.'
-            : 'La ONU recibe ' . $dbm . ' dBm, más de lo que ' . $de . ': revisa que el cliente esté en esa caja en el Mapa de Red.';
+            ? 'El técnico reportó ' . $dbm . ' dBm en el cliente y ' . $this->deLaCaja($caja) . ': pierde ' . $caja['dif_db']
+                . ' dB y se aceptan hasta ' . $tolerancia . ' dB (la fusión de la fibra).'
+            : 'El técnico reportó ' . $dbm . ' dBm en el cliente, más de lo que ' . $this->deLaCaja($caja)
+                . ': revisa la lectura y que el cliente esté en esa caja en el Mapa de Red.';
+        $this->abrirOActualizar($origen, $ordenId, self::REGLA_TECNICO_CAJA, $mensaje, $caja + ['dbm' => $dbm, 'tolerancia_db' => $tolerancia], $userId);
+    }
+
+    /** Abre el aviso de la regla o, si ya está abierto, le pone el mensaje al día. */
+    private function abrirOActualizar(string $origen, int $ordenId, string $regla, string $mensaje, array $resultado, ?int $userId): void
+    {
         try {
             $abierta = DB::table('talento_evidencia_alertas')->where('origen', $origen)->where('orden_id', $ordenId)
-                ->where('regla', 'potencia_caja')->where('estado', 'abierta')->value('id');
+                ->where('regla', $regla)->where('estado', 'abierta')->value('id');
             if ($abierta) {
-                DB::table('talento_evidencia_alertas')->where('id', $abierta)->update(['mensaje' => $mensaje, 'resultado' => json_encode($caja), 'updated_at' => now()]);
+                DB::table('talento_evidencia_alertas')->where('id', $abierta)->update(['mensaje' => $mensaje, 'resultado' => json_encode($resultado), 'updated_at' => now()]);
 
                 return;
             }
             app(EvidenciaRevisionService::class)->abrirAlerta($origen, $ordenId, [
-                'regla' => 'potencia_caja', 'semaforo' => 'amarillo', 'media_id' => null, 'mensaje' => $mensaje, 'resultado' => $caja,
+                'regla' => $regla, 'semaforo' => 'amarillo', 'media_id' => null, 'mensaje' => $mensaje, 'resultado' => $resultado,
             ], $userId);
         } catch (\Throwable $e) {
-            Log::warning('[PotenciaOnu] no se abrió el aviso de caja de ' . $origen . '#' . $ordenId . ': ' . $e->getMessage());
+            Log::warning('[PotenciaOnu] no se abrió el aviso ' . $regla . ' de ' . $origen . '#' . $ordenId . ': ' . $e->getMessage());
         }
+    }
+
+    /** Aviso al supervisor (uno por orden, con el mensaje al día): la ONU se aleja de lo que da su caja. */
+    private function avisoCaja(string $origen, int $ordenId, float $dbm, array $caja, ?int $userId): void
+    {
+        $mensaje = $caja['dif_db'] > 0
+            ? 'La ONU recibe ' . $dbm . ' dBm y ' . $this->deLaCaja($caja) . ': pierde ' . $caja['dif_db'] . ' dB de más en la acometida o los conectores.'
+            : 'La ONU recibe ' . $dbm . ' dBm, más de lo que ' . $this->deLaCaja($caja) . ': revisa que el cliente esté en esa caja en el Mapa de Red.';
+        $this->abrirOActualizar($origen, $ordenId, 'potencia_caja', $mensaje, $caja, $userId);
+    }
+
+    /** Aviso al supervisor (uno por orden, con el mensaje al día): la subida salió fuera de su límite. */
+    private function avisoSubida(string $origen, int $ordenId, float $dbm, float $subida, float $limiteSubida, ?int $userId): void
+    {
+        $fuera = $subida >= self::SOBREPOTENCIA_DBM ? 'arriba de ' . self::SOBREPOTENCIA_DBM . ' dBm' : 'debajo de su límite de ' . $limiteSubida . ' dBm';
+        $mensaje = 'La subida (lo que la OLT recibe de la ONU) salió en ' . $subida . ' dBm, ' . $fuera
+            . '. No frenó el cierre porque la bajada está bien (' . $dbm . ' dBm): revisa la línea.';
+        $this->abrirOActualizar($origen, $ordenId, self::REGLA_SUBIDA, $mensaje, ['dbm' => $dbm, 'dbm_subida' => $subida, 'limite_subida_dbm' => $limiteSubida], $userId);
     }
 
     /**
@@ -239,7 +332,7 @@ class PotenciaOnuService
             : 'El cliente tiene varias ONU y la orden no dice cuál.'];
     }
 
-    /** @return array{resultado:string, dbm:?float, dbm_subida?:?float, motivo:?string} */
+    /** @return array{resultado:string, dbm:?float, dbm_subida?:?float, subida_fuera?:bool, motivo:?string} */
     private function leer(OltOnu $onu, float $limite, float $limiteSubida): array
     {
         if (! $onu->unique_external_id) {
@@ -275,9 +368,10 @@ class PotenciaOnuService
         $bajadaFuera = $dbm < $limite || $dbm >= self::SOBREPOTENCIA_DBM;
         $subidaFuera = $subida !== null && ($subida < $limiteSubida || $subida >= self::SOBREPOTENCIA_DBM);
         $motivo = $bajadaFuera && $subidaFuera ? 'La bajada y la subida están fuera de lo permitido.'
-            : ($bajadaFuera ? 'La bajada está fuera de lo permitido.' : ($subidaFuera ? 'La subida está fuera de lo permitido.' : null));
+            : ($bajadaFuera ? 'La bajada está fuera de lo permitido.' : ($subidaFuera ? 'La subida está fuera de lo permitido (solo aviso, no frena el cierre).' : null));
 
-        return ['resultado' => $bajadaFuera || $subidaFuera ? self::FUERA : self::OK, 'dbm' => $dbm, 'dbm_subida' => $subida, 'motivo' => $motivo];
+        // 14-dic-2026: solo la bajada frena el cierre; la subida fuera queda como aviso.
+        return ['resultado' => $bajadaFuera ? self::FUERA : self::OK, 'dbm' => $dbm, 'dbm_subida' => $subida, 'subida_fuera' => $subidaFuera, 'motivo' => $motivo];
     }
 
     /** Las mismas credenciales que usa el cliente de SmartOLT: las de la BD o, si no, las del .env. */
@@ -330,6 +424,9 @@ class PotenciaOnuService
             // 2-dic-2026: la subida (lo que la OLT recibe de la ONU) y su límite.
             'dbm_subida' => isset($ultima->dbm_subida) ? (float) $ultima->dbm_subida : null,
             'limite_subida_dbm' => isset($ultima->limite_subida_dbm) ? (float) $ultima->limite_subida_dbm : null,
+            // 14-dic-2026: la subida salió fuera de su límite (ya no frena el cierre; es aviso).
+            'subida_fuera' => isset($ultima->dbm_subida, $ultima->limite_subida_dbm)
+                && ((float) $ultima->dbm_subida < (float) $ultima->limite_subida_dbm || (float) $ultima->dbm_subida >= self::SOBREPOTENCIA_DBM),
             'motivo' => $ultima->motivo,
             'leida_at' => (string) $ultima->created_at,
             'intentos' => $filas->count(),
@@ -339,7 +436,7 @@ class PotenciaOnuService
                 'ref_dbm' => (float) $ultima->caja_ref_dbm,
                 'fuente' => $ultima->caja_fuente,
                 'dif_db' => (float) $ultima->caja_dif_db,
-                'tolerancia_db' => ReferenciaCajaService::TOLERANCIA_DB,
+                'tolerancia_db' => app(AvisoPotenciaCaja::class)->tolerancia(),
             ] : null,
         ];
     }

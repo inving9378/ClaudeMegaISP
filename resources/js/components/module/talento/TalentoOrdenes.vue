@@ -1467,11 +1467,14 @@ export default {
     textoPotencia(p) {
       // 2-dic-2026: bajada (lo que recibe la ONU) y, si SmartOLT la dio, subida (lo que recibe la OLT).
       const lectura = p.dbm_subida != null ? `bajada ${this.dbm(p.dbm)} · subida ${this.dbm(p.dbm_subida)}` : this.dbm(p.dbm);
+      // 14-dic-2026: la subida fuera ya no frena el cierre; se marca como aviso.
+      if (p.resultado === 'ok' && p.subida_fuera) return `${lectura}: la bajada está bien y la subida salió fuera de su límite (solo aviso)`;
       if (p.resultado === 'ok') return `${lectura}, dentro de lo permitido`;
       if (p.resultado === 'fuera') return `${lectura}, fuera de lo permitido (el técnico todavía no la cierra)`;
       return 'sin verificar';
     },
     clasePotencia(p) {
+      if (p.resultado === 'ok' && p.subida_fuera) return 'alert-warning';
       return { ok: 'alert-success', fuera: 'alert-danger' }[p.resultado] || 'alert-warning';
     },
     // 19-nov-2026: «Crear orden» en el pin de una carpeta (Recorridos) llega aquí con ?desde_pin=ID.

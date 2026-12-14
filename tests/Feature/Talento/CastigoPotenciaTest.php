@@ -48,13 +48,17 @@ class CastigoPotenciaTest extends TestCase
         return $userId;
     }
 
-    /** Instalación validada en una caja cuya referencia es -23 y con el cliente en $cliente dBm. */
-    private function instalacion(int $userId, float $cliente): Task
+    /**
+     * Instalación validada en una caja cuya referencia es -23 y con el cliente en $cliente dBm de bajada (lo que recibe
+     * su ONU). 14-dic-2026: la subida va aparte, 3.5 dB más baja como en una línea sana, si no se da.
+     */
+    private function instalacion(int $userId, float $cliente, ?float $subida = null): Task
     {
         $caja = 'CAJA-PRUEBA-' . Str::random(5);
         DB::table('talento_caja_baselines')->insert(['caja_ref' => $caja, 'baseline_power_dbm' => -23.0, 'registered_at' => now()]);
         DB::statement('SET FOREIGN_KEY_CHECKS=0'); // la ONU apunta a una OLT sintética
-        $onu = DB::table('olt_onus')->insertGetId(['sn' => 'SN' . Str::random(10), 'olt_id' => 999999, 'odb_name' => $caja, 'signal_1310' => $cliente]);
+        $onu = DB::table('olt_onus')->insertGetId(['sn' => 'SN' . Str::random(10), 'olt_id' => 999999, 'odb_name' => $caja,
+            'signal_1490' => $cliente, 'signal_1310' => $subida ?? $cliente - 3.5]);
         DB::statement('SET FOREIGN_KEY_CHECKS=1');
         $tarea = DB::table('tasks')->insertGetId([
             'title' => 'Instalación sintética', 'status' => 'Done', 'talento_type_id' => DB::table('talento_work_order_types')->value('id'),
@@ -132,6 +136,33 @@ class CastigoPotenciaTest extends TestCase
         ]);
         $userId = $this->tecnico();
         app(HealthBonusService::class)->evaluateTask($this->instalacion($userId, -27.8));
+        $this->assertCount(0, $this->castigos($userId));
+    }
+
+    /** 14-dic-2026: con la bajada bien, una subida peor que -27 (lo normal) no castiga; antes se castigaba con la subida. */
+    public function test_la_subida_baja_con_la_bajada_bien_no_castiga(): void
+    {
+        $userId = $this->tecnico();
+        $log = app(HealthBonusService::class)->evaluateTask($this->instalacion($userId, -23.3, -29.6));
+
+        $this->assertEquals(-23.3, (float) $log->client_power_dbm);
+        $this->assertTrue((bool) $log->bonus_awarded);
+        $this->assertCount(0, $this->castigos($userId));
+    }
+
+    /** 14-dic-2026: manda lo que leyó la ONU al cerrar la orden, no la última sincronización de SmartOLT. */
+    public function test_manda_la_lectura_de_la_onu_al_cerrar(): void
+    {
+        $userId = $this->tecnico();
+        $tarea = $this->instalacion($userId, -27.8); // la sincronización vieja, antes de que la arreglara
+        DB::table('talento_orden_potencia_onu')->insert([
+            'origen' => 'task', 'orden_id' => $tarea->id, 'user_id' => $userId, 'olt_onu_id' => $tarea->olt_onu_id,
+            'dbm' => -23.4, 'limite_dbm' => -26.7, 'resultado' => 'ok', 'created_at' => now(),
+        ]);
+        $log = app(HealthBonusService::class)->evaluateTask($tarea);
+
+        $this->assertSame('onu_al_cerrar', $log->power_source);
+        $this->assertEquals(-23.4, (float) $log->client_power_dbm);
         $this->assertCount(0, $this->castigos($userId));
     }
 }

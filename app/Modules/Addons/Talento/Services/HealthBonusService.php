@@ -134,33 +134,8 @@ class HealthBonusService
         $baseline    = $cajaRef ? TalentoCajaBaseline::latestFor($cajaRef) : null;
         $baselinePwr = $baseline ? (float)$baseline->baseline_power_dbm : null;
 
-        // Resolve client power: olt_onu signal → client additional → none
-        $clientPwr   = null;
-        $powerSource = 'none';
-        if ($task->olt_onu_id) {
-            $sig = DB::table('olt_onus')->where('id', $task->olt_onu_id)
-                ->select('signal_1310', 'signal_1490')->first();
-            if ($sig) {
-                $val = $sig->signal_1310 ?? $sig->signal_1490;
-                if ($val !== null && is_numeric($val) && (float)$val < 0) {
-                    $clientPwr = (float)$val; $powerSource = 'olt_onu';
-                }
-            }
-        }
-        if ($clientPwr === null && $clientId) {
-            $sig = DB::table('olt_onus')->where('client_id', $clientId)
-                ->whereNotNull('signal_1310')->orderBy('last_synced_at', 'desc')->first();
-            if ($sig && is_numeric($sig->signal_1310) && (float)$sig->signal_1310 < 0) {
-                $clientPwr = (float)$sig->signal_1310; $powerSource = 'olt_onu';
-            }
-        }
-        if ($clientPwr === null && $clientId) {
-            $raw = DB::table('client_additional_information')->where('client_id', $clientId)->value('power_dbm');
-            if ($raw !== null) {
-                $val = (float)$raw;
-                if ($val < 0) { $clientPwr = $val; $powerSource = 'client_additional'; }
-            }
-        }
+        // 14-dic-2026: la potencia del cliente es la BAJADA (lo que recibe su ONU), la misma de la regla de -27.
+        [$clientPwr, $powerSource] = $this->potenciaDelCliente($task->olt_onu_id, $clientId ? (int) $clientId : null, 'task', (int) $task->id);
 
         // 18-nov-2026 (plática Irving–David): si el cliente quedó en el rango bajo o fuera de rango, castigo
         // del puesto en vez de bono. Va antes de mirar la caja: la potencia del cliente basta para saberlo.
@@ -387,37 +362,50 @@ class HealthBonusService
     /** Returns [float|null $powerDbm, string $source] */
     private function resolveClientPower(TalentoWorkOrder $order): array
     {
-        // 1. olt_onus.signal_1310 (most reliable — from SmartOLT sync)
-        if ($order->olt_onu_id) {
-            $sig = DB::table('olt_onus')->where('id', $order->olt_onu_id)
-                ->select('signal_1310', 'signal_1490')
-                ->first();
-            if ($sig) {
-                $val = $sig->signal_1310 ?? $sig->signal_1490;
-                if ($val !== null && is_numeric($val) && (float)$val < 0) {
-                    return [(float)$val, 'olt_onu'];
-                }
+        return $this->potenciaDelCliente($order->olt_onu_id, $order->client_id ? (int) $order->client_id : null, 'work_order', (int) $order->id);
+    }
+
+    /**
+     * La potencia con que quedó el cliente: la BAJADA, lo que recibe su ONU (1490 nm). Es la que mide el técnico y la
+     * de la regla de -27 (talento_dbm_thresholds, castigo del puesto), decisión de Irving en #1235.
+     *
+     * 14-dic-2026: antes se tomaba primero `signal_1310`, que es la SUBIDA (lo que la OLT recibe de la ONU, 3 a 4 dB
+     * más baja en una línea sana): el castigo caía aunque la bajada estuviera bien y el bono casi nunca salía.
+     *
+     *  1. lo que leyó la ONU al cerrar esta orden (PotenciaOnuService, talento_orden_potencia_onu);
+     *  2. la bajada de la ONU de la orden y, si no, la de la ONU del cliente (última sincronización de SmartOLT);
+     *  3. client_additional_information.power_dbm.
+     * @return array{0: ?float, 1: string} [dBm o null, fuente]
+     */
+    private function potenciaDelCliente(?int $oltOnuId, ?int $clientId, string $origen, int $ordenId): array
+    {
+        $negativo = fn ($v) => $v !== null && is_numeric($v) && (float) $v < 0;
+
+        if (\Illuminate\Support\Facades\Schema::hasTable('talento_orden_potencia_onu')) {
+            $alCerrar = DB::table('talento_orden_potencia_onu')->where('origen', $origen)->where('orden_id', $ordenId)
+                ->whereNotNull('dbm')->orderByDesc('id')->value('dbm');
+            if ($negativo($alCerrar)) {
+                return [(float) $alCerrar, 'onu_al_cerrar'];
             }
         }
-        // 2. Client's linked ONU
-        if ($order->client_id) {
-            $sig = DB::table('olt_onus')->where('client_id', $order->client_id)
-                ->whereNotNull('signal_1310')->orderBy('last_synced_at', 'desc')->first();
-            if ($sig && is_numeric($sig->signal_1310) && (float)$sig->signal_1310 < 0) {
-                return [(float)$sig->signal_1310, 'olt_onu'];
+        if ($oltOnuId) {
+            $bajada = DB::table('olt_onus')->where('id', $oltOnuId)->value('signal_1490');
+            if ($negativo($bajada)) {
+                return [(float) $bajada, 'olt_onu'];
             }
         }
-        // 3. client_additional_information.power_dbm
-        if ($order->client_id) {
-            $raw = DB::table('client_additional_information')
-                ->where('client_id', $order->client_id)->value('power_dbm');
-            if ($raw !== null) {
-                $val = (float)$raw;
-                if ($val < 0) {
-                    return [$val, 'client_additional'];
-                }
+        if ($clientId) {
+            $bajada = DB::table('olt_onus')->where('client_id', $clientId)->whereNotNull('signal_1490')
+                ->orderByDesc('last_synced_at')->value('signal_1490');
+            if ($negativo($bajada)) {
+                return [(float) $bajada, 'olt_onu'];
+            }
+            $raw = DB::table('client_additional_information')->where('client_id', $clientId)->value('power_dbm');
+            if ($negativo($raw)) {
+                return [(float) $raw, 'client_additional'];
             }
         }
+
         return [null, 'none'];
     }
 

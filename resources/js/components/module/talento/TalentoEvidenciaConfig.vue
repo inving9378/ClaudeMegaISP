@@ -6,9 +6,13 @@
         <h5 class="tc-h1 mb-0">Potencia de la ONU al cerrar</h5>
         <small class="text-muted">
           En los tipos de orden que piden «Lectura dBm» (los marcados abajo), el sistema le pregunta a SmartOLT
-          cuánto recibe la ONU del cliente (bajada) y cuánto recibe la OLT de la ONU (subida). Si alguna está por
-          debajo de su límite, o arriba de -8 dBm, el técnico no puede cerrar: solo ve «fuera de lo permitido», sin números. Si no se puede leer la ONU, la orden se cierra
-          «sin verificar» y espera al supervisor.
+          cuánto recibe la ONU del cliente (bajada) y cuánto recibe la OLT de la ONU (subida). Si la bajada está por
+          debajo de su límite, o arriba de -8 dBm, el técnico no puede cerrar: solo ve «fuera de lo permitido», sin números.
+          La subida no frena el cierre: si sale fuera de su límite, la orden cierra y el supervisor recibe un aviso.
+          Si no se puede leer la ONU, la orden se cierra «sin verificar» y espera al supervisor.
+          Al cerrar, la ONU y la lectura que escribió el técnico se comparan contra lo que entrega su caja en el Mapa de Red;
+          si se alejan más de la diferencia aceptada, se le avisa por la app y por WhatsApp al jefe directo del técnico
+          y a las personas elegidas abajo. También cuando la IA lee en la foto del medidor un número distinto al escrito.
         </small>
       </div>
       <div class="p-3 d-flex align-items-end flex-wrap gap-3">
@@ -22,9 +26,20 @@
                  type="number" step="0.1" min="-40" max="-8" style="width: 9rem" :disabled="potencia.cargando || !potencia.activa">
         </div>
         <div>
-          <label class="form-label small mb-1" for="potencia-onu-limite-subida">Subida: lo menos que puede recibir la OLT (dBm)</label>
+          <label class="form-label small mb-1" for="potencia-onu-limite-subida">Subida: debajo de esto, aviso al supervisor (dBm)</label>
           <input id="potencia-onu-limite-subida" v-model.number="potencia.limite_subida_dbm" class="form-control form-control-sm"
                  type="number" step="0.1" min="-40" max="-8" style="width: 9rem" :disabled="potencia.cargando || !potencia.activa">
+        </div>
+        <div>
+          <label class="form-label small mb-1" for="potencia-tolerancia-caja">Diferencia aceptada contra la caja (dB)</label>
+          <input id="potencia-tolerancia-caja" v-model.number="potencia.tolerancia_caja_db" class="form-control form-control-sm"
+                 type="number" step="0.1" min="0" max="10" style="width: 9rem" :disabled="potencia.cargando || !potencia.activa">
+        </div>
+        <div style="min-width: 18rem; max-width: 28rem">
+          <label class="form-label small mb-1">Avisar siempre a</label>
+          <q-select v-model="potencia.avisar_a" :options="potencia.candidatos" option-value="id" option-label="nombre"
+                    emit-value map-options multiple use-chips dense outlined :disable="potencia.cargando || !potencia.activa"
+                    placeholder="Además del jefe directo del técnico" />
         </div>
         <button class="tc-btn tc-btn-primary" :disabled="potencia.cargando || potencia.guardando" @click="guardarPotencia">
           <i class="fas" :class="potencia.guardando ? 'fa-spinner fa-spin' : 'fa-save'"></i> Guardar
@@ -168,7 +183,7 @@ export default {
       // Set of "otId-evId" strings que están marcados como obligatorios
       requiredSet:  new Set(),
 
-      potencia: { activa: true, limite_dbm: -26.7, limite_subida_dbm: -28, cargando: true, guardando: false, guardado: false, error: null },
+      potencia: { activa: true, limite_dbm: -26.7, limite_subida_dbm: -28, tolerancia_caja_db: 0.3, avisar_a: [], candidatos: [], cargando: true, guardando: false, guardado: false, error: null },
       fotos: { rechazar: true, cargando: true, guardando: false, guardado: false, error: null },
     };
   },
@@ -186,11 +201,19 @@ export default {
         this.potencia.activa = !!data.activa;
         this.potencia.limite_dbm = data.limite_dbm;
         this.potencia.limite_subida_dbm = data.limite_subida_dbm;
+        this.ponerAvisosPotencia(data);
       } catch (e) {
         this.potencia.error = e?.response?.data?.message ?? 'No se pudo leer la configuración de la potencia.';
       } finally {
         this.potencia.cargando = false;
       }
+    },
+
+    // 14-dic-2026: diferencia aceptada contra la caja y a quién se le avisa siempre.
+    ponerAvisosPotencia(data) {
+      this.potencia.tolerancia_caja_db = data.tolerancia_caja_db;
+      this.potencia.avisar_a = data.avisar_a || [];
+      this.potencia.candidatos = data.candidatos || [];
     },
 
     async cargarFotos() {
@@ -230,15 +253,20 @@ export default {
           activa: this.potencia.activa,
           limite_dbm: this.potencia.limite_dbm,
           limite_subida_dbm: this.potencia.limite_subida_dbm,
+          tolerancia_caja_db: this.potencia.tolerancia_caja_db,
+          avisar_a: this.potencia.avisar_a,
         });
         this.potencia.activa = !!data.activa;
         this.potencia.limite_dbm = data.limite_dbm;
         this.potencia.limite_subida_dbm = data.limite_subida_dbm;
+        this.ponerAvisosPotencia(data);
         this.potencia.guardado = true;
         setTimeout(() => { this.potencia.guardado = false; }, 2500);
       } catch (e) {
         const errores = e?.response?.data?.errors;
-        this.potencia.error = errores?.limite_dbm || errores?.limite_subida_dbm
+        this.potencia.error = errores?.tolerancia_caja_db
+          ? 'La diferencia contra la caja va de 0 a 10 dB.'
+          : errores?.limite_dbm || errores?.limite_subida_dbm
           ? 'Los límites van de -40 a -8 dBm.'
           : (e?.response?.data?.message ?? 'No se pudo guardar.');
       } finally {

@@ -60,7 +60,19 @@ class TalentoEvidenciaConfigController extends Controller
     // ── API: potencia de la ONU al cerrar (30-nov-2026, Irving) ──────────────────
     public function potenciaOnu()
     {
-        return response()->json(app(PotenciaOnuService::class)->config());
+        return response()->json($this->configPotencia());
+    }
+
+    /** La potencia al cerrar y, desde el 14-dic-2026, la diferencia aceptada contra la caja y a quién se le avisa. */
+    private function configPotencia(): array
+    {
+        $avisos = app(\App\Modules\Addons\Talento\Services\AvisoPotenciaCaja::class);
+
+        return app(PotenciaOnuService::class)->config() + [
+            'tolerancia_caja_db' => $avisos->tolerancia(),
+            'avisar_a'           => $avisos->avisarA(),
+            'candidatos'         => $avisos->candidatos(),
+        ];
     }
 
     public function guardarPotenciaOnu(Request $request)
@@ -70,12 +82,22 @@ class TalentoEvidenciaConfigController extends Controller
             'limite_dbm' => 'required|numeric|between:-40,-8',
             // 2-dic-2026: la subida (lo que la OLT recibe de la ONU), con su propio límite.
             'limite_subida_dbm' => 'nullable|numeric|between:-40,-8',
+            // 14-dic-2026: diferencia aceptada contra la caja (la fusión, 0.3 dB) y quién recibe siempre el aviso.
+            'tolerancia_caja_db' => 'nullable|numeric|between:0,10',
+            'avisar_a'           => 'nullable|array',
+            'avisar_a.*'         => 'integer|exists:users,id',
         ]);
 
-        return response()->json(app(PotenciaOnuService::class)->guardarConfig(
+        app(PotenciaOnuService::class)->guardarConfig(
             (bool) $data['activa'], (float) $data['limite_dbm'],
             isset($data['limite_subida_dbm']) ? (float) $data['limite_subida_dbm'] : null,
-        ));
+        );
+        app(\App\Modules\Addons\Talento\Services\AvisoPotenciaCaja::class)->guardar(
+            isset($data['tolerancia_caja_db']) ? (float) $data['tolerancia_caja_db'] : null,
+            array_key_exists('avisar_a', $data) ? (array) ($data['avisar_a'] ?? []) : null,
+        );
+
+        return response()->json($this->configPotencia());
     }
 
     // ── API: rechazar al subir las fotos oscuras, tapadas o movidas (30-nov-2026, Irving) ──────

@@ -36,6 +36,8 @@ return [
     'facturacion.recordatorio' => ['nombre' => 'Recordatorio de facturación (cliente sin correo)', 'grupo' => 'Facturación', 'servicio' => 'whatsapp', 'via' => 'linea', 'listo' => true],
     'talento.recordatorio_documentos' => ['nombre' => 'Recordatorio de documentos pendientes al personal', 'grupo' => 'Talento', 'servicio' => 'whatsapp', 'via' => 'linea', 'listo' => true],
     'talento.ot_asignada' => ['nombre' => 'Aviso de orden de trabajo asignada al técnico', 'grupo' => 'Talento', 'servicio' => 'whatsapp', 'via' => 'linea', 'listo' => true],
+    // 14-dic-2026: al supervisor, cuando el cliente queda más de 0.3 dB lejos de su caja o el medidor no coincide.
+    'talento.aviso_potencia_caja' => ['nombre' => 'Aviso al supervisor: potencia del cliente lejos de su caja', 'grupo' => 'Talento', 'servicio' => 'whatsapp', 'via' => 'linea', 'listo' => true],
     'embajadores.compartir' => ['nombre' => 'Invitaciones que comparten los embajadores', 'grupo' => 'Embajadores', 'servicio' => 'whatsapp', 'via' => 'linea', 'listo' => true],
     'referidos.avisos' => ['nombre' => 'Avisos del programa de referidos (comisiones, premios…)', 'grupo' => 'Embajadores', 'servicio' => 'whatsapp', 'via' => 'directo', 'listo' => true],
     'warroom.minutas' => ['nombre' => 'Minuta de la junta a los asistentes', 'grupo' => 'WarRoom', 'servicio' => 'whatsapp', 'via' => 'directo', 'listo' => true],

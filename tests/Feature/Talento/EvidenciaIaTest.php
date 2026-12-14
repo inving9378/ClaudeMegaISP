@@ -141,4 +141,53 @@ class EvidenciaIaTest extends TestCase
         app(EvidenciaRevisionService::class)->revisar('task', $this->tareaId, 'subida');
         $this->assertSame('abierta', DB::table('talento_evidencia_alertas')->where('regla', 'ia_foto_correcta')->value('estado'));
     }
+
+    /** 14-dic-2026: la IA lee la foto del medidor; si no dice lo que escribió el técnico, avisa y se reporta directo. */
+    public function test_la_ia_lee_el_medidor_y_si_no_coincide_se_reporta(): void
+    {
+        $lectura = DB::table('talento_evidence_types')->insertGetId([
+            'name' => 'Lectura sintética ' . Str::random(6), 'es_firma' => false, 'permite_varias' => false,
+            'requiere_justificacion' => false, 'es_lectura_dbm' => true, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $foto = DB::table('talento_work_order_media')->insertGetId([
+            'tarea_id' => $this->tareaId, 'type' => 'completion', 'evidence_type_id' => $lectura, 'file_path' => 'sintetico/f.jpg',
+            'potencia_dbm' => -21.0, 'created_at' => now(),
+        ]);
+        $fijo = DB::table('users')->insertGetId([
+            'name' => 'Sintético', 'father_last_name' => Str::random(6), 'email' => Str::random(10) . '@example.test',
+            'login_user' => 'sint_' . Str::random(8), 'password' => 'x', 'estado' => 'activo', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        app(\App\Modules\Addons\Talento\Services\AvisoPotenciaCaja::class)->guardar(null, [$fijo]);
+        IaSimulada::$respuesta = ['foto_corresponde' => true, 'foto_confianza' => 'alta', 'medidor_dbm' => -23.4, 'medidor_confianza' => 'alta'];
+
+        $this->assertSame(1, $this->revisar());
+        $alerta = DB::table('talento_evidencia_alertas')->where('orden_id', $this->tareaId)->where('regla', 'ia_medidor')->first();
+        $this->assertSame($foto, (int) $alerta->media_id);
+        $this->assertSame('La foto del medidor marca -23.4 dBm y el técnico escribió -21 dBm.', $alerta->mensaje);
+        $evento = DB::table('talento_order_events')->where('origen', 'task')->where('orden_id', $this->tareaId)
+            ->where('evento', 'aviso_supervisor_potencia_medidor')->first();
+        $this->assertSame(1, json_decode($evento->datos, true)['avisados']);
+    }
+
+    public function test_el_medidor_que_coincide_o_no_se_lee_no_avisa(): void
+    {
+        $lectura = DB::table('talento_evidence_types')->insertGetId([
+            'name' => 'Lectura sintética ' . Str::random(6), 'es_firma' => false, 'permite_varias' => false,
+            'requiere_justificacion' => false, 'es_lectura_dbm' => true, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        DB::table('talento_work_order_media')->insert([
+            'tarea_id' => $this->tareaId, 'type' => 'completion', 'evidence_type_id' => $lectura, 'file_path' => 'sintetico/f.jpg',
+            'potencia_dbm' => -21.0, 'created_at' => now(),
+        ]);
+        IaSimulada::$respuesta = ['foto_corresponde' => true, 'foto_confianza' => 'alta', 'medidor_dbm' => -21.05, 'medidor_confianza' => 'alta'];
+        $this->assertSame(0, $this->revisar());
+
+        // Otra foto que la IA no lee con claridad: ante la duda, no se acusa.
+        DB::table('talento_work_order_media')->insert([
+            'tarea_id' => $this->tareaId, 'type' => 'completion', 'evidence_type_id' => $lectura, 'file_path' => 'sintetico/f.jpg',
+            'potencia_dbm' => -21.0, 'created_at' => now(),
+        ]);
+        IaSimulada::$respuesta = ['foto_corresponde' => true, 'foto_confianza' => 'alta', 'medidor_dbm' => -25.0, 'medidor_confianza' => 'baja'];
+        $this->assertSame(0, $this->revisar());
+    }
 }

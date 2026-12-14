@@ -51,7 +51,7 @@ class BonoCalidadPorPuestoTest extends TestCase
         DB::table('talento_caja_baselines')->insert(['caja_ref' => $caja, 'baseline_power_dbm' => -21.0, 'registered_at' => now()]);
         DB::statement('SET FOREIGN_KEY_CHECKS=0'); // la ONU apunta a una OLT sintética
         $onu = DB::table('olt_onus')->insertGetId([
-            'sn' => 'SN' . Str::random(10), 'olt_id' => 999999, 'odb_name' => $caja, 'signal_1310' => -21.8,
+            'sn' => 'SN' . Str::random(10), 'olt_id' => 999999, 'odb_name' => $caja, 'signal_1490' => -21.8, 'signal_1310' => -25.3,
         ]);
         DB::statement('SET FOREIGN_KEY_CHECKS=1');
         $tarea = DB::table('tasks')->insertGetId([

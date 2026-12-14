@@ -28,6 +28,9 @@ class EvidenciaIaService
     /** «Empresarial» = pyme + dedicado; «negocio» queda aparte (decisión de Irving en #1715). */
     private const FACHADA_DE_TIPO = ['residencial' => 'residencial', 'negocio' => 'negocio', 'pyme' => 'empresarial', 'dedicado' => 'empresarial'];
 
+    /** 14-dic-2026: diferencia entre el medidor de la foto y lo escrito que se toma como redondeo. */
+    private const TOLERANCIA_MEDIDOR_DB = 0.1;
+
     public function __construct(private EvidenciaRevisionService $reglas) {}
 
     public function activa(): bool
@@ -79,7 +82,7 @@ class EvidenciaIaService
             ->leftJoin('talento_evidence_types as et', 'et.id', '=', 'm.evidence_type_id')
             ->where("m.$fk", $ordenId)->whereNotIn('m.id', $hechas ?: [0])
             ->orderBy('m.id')->limit((int) config('talento.evidencia_ia.max_fotos_por_revision', 8))
-            ->get(['m.id', 'm.type', 'm.file_path', 'et.name as evidencia']);
+            ->get(['m.id', 'm.type', 'm.file_path', 'et.name as evidencia', 'm.potencia_dbm', 'et.es_lectura_dbm']);
 
         $cliente = $this->cliente($origen, $ordenId);
         $abiertas = 0;
@@ -94,6 +97,8 @@ class EvidenciaIaService
                 'titular'   => $rol === 'titular' && $this->reglas->regla($tipoOrden, 'ia_titular')['activa'],
                 'direccion' => in_array($rol, ['fachada', 'domicilio'], true) && $this->reglas->regla($tipoOrden, 'ia_direccion')['activa'],
                 'fachada'   => $rol === 'fachada' && $this->reglas->regla($tipoOrden, 'ia_fachada')['activa'],
+                // 14-dic-2026: la foto de la lectura dBm: qué número marca el medidor.
+                'medidor'   => ! empty($m->es_lectura_dbm) && $m->potencia_dbm !== null && $this->reglas->regla($tipoOrden, 'ia_medidor')['activa'],
             ]);
             if (! $ver) {
                 continue;
@@ -105,6 +110,10 @@ class EvidenciaIaService
             foreach ($this->hallazgos($m, $rol, $r, $cliente, $tipoOrden, array_keys($ver)) as $h) {
                 if ($this->reglas->abrirAlerta($origen, $ordenId, $h, $actorId)) {
                     $abiertas++;
+                    // 14-dic-2026: el medidor no dice lo que escribió el técnico: se le reporta directo al supervisor.
+                    if ($h['regla'] === 'ia_medidor') {
+                        app(AvisoPotenciaCaja::class)->avisar($origen, $ordenId, AvisoPotenciaCaja::MOTIVO_MEDIDOR, $h['mensaje'], $actorId);
+                    }
                 }
             }
         }
@@ -145,6 +154,9 @@ class EvidenciaIaService
         }
         if (in_array('fachada', $verificar, true)) {
             $pide[] = '"tipo_fachada": "residencial|negocio|empresarial|null", "fachada_confianza": "alta|media|baja"';
+        }
+        if (in_array('medidor', $verificar, true)) {
+            $pide[] = '"medidor_dbm": el número en dBm que muestra la pantalla del medidor de potencia (negativo, p. ej. -21.35) o null, "medidor_confianza": "alta|media|baja"';
         }
         $msg = "La foto debería corresponder a: «{$esperado}» (por ejemplo ONU, drop, fachada, etiqueta o medición). "
             . 'Devuelve un JSON con estas claves: ' . implode('; ', $pide) . '.';
@@ -214,6 +226,17 @@ class EvidenciaIaService
             if ((! $calleOk || ! $numOk) && $conf('direccion_confianza') !== 'baja') {
                 $out[] = $nuevo('ia_direccion', $sev('ia_direccion'), 'La calle o el número visibles no coinciden con la dirección registrada.',
                     ['calle_coincide' => $calleOk, 'numero_coincide' => $numOk, 'confianza' => $conf('direccion_confianza')]);
+            }
+        }
+        // (i) 14-dic-2026: el número del medidor contra lo que escribió el técnico (se tolera el redondeo, 0.1 dB).
+        if (in_array('medidor', $verificar, true) && $m->potencia_dbm !== null && is_numeric($r['medidor_dbm'] ?? null)
+            && $conf('medidor_confianza') !== 'baja') {
+            $leido = round((float) $r['medidor_dbm'], 2);
+            $escrito = round((float) $m->potencia_dbm, 2);
+            if ($leido < 0 && abs($leido - $escrito) > self::TOLERANCIA_MEDIDOR_DB) {
+                $out[] = $nuevo('ia_medidor', $sev('ia_medidor'),
+                    "La foto del medidor marca {$leido} dBm y el técnico escribió {$escrito} dBm.",
+                    ['leido_dbm' => $leido, 'escrito_dbm' => $escrito, 'confianza' => $conf('medidor_confianza')]);
             }
         }
         // (h) fachada: solo SUGERENCIA con su duda; nunca cambia la bandera del cliente.

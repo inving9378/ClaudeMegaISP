@@ -23,7 +23,7 @@ class EvidenciaRevisionService
      * 30-nov-2026: avisos que abren otros servicios (la velocidad medida en el MikroTik y la potencia de la ONU sin
      * verificar). La revisión de las fotos no los ve, así que no los da por corregidos.
      */
-    public const REGLAS_EXTERNAS = ['velocidad', 'potencia_onu', 'potencia_caja'];
+    public const REGLAS_EXTERNAS = ['velocidad', 'potencia_onu', 'potencia_caja', 'potencia_subida', 'potencia_tecnico_caja'];
 
     /** Cómo se llama cada aviso para el supervisor. */
     private const TITULOS = [
@@ -37,12 +37,15 @@ class EvidenciaRevisionService
         'ia_direccion'       => 'Dirección distinta (IA)',
         'ia_titular'         => 'Titular distinto (IA)',
         'ia_fachada'         => 'Fachada (IA)',
+        'ia_medidor'         => 'Medidor distinto a lo escrito (IA)',
         'velocidad'          => 'Velocidad medida',
         'potencia_onu'       => 'Potencia de la ONU',
         'potencia_caja'      => 'Potencia contra su caja',
+        'potencia_subida'    => 'Subida de la ONU baja',
+        'potencia_tecnico_caja' => 'Lectura del técnico contra su caja',
     ];
 
-    public const REGLAS = ['evidencia_completa', 'ubicacion', 'origen_galeria', 'potencia', 'foto_calidad', 'foto_repetida', 'ia_foto_correcta', 'ia_direccion', 'ia_titular', 'ia_fachada', 'bloqueo_cierre'];
+    public const REGLAS = ['evidencia_completa', 'ubicacion', 'origen_galeria', 'potencia', 'foto_calidad', 'foto_repetida', 'ia_foto_correcta', 'ia_direccion', 'ia_titular', 'ia_fachada', 'ia_medidor', 'bloqueo_cierre'];
 
     private const DEFECTOS = [
         'evidencia_completa' => ['activa' => true, 'severidad' => 'bloquea', 'parametros' => []],
@@ -60,6 +63,8 @@ class EvidenciaRevisionService
         'ia_direccion'       => ['activa' => true, 'severidad' => 'aviso', 'parametros' => []],
         'ia_titular'         => ['activa' => true, 'severidad' => 'aviso', 'parametros' => []],
         'ia_fachada'         => ['activa' => true, 'severidad' => 'info', 'parametros' => []],
+        // 14-dic-2026: la IA lee la foto del medidor y la compara con lo que escribió el técnico.
+        'ia_medidor'         => ['activa' => true, 'severidad' => 'aviso', 'parametros' => []],
         // #1713 (R4/F3): interruptor del bloqueo de cierre por tipo de orden. APAGADO por default (modo solo alerta).
         'bloqueo_cierre'     => ['activa' => false, 'severidad' => 'bloquea', 'parametros' => []],
     ];

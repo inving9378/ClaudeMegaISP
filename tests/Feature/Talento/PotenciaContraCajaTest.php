@@ -9,6 +9,9 @@ use App\Modules\Addons\Talento\Support\OrdenReferencia;
 use App\Modules\Addons\MapaRed\Services\PotenciaEsperadaCajaService;
 use App\Services\OLTsService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use App\Modules\Addons\Talento\Services\AvisoPotenciaCaja;
+use App\Modules\Addons\WhatsAppAgent\Models\WhatsAppMessage;
+use App\Modules\Addons\WhatsAppAgent\Services\WhatsAppGateway;
 use Illuminate\Foundation\Testing\TestCase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
@@ -23,6 +26,9 @@ use Tests\CreatesApplication;
  * 30-nov-2026 (David: «toma el valor de ahí»): al cerrar, la potencia de la ONU se compara contra su caja del Mapa de
  * Red: la esperada (desde la OLT y la ruta) o, si la caja no la tiene, lo que reciben los demás clientes de esa caja.
  * Más de 3 dB de diferencia = aviso al supervisor. Datos sintéticos; correr SOLO por nombre (megaisp_test).
+ *
+ * 14-dic-2026 (regla de Irving): se aceptan 0.3 dB (la fusión); también se compara lo que escribió el técnico y, si
+ * se pasa, se le reporta directo al jefe del técnico y a la lista fija por la app y WhatsApp (simulado).
  */
 class PotenciaContraCajaTest extends TestCase
 {
@@ -37,6 +43,8 @@ class PotenciaContraCajaTest extends TestCase
     private int $orden;
     private int $llamadas = 0;
     private int $oltId;
+    /** WhatsApp simulado: [teléfono, texto] de lo que se mandó. */
+    private array $whatsapps = [];
 
     protected function setUp(): void
     {
@@ -49,7 +57,13 @@ class PotenciaContraCajaTest extends TestCase
         app(PermissionRegistrar::class)->forgetCachedPermissions();
         config(['unificacion.interruptores.validacion_separada' => true]);
         config(['services.smartolt.domain' => 'sintetico', 'services.smartolt.token' => 'sintetico']); // SmartOLT va simulado
-        DB::table('settings')->whereIn('key', [PotenciaOnuService::CLAVE_ACTIVA, PotenciaOnuService::CLAVE_LIMITE])->delete();
+        DB::table('settings')->whereIn('key', [PotenciaOnuService::CLAVE_ACTIVA, PotenciaOnuService::CLAVE_LIMITE,
+            AvisoPotenciaCaja::CLAVE_TOLERANCIA, AvisoPotenciaCaja::CLAVE_AVISAR_A])->delete();
+        $this->mock(WhatsAppGateway::class, fn ($m) => $m->shouldReceive('sendText')->andReturnUsing(function ($linea, $to, $texto) {
+            $this->whatsapps[] = [$to, $texto];
+
+            return \Mockery::mock(WhatsAppMessage::class);
+        }));
 
         $this->tipoLectura = DB::table('talento_evidence_types')->insertGetId([
             'name' => 'Lectura sintética ' . Str::random(6), 'es_firma' => false, 'permite_varias' => false,
@@ -230,14 +244,15 @@ class PotenciaContraCajaTest extends TestCase
         foreach ([-21.0, -22.0, -23.0] as $v) {
             $this->vecino($equipo, $v);
         }
-        $this->smartolt($this->lectura('-23.50'));
+        $this->smartolt($this->lectura('-22.20'));
 
         $this->cerrar()->assertOk();
-        $this->assertNull($this->aviso(), '1.5 dB está dentro de la tolerancia');
+        $this->assertNull($this->aviso(), '0.2 dB está dentro de lo aceptado (0.3, la fusión)');
         $caja = app(PotenciaOnuService::class)->resumen('task', $this->orden)['caja'];
         $this->assertSame('medida', $caja['fuente']);
         $this->assertEquals(-22.0, $caja['ref_dbm']);
-        $this->assertEquals(1.5, $caja['dif_db']);
+        $this->assertEquals(0.2, $caja['dif_db']);
+        $this->assertEquals(0.3, $caja['tolerancia_db']);
     }
 
     public function test_sin_caja_en_el_mapa_no_compara(): void
@@ -246,5 +261,83 @@ class PotenciaContraCajaTest extends TestCase
         $this->cerrar()->assertOk();
         $this->assertNull(app(PotenciaOnuService::class)->resumen('task', $this->orden)['caja']);
         $this->assertNull($this->aviso());
+    }
+
+    /** Lo que escribió el técnico (la foto de la lectura) pasa a ser $dbm. */
+    private function escrita(float $dbm): void
+    {
+        DB::table('talento_work_order_media')->where('tarea_id', $this->orden)->update(['potencia_dbm' => $dbm]);
+    }
+
+    private function avisoDe(string $regla): ?object
+    {
+        return DB::table('talento_evidencia_alertas')->where('origen', 'task')->where('orden_id', $this->orden)->where('regla', $regla)->first();
+    }
+
+    private function reportes(): int
+    {
+        return DB::table('talento_order_events')->where('origen', 'task')->where('orden_id', $this->orden)
+            ->where('evento', 'aviso_supervisor_potencia_caja')->count();
+    }
+
+    /** 14-dic-2026: el técnico escribe 0.9 dB menos de lo que da su caja: se le reporta al jefe y a la lista fija. */
+    public function test_lo_que_escribe_el_tecnico_lejos_de_la_caja_se_reporta_al_jefe_y_a_la_lista(): void
+    {
+        $this->cajaConCliente($this->orden);
+        $this->esperada([-22.0]);
+        $this->smartolt($this->lectura('-22.10')); // la ONU, dentro de los 0.3 dB
+        $this->escrita(-22.9);
+        DB::table('users')->where('id', $this->supervisorId)->update(['phone' => '5512345678']);
+        $fijo = $this->usuario(['talento.work_orders.validate']);
+        DB::table('users')->where('id', $fijo)->update(['phone' => '5587654321']);
+        app(AvisoPotenciaCaja::class)->guardar(null, [$fijo]);
+
+        $this->cerrar()->assertOk();
+
+        $this->assertNull($this->avisoDe('potencia_caja'), 'la ONU está a 0.1 dB de su caja');
+        $aviso = $this->avisoDe(PotenciaOnuService::REGLA_TECNICO_CAJA);
+        $this->assertSame(['abierta', 'amarillo'], [$aviso->estado, $aviso->semaforo]);
+        $this->assertStringContainsString('reportó -22.9 dBm', $aviso->mensaje);
+        $this->assertStringContainsString('pierde 0.9 dB', $aviso->mensaje);
+
+        // Directo al jefe del técnico y a la lista fija, una sola vez y por WhatsApp a los dos.
+        $this->assertSame(['5215512345678', '5215587654321'], collect($this->whatsapps)->pluck(0)->sort()->values()->all());
+        $this->assertStringContainsString('técnico reportó -22.9 dBm', $this->whatsapps[0][1]);
+        $this->assertStringContainsString('Se aceptan hasta 0.3 dB', $this->whatsapps[0][1]);
+        $this->assertSame(1, $this->reportes());
+        $this->assertSame(0, app(AvisoPotenciaCaja::class)->avisar('task', $this->orden, AvisoPotenciaCaja::MOTIVO_CAJA, 'otra vez'));
+    }
+
+    public function test_dentro_de_la_diferencia_aceptada_no_se_reporta(): void
+    {
+        $this->cajaConCliente($this->orden);
+        $this->esperada([-22.0]);
+        $this->smartolt($this->lectura('-22.25'));
+        $this->escrita(-22.2);
+
+        $this->cerrar()->assertOk();
+        $this->assertNull($this->avisoDe('potencia_caja'));
+        $this->assertNull($this->avisoDe(PotenciaOnuService::REGLA_TECNICO_CAJA));
+        $this->assertSame([], $this->whatsapps);
+        $this->assertSame(0, $this->reportes());
+    }
+
+    /** Con la bajada fuera la orden no cierra: se reporta hasta que sí cierra, y una sola vez. */
+    public function test_con_la_bajada_fuera_se_reporta_hasta_que_cierra(): void
+    {
+        $this->cajaConCliente($this->orden);
+        $this->esperada([-22.0]);
+        DB::table('users')->where('id', $this->supervisorId)->update(['phone' => '5512345678']);
+        $this->smartolt($this->lectura('-27.00'));
+        $this->cerrar()->assertStatus(422);
+        $this->assertNotNull($this->avisoDe('potencia_caja'));
+        $this->assertSame([], $this->whatsapps);
+
+        $this->smartolt($this->lectura('-22.80'));
+        $this->escrita(-22.8);
+        $this->cerrar()->assertOk();
+        $this->assertCount(1, $this->whatsapps);
+        $this->assertStringContainsString('ONU recibe -22.8 dBm', $this->whatsapps[0][1]);
+        $this->assertSame(1, $this->reportes());
     }
 }
