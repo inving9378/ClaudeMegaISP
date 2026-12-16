@@ -5,10 +5,12 @@ export const ZOOM_MAX = 8;
 
 /** Verde para APC, azul para UPC; gris si el conector no se conoce. */
 export const colorConector = (conector) => {
+    // #3062: mismos colores que COLOR_CONECTOR de placaRack.js (placa frontal) para que Frente y Atrás coincidan;
+    // se repiten aquí porque este archivo no importa nada (se prueba con Node).
     const c = String(conector ?? "").toUpperCase();
-    if (c.includes("APC")) return "#22a447";
-    if (c.includes("UPC")) return "#1e88e5";
-    return "#8a8fa3";
+    if (c.includes("APC")) return "#639922";
+    if (c.includes("UPC")) return "#1E88E5";
+    return "#B4B2A9";
 };
 
 /** SC = cuadrado, LC = estrecho. */

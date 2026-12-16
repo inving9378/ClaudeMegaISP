@@ -7,9 +7,12 @@ use App\Modules\Addons\MapaRed\Models\MapaRedCable;
 use App\Modules\Addons\MapaRed\Models\MapaRedRaqueta;
 use App\Modules\Addons\MapaRed\Models\MapaRedRaquetaHistorial;
 use App\Modules\Addons\MapaRed\Services\ReservaFibraService;
+use App\Modules\Addons\MapaRed\Support\CableDeRuta;
+use App\Modules\Addons\MapaRed\Support\TroncalesCercanas;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use InvalidArgumentException;
 
 /** #2796 (F2a de #2784) — CRUD API de las raquetas de UN cable. Valida con ReservaFibraService. */
@@ -60,6 +63,51 @@ class RaquetasController extends Controller
         });
 
         return response()->json(['ok' => true]);
+    }
+
+
+    /**
+     * #2781 — raquetas de varias troncales dibujadas (ids de mapared_layers) para pintarlas en el mapa.
+     * Solo lee; las troncales sin cable no aparecen. Devuelve ruta_id => {cable_id, largo, raquetas[]}.
+     */
+    public function porRutas(Request $request): JsonResponse
+    {
+        $ids = collect(explode(',', (string) $request->query('ids')))->map(fn ($i) => (int) $i)->filter()->unique()->take(500)->values()->all();
+        if (! $ids || ! Schema::hasTable('mapared_raquetas')) {
+            return response()->json([]);
+        }
+        $nombres = [];
+        foreach (DB::table('mapared_layers')->where('dialog', 'route')->whereIn('id', $ids)->get(['id', 'data', 'text']) as $r) {
+            $nombres[(int) $r->id] = mb_substr(TroncalesCercanas::nombre($r), 0, 255);
+        }
+        $cables = CableDeRuta::existentes($nombres);
+        if (! $cables) {
+            return response()->json([]);
+        }
+        $filas = MapaRedRaqueta::whereIn('cable_id', collect($cables)->pluck('id')->all())->orderBy('posicion_m')->orderBy('id')->get()->groupBy('cable_id');
+        $editores = DB::table('users')->whereIn('id', $filas->flatten(1)->pluck('editado_por')->filter()->unique()->all())->pluck('name', 'id');
+        $salida = [];
+        foreach ($cables as $rutaId => $cable) {
+            $largo = (float) DB::table('mapared_cables')->where('id', $cable->id)->value('longitud_metros');
+            $salida[$rutaId] = [
+                'cable_id' => (int) $cable->id,
+                'largo_geometrico_m' => $largo,
+                'raquetas' => ($filas[$cable->id] ?? collect())->map(fn ($x) => [
+                    'id' => $x->id, 'posicion_m' => (float) $x->posicion_m, 'largo_m' => (float) $x->largo_m, 'nota' => $x->nota,
+                    'editor' => $editores[$x->editado_por] ?? null, 'editada' => optional($x->updated_at)->toIso8601String(),
+                ])->values(),
+            ];
+        }
+
+        return response()->json($salida);
+    }
+
+    /** #2781 — cable de una troncal dibujada; si aún no tenía, lo crea (idempotente, aditivo). */
+    public function cableDeRuta(int $ruta): JsonResponse
+    {
+        $id = CableDeRuta::asegurar($ruta);
+
+        return response()->json(['cable_id' => $id, 'largo_geometrico_m' => (float) DB::table('mapared_cables')->where('id', $id)->value('longitud_metros')]);
     }
 
     private function datos(Request $request): array

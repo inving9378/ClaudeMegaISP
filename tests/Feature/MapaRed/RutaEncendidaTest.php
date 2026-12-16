@@ -242,7 +242,7 @@ class RutaEncendidaTest extends TestCase
 
         $this->fichaConUbicacion(777001, '19.5,-99.1');
         $r = $this->ruta($c['out1']);
-        $this->assertEquals([['id' => 777001, 'lat' => 19.5, 'lng' => -99.1]], $r['clientes_mapa']);
+        $this->assertEquals([['id' => 777001, 'lat' => 19.5, 'lng' => -99.1, 'estado' => 'Nuevo']], $r['clientes_mapa']);
         $this->assertSame($r['total_clientes'], count($r['clientes_mapa']));
         $caja = $this->getJson('/mapa-red/api/rutas-encendidas/caja/'.$c['nap'].'?fresco=1')->assertOk()->json('clientes_mapa');
         $this->assertSame([777001], array_column($caja, 'id'));

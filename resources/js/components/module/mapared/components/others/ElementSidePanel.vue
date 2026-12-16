@@ -1053,21 +1053,23 @@ onBeforeUnmount(alSoltar);
 }
 
 .element-side-panel__salud-table {
-    overflow-x: auto;
+    max-width: 100%;
     margin-top: 8px;
 }
 
 .element-side-panel__salud-table table {
     width: 100%;
     border-collapse: collapse;
-    font-size: 12px;
+    table-layout: fixed;
+    font-size: 11px;
 }
 
 .element-side-panel__salud-table th,
 .element-side-panel__salud-table td {
     padding: 4px 6px;
     text-align: left;
-    white-space: nowrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
     border-bottom: 1px solid rgba(128, 128, 128, 0.2);
 }
 

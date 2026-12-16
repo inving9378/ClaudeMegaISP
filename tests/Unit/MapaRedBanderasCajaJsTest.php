@@ -110,6 +110,8 @@ class MapaRedBanderasCajaJsTest extends TestCase
         $this->assertSame([[false, 40, 'Cliente 1040'], [false, 41, 'Cliente 1041'], [true, null, null], [true, null, null]], $c['salidas']);
         // La línea va de la salida a la bandera (aunque la unión se guardara al revés) y toma el color de la potencia.
         $this->assertSame([['p:501', 'c:900', 'a', 'verde', null], ['c:901', 'p:502', 'b', 'gris', null]], $c['lineas']);
+        // #2665 — activo con lectura en la lista → su color; activo sin lectura → gris («sin dato»); sin lista → la del puerto.
+        $this->assertSame([['ambar', 'verde'], ['gris', 'gris'], ['verde', 'gris']], $c['deLista']);
         $this->assertSame(4, $c['sinClientes']);
         $this->assertSame(['verde', 'verde', 'ambar', 'ambar', 'rojo', 'rojo', 'gris', 'gris', 'gris'], $c['niveles']);
         $this->assertSame(['verde', 'rojo', 'ambar', 'ambar', 'gris', 'ambar'], $c['franjas']);

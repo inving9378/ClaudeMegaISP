@@ -119,6 +119,7 @@ Route::middleware(['web', 'auth', 'check_route_permission'])->prefix('mapa-red/a
     Route::post('/layers/{siteId}/connections/quitar-varias', [ConnectionsController::class, 'quitarVarias'])->whereNumber('siteId')->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.connections.quitar-varias');
     Route::post('/layers/{siteId}/connections/restaurar-varias', [ConnectionsController::class, 'restaurarVarias'])->whereNumber('siteId')->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.connections.restaurar-varias');
     Route::post('/connections/dual', [ConnectionsController::class, 'conectarDual'])->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.connections.dual');
+    Route::post('/connections/dual/lado', [ConnectionsController::class, 'conectarLadoDual'])->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.connections.dual.lado');
     Route::post('/connections-multiple/{id}', [ConnectionsController::class, 'connectionsMultiple'])->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.connections-multiple');
     Route::post('/connections/cut/{id}', [ConnectionsController::class, 'cutConnections'])->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.connections.cut');
 
@@ -175,6 +176,8 @@ Route::middleware(['web', 'auth', 'check_route_permission'])->prefix('mapa-red/a
     Route::put('/layers/{site}/disposicion', [DisposicionController::class, 'update'])->whereNumber('site')->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.layers.disposicion');
     // #2182 — mover un equipo a otro rack del site (o a otra U del mismo); sus conexiones no se tocan.
     Route::post('/layers/{site}/equipos/{device}/mover-rack', [DisposicionController::class, 'mover'])->whereNumber(['site', 'device'])->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.layers.equipos.mover-rack');
+    // #2971 — vista previa del reacomodo en cascada (a quién empuja); no escribe.
+    Route::post('/layers/{site}/equipos/{device}/mover-rack/vista-previa', [DisposicionController::class, 'vistaPreviaMover'])->whereNumber(['site', 'device'])->name('mapa-red.api.layers.equipos.mover-rack.vista-previa');
     // #2183 — bloques de unidades libres de los racks del site (no son equipos).
     Route::get('/layers/{site}/unidades-libres', [UnidadesLibresController::class, 'index'])->whereNumber('site')->name('mapa-red.api.layers.unidades-libres');
     Route::post('/layers/{site}/unidades-libres', [UnidadesLibresController::class, 'store'])->whereNumber('site')->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.layers.unidades-libres.crear');
@@ -186,6 +189,9 @@ Route::middleware(['web', 'auth', 'check_route_permission'])->prefix('mapa-red/a
     // #2410 — ficha de la caja de empalme (junction_box).
     Route::get('/layers/{caja}/caja-info', [CajaInfoController::class, 'show'])->whereNumber('caja')->name('mapa-red.api.layers.caja-info');
     Route::put('/layers/{caja}/caja-info', [CajaInfoController::class, 'update'])->whereNumber('caja')->middleware('mapa_red.escribe:caja-info')->name('mapa-red.api.layers.caja-info.update');
+    // #2781 — raquetas de las troncales dibujadas (para pintarlas) y cable de una troncal (lo crea si falta).
+    Route::get('/rutas/raquetas', [\App\Modules\Addons\MapaRed\Controllers\RaquetasController::class, 'porRutas'])->name('mapa-red.api.rutas.raquetas');
+    Route::post('/rutas/{ruta}/cable', [\App\Modules\Addons\MapaRed\Controllers\RaquetasController::class, 'cableDeRuta'])->whereNumber('ruta')->middleware('mapa_red.escribe:caja-info')->name('mapa-red.api.rutas.cable');
     // #2796 — raquetas (reserva de fibra) de un cable; mismo candado que editar cajas.
     Route::get('/cables/{cable}/raquetas', [\App\Modules\Addons\MapaRed\Controllers\RaquetasController::class, 'index'])->whereNumber('cable')->name('mapa-red.api.cables.raquetas');
     Route::post('/cables/{cable}/raquetas', [\App\Modules\Addons\MapaRed\Controllers\RaquetasController::class, 'store'])->whereNumber('cable')->middleware('mapa_red.escribe:caja-info')->name('mapa-red.api.cables.raquetas.store');
@@ -329,8 +335,16 @@ Route::middleware(['web', 'auth', 'check_route_permission'])->prefix('mapa-red/a
 
     // Item #1235 — potencia por cliente y de la caja de servicio.
     Route::get('/service-box/{layerId}/potencia', [\App\Modules\Addons\MapaRed\Controllers\PotenciaCajaController::class, 'show'])->name('mapa-red.api.service-box.potencia');
+    // Item #3059 — estado del halo de potencia por caja, en lote (?ids=1,2,3).
+    Route::get('/service-box/potencia-halo', [\App\Modules\Addons\MapaRed\Controllers\PotenciaCajaController::class, 'halo'])->name('mapa-red.api.service-box.potencia-halo');
     // Item #2809 (F1b de #2806) — potencia esperada vs real de la caja (PotenciaCajaCalculoService); mismo grupo y permiso que la ruta de arriba.
     Route::get('/service-box/{layerId}/potencia-calculo', [\App\Modules\Addons\MapaRed\Controllers\PotenciaCajaController::class, 'calculo'])->whereNumber('layerId')->name('mapa-red.api.service-box.potencia-calculo');
+    // Item #2874 (F2 de #2861) — historial trimestral de potencia de la caja; mismo grupo y permiso (ver cajas).
+    Route::get('/service-box/{layerId}/potencia-historial-trimestral', [\App\Modules\Addons\MapaRed\Controllers\PotenciaCajaController::class, 'historialTrimestral'])->whereNumber('layerId')->name('mapa-red.api.service-box.potencia-historial-trimestral');
+    // #3025 (fase 3 de #3019) — «Guardar antes/después»: lectura en cola + captura. Permiso propio (route_permission, #3024).
+    Route::post('/cajas/{layerId}/potencia/capturas', [\App\Modules\Addons\MapaRed\Controllers\PotenciaCajaController::class, 'capturar'])->whereNumber('layerId')->name('mapa-red.api.cajas.potencia.capturas.crear');
+    Route::get('/cajas/{layerId}/potencia/capturas', [\App\Modules\Addons\MapaRed\Controllers\PotenciaCajaController::class, 'capturas'])->whereNumber('layerId')->name('mapa-red.api.cajas.potencia.capturas');
+    Route::get('/cajas/{layerId}/potencia/capturas/estado/{token}', [\App\Modules\Addons\MapaRed\Controllers\PotenciaCajaController::class, 'estadoCaptura'])->whereNumber('layerId')->name('mapa-red.api.cajas.potencia.capturas.estado');
     Route::put('/service-box/puertos/{portId}/potencia-inicial', [\App\Modules\Addons\MapaRed\Controllers\PotenciaCajaController::class, 'corregirInicial'])->middleware('mapa_red.escribe:caja-servicio')->name('mapa-red.api.service-box.potencia-inicial');
 
     // MR-20 (item #956) — semáforo de ocupación de puertos por NAP (D16).

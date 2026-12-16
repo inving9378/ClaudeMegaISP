@@ -315,7 +315,38 @@ class ConnectionsController extends Controller
             'odf_b_id' => 'required|integer',
         ]);
 
-        return $this->respuestaDelta($servicio->conectar($d['layer_id'], $d['puerto_id'], $d['odf_a_id'], $d['odf_b_id']));
+        $filas = $servicio->conectar($d['layer_id'], $d['puerto_id'], $d['odf_a_id'], $d['odf_b_id']);
+        // Aviso APC/UPC calculado aquí (misma regla que la línea suelta): el front solo lo muestra.
+        $avisos = array_values(array_filter(array_map(
+            fn ($c) => \App\Modules\Addons\MapaRed\Support\Latiguillos::avisoPulido($c->conector_a, $c->conector_b),
+            $filas
+        )));
+        $respuesta = $this->respuestaDelta($filas);
+        $datos = $respuesta->getData();
+        $datos->avisos = $avisos;
+        $respuesta->setData($datos);
+
+        return $respuesta;
+    }
+
+    /** #3057 — un solo lado (A|B) de un puerto dual a un puerto libre del ODF, independiente del otro lado. */
+    public function conectarLadoDual(Request $request, \App\Modules\Addons\MapaRed\Services\ConexionDualService $servicio)
+    {
+        $d = $request->validate([
+            'layer_id' => 'required|integer',
+            'puerto_id' => 'required|integer',
+            'odf_id' => 'required|integer',
+            'lado' => 'required|in:A,B',
+        ]);
+
+        $fila = $servicio->conectarLado($d['layer_id'], $d['puerto_id'], $d['odf_id'], $d['lado']);
+        $aviso = \App\Modules\Addons\MapaRed\Support\Latiguillos::avisoPulido($fila->conector_a, $fila->conector_b);
+        $respuesta = $this->respuestaDelta([$fila]);
+        $datos = $respuesta->getData();
+        $datos->avisos = $aviso ? [$aviso] : [];
+        $respuesta->setData($datos);
+
+        return $respuesta;
     }
 
     public function connectionsMultiple(Request $request, $id)

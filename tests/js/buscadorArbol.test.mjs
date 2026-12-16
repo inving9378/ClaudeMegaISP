@@ -105,3 +105,37 @@ test('un solo buscador: el panel y la lupa usan el mismo componente y el mapa ya
     assert.doesNotMatch(arbol, /Filtrar\.\.\./);
     assert.doesNotMatch(mapa, /mapared-buscador-overlay/);
 });
+
+test('#2862: abre el globo al llegar y apaga el indicador', async () => {
+    const { pasos, deps } = dobles({ 'layer-8': { key: 'layer-8', coords: [[1, 2]] } });
+    deps.abrirGlobo = async (n) => pasos.push('globo ' + n.key);
+    deps.ocupado = (t) => pasos.push('ocupado ' + t);
+    assert.equal(await irAResultado({ tipo: 'ducto_tunel', nombre: 'T', clave: 'layer-8', ubicado: true, ramas: [] }, deps), true);
+    assert.deepEqual([pasos[0], pasos.at(-2), pasos.at(-1)], ['ocupado Abriendo «T»…', 'globo layer-8', 'ocupado null']);
+});
+
+test('#2862: si tarda avisa «Sigue cargando» y no se calla', async () => {
+    const { pasos, deps } = dobles({ 'layer-8': { key: 'layer-8', coords: [[1, 2]] } });
+    deps.lentoMs = 10;
+    deps.ocupado = (t) => pasos.push('ocupado ' + t);
+    deps.cargarRama = () => new Promise((r) => setTimeout(r, 40));
+    await irAResultado({ tipo: 'caja', nombre: 'C', clave: 'layer-8', ubicado: true, ramas: ['a'] }, deps);
+    assert.ok(pasos.includes('ocupado Sigue cargando «C»…'));
+});
+
+test('#2862: si falla una rama avisa el motivo y apaga el indicador', async () => {
+    const { pasos, deps } = dobles({});
+    deps.ocupado = (t) => pasos.push('ocupado ' + t);
+    deps.cargarRama = async () => { throw new Error('500'); };
+    assert.equal(await irAResultado({ tipo: 'caja', nombre: 'C', clave: 'layer-8', ramas: ['a'] }, deps), false);
+    assert.ok(pasos.includes('aviso No se pudo abrir «C»: falló las ramas del árbol (500)'));
+    assert.equal(pasos.at(-1), 'ocupado null');
+});
+
+test('#2862: nodo ausente avisa y el indicador se apaga', async () => {
+    const { pasos, deps } = dobles({});
+    deps.ocupado = (t) => pasos.push('ocupado ' + t);
+    assert.equal(await irAResultado({ tipo: 'caja', nombre: 'C', clave: 'layer-9', ramas: [] }, deps), false);
+    assert.ok(pasos.some((p) => p.includes('no se encontró')));
+    assert.equal(pasos.at(-1), 'ocupado null');
+});

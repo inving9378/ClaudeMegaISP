@@ -1,83 +1,100 @@
 <template>
-    <!-- #2767 (F2) columna «Bandeja de llegada»; #2768 (F3): arrastrar buffer/hilo a los puertos, marcas, desconectar y pérdida de fusión. -->
-    <Teleport to="body">
-        <section class="mr-blc" :style="lugar" role="region" aria-label="Bandeja de llegada" data-bandeja-columna>
+    <!-- #3039: la bandeja va DENTRO de la sección del ODF (a su izquierda, ~140 px). #2767/#2768: arrastrar buffer/hilo a los puertos,
+         marcas, desconectar y pérdida de fusión. Cable completo (C), línea B (buffers), línea H (hilos del buffer elegido) y Fusión. -->
+    <Teleport v-if="destino" :to="destino">
+        <section class="mr-blc" role="region" aria-label="Bandeja de llegada" data-bandeja-columna data-no-arrastre @pointerdown.stop @click.stop>
             <header class="mr-blc__cab">Bandeja de llegada</header>
             <div class="mr-blc__cuerpo">
                 <div v-if="error" class="mr-blc__sub mr-blc__sub--no">{{ error }}</div>
                 <div v-else-if="!buffers" class="mr-blc__sub">Cargando hilos…</div>
                 <div v-else-if="!buffers.length" class="mr-blc__sub">Este cable no tiene hilos registrados.</div>
-                <table v-else class="mr-blc__tabla">
-                    <thead>
-                        <tr><th scope="col">Buffer</th><th scope="col">Hilo</th></tr>
-                    </thead>
-                    <tbody>
-                        <tr v-for="b in buffers" :key="b.tubo">
-                            <td>
+                <template v-else>
+                    <div class="mr-blc__cable">
+                        <button
+                            type="button"
+                            class="mr-blc__c"
+                            :class="{ 'mr-blc__c--completo': todosColocados }"
+                            draggable="true"
+                            data-blc-cable
+                            :title="`Cable completo · ${totalHilos} hilos · arrástralo al ODF para conectarlos en orden`"
+                            @dragstart="empezar($event, { tipo: 'cable' })"
+                            @dragend="terminar"
+                        >C</button>
+                        <span class="mr-blc__cable-rot">Cable completo</span>
+                    </div>
+                    <div class="mr-blc__lineas">
+                        <div class="mr-blc__linea" data-blc-linea-b>
+                            <div class="mr-blc__enc" title="Buffers">B</div>
+                            <div v-for="b in buffers" :key="b.tubo" class="mr-blc__celda">
                                 <button
                                     type="button"
                                     class="mr-blc__buf"
                                     :class="{ 'mr-blc__buf--on': encendido === b.tubo, 'mr-blc__buf--completo': b.hilos.length > 0 && b.colocados === b.hilos.length }"
-                                    :draggable="encendido === b.tubo && !b.colocados"
+                                    draggable="true"
                                     @dragstart="empezar($event, { tipo: 'buffer', tubo: b.tubo })"
                                     @dragend="terminar"
                                     @contextmenu.prevent="pedirDesconectar(b.hilos.filter((x) => x.colocado), `buffer ${b.tubo}`)"
-                                    :style="{ background: b.hex, '--blc-halo': b.hex }"
+                                    :style="{ background: b.hex, '--blc-halo': '#1e88e5' }"
                                     :data-tubo="b.tubo"
                                     :aria-pressed="encendido === b.tubo"
-                                    :title="`Buffer ${b.tubo} ${b.nombre} · ${b.hilos.length} hilos${b.colocados ? ` · ${b.colocados} con puerto` : ''}${b.hilos.length > 0 && b.colocados === b.hilos.length ? ' · totalmente conectado' : encendido === b.tubo ? ' · arrástralo a una fila del ODF' : ' · clic para encenderlo'}`"
+                                    :title="`Buffer ${b.tubo} ${b.nombre} · ${b.hilos.length} hilos${b.colocados ? ` · ${b.colocados} con puerto` : ''} · clic para elegirlo, arrástralo a una fila del ODF`"
                                     @click="encendido = encendido === b.tubo ? null : b.tubo"
-                                >B{{ b.tubo }}<span v-if="b.hilos.length > 0 && b.colocados === b.hilos.length" class="mr-blc__check" aria-label="totalmente conectado">✓</span></button>
-                                <button v-if="b.colocados" type="button" class="mr-blc__des" :title="`Desconectar buffer ${b.tubo}`" @click="pedirDesconectar(b.hilos.filter((x) => x.colocado), `buffer ${b.tubo}`)">✕</button>
-                            </td>
-                            <td>
-                                <ul class="mr-blc__hilos" :class="{ 'mr-blc__hilos--on': encendido === b.tubo }" :aria-label="`Hilos del buffer ${b.tubo}`">
-                                    <li
-                                        v-for="h in b.hilos"
-                                        :key="h.hilo_id"
+                                >{{ b.tubo }}<span v-if="b.hilos.length > 0 && b.colocados === b.hilos.length" class="mr-blc__check" aria-label="totalmente conectado">✓</span></button>
+                            </div>
+                        </div>
+                        <div class="mr-blc__linea" data-blc-linea-h>
+                            <div class="mr-blc__enc" title="Hilos">H</div>
+                            <template v-if="elegido">
+                                <div v-for="h in elegido.hilos" :key="h.hilo_id" class="mr-blc__celda">
+                                    <span
                                         class="mr-blc__hilo"
                                         :class="{ 'mr-blc__hilo--puesto': h.colocado }"
                                         :style="{ background: h.hex }"
                                         :draggable="!h.colocado"
-                                        :title="`Hilo ${h.numero} · ${h.estado}${tituloPerdida(h)}${h.colocado ? ' · clic derecho: desconectar' : ' · arrástralo a un puerto libre'}`"
+                                        :data-hilo="h.numero"
+                                        :title="`Hilo ${h.numero} · ${h.estado}${h.colocado ? ' · clic derecho: desconectar' : ' · arrástralo a un puerto libre'}`"
                                         @dragstart="empezar($event, { tipo: 'hilo', hilo_id: h.hilo_id, numero: h.numero, tubo: h.tubo })"
                                         @dragend="terminar"
                                         @contextmenu.prevent="h.colocado && pedirDesconectar([h], `hilo ${h.numero} del buffer ${h.tubo}`)"
-                                    ></li>
-                                </ul>
-                            </td>
-                        </tr>
-                    </tbody>
-                </table>
+                                    >{{ h.numero }}</span>
+                                </div>
+                            </template>
+                            <div v-else class="mr-blc__vacio">Elige un buffer</div>
+                        </div>
+                        <div class="mr-blc__linea" data-blc-linea-f>
+                            <div class="mr-blc__enc" title="Fusión de cada hilo en la bandeja">Fusión</div>
+                            <template v-if="elegido">
+                                <div v-for="h in elegido.hilos" :key="h.hilo_id" class="mr-blc__celda mr-blc__celda--f">
+                                    <span class="mr-blc__fusion" :class="fusionClase(h)" data-blc-fusion :title="fusionTitulo(h)">
+                                        <i class="mr-blc__fus-marca" aria-hidden="true"></i>{{ fusionTexto(h) }}
+                                    </span>
+                                </div>
+                            </template>
+                        </div>
+                    </div>
+                </template>
             </div>
             <div v-if="resumen" class="mr-blc__resumen" data-blc-resumen>{{ resumen }}</div>
             <div v-if="aviso" class="mr-blc__aviso" role="alert" @click="aviso = ''">{{ aviso }}</div>
+            <div v-if="deshacer" class="mr-blc__deshacer" role="status" data-blc-deshacer>
+                <span>{{ deshacer.texto }}</span>
+                <button type="button" @click="deshacerUltimo">Deshacer</button>
+            </div>
             <footer class="mr-blc__pie" :class="{ 'mr-blc__pie--ok': !!cable }">
                 <template v-if="cable"><span class="mr-blc__ok">Conectado</span><span class="mr-blc__origen" :title="cable.nombre">{{ cable.nombre }}</span></template>
                 <span v-else class="mr-blc__origen">Sin cable de entrada</span>
             </footer>
         </section>
+    </Teleport>
+    <Teleport to="body">
         <div v-if="modal" class="mr-blc-modal" role="dialog" aria-modal="true" @click.self="modal = null">
             <div class="mr-blc-modal__caja">
                 <h4>{{ modal.titulo }}</h4>
                 <p v-if="modal.texto">{{ modal.texto }}</p>
-                <template v-if="modal.modo === 'conectar'">
-                    <label class="mr-blc-modal__fila">Pérdida de fusión (dB)
-                        <input v-model.number="modal.db" type="number" step="0.01" min="0" max="5" data-blc-db />
-                    </label>
-                    <label v-if="modal.hilos.length > 1" class="mr-blc-modal__fila">
-                        <input v-model="modal.porHilo" type="checkbox" /> Editar por hilo (si no, se aplica a los {{ modal.hilos.length }})
-                    </label>
-                    <div v-if="modal.porHilo" class="mr-blc-modal__hilos">
-                        <label v-for="h in modal.hilos" :key="h.hilo_id">{{ h.numero }}
-                            <input v-model.number="modal.dbs[h.hilo_id]" type="number" step="0.01" min="0" max="5" />
-                        </label>
-                    </div>
-                </template>
                 <div v-if="modal.error" class="mr-blc__sub mr-blc__sub--no">{{ modal.error }}</div>
                 <div class="mr-blc-modal__botones">
                     <button type="button" @click="modal = null">Cancelar</button>
-                    <button type="button" class="mr-blc-modal__ok" :disabled="ocupado" data-blc-confirmar @click="confirmar">{{ modal.modo === 'conectar' ? 'Conectar' : 'Desconectar' }}</button>
+                    <button type="button" class="mr-blc-modal__ok" :disabled="ocupado" data-blc-confirmar @click="confirmar">{{ modal.modo === 'libres' ? 'Conectar solo libres' : 'Desconectar' }}</button>
                 </div>
             </div>
         </div>
@@ -85,9 +102,9 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
-import { conectarBufferBandeja, conectarHiloBandeja, desconectarBandeja, getHilosCable, getLineasDucto, perdidaBandeja } from "../../helper/layers-request";
-import { buffersDeBandeja, cableDeBandeja, filaDePuerto, marcasDePuertos, ocupantesDePuertos, posicionBandeja, puertoIdDeElemento } from "../../helper/bandejaLlegada";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { conectarBufferBandeja, conectarHiloBandeja, desconectarBandeja, getHilosCable, getLineasDucto } from "../../helper/layers-request";
+import { buffersDeBandeja, cableDeBandeja, filasDeTraseros, marcasDePuertos, ocupantesDePuertos, puertoIdDeElemento, sumaFusiones } from "../../helper/bandejaLlegada";
 import { colorPorNumero } from "../../../../../helpers/coloresFibra";
 
 const props = defineProps({
@@ -95,12 +112,17 @@ const props = defineProps({
     equipoId: { type: Number, required: true },
 });
 
-const ANCHO = 190;
+// #3039: la columna vive dentro del equipo (ODF): se monta en su contenedor y lo sigue sola (zoom, arrastre, redimensionado).
+const destino = ref(null);
 const ducto = shallowRef(null);
 const hilos = shallowRef(null);
 const error = ref("");
 const encendido = ref(null); // solo en Vue (q3): no se guarda
-const lugar = ref({});
+// #2983: una sola selección a la vez entre buffer (aquí) e hilo (encabezado de PlacaFrontal).
+watch(encendido, (v) => v !== null && window.dispatchEvent(new CustomEvent("mr-seleccion", { detail: { tipo: "buffer" } })));
+const alSeleccionHilo = (e) => e.detail?.tipo === "hilo" && (encendido.value = null);
+onMounted(() => window.addEventListener("mr-seleccion", alSeleccionHilo));
+onBeforeUnmount(() => window.removeEventListener("mr-seleccion", alSeleccionHilo));
 
 const cable = computed(() => cableDeBandeja(ducto.value?.cables ?? [], null, props.equipoId));
 const buffers = computed(() => {
@@ -121,18 +143,20 @@ const avisar = (t) => {
 };
 
 const conexionDe = (h) => cable.value?.conexiones?.find((k) => k.tubo === h.tubo && k.hilo === h.numero);
-const tituloPerdida = (h) => {
-    const c = h.colocado ? conexionDe(h) : null;
-    return c ? ` · pérdida ${c.fusion_db ?? "sin medir"}${c.fusion_db != null ? " dB" : ""}${c.fusion_estimada ? " (estimada)" : ""}` : "";
-};
 const marcas = computed(() => marcasDePuertos(buffers.value ?? [], cable.value?.conexiones ?? []));
+const elegido = computed(() => (buffers.value ?? []).find((b) => b.tubo === encendido.value) ?? null);
+const totalHilos = computed(() => (buffers.value ?? []).reduce((t, b) => t + b.hilos.length, 0));
+const todosColocados = computed(() => totalHilos.value > 0 && (buffers.value ?? []).every((b) => b.colocados === b.hilos.length));
+// Fusión por hilo: medida = negro y negrita; estimada = gris. Un hilo sin colocar muestra la estimación de omisión.
+const fusionClase = (h) => ({ 'mr-blc__fusion--med': h.colocado && h.fusion_db !== null && !h.estimada, 'mr-blc__fusion--est': !(h.colocado && h.fusion_db !== null && !h.estimada) });
+const fusionTexto = (h) => `${(h.colocado && h.fusion_db !== null ? h.fusion_db : PERDIDA_OMISION).toFixed(2)} dB`;
+const fusionTitulo = (h) => (h.colocado && h.fusion_db !== null ? `Fusión ${h.estimada ? "estimada" : "medida"}: ${h.fusion_db} dB` : `Fusión estimada (${PERDIDA_OMISION} dB) hasta que el hilo se conecte`);
 const resumen = computed(() => {
     const todos = (buffers.value ?? []).flatMap((b) => b.hilos);
     if (!todos.length) return "";
-    const puestos = todos.filter((h) => h.colocado);
-    const dbs = puestos.map((h) => conexionDe(h)?.fusion_db).filter((v) => v != null);
-    const media = dbs.length ? ` · pérdida media ${(dbs.reduce((a, b) => a + b, 0) / dbs.length).toFixed(2)} dB` : "";
-    return `${puestos.length} de ${todos.length} hilos conectados${media}`;
+    const s = sumaFusiones(buffers.value);
+    const puestos = todos.filter((h) => h.colocado).length;
+    return `${puestos} de ${todos.length} hilos conectados · pérdida total de fusiones ${s.db.toFixed(2)} dB · ${s.fusiones - s.estimadas} medidas, ${s.estimadas} estimadas`;
 });
 const ocupantes = computed(() => ocupantesDePuertos(ducto.value?.cables ?? []));
 
@@ -152,11 +176,25 @@ const limpiarResalte = () => document.querySelectorAll(".mr-puerto--blc-destino"
 const empezar = (e, que) => {
     arrastre = que;
     e.dataTransfer.effectAllowed = "copy";
-    e.dataTransfer.setData("text/plain", que.tipo === "buffer" ? `buffer ${que.tubo}` : `hilo ${que.hilo_id}`);
+    e.dataTransfer.setData("text/plain", que.tipo === "cable" ? "cable completo" : que.tipo === "buffer" ? `buffer ${que.tubo}` : `hilo ${que.hilo_id}`);
 };
 const terminar = () => {
     arrastre = null;
     limpiarResalte();
+};
+// filas de doce del ODF (en el orden del equipo) y la fila que contiene un puerto
+const filasODF = () => filasDeTraseros(idsTraseros());
+const filaDe = (puertoId) => {
+    const filas = filasODF();
+    const i = filas.findIndex((f) => f.puertoIds.includes(puertoId));
+    return { filas, i };
+};
+const idsDestino = (que, puertoId) => {
+    if (que.tipo === "hilo") return [puertoId];
+    const { filas, i } = filaDe(puertoId);
+    if (i < 0) return [];
+    const n = que.tipo === "buffer" ? 1 : (buffers.value ?? []).length;
+    return filas.slice(i, i + n).flatMap((f) => f.puertoIds);
 };
 const alPasar = (e) => {
     if (!arrastre) return;
@@ -165,8 +203,7 @@ const alPasar = (e) => {
     if (!p) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = "copy";
-    const ids = arrastre.tipo === "buffer" ? (filaDePuerto(idsTraseros(), p.id)?.ids ?? []) : [p.id];
-    for (const id of ids) document.querySelector(`[data-mr-equipo="${props.equipoId}"] .mr-puerto[id$="-${id}"]`)?.classList.add("mr-puerto--blc-destino");
+    for (const id of idsDestino(arrastre, p.id)) document.querySelector(`[data-mr-equipo="${props.equipoId}"] .mr-puerto[id$="-${id}"]`)?.classList.add("mr-puerto--blc-destino");
 };
 const alSoltar = (e) => {
     if (!arrastre) return;
@@ -175,71 +212,102 @@ const alSoltar = (e) => {
     terminar();
     if (!p) return;
     e.preventDefault();
-    if (que.tipo === "buffer") return soltarBuffer(que, p.id);
-    soltarHilo(que, p.id);
+    soltar(que, p.id);
 };
 const nombrar = (ids) => ids.map((id) => ocupantes.value.get(id)).filter(Boolean);
+const estaOcupado = (id) => ocupantes.value.has(id) || !!(ducto.value?.traseros ?? []).find((t) => t.id === id)?.ocupado;
 
-const soltarBuffer = (que, puertoId) => {
-    const b = (buffers.value ?? []).find((x) => x.tubo === que.tubo);
-    if (!b) return;
-    if (b.colocados) return avisar(`El buffer ${b.tubo} ya tiene hilos conectados (${b.colocados}). Desconéctalos antes de moverlo.`);
-    const fila = filaDePuerto(idsTraseros(), puertoId);
-    if (!fila) return avisar("Suelta el buffer sobre una fila completa de doce puertos del ODF.");
-    const ocup = fila.ids.filter((id) => ocupantes.value.has(id) || (ducto.value?.traseros ?? []).find((t) => t.id === id)?.ocupado);
-    if (ocup.length) {
-        const quien = nombrar(ocup);
-        return avisar(`La fila tiene ${ocup.length} puerto(s) ocupado(s)${quien.length ? `: ${quien.slice(0, 3).join(", ")}${quien.length > 3 ? "…" : ""}` : ""}. No se conectó nada.`);
+// Un gesto = una lista de pares hilo → puerto, en orden. Si todo está libre se conecta directo (con Deshacer de 6 s);
+// si algún puerto ya tiene cable no se pisa nada: se avisa y se ofrece conectar solo los libres.
+const soltar = (que, puertoId) => {
+    const bufs = buffers.value ?? [];
+    let grupos = []; // [{ tubo, hilos, puertos }]
+    if (que.tipo === "hilo") {
+        const b = bufs.find((x) => x.tubo === que.tubo);
+        const h = b?.hilos.find((x) => x.hilo_id === que.hilo_id);
+        if (!h) return;
+        grupos = [{ tubo: b.tubo, hilos: [h], puertos: [puertoId], unico: true }];
+    } else {
+        const { filas, i } = filaDe(puertoId);
+        if (i < 0) return avisar("Suelta sobre una fila de puertos del ODF.");
+        const lista = que.tipo === "buffer" ? bufs.filter((b) => b.tubo === que.tubo) : bufs;
+        if (i + lista.length > filas.length) return avisar(`No hay filas suficientes en el ODF: faltan ${i + lista.length - filas.length}.`);
+        grupos = lista.map((b, k) => ({ tubo: b.tubo, hilos: b.hilos, puertos: filas[i + k].puertoIds, fila: filas[i + k] }));
     }
-    modal.value = {
-        modo: "conectar", tipo: "buffer", titulo: `Conectar buffer ${b.tubo}`, texto: `Los ${b.hilos.length} hilos caen en orden sobre la fila.`,
-        db: PERDIDA_OMISION, porHilo: false, hilos: b.hilos, dbs: Object.fromEntries(b.hilos.map((h) => [h.hilo_id, PERDIDA_OMISION])),
-        tubo: b.tubo, inicio: fila.inicio, error: "",
-    };
+    const pares = grupos.flatMap((g) => g.hilos.map((h, k) => ({ g, h, puerto: g.puertos[k] })));
+    const ya = pares.filter((x) => x.h.colocado);
+    const ocup = pares.filter((x) => !x.h.colocado && (x.puerto === undefined || estaOcupado(x.puerto)));
+    if (!ocup.length && !ya.length) return conectar(grupos);
+    const libres = pares.filter((x) => !x.h.colocado && x.puerto !== undefined && !estaOcupado(x.puerto));
+    const quien = nombrar(ocup.map((x) => x.puerto));
+    const msg = `${ocup.length ? `${ocup.length} puerto(s) ya tienen cable${quien.length ? ` (${quien.slice(0, 3).join(", ")}${quien.length > 3 ? "…" : ""})` : ""}` : ""}${ocup.length && ya.length ? "; " : ""}${ya.length ? `${ya.length} hilo(s) ya están conectados` : ""}. No se pisa nada.`;
+    if (!libres.length) return avisar(msg);
+    modal.value = { modo: "libres", titulo: "Hay puertos ocupados", texto: `${msg} ¿Conectar solo los ${libres.length} libres?`, libres, error: "" };
 };
-const soltarHilo = (que, puertoId) => {
-    const quien = nombrar([puertoId]);
-    if (quien.length || (ducto.value?.traseros ?? []).find((t) => t.id === puertoId)?.ocupado) {
-        return avisar(`Ese puerto ya está ocupado${quien.length ? ` por el ${quien[0]}` : ""}.`);
+
+const undoMs = 6000;
+const deshacer = ref(null);
+let deshacerReloj = 0;
+const ofrecerDeshacer = (ids, texto) => {
+    clearTimeout(deshacerReloj);
+    deshacer.value = { ids, texto };
+    deshacerReloj = window.setTimeout(() => (deshacer.value = null), undoMs);
+};
+const deshacerUltimo = async () => {
+    const d = deshacer.value;
+    if (!d || ocupado.value) return;
+    clearTimeout(deshacerReloj);
+    deshacer.value = null;
+    ocupado.value = true;
+    try {
+        const r = await desconectarBandeja(props.siteId, d.ids);
+        if (r.error) return avisar(r.error);
+        avisar("Se deshizo la conexión.");
+        await recargar();
+    } finally {
+        ocupado.value = false;
     }
-    modal.value = {
-        modo: "conectar", tipo: "hilo", titulo: `Conectar hilo ${que.numero} del buffer ${que.tubo}`, texto: "",
-        db: PERDIDA_OMISION, porHilo: false, hilos: [{ hilo_id: que.hilo_id, numero: que.numero }], dbs: { [que.hilo_id]: PERDIDA_OMISION },
-        puertoId, error: "",
-    };
+};
+const cuerpoBase = () => ({ equipo_id: props.equipoId, entrada_id: cable.value?.entrada_id ?? null, cable_id: cable.value?.cable_id ?? null, perdida_db: null });
+const conectar = async (grupos) => {
+    if (ocupado.value) return;
+    ocupado.value = true;
+    try {
+        const ids = [];
+        for (const g of grupos) {
+            const r = g.unico
+                ? await conectarHiloBandeja(props.siteId, { ...cuerpoBase(), hilo_id: g.hilos[0].hilo_id, puerto_id: g.puertos[0] })
+                : await conectarBufferBandeja(props.siteId, { ...cuerpoBase(), tubo: g.tubo, puerto_inicial_id: g.puertos[0] });
+            if (r.error) {
+                avisar(r.error);
+                break;
+            }
+            ids.push(...g.hilos.map((h) => h.hilo_id));
+        }
+        if (ids.length) ofrecerDeshacer(ids, `Se conectaron ${ids.length} hilo(s).`);
+        await recargar();
+    } finally {
+        ocupado.value = false;
+    }
 };
 const pedirDesconectar = (hilos, nombre) => {
     if (!hilos.length) return;
     modal.value = { modo: "desconectar", titulo: `Desconectar ${nombre}`, texto: `Se liberan ${hilos.length} puerto(s) y su fusión. Los hilos no se borran.`, hilos, error: "" };
 };
 
-const valida = (v) => v === null || v === "" || (Number.isFinite(v) && v >= 0 && v <= 5);
 const confirmar = async () => {
     const m = modal.value;
     if (!m || ocupado.value) return;
+    if (m.modo === "libres") {
+        modal.value = null;
+        return conectar(m.libres.map((x) => ({ tubo: x.g.tubo, hilos: [x.h], puertos: [x.puerto], unico: true })));
+    }
     ocupado.value = true;
     try {
-        if (m.modo === "desconectar") {
-            const r = await desconectarBandeja(props.siteId, m.hilos.map((h) => h.hilo_id));
-            if (r.error) return (m.error = r.error);
-            modal.value = null;
-            avisar(r.desconectados ? `Se desconectaron ${r.desconectados} hilo(s).` : "No había nada que desconectar desde aquí (las conexiones del mapa viejo se quitan en su pantalla).");
-            return await recargar();
-        }
-        if (!valida(m.db) || m.hilos.some((h) => !valida(m.dbs[h.hilo_id]))) return (m.error = "La pérdida debe estar entre 0 y 5 dB.");
-        const base = m.db === "" ? null : m.db;
-        const cuerpo = { equipo_id: props.equipoId, entrada_id: cable.value?.entrada_id ?? null, cable_id: cable.value?.cable_id ?? null, perdida_db: base };
-        const r = m.tipo === "buffer"
-            ? await conectarBufferBandeja(props.siteId, { ...cuerpo, tubo: m.tubo, puerto_inicial_id: m.inicio })
-            : await conectarHiloBandeja(props.siteId, { ...cuerpo, hilo_id: m.hilos[0].hilo_id, puerto_id: m.puertoId });
-        if (r.error) {
-            const quien = nombrar(r.ocupados ?? []);
-            return (m.error = r.error + (quien.length ? ` Ocupa: ${quien.slice(0, 3).join(", ")}.` : ""));
-        }
-        if (m.porHilo) {
-            for (const h of m.hilos) if (m.dbs[h.hilo_id] !== base) await perdidaBandeja(props.siteId, [h.hilo_id], m.dbs[h.hilo_id] === "" ? null : m.dbs[h.hilo_id]);
-        }
+        const r = await desconectarBandeja(props.siteId, m.hilos.map((h) => h.hilo_id));
+        if (r.error) return (m.error = r.error);
         modal.value = null;
+        avisar(r.desconectados ? `Se desconectaron ${r.desconectados} hilo(s).` : "No había nada que desconectar desde aquí (las conexiones del mapa viejo se quitan en su pantalla).");
         await recargar();
     } finally {
         ocupado.value = false;
@@ -287,24 +355,19 @@ const cargar = async () => {
     hilos.value = { ...h, cableId: id };
 };
 
-// La columna se pega a la izquierda del ODF y lo sigue (zoom, arrastre, redimensionado).
-const ubicar = () => {
-    const r = document.querySelector(`[data-mr-equipo="${props.equipoId}"]`)?.getBoundingClientRect();
-    const p = posicionBandeja(r?.width ? r : null, { ancho: window.innerWidth, alto: window.innerHeight }, 6, ANCHO);
-    const nuevo = { left: `${p.left}px`, top: `${p.top}px`, maxHeight: `calc(100vh - ${p.top + 12}px)` };
-    if (nuevo.left !== lugar.value.left || nuevo.top !== lugar.value.top) lugar.value = nuevo;
-};
 let reloj = 0;
 onMounted(() => {
-    ubicar();
     reloj = window.setInterval(() => {
-        ubicar();
         pintar();
     }, 250);
     document.addEventListener("dragover", alPasar);
     document.addEventListener("drop", alSoltar);
     document.addEventListener("contextmenu", alMenu);
-    window.addEventListener("resize", ubicar);
+    const el = document.querySelector(`[data-mr-equipo="${props.equipoId}"]`);
+    if (el) {
+        el.setAttribute("data-blc", "1");
+        destino.value = el;
+    }
     cargar();
 });
 onBeforeUnmount(() => {
@@ -319,42 +382,53 @@ onBeforeUnmount(() => {
         n.classList.remove("mr-puerto--blc-fila", "mr-puerto--blc-unico");
         n.removeAttribute("data-blc-db");
     });
-    window.removeEventListener("resize", ubicar);
+    clearTimeout(deshacerReloj);
+    destino.value?.removeAttribute("data-blc");
 });
 </script>
 
 <style>
-.mr-blc { --blc-bg: #fff; --blc-fg: #1e1e1e; --blc-sub: #555; --blc-borde: #0003; --blc-ok: #2e7d32;
-    position: fixed; z-index: 6600; width: 190px; display: flex; flex-direction: column; overflow: auto;
-    background: var(--blc-bg); color: var(--blc-fg); border: 1px solid var(--blc-borde); border-radius: 8px; box-shadow: 0 8px 28px #0006; }
-.body--dark .mr-blc, [data-layout-mode="dark"] .mr-blc { --blc-bg: #1e1e1e; --blc-fg: #eee; --blc-sub: #bbb; --blc-borde: #fff3; --blc-ok: #66bb6a; }
-.mr-blc__cab { padding: 6px 10px; background: #1e88e5; color: #fff; font-size: 11px; font-weight: 600; }
-.mr-blc__cuerpo { padding: 6px; }
-.mr-blc__sub { font-size: 12px; color: var(--blc-sub); }
+/* #3039: columna dentro del ODF. El equipo deja 140 px a la izquierda; los puertos se reducen solos al ancho restante. */
+.mr-equipo[data-blc] { padding-left: 146px; }
+.mr-blc { --blc-fg: #1e1e1e; --blc-sub: #555; --blc-borde: #0003; --blc-ok: #2e7d32; --blc-azul: #1e88e5;
+    position: absolute; z-index: 3; left: 0; top: 0; bottom: 0; width: 140px; box-sizing: border-box; display: flex; flex-direction: column; overflow: auto;
+    padding: 2px 4px; background: transparent; color: var(--blc-fg); border-right: 1px solid var(--blc-borde); font-size: 10px; }
+.body--dark .mr-blc, [data-layout-mode="dark"] .mr-blc { --blc-fg: #eee; --blc-sub: #bbb; --blc-borde: #fff3; --blc-ok: #66bb6a; }
+.mr-blc__cab { padding: 0 0 2px; color: var(--blc-azul); font-size: 11px; font-weight: 600; border-bottom: 2px solid var(--blc-azul); }
+.mr-blc__cuerpo { padding: 4px 0; flex: 1 1 auto; }
+.mr-blc__sub { font-size: 11px; color: var(--blc-sub); }
 .mr-blc__sub--no { color: #b71c1c; }
-.mr-blc__tabla { width: 100%; border-collapse: collapse; font-size: 11px; }
-.mr-blc__tabla th { text-align: left; font-weight: 600; color: var(--blc-sub); padding: 0 2px 4px; }
-.mr-blc__tabla td { padding: 2px; vertical-align: middle; }
-.mr-blc__buf { width: 34px; height: 26px; border: 2px solid transparent; border-radius: 4px; color: #000; font-weight: 700; font-size: 11px; cursor: pointer; text-shadow: 0 0 2px #fff8; }
-.mr-blc__buf--on { border-color: var(--blc-fg); box-shadow: 0 0 0 3px var(--blc-halo), 0 0 12px 4px var(--blc-halo); }
-.mr-blc__hilos { display: grid; grid-template-columns: repeat(12, 1fr); gap: 2px; margin: 0; padding: 0; list-style: none; opacity: 0.45; }
-.mr-blc__hilos--on { opacity: 1; }
-.mr-blc__hilo { aspect-ratio: 1; min-width: 8px; border: 1px solid var(--blc-borde); border-radius: 2px; }
-.mr-blc__hilo--puesto { box-shadow: inset 0 0 0 2px var(--blc-bg); }
-.mr-blc__pie { display: flex; flex-direction: column; gap: 2px; padding: 6px 10px; border-top: 1px solid var(--blc-borde); font-size: 11px; color: var(--blc-sub); }
+.mr-blc__cable { display: flex; align-items: center; gap: 4px; margin-bottom: 4px; }
+.mr-blc__c { width: 24px; height: 24px; flex: none; border: 2px solid var(--blc-azul); border-radius: 50%; background: transparent; color: var(--blc-azul); font-weight: 700; font-size: 11px; cursor: grab; padding: 0; }
+.mr-blc__c--completo { background: var(--blc-ok); border-color: var(--blc-ok); color: #fff; }
+.mr-blc__cable-rot { font-size: 10px; color: var(--blc-sub); }
+.mr-blc__lineas { display: flex; gap: 4px; align-items: flex-start; }
+.mr-blc__linea { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.mr-blc__linea[data-blc-linea-f] { flex: 1 1 auto; align-items: flex-start; min-width: 0; }
+.mr-blc__enc { font-size: 10px; font-weight: 600; color: var(--blc-sub); height: 14px; line-height: 14px; }
+.mr-blc__celda { height: 20px; display: flex; align-items: center; justify-content: center; }
+.mr-blc__vacio { font-size: 9px; color: var(--blc-sub); writing-mode: vertical-rl; }
+.mr-blc__buf { position: relative; width: 20px; height: 20px; padding: 0; border: 2px solid transparent; border-radius: 50%; color: #000; font-weight: 700; font-size: 9px; cursor: grab; text-shadow: 0 0 2px #fff8; }
+.mr-blc__buf--on { box-shadow: 0 0 0 2px #1e88e555, 0 0 0 4px #1e88e533; border-color: var(--blc-azul); }
+.mr-blc__buf--completo { outline: 2px solid var(--blc-ok); outline-offset: 1px; }
+.mr-blc__check { position: absolute; top: -5px; right: -5px; background: var(--blc-ok); color: #fff; border-radius: 50%; width: 11px; height: 11px; line-height: 11px; font-size: 8px; text-shadow: none; }
+.mr-blc__hilo { display: inline-block; width: 18px; height: 18px; line-height: 16px; text-align: center; font-size: 8px; color: #000; border: 1px solid var(--blc-borde); border-radius: 50%; cursor: grab; }
+.mr-blc__hilo--puesto { cursor: default; box-shadow: inset 0 0 0 2px #fff; }
+.mr-blc__fusion { display: inline-flex; align-items: center; gap: 2px; font-size: 9px; white-space: nowrap; }
+.mr-blc__fus-marca { width: 6px; height: 2px; background: currentColor; display: inline-block; }
+.mr-blc__fusion--est { color: #8a8a8a; font-weight: 400; }
+.mr-blc__fusion--med { color: #000; font-weight: 700; }
+.body--dark .mr-blc__fusion--med, [data-layout-mode="dark"] .mr-blc__fusion--med { color: #fff; }
+.mr-blc__pie { display: flex; flex-direction: column; gap: 2px; padding: 4px 0 0; border-top: 1px solid var(--blc-borde); font-size: 10px; color: var(--blc-sub); }
 .mr-blc__pie--ok { border-top: 3px solid var(--blc-ok); }
 .mr-blc__ok { color: var(--blc-ok); font-weight: 700; }
 .mr-blc__origen { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mr-blc__buf { position: relative; }
-.mr-blc__buf[draggable="true"] { cursor: grab; }
-.mr-blc__buf--completo { outline: 2px solid var(--blc-ok); outline-offset: 1px; }
-.mr-blc__check { position: absolute; top: -6px; right: -6px; background: var(--blc-ok); color: #fff; border-radius: 50%; width: 14px; height: 14px; line-height: 14px; font-size: 10px; text-shadow: none; }
-.mr-blc__des { margin-left: 2px; border: 0; background: transparent; color: #b71c1c; cursor: pointer; font-size: 11px; }
-.mr-blc__hilo[draggable="true"] { cursor: grab; }
-.mr-blc__resumen { padding: 4px 10px; font-size: 11px; color: var(--blc-sub); border-top: 1px solid var(--blc-borde); }
-.mr-blc__aviso { padding: 6px 10px; font-size: 11px; background: #fff3cd; color: #5c4400; cursor: pointer; }
+.mr-blc__resumen { padding: 4px 0; font-size: 10px; color: var(--blc-sub); border-top: 1px solid var(--blc-borde); }
+.mr-blc__aviso { padding: 4px 6px; font-size: 10px; background: #fff3cd; color: #5c4400; cursor: pointer; }
 .body--dark .mr-blc__aviso, [data-layout-mode="dark"] .mr-blc__aviso { background: #4a3b00; color: #ffe08a; }
-.mr-puerto--blc-destino { outline: 2px dashed #1e88e5; outline-offset: 1px; }
+.mr-blc__deshacer { display: flex; justify-content: space-between; align-items: center; gap: 4px; padding: 4px 6px; font-size: 10px; background: #e3f2fd; color: #0d47a1; }
+.mr-blc__deshacer button { border: 0; background: var(--blc-azul); color: #fff; border-radius: 3px; padding: 1px 6px; cursor: pointer; }
+.mr-puerto--blc-destino { outline: 2px solid #1e88e5; outline-offset: 1px; }
 .mr-puerto--blc-fila, .mr-puerto--blc-unico { position: relative; }
 .mr-puerto--blc-fila { background-color: #c8e6c9 !important; }
 .body--dark .mr-puerto--blc-fila, [data-layout-mode="dark"] .mr-puerto--blc-fila { background-color: #1b5e20 !important; }

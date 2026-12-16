@@ -118,6 +118,17 @@
                         <q-btn flat round dense size="xs" icon="refresh" :loading="cargandoPotencia" @click.stop="cargarPotencia(true)">
                             <q-tooltip>Actualizar potencia</q-tooltip>
                         </q-btn>
+                        <!-- #3025 — capturas antes/después de la potencia: lectura en cola, con permiso propio. -->
+                        <q-btn v-hasPermission="'mapa_red.caja.potencia.capturar'" flat dense no-caps size="xs" icon="save"
+                               label="Guardar antes" :loading="capturando === 'antes'" :disable="!!capturando"
+                               @click.stop="guardarCaptura('antes')">
+                            <q-tooltip>Lee la caja y guarda la foto de «antes» de la reparación</q-tooltip>
+                        </q-btn>
+                        <q-btn v-hasPermission="'mapa_red.caja.potencia.capturar'" flat dense no-caps size="xs" icon="save"
+                               label="Guardar después" :loading="capturando === 'despues'" :disable="!!capturando"
+                               @click.stop="guardarCaptura('despues')">
+                            <q-tooltip>Lee la caja y guarda la foto de «después» de la reparación</q-tooltip>
+                        </q-btn>
                         <q-btn flat round dense size="xs" icon="show_chart" @click.stop="abrirHistorial">
                             <q-tooltip>Historial de potencia</q-tooltip>
                         </q-btn>
@@ -170,6 +181,7 @@
                         >
                             <q-tooltip>Adicionar charola</q-tooltip>
                         </q-btn>
+                        <q-tab no-caps name="potencia" label="Potencia" style="width: auto" />
                         <q-tab no-caps name="evidencias" icon="photo_camera" :label="contadorEvidencias ? `Evidencias · ${contadorEvidencias}` : 'Evidencias'" style="width: auto" />
                     </q-tabs>
                     <q-btn
@@ -235,6 +247,7 @@
                     >
                         <caja-informacion-form :object="object" :has-edit="hasEdit" @cerrar="dialog = false" />
                     </div>
+                    <potencia-historial-tab v-if="tabCharoles === 'potencia'" :layer-id="object.id" />
                     <evidencias-tab
                         v-if="tabCharoles === 'evidencias'"
                         tipo="caja_servicio"
@@ -310,6 +323,7 @@
                             :has-edit="hasEdit"
                             :completa="completa"
                             :charola-id="currentCharole?.id ?? null"
+                            :potencias="potencia?.clientes ?? []"
                             @update="update"
                         />
                     </div>
@@ -467,6 +481,7 @@ import SvgConnections from "../others/SvgConnections.vue";
 import FormJunction from "../devices/FormJunction.vue";
 import CajaInformacionForm from "./CajaInformacionForm.vue";
 import EvidenciasTab from "../others/EvidenciasTab.vue";
+import PotenciaHistorialTab from "../others/PotenciaHistorialTab.vue";
 import TroncalInput from "../others/TroncalInput.vue";
 import DropOut from "../devices/DropOut.vue";
 import EmpalmeConfigDialog from "./EmpalmeConfigDialog.vue";
@@ -549,7 +564,7 @@ const tabCharoles = ref("marker-information");
 const contadorEvidencias = ref(0);
 // #2360: «Información» y «Evidencias» son pestañas de ficha, sin la interfaz de charolas.
 const rutaCajas = inject("rutaCajas", null); // #2455
-const esPestanaFicha = computed(() => tabCharoles.value === "marker-information" || tabCharoles.value === "evidencias");
+const esPestanaFicha = computed(() => tabCharoles.value === "marker-information" || tabCharoles.value === "evidencias" || tabCharoles.value === "potencia");
 const currentCharole = ref(null);
 let totalSelected = 0;
 const drawerLeft = ref(true);
@@ -783,6 +798,35 @@ const cargarPotencia = async (enVivo = true) => {
     }
 };
 
+// #3025 — «Guardar antes/después»: se encola la lectura y se consulta su estado hasta que termine.
+const capturando = ref(null);
+
+const guardarCaptura = async (tipo) => {
+    capturando.value = tipo;
+    try {
+        const base = `/mapa-red/api/cajas/${props.object.id}/potencia/capturas`;
+        const { data } = await axios.post(base, { tipo });
+        let estado = data;
+        for (let i = 0; i < 60 && ["en_cola", "leyendo"].includes(estado.estado); i++) {
+            await new Promise((r) => setTimeout(r, 2000));
+            estado = (await axios.get(`${base}/estado/${data.token}`)).data;
+        }
+        if (estado.estado === "listo") {
+            Quasar.Notify.create({
+                type: "positive",
+                message: `Captura «${tipo === "antes" ? "antes" : "después"}» guardada (${estado.lecturas} lecturas${estado.en_vivo ? "" : ", con datos guardados: la lectura en vivo estaba en enfriamiento"}).`,
+            });
+            cargarPotencia(false);
+        } else {
+            Quasar.Notify.create({ type: "negative", message: estado.mensaje || "La captura no terminó, intenta de nuevo." });
+        }
+    } catch (e) {
+        Quasar.Notify.create({ type: "negative", message: e.response?.data?.message || "No se pudo guardar la captura" });
+    } finally {
+        capturando.value = null;
+    }
+};
+
 const historialAbierto = ref(false);
 const historialDias = ref(30);
 const historial = ref(null);
@@ -838,7 +882,7 @@ const leyendaPotencia = computed(() => {
 });
 
 const barraEsperada = computed(() => esperadaBarra(calculoCaja.value));
-const barraSalida = computed(() => salidaSplitterBarra(potencia.value));
+const barraSalida = computed(() => salidaSplitterBarra(calculoCaja.value));
 
 const peorClienteChip = computed(() => peorCliente(potencia.value));
 

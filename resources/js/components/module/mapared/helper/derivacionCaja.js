@@ -123,3 +123,17 @@ export const sinAcomodar = (cajas, esquina = 20) => {
 /** #2064 — alto que ocupa el dibujo, para que lo que va debajo se alcance sin recorrer un lienzo vacío. */
 export const altoDelLienzo = (cajas, { margen = 60, minimo = 360 } = {}) =>
     Math.max(minimo, cajas.reduce((m, c) => Math.max(m, c.y + c.alto), 0) + margen);
+
+/**
+ * #2910 — ¿el cliente del drop no está unido a una salida de splitter? Misma regla de «ocupada» que la charola:
+ * su tarjeta en la caja debe estar unida (conexión) a un puerto `out` de un equipo `splitter`. Solo señala.
+ */
+export const sinPuertoDeSplitter = (clienteId, { connections = [], devices = [] } = {}) => {
+    const { port, texto } = fusionDeCliente(clienteId, { connections, devices });
+    if (!port || !texto) return true;
+    const es = (e) => e.id === port.id && !esHilo(e.tipo);
+    const c = connections.find((x) => es(extremo(x, "from")) || es(extremo(x, "to")));
+    const destino = extremo(c, es(extremo(c, "from")) ? "to" : "from");
+    if (esHilo(destino.tipo)) return true;
+    return !devices.some((d) => d.type === "splitter" && (d.ports ?? []).some((p) => p.id === destino.id && p.type === "out"));
+};

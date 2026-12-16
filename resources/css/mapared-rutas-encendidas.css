@@ -4,12 +4,22 @@
 .mapared-rutas-enc--oscuro { background: rgba(24,28,36,.96); color: #e8ecf2; box-shadow: 0 1px 6px rgba(0,0,0,.7); }
 .mapared-rutas-enc__titulo { font-weight: 600; margin-bottom: 4px; }
 .mapared-rutas-enc__titulo small { font-weight: 400; opacity: .8; }
-.mapared-rutas-enc__fila { display: flex; align-items: center; gap: 6px; margin: 3px 0; }
+.mapared-rutas-enc__fila { display: flex; align-items: center; gap: 6px; margin: 3px 0; padding: 4px 6px; border: 1px solid rgba(128,128,128,.35); border-radius: 6px; }
+.mapared-rutas-enc__fila--apagada { background: rgba(128,128,128,.14); }
+.mapared-rutas-enc__lamp { flex: none; display: inline-flex; color: #f59e0b; }
+.mapared-rutas-enc__fila--apagada .mapared-rutas-enc__lamp { color: #8a8f98; }
 .mapared-rutas-enc__color { width: 14px; height: 4px; border-radius: 2px; flex: none; }
 .mapared-rutas-enc__nombre { flex: 1; color: inherit; text-decoration: none; display: flex; flex-direction: column; line-height: 1.2; min-width: 0; overflow-wrap: anywhere; }
 .mapared-rutas-enc__nombre small { opacity: .75; }
-.mapared-rutas-enc__apagar, .mapared-rutas-enc__todas { color: #1976d2; text-decoration: none; font-size: 11px; }
-.mapared-rutas-enc--oscuro .mapared-rutas-enc__apagar, .mapared-rutas-enc--oscuro .mapared-rutas-enc__todas { color: #7fb8ff; }
+.mapared-rutas-enc__apagar, .mapared-rutas-enc__todas { color: #1E88E5; text-decoration: none; font-size: 11px; }
+/* #2882 — Apagar/Encender alterna en un solo botón de ancho fijo; la «x» quita la fila de la lista. */
+.mapared-rutas-enc__apagar { flex: none; min-width: 64px; box-sizing: border-box; text-align: center; padding: 3px 8px; border: 1px solid #1E88E5; border-radius: 4px; }
+.mapared-rutas-enc__quitar { flex: none; width: 24px; height: 24px; line-height: 22px; box-sizing: border-box; text-align: center; border: 1px solid rgba(128,128,128,.4); border-radius: 4px; color: #8a8f98; text-decoration: none; font-size: 15px; }
+.mapared-rutas-enc__quitar:hover, .mapared-rutas-enc__quitar:focus-visible { color: inherit; border-color: currentColor; }
+.mapared-rutas-enc__msg, .mapared-rutas-enc__vacia { margin-top: 6px; font-size: 11px; opacity: .85; }
+.mapared-rutas-enc--oscuro .mapared-rutas-enc__apagar, .mapared-rutas-enc--oscuro .mapared-rutas-enc__todas { color: #64b5f6; }
+.mapared-rutas-enc--oscuro .mapared-rutas-enc__apagar { border-color: #64b5f6; }
+.mapared-rutas-enc--oscuro .mapared-rutas-enc__fila--apagada { background: rgba(255,255,255,.07); }
 .mapared-rutas-enc__todas { display: block; text-align: right; margin-top: 4px; }
 .mapared-ultima-caja__tip { font-weight: 600; border-radius: 4px; }
 body.body--dark .mapared-ultima-caja__tip, [data-layout-mode="dark"] .mapared-ultima-caja__tip { background: #181c24; color: #e8ecf2; border-color: #3a4252; }
@@ -24,8 +34,9 @@ body.body--dark .mapared-ultima-caja__tip, [data-layout-mode="dark"] .mapared-ul
 /* #2366 — tramo con dos colores: el hilo va continuo y las rayas del buffer avanzan encima (keyframes de mapared-enlace-fibra.css). */
 .ruta-encendida-buffer { stroke-dasharray: 8 8; animation: megaisp-flow 1.1s linear infinite; }
 .ruta-encendida-sin-dato { animation: none; }
-@media (prefers-reduced-motion: reduce) { .ruta-encendida-buffer { animation: none; } }
-.congelado .ruta-encendida-buffer { animation-play-state: paused; }
+.ruta-encendida-drop { stroke-dasharray: 5 6; animation: megaisp-flow 1.1s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .ruta-encendida-buffer, .ruta-encendida-drop { animation: none; } }
+.congelado .ruta-encendida-buffer, .congelado .ruta-encendida-drop { animation-play-state: paused; }
 .mapared-rutas-enc__leyenda { display: flex; gap: 12px; margin-top: 6px; padding-top: 4px; border-top: 1px solid rgba(128,128,128,.3); font-size: 11px; opacity: .85; }
 .mapared-rutas-enc__leyenda span { display: inline-flex; align-items: center; gap: 4px; }
 .mapared-rutas-enc__rayas { width: 16px; height: 4px; border-radius: 2px; background: repeating-linear-gradient(90deg, #e53935 0 4px, #1E88E5 4px 8px); box-shadow: 0 0 0 1px #fff; }
@@ -43,3 +54,8 @@ body.body--dark .mapared-ultima-caja__tip, [data-layout-mode="dark"] .mapared-ul
 .mapared-rutas-enc__cortes a, .mapared-rutas-enc__lista--cortes a { color: #1976d2; text-decoration: none; }
 .mapared-rutas-enc__lista--cortes a b { color: inherit; font-weight: 600; }
 .mapared-rutas-enc--oscuro .mapared-rutas-enc__cortes a, .mapared-rutas-enc--oscuro .mapared-rutas-enc__lista--cortes a { color: #7fb8ff; }
+
+/* #3036 — chips de estado de cliente (colores de la fuente única, en línea) */
+.mapared-rutas-enc__chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0 2px; }
+.mapared-rutas-enc__chip { padding: 2px 8px; border-radius: 10px; font-size: 11px; font-weight: 600; text-decoration: none; }
+.mapared-rutas-enc__chip--off { opacity: .35; text-decoration: line-through; }

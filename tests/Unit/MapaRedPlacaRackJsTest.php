@@ -42,27 +42,20 @@ class MapaRedPlacaRackJsTest extends TestCase
         $this->assertEquals(56, $this->r()['altoU496']);
     }
 
-    public function test_odf_de_60_en_4u_llena_el_ancho_en_2_bahias_de_6_por_5(): void
+    public function test_odf_de_60_sin_cuadricula_es_una_bahia_de_12_por_fila(): void
     {
         $d = $this->r()['odf60_4u'];
-        $this->assertSame([[30, 6, 5], [30, 6, 5]], $this->forma($d));
-        $this->assertGreaterThanOrEqual(36, $d['anchoPuerto']);
-        $this->assertGreaterThanOrEqual(30, $d['altoPuerto']);
-        $this->assertFalse($d['aviso']);
+        $this->assertSame([[60, 12, 5]], $this->forma($d));
         $this->assertSame(0, $d['bahias'][0]['desde']);
-        $this->assertSame(30, $d['bahias'][1]['desde']);
-        // Las dos bahías + el hueco entre ellas ocupan la zona (616 − 2 × 10 de relleno).
-        $this->assertEqualsWithDelta(596, $d['bahias'][0]['ancho'] + $d['bahias'][1]['ancho'] + 14, 1);
     }
 
-    public function test_odf_de_96_en_4u_queda_legible_con_el_minimo_denso(): void
+    /** #2886: ODF de 96 sin cuadrícula guardada = 1 bahía, 12 × 8 (un buffer por fila); igual que con cuadrícula 12 × 8. */
+    public function test_odf_de_96_sin_cuadricula_es_una_bahia_de_12_por_8(): void
     {
         $d = $this->r()['odf96_4u'];
-        $this->assertSame([[48, 8, 6], [48, 8, 6]], $this->forma($d));
+        $this->assertSame([[96, 12, 8]], $this->forma($d));
         $this->assertSame(['ancho' => 30, 'alto' => 26], $d['minimo']);
-        $this->assertGreaterThanOrEqual(30, $d['anchoPuerto']);
-        $this->assertGreaterThanOrEqual(26, $d['altoPuerto']);
-        $this->assertFalse($d['aviso']);
+        $this->assertSame($this->r()['cuadricula']['u5']['bahias'], array_map(fn ($b) => [$b['n'], $b['cols'], $b['filas']], $d['bahias']), 'Igual que con cuadrícula 12 × 8');
     }
 
     public function test_si_no_cabe_no_encoge_y_avisa(): void
@@ -81,10 +74,11 @@ class MapaRedPlacaRackJsTest extends TestCase
         $this->assertSame([[4, 12, 1]], $this->forma($r['odf4_1u']));
         $this->assertSame([[8, 12, 1]], $this->forma($r['odf8_1u']));
         $this->assertFalse($r['odf8_1u']['aviso']);
-        // Router 1U: cabecera dentro de la U y puertos de 30 px o más; la consola va en su propia bahía.
+        // Router 1U: cabecera dentro de la U y puertos de tamaño físico (22x18, #2992); la consola va en su propia bahía.
         $this->assertSame([[10, 10, 1], [2, 2, 1]], $this->forma($r['router10_1u']));
         $this->assertTrue($r['router10_1u']['bahias'][1]['secundaria']);
-        $this->assertGreaterThanOrEqual(30, $r['router10_1u']['altoPuerto']);
+        $this->assertSame(18.0, (float) $r['router10_1u']['altoPuerto']);
+        $this->assertSame(22.0, (float) $r['router10_1u']['anchoPuerto']);
         $this->assertFalse($r['router10_1u']['aviso']);
         $this->assertSame([[4, 10, 1]], $this->forma($r['router4_1u']));
         // OLT 2U: 16 PON en una bahía de 8 × 2.
@@ -97,8 +91,8 @@ class MapaRedPlacaRackJsTest extends TestCase
     public function test_reglas_de_bahias(): void
     {
         $g = $this->r()['reglas'];
-        $this->assertSame([['n' => 15, 'cols' => 3], ['n' => 15, 'cols' => 3]], $g['odf30']);
-        $this->assertSame([['n' => 31, 'cols' => 7], ['n' => 30, 'cols' => 7]], $g['odf61']);
+        $this->assertSame([['n' => 30, 'cols' => 12]], $g['odf30']);
+        $this->assertSame([['n' => 61, 'cols' => 12]], $g['odf61']);
         $this->assertSame([['n' => 8, 'cols' => 8]], $g['olt8']);
         $this->assertSame([['n' => 32, 'cols' => 16]], $g['olt32']);
     }
@@ -131,7 +125,7 @@ class MapaRedPlacaRackJsTest extends TestCase
         $x = $this->r()['textos'];
         $this->assertSame('U8 a U42 libres (35U)', $x['libres35']);
         $this->assertSame('U5 libre (1U)', $x['libre1']);
-        $this->assertSame(['2 U libres · Ventilación', '1 U libres'], $x['marcadas']);
+        $this->assertSame(['U libre (2U) · Ventilación', 'U libre (1U)'], $x['marcadas']); // #2993: las U contiguas marcadas se dicen juntas
         // #2183: el bloque partido por un equipo se dibuja en dos partes y nunca pasa de la capacidad.
         $this->assertSame(
             [['equipo', null, null], ['libre', 2, 1], ['marcada', 3, 2], ['marcada', 5, 1], ['equipo', null, null], ['marcada', 7, 3]],
@@ -240,7 +234,7 @@ class MapaRedPlacaRackJsTest extends TestCase
         $this->assertFalse($c['u5SinAbajo']['aviso'], '#1672: con la franja de abajo apagada, 12 × 8 con buffer cabe en 5U');
         $this->assertFalse($c['sinBuffer5u']['aviso'], 'Sin buffer (sin encabezados) 12 × 8 cabe en 5U');
         $this->assertTrue($c['u4']['aviso'], 'En 4U no caben 8 filas: avisa (no encoge)');
-        $this->assertSame([[48, 8, 6], [48, 8, 6]], $c['legado4u']['bahias'], 'Sin la marca sigue igual que antes');
+        $this->assertSame([[96, 12, 8]], $c['legado4u']['bahias'], 'Sin la marca (#2886): una bahía de 12 por fila');
         $this->assertSame([[96, 16, 6]], $c['cols16']['bahias'], 'Respeta las columnas pedidas aunque no sean 12');
         $this->assertNull($c['sinMarca']);
         $this->assertNull($c['noOdf']);

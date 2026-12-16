@@ -10,6 +10,7 @@ use App\Modules\Addons\MapaRed\Models\MapaRedLayer;
 use App\Modules\Addons\MapaRed\Models\MapaRedLayerRoute;
 use App\Modules\Addons\MapaRed\Models\MapaRedRackUnidadLibre;
 use App\Modules\Addons\MapaRed\Support\DisposicionLienzo;
+use App\Modules\Addons\MapaRed\Support\CascadaRack;
 use App\Modules\Addons\MapaRed\Support\DisposicionRack;
 use App\Modules\Addons\MapaRed\Support\UnidadesLibresRack;
 use Illuminate\Http\JsonResponse;
@@ -310,10 +311,14 @@ class DisposicionController extends Controller
             $u = (int) $datos['rack_u'];
             $alto = $layout[$device]['alto_u'];
             $otros = $equipos->where('parent_id', $destino->id)->where('id', '!=', $device)
-                ->map(fn ($e) => ['nombre' => $this->nombre($e)] + $layout[$e->id])->values()->all();
-            $motivo = DisposicionRack::motivoNoCabe($otros, $u, $alto, DisposicionRack::capacidad($destino));
-            if ($motivo !== null) {
-                return $this->rechazo([['id' => $device, 'motivo' => $motivo]], $equipos, 'No se movió el equipo: ');
+                ->map(fn ($e) => ['id' => (int) $e->id, 'nombre' => $this->nombre($e), 'rack_u' => $layout[$e->id]['rack_u'], 'alto_u' => $layout[$e->id]['alto_u']])->values()->all();
+            // #2971 — lo que se encime se empuja en cascada; solo se rechaza si algo se sale del rack.
+            $cascada = CascadaRack::calcular($otros, $u, $alto, DisposicionRack::capacidad($destino));
+            if (! $cascada['ok']) {
+                return $this->rechazo([['id' => $device, 'motivo' => $cascada['motivo']]], $equipos, 'No se movió el equipo: ');
+            }
+            foreach ($cascada['empujados'] as $p) {
+                $layout[$p['id']]['rack_u'] = $p['rack_u'];
             }
 
             $cambiados = [];
@@ -332,6 +337,9 @@ class DisposicionController extends Controller
 
             // #2183 — el equipo entra en las unidades libres del destino: el hueco se reduce o desaparece.
             $recortados = UnidadesLibresRack::ocupar((int) $destino->id, $u, $alto);
+            foreach ($cascada['empujados'] as $p) {
+                $recortados = array_merge($recortados, UnidadesLibresRack::ocupar((int) $destino->id, $p['rack_u'], $layout[$p['id']]['alto_u']));
+            }
             foreach ($datos['restaurar_libres'] ?? [] as $bloque) {
                 if ($racks->has((int) $bloque['rack_id'])) {
                     UnidadesLibresRack::restaurar($racks[(int) $bloque['rack_id']], $bloque);
@@ -339,8 +347,34 @@ class DisposicionController extends Controller
             }
 
             return response()->json(['ok' => true, 'equipos' => $cambiados, 'antes' => $antes,
-                'libres_recortadas' => $recortados, 'unidades_libres' => UnidadesLibresRack::delSite((int) $layer->id)]);
+                'empujados' => $cascada['empujados'], 'libres_recortadas' => $recortados, 'unidades_libres' => UnidadesLibresRack::delSite((int) $layer->id)]);
         });
+    }
+
+    /**
+     * #2971 — vista previa de mover(): a quién empujaría poner el equipo en esa U. No escribe nada.
+     * Responde {ok, motivo, empujados:[{id,nombre,rack_u_antes,rack_u}]}.
+     */
+    public function vistaPreviaMover(Request $request, int $site, int $device): JsonResponse
+    {
+        $datos = $request->validate(['rack_id' => ['required', 'integer'], 'rack_u' => ['required', 'integer', 'min:1', 'max:999']]);
+        $layer = MapaRedLayer::findOrFail($site);
+        $racks = MapaRedDevice::where('layer_id', $layer->id)->where('type', 'rack')->get()->keyBy('id');
+        $equipos = MapaRedDevice::where('layer_id', $layer->id)->whereIn('parent_id', $racks->keys())->get()->keyBy('id');
+        $equipo = $equipos->get($device);
+        $destino = $racks->get((int) $datos['rack_id']);
+        if ($layer->dialog !== 'site' || ! $equipo || ! $destino) {
+            return response()->json(['ok' => false, 'motivo' => 'Ese equipo o ese rack no es de este site.', 'empujados' => []]);
+        }
+        $layout = DisposicionRack::layoutEfectivo($equipos->where('parent_id', $destino->id)->where('id', '!=', $device)->map(fn ($e) => [
+            'id' => (int) $e->id, 'type' => (string) $e->type, 'rack_u' => $e->rack_u, 'alto_u' => DisposicionRack::alto($e),
+        ])->values()->all(), DisposicionRack::capacidad($destino));
+        $otros = [];
+        foreach ($layout as $id => $lugar) {
+            $otros[] = ['id' => (int) $id, 'nombre' => $this->nombre($equipos[$id])] + $lugar;
+        }
+
+        return response()->json(CascadaRack::calcular($otros, (int) $datos['rack_u'], DisposicionRack::alto($equipo), DisposicionRack::capacidad($destino)));
     }
 
     private function rechazo(array $errores, $equipos = null, string $prefijo = 'No se guardó la disposición: '): JsonResponse

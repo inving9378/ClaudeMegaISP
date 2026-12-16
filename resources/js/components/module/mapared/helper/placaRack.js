@@ -2,7 +2,7 @@
 // bahías y columnas de puertos, numeración, tramos de U libres y el texto de detalle de un puerto.
 // Sin imports de la app: se prueba tal cual con Node (tests/Unit/js/placaRack.harness.mjs). Solo importa su hermano
 // disposicionRack.js (#1663: el motor único de disposición de puertos y su gemelo PHP viven ahí).
-import { etiquetaRegla, normalizarDisposicion, posicionesPuertos } from "./disposicionRack.js";
+import { etiquetaRegla, lugaresGuardados, normalizarDisposicion, posicionesPuertos } from "./disposicionRack.js";
 import { pulidoDePuerto } from "./tipoConector.js";
 
 /** Ancho : alto de 1U de un equipo de 19" (19 : 1.75 ≈ 10.9). */
@@ -24,6 +24,8 @@ export const MINIMO = { ancho: 36, alto: 30 };
 /** ODF de muchos puertos: se acepta un puerto algo menor antes de avisar. */
 export const MINIMO_ODF_DENSO = { ancho: 30, alto: 26 };
 export const ODF_DENSO_DESDE = 73;
+/** Hasta aquí un organizador cabe en una fila doble de una bahía; más allá, sin cuadrícula, va de 12 en 12. */
+export const TOPE_FILA_DOBLE = 24;
 
 export const COLOR_CONECTOR = { apc: "#639922", upc: "#1E88E5", cobre: "#888780", sindato: "#B4B2A9" };
 
@@ -56,6 +58,35 @@ export const anchoRackObjetivo = (racks, { objetivo = ANCHO_RACK_OBJETIVO, pasil
     }
     return Math.max(minimo, Math.floor(Math.min(objetivo, disponible)));
 };
+
+/** Ancho mínimo de un rack de 19" proporcional a su 1U mínima (ALTO_U_MIN × 19 : 1.75 + marco). Referencia; no se impone al rack. */
+export const ANCHO_RACK_19 = Math.ceil(ALTO_U_MIN * RELACION_U) + MARCO_RACK;
+/** Ancho estimado de una letra de la etiqueta de un puerto, en px. */
+const PX_LETRA = 7;
+
+/**
+ * #2970 (fase 2a de #2968): ancho que pide un equipo para que quepan sus puertos de la fila más larga con su etiqueta
+ * (celda = el mayor de MINIMO.ancho y el texto de la etiqueta) más el marco del rack. Usa las posiciones guardadas
+ * (#2944) con respaldo a la fórmula. Sin puertos: 0.
+ * @param {{ports?:Array, data?:object}} device
+ */
+export const anchoPedidoEquipo = (device) => {
+    const puertos = (device?.ports || []).filter((p) => p.pos_x == null || p.pos_y == null);
+    if (!puertos.length) return 0;
+    const formula = posicionesPuertos(puertos.length, device?.data?.disposicion).posiciones;
+    const { lugares, columnas } = lugaresGuardados(puertos, formula);
+    const celdaFila = new Map();
+    lugares.forEach((l, i) => {
+        const texto = l.etiqueta ?? String(puertos[i]?.name ?? "").match(/(\d+)\s*$/)?.[1] ?? "";
+        celdaFila.set(l.fila, (celdaFila.get(l.fila) ?? 0) + Math.max(MINIMO.ancho, texto.length * PX_LETRA + 8) + GAP);
+    });
+    const fila = Math.max(0, ...celdaFila.values()) - GAP;
+    return columnas ? Math.ceil(fila + 2 * PAD_X + MARCO_RACK) : 0;
+};
+
+/** #2970: ancho uniforme mínimo del rack = el que pide su equipo más exigente (máx. de puertos por fila + etiquetas). */
+export const anchoRackPorFila = (equiposPorRack) =>
+    Math.min(ANCHO_RACK_OBJETIVO, Math.max(0, ...Object.values(equiposPorRack || {}).flat().map(anchoPedidoEquipo)));
 
 const numeroDe = (nombre) => {
     const m = String(nombre ?? "").match(/(\d+)\s*$/);
@@ -102,7 +133,8 @@ const altoMaximo = (tipo, anchoPuerto) => (TIPOS_FIBRA.includes(tipo) ? Math.min
 
 /**
  * Bahías de los puertos principales: [{ n, cols }].
- *  - ODF/organizador (y splitter): ≤ 24 → 1 bahía de 12; 25 a 72 → 2 bahías con
+ *  - Organizador/ODF: ≤ 24 → 1 bahía de 12; más de 24 sin cuadrícula guardada → UNA bahía de 12 por fila
+ *    (un buffer por fila, filas = ceil(n/12)). Splitter: ≤ 24 → 1 bahía de 12; 25 a 72 → 2 bahías con
  *    ceil((n/2) / filasDisponibles) columnas; ≥ 73 → 2 bahías de 8.
  *  - OLT: 1 bahía de 8 (2 filas para 16 PON); más de 16 → 2 filas con más columnas.
  *  - Router, switch y demás: 1 bahía de 10 columnas (hasta 10 por fila; con menos puertos los lugares
@@ -111,7 +143,8 @@ const altoMaximo = (tipo, anchoPuerto) => (TIPOS_FIBRA.includes(tipo) ? Math.min
 export const reglaBahias = (tipo, n, filasDisponibles = 1) => {
     if (n <= 0) return [];
     if (TIPOS_FIBRA.includes(tipo)) {
-        if (n <= 24) return [{ n, cols: 12 }];
+        if (n <= TOPE_FILA_DOBLE) return [{ n, cols: 12 }];
+        if (tipo === "organizer") return [{ n, cols: HILOS_POR_BUFFER }];
         const a = Math.ceil(n / 2);
         const cols = n >= ODF_DENSO_DESDE ? 8 : Math.ceil(a / Math.max(1, filasDisponibles));
         return [
@@ -125,6 +158,10 @@ export const reglaBahias = (tipo, n, filasDisponibles = 1) => {
 
 const r1 = (v) => Math.round(v * 10) / 10;
 
+/** #2992: tamaño físico del puerto de un equipo activo (RJ45/SFP) a escala 1; la separación se reparte a lo ancho. */
+export const PUERTO_FISICO = { ancho: 22, alto: 18 };
+export const esEquipoActivo = (tipo) => !TIPOS_FIBRA.includes(tipo) && tipo !== "olt";
+
 /**
  * Cómo se acomodan los puertos en la zona de puertos de un equipo de `ancho` × `alto` px (el alto
  * SIN la cabecera). El tamaño del puerto sale del espacio; si queda bajo el mínimo NO se encoge:
@@ -133,7 +170,7 @@ const r1 = (v) => Math.round(v * 10) / 10;
  *            filas:number, anchoPuerto:number, altoPuerto:number, minimo:{ancho:number, alto:number}, aviso:boolean}}
  */
 export const disposicionPuertos = ({ tipo, principales, secundarios = 0, ancho, alto, cuadricula = null, motor = null, fibrasAbajo = true }) => {
-    const minimo = minimoPara(tipo, principales);
+    const minimo = esEquipoActivo(tipo) ? PUERTO_FISICO : minimoPara(tipo, principales); // #2992: el equipo activo mide como el puerto físico
     // #1657: con cuadrícula pedida y rótulos de buffer, la columna de rótulos sale del ancho de los puertos.
     // #1672: el rótulo es SIEMPRE el corto («B1…B8»); el nombre completo va en el tooltip.
     const anchoRotulo = cuadricula?.buffer ? ANCHO_BUFFER_CORTO : 0;
@@ -167,10 +204,12 @@ export const disposicionPuertos = ({ tipo, principales, secundarios = 0, ancho, 
     const anchoLibre = (zonaAncho - huecos) / totalCols;
     const altoFila = (zonaAlto - (filas - 1) * GAP) / filas;
     const aviso = anchoLibre < minimo.ancho || altoFila < minimo.alto;
-    const anchoPuerto = Math.max(minimo.ancho, anchoLibre);
-    const altoPuerto = Math.max(minimo.alto, Math.min(altoFila, altoMaximo(tipo, anchoPuerto)));
-    for (const b of bahias) b.ancho = r1(b.cols * anchoPuerto + (b.cols - 1) * GAP + (b.secundaria ? 0 : rotulos));
-    return { bahias, filas, anchoPuerto: r1(anchoPuerto), anchoLibre: r1(anchoLibre), altoPuerto: r1(altoPuerto), minimo, aviso, anchoRotulo };
+    // #2992: equipo activo (switch/router…): puerto de tamaño físico y bahía a todo lo ancho (los puertos se reparten parejo).
+    const fisico = esEquipoActivo(tipo);
+    const anchoPuerto = fisico ? PUERTO_FISICO.ancho : Math.max(minimo.ancho, anchoLibre);
+    const altoPuerto = fisico ? PUERTO_FISICO.alto : Math.max(minimo.alto, Math.min(altoFila, altoMaximo(tipo, anchoPuerto)));
+    for (const b of bahias) b.ancho = fisico ? r1(Math.max(b.cols * anchoPuerto + (b.cols - 1) * GAP, (zonaAncho - huecos) * (b.cols / totalCols) + (b.cols - 1) * GAP)) : r1(b.cols * anchoPuerto + (b.cols - 1) * GAP + (b.secundaria ? 0 : rotulos));
+    return { bahias, filas, anchoPuerto: r1(anchoPuerto), anchoLibre: r1(anchoLibre), altoPuerto: r1(altoPuerto), minimo, aviso, anchoRotulo, fisico };
 };
 
 // ── #2079: ningún puerto partido en el borde ─────────────────────────────────────────────────────
@@ -355,8 +394,8 @@ export const tramosRack = (posiciones, capacidad, bloques = []) => {
     return tramos;
 };
 
-/** #2183: «2 U libres» o «2 U libres · Ventilación». */
-export const textoMarcadas = (t) => `${t.n} U libres${t.bloque?.etiqueta ? ` · ${t.bloque.etiqueta}` : ""}`;
+/** #2183/#2993: «U libre (2U)» o «U libre (2U) · Ventilación»: las U contiguas marcadas se dicen juntas. */
+export const textoMarcadas = (t) => `U libre (${t.n}U)${t.bloque?.etiqueta ? ` · ${t.bloque.etiqueta}` : ""}`;
 
 export const textoLibres = (t) => (t.n === 1 ? `U${t.desde} libre (1U)` : `U${t.desde} a U${t.hasta} libres (${t.n}U)`);
 
@@ -633,13 +672,21 @@ export const puertosConDisposicion = (tipo, puertos, data) => {
         for (const p of ordenarPorNumero(datos.filter((x) => grupoDe(x).clave === g.clave))) secuencia.push({ p, tipo: g });
     }
     if (consolaEnDatos) for (const p of consolas) secuencia.push({ p, tipo: { clave: "consola", texto: "Consola", transfer: null } });
-    const { filas, columnas, posiciones } = posicionesPuertos(secuencia.length, disp);
+    const formula = posicionesPuertos(secuencia.length, disp);
+    // #2944: fila/columna/etiqueta guardadas por puerto (#2892) mandan sobre la fórmula; sin ellas todo sigue igual.
+    const hayGuardadas = secuencia.some((x) => x.p?.fila != null && x.p?.columna != null);
+    const guardadas = hayGuardadas ? lugaresGuardados(secuencia.map((x) => x.p), formula.posiciones) : null;
+    const filas = guardadas ? Math.max(formula.filas, guardadas.filas) : formula.filas;
+    const columnas = guardadas ? Math.max(formula.columnas, guardadas.columnas) : formula.columnas;
     return {
         disposicion: disp,
         filas,
         columnas,
         regla: etiquetaRegla(disp, 1, secuencia.length),
-        principales: secuencia.map((x, i) => ({ ...x, numero: i + 1, fila: posiciones[i].fila, columna: posiciones[i].columna })),
+        principales: secuencia.map((x, i) => {
+            const l = guardadas ? guardadas.lugares[i] : formula.posiciones[i];
+            return { ...x, numero: i + 1, fila: l.fila, columna: l.columna, ...(guardadas ? { etiqueta: l.etiqueta } : {}) };
+        }),
         secundarios: consolaEnDatos ? [] : consolas,
     };
 };

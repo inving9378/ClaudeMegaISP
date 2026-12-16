@@ -7,6 +7,7 @@ use App\Modules\Addons\GestionRed\Models\OltOnu;
 use App\Modules\Addons\MapaRed\Models\MapaRedDevicePort;
 use App\Services\OLTsService;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -27,11 +28,66 @@ class PotenciaCajaService
     /** Tope de consultas en vivo por apertura (cuida el presupuesto de la API de SmartOLT). */
     private const MAX_LECTURAS_VIVO = 40;
 
+    /** #3023 — enfriamiento de la lectura en vivo por caja (seg): la OLT/SmartOLT necesita tiempo y el presupuesto es compartido. */
+    public const ENFRIAMIENTO_SEG = 120;
+
     public function __construct(private ?OLTsService $olts = null)
     {
     }
 
+    /** #3023 — ISO8601 de la última lectura en vivo hecha para la caja (caché, 1 día) o null. */
+    public function ultimaLecturaVivo(int $layerId): ?string
+    {
+        return Cache::get($this->claveUltima($layerId));
+    }
+
+    /** #3023 — segundos que faltan para poder pedir otra lectura en vivo de la caja (0 = ya se puede). */
+    public function enfriamientoRestante(int $layerId): int
+    {
+        $ts = Cache::get($this->claveEnfriamiento($layerId));
+
+        return $ts ? max(0, self::ENFRIAMIENTO_SEG - (time() - (int) $ts)) : 0;
+    }
+
+    private function claveUltima(int $layerId): string
+    {
+        return "mapared:potencia-vivo-ultima:{$layerId}";
+    }
+
+    private function claveEnfriamiento(int $layerId): string
+    {
+        return "mapared:potencia-vivo-enfriamiento:{$layerId}";
+    }
+
     public function calcular(int $layerId, bool $enVivo = true): array
+    {
+        // #3023 — enfriamiento + candado por caja: dentro de los 2 min o con otra lectura en curso se usa lo guardado.
+        $candado = null;
+        $enEnfriamiento = false;
+        if ($enVivo) {
+            if ($this->enfriamientoRestante($layerId) > 0) {
+                $enVivo = false;
+                $enEnfriamiento = true;
+            } else {
+                $candado = Cache::lock("mapared:potencia-vivo-candado:{$layerId}", 120);
+                if (! $candado->get()) {
+                    $candado = null;
+                    $enVivo = false;
+                    $enEnfriamiento = true;
+                }
+            }
+        }
+
+        try {
+            return $this->calcularInterno($layerId, $enVivo, $enEnfriamiento);
+        } finally {
+            if ($candado) {
+                $candado->release();
+            }
+        }
+    }
+
+    private function calcularInterno(int $layerId, bool $enVivo, bool $enEnfriamiento): array
     {
         $puertos = MapaRedDevicePort::query()
             ->whereNotNull('client_id')
@@ -61,6 +117,11 @@ class PotenciaCajaService
             $filas[] = $this->fila($puerto, $onu, $inicial, $enVivoFila);
         }
 
+        if ($consultas > 0) {
+            Cache::put($this->claveEnfriamiento($layerId), time(), self::ENFRIAMIENTO_SEG);
+            Cache::put($this->claveUltima($layerId), now()->toIso8601String(), 86400);
+        }
+
         $lecturas = array_filter(array_column($filas, 'actual_dbm'), fn ($v) => $v !== null);
         $minimo = $lecturas ? min($lecturas) : null;
         // #2790 — referencia de la caja en pantalla: la lectura más alta (mejor cliente).
@@ -79,6 +140,8 @@ class PotenciaCajaService
             // #2058 — hay una fila por puerto (tarjeta y drop del mismo cliente): los totales cuentan CLIENTES.
             'sin_onu' => $contar(array_filter($filas, fn ($f) => !$f['tiene_onu'])),
             'total_clientes' => $contar($filas),
+            'en_enfriamiento' => $enEnfriamiento,
+            'enfriamiento_restante_seg' => $this->enfriamientoRestante($layerId),
             'clientes' => $filas,
         ];
     }
@@ -136,6 +199,11 @@ class PotenciaCajaService
             'port_id' => $puerto->id,
             'client_id' => $puerto->client_id,
             'tiene_onu' => $onu !== null,
+            // #3023 — estado de la ONU en SmartOLT (Online, Offline, Power fail, LOS) para distinguir «sin ONU» de «ONU apagada».
+            'estado_onu' => $onu?->status,
+            // #3025 — id y subida de la ONU para guardar la captura antes/después.
+            'onu_id' => $onu?->id,
+            'tx_dbm' => $onu && $onu->signal_1310 !== null && is_numeric($onu->signal_1310) ? round((float) $onu->signal_1310, 2) : null,
             'actual_dbm' => $actual,
             'inicial_dbm' => $inicial,
             'diferencia_db' => ($actual !== null && $inicial !== null) ? round($actual - $inicial, 2) : null,

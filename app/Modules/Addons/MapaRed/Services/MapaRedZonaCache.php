@@ -14,7 +14,7 @@ class MapaRedZonaCache
 {
     public const PREFIX = 'mapared:zona';
     public const VERSION_KEY = 'mapared:zona:version';
-    public const TTL = 45; // mismo TTL que NODES_CACHE_TTL
+    public const TTL = 300; // mismo TTL que NODES_CACHE_TTL (#2900)
 
     public static function version(): int
     {

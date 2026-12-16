@@ -1,4 +1,6 @@
 import { nombreFijo } from "./etiquetasMapa";
+import { htmlIconoCaja } from "./iconoCaja";
+import { resolverColor } from "../../../../helpers/coloresFibra";
 import { crearReserva } from "./reservaCapas";
 import { ref, reactive, nextTick } from "vue";
 import L from "leaflet";
@@ -696,6 +698,16 @@ export const setContextMenu = (layer, obj) => {
             });
         }
     }
+    if (obj.dialog === "route" && permissions.data.canView("maps_junction_box_edit")) {
+        // #2781: la raqueta nace en el punto del clic derecho.
+        content.push({
+            text: "Agregar raqueta",
+            iconCls: `mdi mdi-lasso`,
+            callback: function (e) {
+                window.dispatchEvent(new CustomEvent("mapared:agregar-raqueta", { detail: { layerId: obj.id, latlng: e?.latlng } }));
+            },
+        });
+    }
     if (
         ["service_box", "site", "cupboard", "junction_box"].includes(obj.dialog)
     ) {
@@ -776,6 +788,14 @@ export const updateLayerFromObject = (layer, obj, searched = false) => {
                       iconSize: [38, 38],
                       iconAnchor: [10, 45],
                       className: "z-index-marker",
+                  })
+                : ["service_box", "junction_box"].includes(obj.dialog)
+                ? L.divIcon({
+                      className: "icono-caja-mapa",
+                      html: htmlIconoCaja(obj, { ruta: obj.data?.ruta_fibra ?? null, potencia: obj.data?.potencia_caja ?? null, resolverColor }),
+                      iconSize: [30, 46],
+                      iconAnchor: [15, 39],
+                      popupAnchor: [0, -36],
                   })
                 : L.AwesomeMarkers.icon({
                       icon: estiloCaja ? estiloCaja.icono : icon,

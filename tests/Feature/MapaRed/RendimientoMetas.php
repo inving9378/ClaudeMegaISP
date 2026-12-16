@@ -31,5 +31,8 @@ final class RendimientoMetas
         // #2050 — carga ligera del site y su estructura empaquetada (línea base al crearlas).
         'configuracion_site_ligero' => ['consultas' => 14, 'kb' => 122],
         'estructura_site' => ['consultas' => 11, 'kb' => 9],
+        // #2916 — esqueleto del árbol (#2883) y /layers (#2895), medidos con 10,000 nodos: las consultas no crecen con capas/nodos.
+        'esqueleto' => ['consultas' => 3, 'kb' => 3540],
+        'layers' => ['consultas' => 1, 'kb' => 1014],
     ];
 }

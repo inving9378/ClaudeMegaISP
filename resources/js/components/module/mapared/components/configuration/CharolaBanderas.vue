@@ -64,7 +64,8 @@
                             <span class="mr-ban__nombre" :title="e.nombre">{{ e.nombre }}</span>
                             <span class="mr-ban__sub">{{ e.total }} hilos</span>
                             <span class="mr-ban__dist" aria-label="Distancias del cable">
-                                <span v-for="d in distancias(e.cable)" :key="d.etiqueta" class="mr-ban__distDato"><b>{{ d.valor }}</b><small>{{ d.etiqueta }}</small></span>
+                                <span v-for="d in distancias(e.cable)" :key="d.etiqueta" class="mr-ban__distDato" :class="{ 'mr-ban__distDato--raqueta': d.raqueta }"><b>{{ d.valor }}</b><small>{{ d.etiqueta }}</small></span>
+                                <small v-if="reservaDe(e.cable) > 0" class="mr-ban__distNota">Medida desde el sitio principal</small>
                             </span>
                             <!-- #2318: con la caja cerrada se ve qué queda sin fusionar y qué buffers van a medias. -->
                             <span v-if="pendientes.get(e.route_id)" class="mr-ban__pendientes">
@@ -78,6 +79,18 @@
                                 ><span v-if="b.medias" class="mr-ban__medias" aria-label="A medias">◐</span>B{{ b.nombre }}: {{ b.libres }}</span>
                             </span>
                         </button>
+                        <!-- #2836: lista de las raquetas de esta entrada (fuera del botón: no se anidan controles). -->
+                        <div v-if="raquetasDe(e).length" class="mr-ban__raquetas">
+                            <button type="button" class="mr-ban__raquetasLinea" :aria-expanded="!!raquetasAbiertas[e.route_id]" @click="raquetasAbiertas[e.route_id] = !raquetasAbiertas[e.route_id]">
+                                {{ raquetasDe(e).length }} {{ raquetasDe(e).length === 1 ? "raqueta" : "raquetas" }} de {{ miles(reservaDe(e.cable)) }} m. Toca para ver cuáles
+                            </button>
+                            <template v-if="raquetasAbiertas[e.route_id]">
+                                <label class="mr-ban__raquetasExtremo"><input type="checkbox" v-model="desdeOtroExtremo" /> Medir desde el otro extremo</label>
+                                <button v-for="r in raquetasDe(e)" :key="r.id" type="button" class="mr-ban__raquetaFila" @click="centrarRaqueta(e, r)">
+                                    <b>{{ miles(r.largo_m) }} m</b> a {{ miles(posicionVista(e, r)) }} m {{ desdeOtroExtremo ? "del otro extremo" : "del sitio principal" }}
+                                </button>
+                            </template>
+                        </div>
                         <!-- #2455: abre la caja del otro lado del cable en lugar de esta, con el cable resaltado. -->
                         <ir-otro-extremo v-if="irOtroExtremo" :destinos="destinosDeEntrada(extremos, e.route_id)" @ir="(d, ancla) => irA(e, d, ancla)" />
                         <div v-if="hasEdit" class="mr-ban__acciones mr-ban__colocar">
@@ -155,7 +168,7 @@
                     </template>
                     <!-- #2320: la misma bandera de cliente de la caja de servicio, con sus mismos botones. -->
                     <template #cliente="{ salida, lado }">
-                        <client-component :device="salida.cliente.device" :potencia="salida.cliente.port.potencia" :has-edit="hasEdit" :bandera="lado" @update="(d) => emit('update', d)" @desconectar="acciones.desligar(salida)" />
+                        <client-component :device="salida.cliente.device" :potencia="potenciaDe(salida.cliente.port)" :has-edit="hasEdit" :bandera="lado" @update="(d) => emit('update', d)" @desconectar="acciones.desligar(salida)" />
                     </template>
                 </splitter-bandera>
             </div>
@@ -214,6 +227,8 @@ const props = defineProps({
     abiertas: { type: Array, default: () => [] },
     // Charola que se ve: de ella salen los splitters.
     charolaId: { type: Number, default: null },
+    // #2665 — potencias de la caja (`potencia.clientes`), la misma lista con la que el encabezado calcula el peor cliente.
+    potencias: { type: Array, default: () => [] },
 });
 const emit = defineEmits(["update", "update:abiertas"]);
 
@@ -224,6 +239,9 @@ const LADOS = ["izq", "der"];
 
 const todas = computed(() => [...connections.value, ...empalmesComoConexiones(props.completa, routes.value)]);
 const umbrales = computed(() => props.completa?.calidad_empalme_db ?? UMBRALES_DB);
+// #2665 — la potencia de cada cliente sale de la lista del encabezado por port_id; respaldo: la que trae el puerto.
+const potenciasPorPuerto = computed(() => new Map(props.potencias.map((c) => [c.port_id, c])));
+const potenciaDe = (port) => potenciasPorPuerto.value.get(port?.id) ?? port?.potencia ?? null;
 const splitters = computed(() => tarjetasSplitter(devices.value, routes.value, todas.value, props.charolaId, props.completa?.perdida_splitter_db));
 const libresTotal = computed(() => splitters.value.reduce((n, s) => n + s.salidas.filter((p) => p.libre || !p.cliente).length, 0));
 const porLigar = computed(() => clientesPorLigar(devices.value, connections.value, props.charolaId));
@@ -265,7 +283,7 @@ const trazos = computed(() =>
         conLuz(
             [
                 ...lineas(routes.value, todas.value, props.abiertas, umbrales.value),
-                ...lineasSplitter(splitters.value, routes.value, todas.value, props.abiertas, umbrales.value),
+                ...lineasSplitter(splitters.value, routes.value, todas.value, props.abiertas, umbrales.value, potenciaDe),
             ],
             routes.value,
             pasos.value
@@ -527,7 +545,49 @@ const filasHilo = (e) => {
 
 // Mismos tres datos que mostraba el panel lateral de la entrada (#2418), en metros con dos decimales; sin dato, «—».
 const metros = (v) => (v === null || v === undefined || v === "" || isNaN(Number(v)) ? "—" : `${Number(v).toFixed(2)} m`);
-const distancias = (c) => [
+// #2781: la API (#2797) ya suma las raquetas a Total; aquí solo se separa «Por el mapa» de «Raquetas» sin recalcular nada.
+const reservaDe = (c) => Number(c?.reserva_raquetas_m) || 0;
+const miles = (v) => Number(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const distancias = (c) => (reservaDe(c) > 0 && Number(c.distance) >= reservaDe(c)
+    ? [
+        { etiqueta: "Por el mapa", valor: `${miles(Number(c.distance) - reservaDe(c))} m` },
+        { etiqueta: "Raquetas antes de la caja", valor: `+ ${miles(reservaDe(c))} m`, raqueta: true },
+        { etiqueta: "Total", valor: `${miles(c.distance)} m` },
+        { etiqueta: "Calculada", valor: metros(c.calculate_distance) },
+        { etiqueta: "Real", valor: metros(c.real_distance) },
+    ]
+    : distanciasBase(c));
+// #2836 — raquetas por entrada: lista, centrado en el mapa, conmutador de extremo (solo vista) y refresco al cambiar.
+const raquetasPorRuta = ref({});
+const raquetasAbiertas = ref({});
+const desdeOtroExtremo = ref(false);
+const raquetasDe = (e) => raquetasPorRuta.value[e.cable?.id]?.raquetas ?? [];
+const posicionVista = (e, r) => (desdeOtroExtremo.value ? Math.max(0, Number(raquetasPorRuta.value[e.cable?.id]?.largo_geometrico_m) - Number(r.posicion_m)) : Number(r.posicion_m));
+const centrarRaqueta = (e, r) => window.dispatchEvent(new CustomEvent("mapared:centrar-raqueta", { detail: { rutaId: e.cable.id, raqueta: r } }));
+const cargarRaquetas = async () => {
+    const ids = routes.value.map((r) => r.id).filter(Boolean);
+    if (!ids.length) { raquetasPorRuta.value = {}; return; }
+    try {
+        const { data } = await axios.get("/mapa-red/api/rutas/raquetas", { params: { ids: ids.join(",") } });
+        // Total y Calculada se corrigen por la diferencia de reserva, sin recargar la caja; «Real» no se toca.
+        for (const r of routes.value) {
+            const nueva = (data?.[r.id]?.raquetas ?? []).reduce((n, x) => n + Number(x.largo_m), 0);
+            const delta = Math.round((nueva - reservaDe(r)) * 100) / 100;
+            if (delta !== 0) {
+                r.reserva_raquetas_m = Math.round(nueva * 100) / 100;
+                r.distance = Number(r.distance) + delta;
+                if (r.calculate_distance !== null && r.calculate_distance !== undefined) r.calculate_distance = Number(r.calculate_distance) + delta;
+            }
+        }
+        raquetasPorRuta.value = data ?? {};
+    } catch { /* sin lista: la tarjeta queda como antes */ }
+};
+const alCambiarRaquetas = () => cargarRaquetas();
+watch(() => routes.value.map((r) => r.id).join(","), cargarRaquetas);
+onMounted(() => { cargarRaquetas(); window.addEventListener("mapared:raquetas-cambiaron", alCambiarRaquetas); });
+onBeforeUnmount(() => window.removeEventListener("mapared:raquetas-cambiaron", alCambiarRaquetas));
+
+const distanciasBase = (c) => [
     { etiqueta: "Total", valor: metros(c.distance) },
     { etiqueta: "Calculada", valor: metros(c.calculate_distance) },
     { etiqueta: "Real", valor: metros(c.real_distance) },
@@ -541,6 +601,13 @@ const distancia = (c) => `Distancia total: ${c.distance ?? "—"} m · calculada
 [data-layout-mode="dark"] .mr-ban { --ban-bg: var(--bg-surface); --ban-fg: var(--text-primary); --ban-sub: var(--text-secondary); --ban-borde: var(--border-default); --ban-tarjeta: var(--bg-hover); --ban-fusion: #1e88e55c; }
 .mr-ban__barra { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--ban-borde); }
 .mr-ban__sub { color: var(--ban-sub); font-size: 12px; }
+.mr-ban__distDato--raqueta b { color: #1E88E5; font-weight: 700; }
+.mr-ban__raquetas { display: flex; flex-direction: column; gap: 2px; padding: 2px 6px; font-size: 11px; }
+.mr-ban__raquetasLinea, .mr-ban__raquetaFila { background: none; border: 0; padding: 2px 0; text-align: left; color: var(--ban-sub); cursor: pointer; font-size: 11px; text-decoration: underline dotted; }
+.mr-ban__raquetaFila { text-decoration: none; }
+.mr-ban__raquetaFila:hover, .mr-ban__raquetasLinea:hover { color: #1976d2; }
+.mr-ban__raquetasExtremo { color: var(--ban-sub); font-size: 10px; }
+.mr-ban__distNota { color: var(--ban-sub); font-size: 10px; }
 .mr-ban__leyenda { margin-left: auto; display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--ban-sub); }
 .mr-ban__muestra { width: 22px; height: 12px; background: var(--ban-fusion); border-left: 4px solid var(--ban-azul); }
 .mr-ban__vacio { padding: 24px; text-align: center; color: var(--ban-sub); }

@@ -45,11 +45,9 @@ trait LayerConfig
         $devices = MapaRedDevice::with($estructura ? ['ports'] : ['devices', 'devices.ports', 'ports'])->where('layer_id', $layer->id)->get();
         $devices->each(fn ($device) => $this->ligarPuertosConEquipo($device));
         // #2058 — en la caja de servicio cada puerto con cliente lleva su ficha mínima (tarjetas y tira de drops).
-        if ($layer->dialog === 'service_box') {
-            $this->ponerClientesEnPuertos($devices);
-        }
-        // #2320 — la caja de empalme dibuja al cliente en su puerto: misma ficha, más plan y última potencia guardada.
-        if ($layer->dialog === 'junction_box') {
+        // #2641 — la ficha de Banderas también necesita la última potencia guardada: caja de servicio y de empalme
+        // comparten la misma fuente (plan + `potencia` por puerto, en lote), igual que el encabezado de la caja.
+        if (in_array($layer->dialog, ['service_box', 'junction_box'], true)) {
             $this->ponerClientesEnPuertos($devices);
             $this->ponerPlanYPotenciaEnPuertos($devices);
         }

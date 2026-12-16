@@ -6,6 +6,7 @@ use App\Modules\Addons\MapaRed\Contracts\FuenteDatosOlt;
 use App\Modules\Addons\MapaRed\Models\MapaRedHistorial;
 use App\Modules\Addons\MapaRed\Optica\PresupuestoOptico;
 use App\Modules\Addons\MapaRed\Support\ConflictoCaja;
+use App\Modules\Addons\MapaRed\Support\TrazoCable;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -18,6 +19,9 @@ use Illuminate\Support\Facades\DB;
 class PresupuestoCajaService
 {
     public const HISTORIAL = 20;
+
+    /** #3003 — metros de holgura para que una caja de empalme cuente como «de paso» y no como uno de los extremos del tramo. */
+    private const TOLERANCIA_PASO_M = 1.0;
 
     public function __construct(private RutaLuzService $ruta, private FuenteDatosOlt $fuente)
     {
@@ -251,7 +255,91 @@ class PresupuestoCajaService
             array_unshift($cadena, $x);
         }
 
-        return ($cadena[0]['tipo'] ?? null) === 'olt_pon' ? $cadena : [];
+        return ($cadena[0]['tipo'] ?? null) === 'olt_pon' ? $this->conCajasDeEmpalme($cadena, $layerId) : [];
+    }
+
+    /**
+     * #3003 — cada caja de empalme de la ruta aporta su empalme aunque el hilo no tenga una fusión registrada en ella:
+     *  - «de paso»: caja ligada al cable (mapared_layers_routes) que cae DENTRO del tramo que recorre la luz, donde el
+     *    hilo pasa unido consigo mismo (#2811 no genera nodo);
+     *  - «entrada a equipo»: caja de empalme donde la luz entra a un equipo (el hilo se funde a la entrada del splitter).
+     * Una caja que ya trae su fusión en la cadena no se repite; una caja cercana que no está ligada al cable no cuenta;
+     * la caja destino no se toca (su propio cálculo la descuenta). Cada caja agregada es un nodo «empalme» con su caja,
+     * así que entra con el valor de catálogo de siempre (fusion_db) a la esperada, al semáforo y a la entrada de la caja.
+     */
+    private function conCajasDeEmpalme(array $cadena, int $layerId): array
+    {
+        $cables = array_values(array_unique(array_filter(array_map(fn ($n) => $n['tipo'] === 'tramo' ? (int) ($n['cable_id'] ?? 0) : 0, $cadena))));
+        $cajas = array_values(array_unique(array_filter(array_map(fn ($n) => (int) ($n['caja_id'] ?? 0), $cadena))));
+        $capas = DB::table('mapared_layers')->whereIn('id', array_merge($cables, $cajas))->get(['id', 'dialog', 'coords', 'lat', 'lng'])->keyBy('id');
+        $ligadas = $cables ? DB::table('mapared_layers_routes as r')->join('mapared_layers as c', 'c.id', '=', 'r.layer_id')
+            ->whereIn('r.route_id', $cables)->where('c.type', 'marker')->where('c.dialog', 'junction_box')
+            ->get(['r.route_id', 'r.layer_id', 'c.lat', 'c.lng'])->groupBy('route_id') : collect();
+        $esEmpalme = fn (?int $caja) => $caja && ($capas[$caja]->dialog ?? null) === 'junction_box';
+
+        $hecho = [$layerId => true];
+        foreach ($cadena as $n) {
+            if ($n['tipo'] === 'empalme' && ! empty($n['caja_id'])) {
+                $hecho[(int) $n['caja_id']] = true;
+            }
+        }
+        $nodo = fn (int $caja, string $motivo) => ['id' => 'cp'.$caja, 'tipo' => 'empalme', 'padre' => null, 'caja_id' => $caja, 'empalme_supuesto' => $motivo];
+
+        $out = [];
+        foreach ($cadena as $i => $n) {
+            $caja = isset($n['caja_id']) ? (int) $n['caja_id'] : null;
+            if (! in_array($n['tipo'], ['tramo', 'empalme', 'olt_pon'], true) && $esEmpalme($caja) && ! isset($hecho[$caja])) {
+                $hecho[$caja] = true;
+                $out[] = $nodo($caja, 'entrada_equipo');
+            }
+            $out[] = $n;
+            if ($n['tipo'] === 'tramo') {
+                $entra = isset($cadena[$i - 1]['caja_id']) ? (int) $cadena[$i - 1]['caja_id'] : null;
+                $sale = isset($cadena[$i + 1]['caja_id']) ? (int) $cadena[$i + 1]['caja_id'] : null;
+                foreach ($this->cajasDePaso($capas, $ligadas->get((int) ($n['cable_id'] ?? 0), collect()), (int) ($n['cable_id'] ?? 0), $entra, $sale) as $c) {
+                    if (! isset($hecho[$c])) {
+                        $hecho[$c] = true;
+                        $out[] = $nodo($c, 'paso');
+                    }
+                }
+            }
+        }
+        foreach ($out as $k => &$n) { // la cadena es lineal: cada nodo cuelga del anterior
+            $n['padre'] = $k > 0 ? $out[$k - 1]['id'] : null;
+        }
+        unset($n);
+
+        return $out;
+    }
+
+    /**
+     * Cajas de empalme ligadas al cable que caen estrictamente entre la caja por la que la luz entra al tramo y la caja
+     * por la que sale, en orden de recorrido. Sin trazo o sin la posición de alguno de los extremos no se supone nada.
+     *
+     * @return array<int,int>
+     */
+    private function cajasDePaso(\Illuminate\Support\Collection $capas, \Illuminate\Support\Collection $ligadas, int $cable, ?int $entra, ?int $sale): array
+    {
+        $pts = TrazoCable::puntos($capas[$cable]->coords ?? null);
+        $pos = function (?int $caja, ?object $fila = null) use ($capas, $pts): ?float {
+            $c = $fila ?? ($caja ? ($capas[$caja] ?? null) : null);
+
+            return $c && $c->lat !== null && $c->lng !== null ? TrazoCable::posicion($pts, (float) $c->lat, (float) $c->lng) : null;
+        };
+        if (count($pts) < 2 || $ligadas->isEmpty() || ($desde = $pos($entra)) === null || ($hasta = $pos($sale)) === null) {
+            return [];
+        }
+        [$lo, $hi] = [min($desde, $hasta) + self::TOLERANCIA_PASO_M, max($desde, $hasta) - self::TOLERANCIA_PASO_M];
+        $dentro = [];
+        foreach ($ligadas->unique('layer_id') as $f) {
+            $c = (int) $f->layer_id;
+            if ($c !== $entra && $c !== $sale && ($p = $pos($c, $f)) !== null && $p > $lo && $p < $hi) {
+                $dentro[$c] = abs($p - $desde);
+            }
+        }
+        asort($dentro);
+
+        return array_keys($dentro);
     }
 
     /** @return array{0:array,1:array} ajuste para el motor e info de origen. PON: la OLT (FuenteDatosOlt) y, si no, la capturada. */

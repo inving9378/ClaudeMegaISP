@@ -121,6 +121,8 @@
                     </div>
                     <!-- #1663: disposición de puertos con el motor único -->
                     <DisposicionPuertosCampos v-if="currentObject" :key="currentObject.id ?? 'nuevo'" :datos="currentObject.data" :equipo="object" />
+                    <!-- #2847: panel por puerto SFP también en routers (solo equipos ya guardados) -->
+                    <DisenadorPuertos v-if="object?.id" :ports="object.ports" :layer-id="object.layer_id ?? layer_id" />
                     <!-- #1674: reconfigurar disposición (solo redibujar) de este equipo, con confirmación -->
                     <ReconfigurarDisposicion v-if="object && object.id" class="q-mt-md" :equipo-id="object.id" @cambio="refrescarClaves" />
                     <CampoTipoConector v-model="currentObject.tipo_conector" :equipo="object?.id ? object : null" solo-opticos />
@@ -151,6 +153,7 @@ import CampoTipoConector from "./CampoTipoConector.vue";
 import { saveDevice } from "../../helper/devices-request";
 import ReconfigurarDisposicion from "../ReconfigurarDisposicion.vue";
 import DisposicionPuertosCampos from "./DisposicionPuertosCampos.vue";
+import DisenadorPuertos from "./DisenadorPuertos.vue";
 
 defineOptions({
     name: "FormRouterComponent",

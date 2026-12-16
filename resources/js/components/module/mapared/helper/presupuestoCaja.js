@@ -28,6 +28,8 @@ export const CONCEPTOS = {
     drop: "Drop al cliente",
 };
 
+const EMPALME_SUPUESTO = { paso: "de paso", entrada_equipo: "entrada al equipo" };
+
 export const ORIGENES = {
     catalogo: "Catálogo",
     capturado: "Capturado",
@@ -68,6 +70,8 @@ export const textoConcepto = (paso) => {
     const d = paso?.detalle ?? {};
     if (paso?.concepto === "splitter" && d.relacion) return `${base} ${d.relacion}`;
     if (paso?.concepto === "troncal" && esNumero(d.longitud_m)) return `${base} (${Math.round(d.longitud_m)} m)`;
+    // #3003 — caja de empalme de la ruta sin fusión registrada del hilo: se cuenta con el valor de catálogo
+    if (paso?.concepto === "empalme_caja" && EMPALME_SUPUESTO[d.caja_de_empalme]) return `${base} (${EMPALME_SUPUESTO[d.caja_de_empalme]})`;
     return base;
 };
 
@@ -79,7 +83,7 @@ export const filasCalculo = (presupuesto) =>
         perdida: p.concepto === "pon" ? "—" : formatoDb(p.perdida_db),
         acumulada: p.concepto === "pon" ? "—" : formatoDb(p.perdida_acumulada_db),
         potencia: formatoDbm(p.potencia_dbm),
-        origen: textoOrigen(p.origen),
+        origen: p.concepto === "drop" && p.origen === "catalogo" ? "Fijo (catálogo)" : textoOrigen(p.origen),
         origen_clave: p.origen ?? null,
         motivo: p.detalle?.motivo ?? null,
         sin_dato: p.origen === "sin_dato",

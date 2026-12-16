@@ -88,18 +88,53 @@ class LayersController extends Controller
      */
     public function resumen($id)
     {
-        $deviceIds = MapaRedDevice::where('layer_id', $id)->pluck('id');
-        $ports = MapaRedDevicePort::whereIn('device_id', $deviceIds)->get(['client_id', 'connected']);
+        $devices = MapaRedDevice::where('layer_id', $id)->get(['id', 'type']);
+        $splitterIds = $devices->where('type', 'splitter')->pluck('id');
+        $ports = MapaRedDevicePort::whereIn('device_id', $devices->pluck('id'))->get(['id', 'device_id', 'type', 'client_id']);
+        $conexiones = MapaRedDevicePortConnection::where('layer_id', $id)->get(['from_id', 'to_id', 'from_type', 'to_type']);
 
-        $puertosTotal = $ports->count();
-        $puertosOcupados = $ports->where('connected', true)->count();
+        // #2880 — «ocupado» = salida de splitter unida por una conexión a otro puerto (misma regla que la charola).
+        $tipoPuerto = MapaRedDevicePort::class;
+        $unidos = [];
+        foreach ($conexiones as $c) {
+            if ($c->from_type === $tipoPuerto) {
+                $unidos[(int) $c->from_id][] = $c->to_type === $tipoPuerto ? (int) $c->to_id : null;
+            }
+            if ($c->to_type === $tipoPuerto) {
+                $unidos[(int) $c->to_id][] = $c->from_type === $tipoPuerto ? (int) $c->from_id : null;
+            }
+        }
+        $salidas = $ports->filter(fn ($p) => $splitterIds->contains($p->device_id) && $p->type === 'out');
+        $puertosTotal = $salidas->count();
+        $puertosOcupados = $salidas->filter(fn ($p) => isset($unidos[$p->id]))->count();
 
         $clienteIds = $ports->pluck('client_id')->filter()->unique()->values();
         $clientesActivos = $clienteIds->isEmpty()
             ? 0
             : ClientMainInformation::whereIn('id', $clienteIds)->where('estado', 'Activo')->count();
 
-        $empalmes = MapaRedDevicePortConnection::where('layer_id', $id)->count();
+        // Clientes cuyo puerto no está unido a ninguna salida de splitter.
+        $idsSalidas = $salidas->pluck('id')->flip();
+        $conSalida = [];
+        foreach ($salidas as $s) {
+            foreach ($unidos[$s->id] ?? [] as $otro) {
+                if ($otro !== null) {
+                    $conSalida[$otro] = true;
+                }
+            }
+        }
+        // Un cliente tiene salida si alguno de sus puertos está unido a una salida de splitter (el drop no cuenta).
+        $idsConSalida = $ports->filter(fn ($p) => $p->client_id && (isset($conSalida[$p->id]) || $idsSalidas->has($p->id)))->pluck('client_id')->unique();
+        $sinPuertoIds = $clienteIds->diff($idsConSalida)->values();
+        $sinPuerto = $sinPuertoIds->count();
+        // #2910 — códigos de esos clientes (solo para señalar cuál corregir en campo).
+        $sinPuertoClientes = $sinPuertoIds->isEmpty()
+            ? []
+            : ClientMainInformation::whereIn('id', $sinPuertoIds)->orderBy('client_id')->pluck('client_id')->values()->all();
+
+        // Empalmes = fusiones: toda conexión de la caja que NO sale de una salida de splitter hacia un puerto.
+        $empalmes = $conexiones->filter(fn ($c) => !($c->from_type === $tipoPuerto && $idsSalidas->has((int) $c->from_id))
+            && !($c->to_type === $tipoPuerto && $idsSalidas->has((int) $c->to_id)))->count();
 
         return response()->json([
             'puertos' => [
@@ -113,6 +148,8 @@ class LayersController extends Controller
             'clientes' => [
                 'total' => $clienteIds->count(),
                 'activos' => $clientesActivos,
+                'sin_puerto' => $sinPuerto,
+                'sin_puerto_clientes' => $sinPuertoClientes,
             ],
         ]);
     }
@@ -141,12 +178,21 @@ class LayersController extends Controller
     public function index(Request $request)
     {
         $layers = DB::select('SELECT id, type, coords, data, text, label, dialog FROM mapared_layers');
-        $processedResults = array_map(function ($item) {
+        // #2895 — un solo SELECT para todos los clientes del mapa (antes: un find() por capa cliente).
+        $clienteIds = [];
+        foreach ($layers as $item) {
+            if ($item->dialog == 'client') {
+                $clienteIds[] = json_decode($item->data)->client_id ?? null;
+            }
+        }
+        $clientes = $clienteIds === []
+            ? collect()
+            : ClientMainInformation::whereIn('id', array_filter(array_unique($clienteIds)))->get()->keyBy('id');
+        $processedResults = array_map(function ($item) use ($clientes) {
             $data = json_decode($item->data);
             $properties = &$data;
             if ($item->dialog == 'client') {
-                $client = ClientMainInformation::find($data->client_id);
-                $properties->name = $client->client_name_with_fathers_names;
+                $properties->name = $clientes[$data->client_id]->client_name_with_fathers_names;
             }
             return [
                 'id' => $item->id,

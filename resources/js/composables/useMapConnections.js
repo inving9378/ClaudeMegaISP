@@ -5,6 +5,7 @@ import { rutearOrtogonal, rutearPorPasillos } from "./ruteoOrtogonal";
 import { medidaPestana, puntoDeBorde, puntoDeLlegada, trazoPestana } from "../components/module/mapared/helper/numeroPuerto.js";
 import { AVISO_FUERA, GAP, GAP_TARJETA } from "../components/module/mapared/helper/placaRack.js";
 import { conexionEnCara } from "../components/module/mapared/helper/caraPuerto.js";
+import { conservarDataEquipos } from "./conservarDataEquipos";
 
 // #1431 — escala del lienzo del site (barra de zoom): las medidas en pantalla se dividen entre ella.
 export const escalaLienzo = ref(1);
@@ -94,7 +95,7 @@ export const setDefaultConnections = (data = null) => {
         aplicarCambioConexiones(data);
         return;
     }
-    devices.value = data?.devices ?? [];
+    devices.value = conservarDataEquipos(devices.value, data?.devices);
     routes.value = data?.routes ?? [];
     // #1338 — el site llega en carga ligera: sin las conexiones completas, solo `conexiones_ligeras`
     // (lo que pinta el color del puerto y dice si está libre). Sus extremos se arman aquí con los

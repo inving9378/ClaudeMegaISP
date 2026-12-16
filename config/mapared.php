@@ -161,6 +161,9 @@ return [
         'fusion_db' => (float) env('MAPARED_OPTICA_FUSION_DB', 0.10),
         'empalme_intermedio_db' => (float) env('MAPARED_OPTICA_EMPALME_INTERMEDIO_DB', 0.10),
         'drop_db' => (float) env('MAPARED_OPTICA_DROP_DB', 0.6),
+        // #2856 — semáforo de la desviación (declarada − esperada), dB: verde hasta ±verde, ámbar hasta ±ámbar, rojo más allá.
+        'desviacion_verde_db' => (float) env('MAPARED_OPTICA_DESVIACION_VERDE_DB', 1.0),
+        'desviacion_ambar_db' => (float) env('MAPARED_OPTICA_DESVIACION_AMBAR_DB', 2.0),
         'splitter_db' => [2 => 3.7, 4 => 7.2, 8 => 10.5, 16 => 13.8, 32 => 17.1, 64 => 20.5],
     ],
 

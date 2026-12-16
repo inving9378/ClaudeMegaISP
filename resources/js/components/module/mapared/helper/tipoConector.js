@@ -3,6 +3,12 @@
 
 export const PULIDOS = [{ label: "APC (verde)", value: "apc" }, { label: "UPC (azul)", value: "upc" }];
 
+/** #3056: forma + pulido, para el alta de equipos (SC cuadrado, LC estrecho). */
+export const CONECTORES_ALTA = [
+    { label: "SC/APC", value: "sc_apc" }, { label: "SC/UPC", value: "sc_upc" },
+    { label: "LC/APC", value: "lc_apc" }, { label: "LC/UPC", value: "lc_upc" },
+];
+
 const EQUIPOS_DE_FIBRA = ["organizer", "odf", "splitter"];
 
 /** ¿El puerto lleva fibra? Organizador, ODF y splitter completos; OLT salvo consola; en lo demás, solo SFP/PON. */
@@ -15,7 +21,7 @@ export const esOptico = (tipoEquipo, puerto = {}) => {
 /** "apc" | "upc" | null (puerto que no es de fibra). Un puerto óptico sin dato es APC. */
 export const pulidoDePuerto = (tipoEquipo, puerto = {}) => {
     if (!esOptico(tipoEquipo, puerto)) return null;
-    return String(puerto.conector_tipo ?? "").toLowerCase().endsWith("upc") ? "upc" : "apc";
+    return String(puerto.conector_tipo ?? "").toLowerCase().includes("upc") ? "upc" : "apc";
 };
 
 /** Tipo de un equipo completo: "apc", "upc", "mixto" o null si no tiene puertos ópticos. */

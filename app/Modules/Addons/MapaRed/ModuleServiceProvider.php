@@ -101,6 +101,7 @@ class ModuleServiceProvider extends BaseModuleServiceProvider
                 BackfillCommand::class,
                 \App\Modules\Addons\MapaRed\Console\DeshacerLigadosAutomaticosCommand::class, // #2345
                 CapturarPotenciaCommand::class,
+                \App\Modules\Addons\MapaRed\Console\PotenciaHistorialCapturarCommand::class, // #2874
                 LigarNomenclaturaCommand::class,
                 ClientesFicticiosCommand::class,
                 CajaPruebaCadenaCommand::class,

@@ -34,8 +34,9 @@ JS;
         @unlink($f);
         $r = json_decode((string) $out, true);
         $this->assertIsArray($r, (string) $out);
-        $this->assertSame('#22a447', $r['apc']);
-        $this->assertSame('#1e88e5', $r['upc']);
+        // #3062: Atrás usa los mismos colores que la placa frontal (COLOR_CONECTOR de placaRack.js).
+        $this->assertSame('#639922', $r['apc']);
+        $this->assertSame('#1E88E5', $r['upc']);
         $this->assertSame(14, $r['lc']['w']);
         $this->assertSame(22, $r['sc']['w']);
         $this->assertEquals(['zoom' => 2, 'x' => -100, 'y' => -50], $r['z']);

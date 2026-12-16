@@ -209,6 +209,23 @@ export const lineasDeBandeja = ({ buffers = [], tubo = null, renglones = {}, cab
     return lineas;
 };
 
+/**
+ * #3040: trazo del cable que baja del ducto hasta la bandeja de llegada (vista Atrás). `caja` = caja en pantalla de la
+ * línea del cable en el ducto; `panel` = caja de la cabecera de la bandeja. Parte del extremo de la línea más cercano a
+ * la bandeja y llega a su borde más próximo en trazo ortogonal. Devuelve {d} o null si falta alguna caja.
+ */
+export const trazoCableABandeja = (caja, panel) => {
+    if (!caja || !panel || !panel.width) return null;
+    const r1 = (v) => Math.round(v * 10) / 10;
+    const py = panel.top + Math.min(14, panel.height / 2);
+    const aIzq = (caja.left + caja.right) / 2 <= (panel.left + panel.right) / 2;
+    const px = aIzq ? panel.left : panel.right;
+    const esquinas = [[caja.left, caja.top], [caja.right, caja.top], [caja.left, caja.bottom], [caja.right, caja.bottom]];
+    const [ex, ey] = esquinas.reduce((m, c) => (Math.hypot(c[0] - px, c[1] - py) < Math.hypot(m[0] - px, m[1] - py) ? c : m));
+    const mx = r1((ex + px) / 2);
+    return { d: `M${r1(ex)} ${r1(ey)}H${mx}V${r1(py)}H${r1(px)}` };
+};
+
 /** #2768: id de puerto desde el id del elemento del lienzo (`...-<id>`), o null. */
 export const puertoIdDeElemento = (elId) => {
     const m = /-(\d+)$/.exec(String(elId ?? ""));

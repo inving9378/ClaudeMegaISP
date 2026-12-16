@@ -23,14 +23,18 @@ class RutaEncendidaService
 
     private RutaLuzService $ruta;
 
+    /** #2685 — para encender rutas hacia abajo: además sigue fusiones en cajas sin corte registrado (marcadas inferidas). */
+    private RutaLuzService $rutaCompleta;
+
     public function __construct(RutaLuzService $ruta)
     {
         $this->ruta = $ruta->conLienzo();
+        $this->rutaCompleta = $this->ruta->conSinCorte();
     }
 
     public static function claveCache(int $puertoId): string
     {
-        return 'mapared:ruta-encendida:v2:'.$puertoId;
+        return 'mapared:ruta-encendida:v3:'.$puertoId;
     }
 
     public function porPuerto(int $puertoId, bool $fresco = false): array
@@ -79,7 +83,7 @@ class RutaEncendidaService
     {
         $ids = array_values(array_unique(array_map('intval', $ids)));
         sort($ids);
-        $k = 'mapared:ruta-encendida-hilo:v2:'.implode(',', $ids);
+        $k = 'mapared:ruta-encendida-hilo:v3:'.implode(',', $ids);
         if ($fresco) {
             Cache::forget($k);
         }
@@ -161,7 +165,7 @@ class RutaEncendidaService
         $origenes = [];
         $recorridos = []; // #2507 — [cable, coords del recorte] de cada tramo con dato
         foreach ($pons as $ponId) {
-            $arbol = $this->ruta->desdePuertoPon($ponId);
+            $arbol = $this->rutaCompleta->desdePuertoPon($ponId);
             $origenes[] = $this->conSite($arbol['origen'], $ponId);
             $r['truncado'] = $r['truncado'] || $arbol['truncado'];
             $porId = array_column($arbol['nodos'], null, 'id');
@@ -192,15 +196,28 @@ class RutaEncendidaService
                 }
             }
             self::anotarPuertos($porId, array_keys($sel), $puertos);
+            $inferido = []; // #2685 — nodo => ¿cuelga de una fusión seguida en caja sin corte?
+            $esInferido = function (string $id) use (&$esInferido, &$inferido, $porId): bool {
+                if (! isset($inferido[$id])) {
+                    $nd = $porId[$id];
+                    $inferido[$id] = ! empty($nd['inferido']) || ($nd['padre'] !== null && isset($porId[$nd['padre']]) && $esInferido($nd['padre']));
+                }
+
+                return $inferido[$id];
+            };
             foreach ($sel as $id => $_) {
                 $nd = $porId[$id];
                 self::anotar($nd, $cables, $avisos);
                 if ($nd['tipo'] === 'tramo' && empty($nd['sin_dato']) && ! empty($nd['cable_id'])) {
                     // hilo cortado: solo su segmento; sin corte la fibra es continua y pasa por todo el cable
-                    $recorridos[] = [(int) $nd['cable_id'], ! empty($nd['recorte']['aplicado']) ? $nd['recorte']['coords'] : null];
+                    $recorridos[] = [(int) $nd['cable_id'], ! empty($nd['recorte']['aplicado']) ? $nd['recorte']['coords'] : null, $esInferido((string) $id)];
                 }
                 if ($nd['caja_id']) {
-                    $cajas[(int) $nd['caja_id']] ??= ['clientes_puerto' => 0, 'ids_puerto' => [], 'ultima' => false];
+                    $cajas[(int) $nd['caja_id']] ??= ['clientes_puerto' => 0, 'ids_puerto' => [], 'ultima' => false, 'inferida' => true];
+                    // una caja es confirmada si al menos un camino con datos completos llega a ella
+                    if (! $esInferido((string) $id)) {
+                        $cajas[(int) $nd['caja_id']]['inferida'] = false;
+                    }
                     if ($nd['tipo'] === 'puerto_cliente') {
                         self::contarPuertoCliente($cajas[(int) $nd['caja_id']], $nd);
                     }
@@ -219,8 +236,11 @@ class RutaEncendidaService
             }
         }
         $r['origen'] = $origenes[0] ?? null;
-        foreach ($this->cajasDePaso($recorridos) as $cid) {
-            $cajas[$cid] ??= ['clientes_puerto' => 0, 'ids_puerto' => [], 'ultima' => false, 'paso' => true];
+        foreach ([false, true] as $inf) {
+            $deEste = array_values(array_filter($recorridos, fn ($x) => $x[2] === $inf));
+            foreach ($this->cajasDePaso($deEste) as $cid) {
+                $cajas[$cid] ??= ['clientes_puerto' => 0, 'ids_puerto' => [], 'ultima' => false, 'paso' => true, 'inferida' => $inf];
+            }
         }
         if (! $cables && ! $cajas) {
             $r['motivo'] = $sinCamino;
@@ -233,6 +253,10 @@ class RutaEncendidaService
         $r['total_clientes'] = array_sum(array_column($r['cajas'], 'clientes'));
         $r['clientes_mapa'] = $this->clientesMapa($r['cajas']);
         $r['resumen'] = ['cajas' => count($r['cajas']), 'clientes' => $r['total_clientes']]; // #2477
+        // #2685 — cuántas de esas cajas se alcanzaron siguiendo fusiones en cajas sin corte registrado (se dice en pantalla)
+        $r['resumen']['cajas_inferidas'] = count(array_filter($r['cajas'], fn ($c) => ! empty($c['inferida'])));
+        // cajas de la ruta sin posición en el mapa: no se pueden dibujar, pero se dicen (nunca un tope callado)
+        $r['resumen']['cajas_sin_posicion'] = count($cajas) - count($r['cajas']);
         self::avisar($r, $avisos);
 
         return $r;
@@ -243,7 +267,7 @@ class RutaEncendidaService
      * a lo largo del trazo, dentro del tramo recorrido. Una capa a más de 30 m del trazo no es vecina (como en
      * «Ir al otro extremo», #2498).
      *
-     * @param  array<int,array{0:int,1:?array}>  $recorridos
+     * @param  array<int,array{0:int,1:?array,2?:bool}>  $recorridos
      * @return int[]
      */
     private function cajasDePaso(array $recorridos): array
@@ -257,7 +281,7 @@ class RutaEncendidaService
             ->whereIn('lr.route_id', $cableIds)->where('l.type', 'marker')->whereNotNull('l.lat')
             ->get(['lr.route_id', 'l.id', 'l.lat', 'l.lng'])->groupBy('route_id');
         $out = [];
-        foreach ($recorridos as [$cable, $corte]) {
+        foreach ($recorridos as [$cable, $corte]) { // #2685 — el 3.er dato (inferido) lo separa quien llama
             $pts = TrazoCable::puntos($trazos[$cable] ?? null);
             if (count($pts) < 2) {
                 continue;
@@ -611,7 +635,7 @@ class RutaEncendidaService
             $out[] = ['id' => (int) $id, 'etiqueta' => $l->text ?: 'Caja '.$id,
                 'tipo' => $l->dialog === 'site' ? 'site' : ($l->dialog === 'junction_box' ? 'caja_empalme' : 'caja_servicio'),
                 'posicion' => ['lat' => (float) $l->lat, 'lng' => (float) $l->lng],
-                'ultima' => (bool) $c['ultima'], 'por_paso' => ! empty($c['paso']), 'clientes' => $n, 'cliente_ids' => $quienes,
+                'ultima' => (bool) $c['ultima'], 'por_paso' => ! empty($c['paso']), 'inferida' => ! empty($c['inferida']), 'clientes' => $n, 'cliente_ids' => $quienes,
                 'sin_clientes_motivo' => $n === 0 && $c['ultima'] ? 'Sin enlaces de servicio ni nomenclatura ligados a esta caja todavía.' : null];
         }
 
@@ -639,11 +663,11 @@ class RutaEncendidaService
         }
         $out = [];
         $filas = DB::table('client_main_information')->whereIn('id', $ids)->whereNull('deleted_at')
-            ->where('geodata', 'like', '%,%')->orderBy('id')->get(['id', 'geodata']);
+            ->where('geodata', 'like', '%,%')->orderBy('id')->get(['id', 'geodata', 'estado']);
         foreach ($filas as $f) {
             [$lat, $lng] = array_map('trim', explode(',', $f->geodata, 2));
             if (is_numeric($lat) && is_numeric($lng)) {
-                $out[] = ['id' => (int) $f->id, 'lat' => (float) $lat, 'lng' => (float) $lng];
+                $out[] = ['id' => (int) $f->id, 'lat' => (float) $lat, 'lng' => (float) $lng, 'estado' => $f->estado];
             }
         }
 

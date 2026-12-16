@@ -160,6 +160,8 @@
                     </div>
                     <!-- #1674: reconfigurar disposición (solo redibujar) de este equipo, con confirmación -->
                     <ReconfigurarDisposicion v-if="object && object.id" class="q-mt-md" :equipo-id="object.id" @cambio="refrescarClaves" />
+                    <!-- #2945: diseñador de puertos también en OLT (los PON se dibujan como SFP+; solo equipos ya guardados) -->
+                    <DisenadorPuertos v-if="object?.id" :ports="object.ports" />
                     <CampoTipoConector v-model="currentObject.tipo_conector" :equipo="object?.id ? object : null" />
                 </q-form>
             </q-card-section>
@@ -196,6 +198,7 @@ import { ref } from "vue";
 import { errorValidation, message } from "../../../../../helpers/toastMsg";
 import { hideLoading, showLoading } from "../../../../../helpers/loading";
 import CampoTipoConector from "./CampoTipoConector.vue";
+import DisenadorPuertos from "./DisenadorPuertos.vue";
 import { saveDevice } from "../../helper/devices-request";
 import ReconfigurarDisposicion from "../ReconfigurarDisposicion.vue";
 

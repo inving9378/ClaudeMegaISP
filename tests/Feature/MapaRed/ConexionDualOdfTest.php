@@ -74,4 +74,30 @@ class ConexionDualOdfTest extends TestCase
         $this->expectException(ValidationException::class);
         $svc->conectar($this->capa, $otro, $c, $a);
     }
+
+    private function avisosDelEndpoint(string $pulidoA, string $pulidoB): array
+    {
+        $sfp = $this->puerto('switch', ['transceiver' => 'dual', 'conector_forma' => 'LC', 'pulido' => 'UPC']);
+        $a = $this->puerto('odf', ['conector_forma' => 'LC', 'pulido' => $pulidoA]);
+        $b = $this->puerto('odf', ['conector_forma' => 'LC', 'pulido' => $pulidoB]);
+        $req = \Illuminate\Http\Request::create('/mapa-red/api/connections/dual', 'POST', [
+            'layer_id' => $this->capa, 'puerto_id' => $sfp, 'odf_a_id' => $a, 'odf_b_id' => $b,
+        ]);
+
+        $r = app(\App\Modules\Addons\MapaRed\Controllers\ConnectionsController::class)->conectarDual($req, new ConexionDualService());
+
+        return $r->getData(true)['avisos'];
+    }
+
+    public function test_endpoint_devuelve_avisos_cuando_un_lado_es_apc_y_el_otro_upc(): void
+    {
+        $avisos = $this->avisosDelEndpoint('APC', 'UPC');
+        $this->assertCount(1, $avisos);
+        $this->assertStringContainsString('APC con UPC', $avisos[0]);
+    }
+
+    public function test_endpoint_sin_avisos_cuando_los_pulidos_coinciden(): void
+    {
+        $this->assertSame([], $this->avisosDelEndpoint('UPC', 'UPC'));
+    }
 }

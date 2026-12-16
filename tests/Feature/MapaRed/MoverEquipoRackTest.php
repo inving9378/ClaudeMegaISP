@@ -151,14 +151,28 @@ class MoverEquipoRackTest extends TestCase
     {
         $this->actingAs($this->usuario(['mapa_red_view', 'maps_site_edit']));
 
-        // Encima del switch, pasándose de las 6U, y rack de otro site.
-        $this->mover($this->olt, $this->destino, 1)->assertStatus(422)->assertJsonPath('message', 'No se movió el equipo: No cabe: se encima con «PRUEBA-SWITCH» (U 1 a 1).');
+        // Pasándose de las 6U, y rack de otro site.
         $this->mover($this->olt, $this->destino, 6)->assertStatus(422);
         $this->mover($this->olt, $this->rackAjeno, 1)->assertStatus(422);
 
         $this->assertSame([$this->origen, null, null], $this->lugar($this->olt));
         $this->assertSame([$this->destino, null, null], $this->lugar($this->switch));
         $this->assertSame(0, DB::table('mapared_historial')->where('campo', 'rack_posicion')->count());
+    }
+
+    public function test_encimar_empuja_en_cascada_y_la_vista_previa_no_escribe(): void
+    {
+        $this->actingAs($this->usuario(['mapa_red_view', 'maps_site_edit']));
+        $url = "/mapa-red/api/layers/{$this->site}/equipos/{$this->olt}/mover-rack/vista-previa";
+
+        $this->postJson($url, ['rack_id' => $this->destino, 'rack_u' => 1])->assertOk()
+            ->assertJsonPath('ok', true)->assertJsonPath('empujados.0.id', $this->switch)->assertJsonPath('empujados.0.rack_u', 3);
+        $this->assertSame([$this->destino, null, null], $this->lugar($this->switch));
+        $this->assertSame([$this->origen, null, null], $this->lugar($this->olt));
+
+        $this->mover($this->olt, $this->destino, 1)->assertOk()->assertJsonPath('empujados.0.id', $this->switch);
+        $this->assertSame([$this->destino, 1, 2], $this->lugar($this->olt));
+        $this->assertSame([$this->destino, 3, 1], $this->lugar($this->switch));
     }
 
     public function test_sin_permiso_no_mueve_y_editar_no_cambia_de_rack(): void

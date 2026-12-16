@@ -27,6 +27,7 @@ test("la barra toma esperada y salida del splitter; sin datos da null", () => {
     assert.equal(esperadaBarra({ esperada_dbm: -19.9 }), -19.9);
     assert.equal(esperadaBarra({ esperada_dbm: null }), null);
     assert.equal(esperadaBarra(null), null);
-    assert.equal(salidaSplitterBarra(p), -15);
-    assert.equal(salidaSplitterBarra({}), null);
+    assert.equal(salidaSplitterBarra({ real_dbm: -21.4 }), -21.4);
+    assert.equal(salidaSplitterBarra({ real_dbm: null, salida_splitter_dbm: -15 }), null);
+    assert.equal(salidaSplitterBarra(null), null);
 });

@@ -105,4 +105,22 @@ class PotenciaCajaServiceTest extends TestCase
         $this->assertSame(-20.0, $r2['cliente_mas_fuerte_dbm']);
         $this->assertSame(1, $r2['sin_onu']);
     }
+
+    /** #2641 — la ficha de cada cliente en la caja de servicio trae su última lectura (misma fuente que el encabezado). */
+    public function test_layer_config_de_caja_de_servicio_trae_potencia_por_puerto(): void
+    {
+        $caja = $this->cajaConClientes([-21.5, 'sin_onu', -26.0]);
+        $json = (new class { use \App\Modules\Addons\MapaRed\Support\LayerConfig; })
+            ->layerConfig(\App\Modules\Addons\MapaRed\Models\MapaRedLayer::findOrFail($caja))->getData(true);
+        $puertos = collect($json['devices'])->flatMap(fn ($d) => $d['ports'])->sortBy('name')->values();
+
+        $this->assertCount(3, $puertos);
+        $this->assertSame(-21.5, $puertos[0]['potencia']['actual_dbm']); // activo con lectura: se ve
+        $this->assertNull($puertos[1]['potencia']['actual_dbm']);        // sin ONU: sin dato
+        $this->assertSame(-26.0, (float) $puertos[2]['potencia']['actual_dbm']); // el JSON devuelve -26 entero
+
+        // Misma fuente que el encabezado: el peor cliente del encabezado coincide con la ficha.
+        $r = (new PotenciaCajaService($this->olts(true)))->calcular($caja, false);
+        $this->assertSame(-26.0, $r['cliente_mas_debil_dbm']);
+    }
 }

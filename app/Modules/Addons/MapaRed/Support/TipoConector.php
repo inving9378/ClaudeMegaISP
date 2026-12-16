@@ -13,6 +13,9 @@ class TipoConector
 {
     public const PULIDOS = ['apc', 'upc'];
 
+    /** #3056: valores que acepta el alta: solo el pulido (conserva la forma) o forma + pulido. */
+    public const VALORES = ['apc', 'upc', 'sc_apc', 'sc_upc', 'lc_apc', 'lc_upc'];
+
     private const EQUIPOS_DE_FIBRA = ['organizer', 'odf', 'splitter'];
 
     /** ¿El puerto lleva fibra? Organizador, ODF y splitter completos; OLT salvo consola; en lo demás, solo SFP/PON. */
@@ -35,7 +38,7 @@ class TipoConector
             return null;
         }
 
-        return str_ends_with(strtolower((string) $conector), 'upc') ? 'upc' : 'apc';
+        return str_contains(strtolower((string) $conector), 'upc') ? 'upc' : 'apc';
     }
 
     /**
@@ -45,17 +48,20 @@ class TipoConector
      */
     public static function aplicar(MapaRedDevice $equipo, string $pulido): int
     {
-        if (! in_array($pulido, self::PULIDOS, true)) {
+        if (! in_array($pulido, self::VALORES, true)) {
             return 0;
         }
+        // #3056: «sc_apc» fija forma y pulido; «apc» solo el pulido, conservando la forma.
+        $formaElegida = str_contains($pulido, '_') ? explode('_', $pulido)[0] : null;
+        $pulido = str_contains($pulido, '_') ? explode('_', $pulido)[1] : $pulido;
         // La forma de partida de un puerto sin dato: SC en fibra pasiva y OLT, LC en los SFP de switch y router.
         $forma = in_array($equipo->type, ['switch', 'router'], true) ? 'lc' : 'sc';
         $puertos = $equipo->ports()->get()
             ->filter(fn ($p) => self::esOptico($equipo->type, $p->type, $p->transfer, (string) $p->name));
 
-        return DB::transaction(function () use ($equipo, $puertos, $pulido, $forma) {
+        return DB::transaction(function () use ($equipo, $puertos, $pulido, $forma, $formaElegida) {
             $cambiados = 0;
-            $grupos = $puertos->groupBy(fn ($p) => (explode('_', (string) $p->conector_tipo)[0] ?: $forma) . '_' . $pulido);
+            $grupos = $puertos->groupBy(fn ($p) => ($formaElegida ?: (explode('_', (string) $p->conector_tipo)[0] ?: $forma)) . '_' . $pulido);
             foreach ($grupos as $valor => $grupo) {
                 $cambiados += $equipo->ports()->whereIn('id', $grupo->pluck('id'))->update(['conector_tipo' => $valor]);
             }

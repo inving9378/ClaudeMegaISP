@@ -63,13 +63,13 @@
             </div>
             <span class="mrb-sep" aria-hidden="true"></span>
             <!-- #2510: rutas encendidas = icono con globito; su lista es el mismo panel de siempre (conteos, Apagar, cortes, Ver lista, CSV), traído aquí. -->
-            <div v-show="globito" class="mrb-menu mrb-rutasenc">
-                <button type="button" class="mrb-btn mrb-solo" :class="{ 'mrb-on': rutasAbiertas }" :aria-label="'Rutas encendidas: ' + rutas"
+            <div v-show="hayLista || rutasAbiertas" class="mrb-menu mrb-rutasenc">
+                <button type="button" class="mrb-btn mrb-solo" :class="{ 'mrb-on': rutasAbiertas, 'mrb-lampara-gris': !rutas }" :aria-label="'Rutas encendidas: ' + rutas"
                     title="Rutas encendidas" :aria-expanded="rutasAbiertas ? 'true' : 'false'" @click="alternarRutas">
-                    <q-icon name="lightbulb" size="18px" /><span class="mrb-globito" aria-hidden="true">{{ globito }}</span>
+                    <q-icon :name="rutas ? 'lightbulb' : 'lightbulb_outline'" size="18px" /><span v-if="globito" class="mrb-globito" aria-hidden="true">{{ globito }}</span>
                 </button>
                 <div v-show="rutasAbiertas" ref="listaRutas" class="mrb-lista mrb-rutasenc__lista" :class="{ 'mrb-rutasenc__lista--izq': ladoRutas === 'izq' }" :style="anchoRutas ? { width: anchoRutas + 'px' } : null" role="dialog" aria-label="Rutas encendidas">
-                    <div class="mrb-rutasenc__tit">{{ tituloRutasEncendidas(rutas) }}</div>
+                    <div class="mrb-rutasenc__tit"><span>Rutas encendidas</span><span class="mrb-rutasenc__resumen">{{ resumenBarra }}</span></div>
                     <div ref="ranuraRutas" class="mrb-ranura mrb-ranura--rutas"></div>
                     <div v-if="dosColores" class="mrb-nota mrb-rutasenc__ley">{{ LEYENDA_LINEA }}</div>
                 </div>
@@ -125,8 +125,9 @@ import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from "vue"
 import RutaClienteBarra from "./RutaClienteBarra.vue";
 import BuscadorUnicoMapa from "./BuscadorUnicoMapa.vue";
 import { GRUPOS, HERRAMIENTAS, MENUS, porGrupo } from "../helper/guiaHerramientas";
-import { siguienteNivel, ICONOS_MENU, tituloRutasEncendidas, globitoRutas, LEYENDA_LINEA, ladoListaRutas, anchoListaRutas } from "../helper/barraUnica";
+import { siguienteNivel, ICONOS_MENU, globitoRutas, LEYENDA_LINEA, ladoListaRutas, anchoListaRutas } from "../helper/barraUnica";
 import { rutasDosColores } from "../helper/rutasEncendidasMapa";
+import { resumenRutas } from "../helper/listaRutasPanel";
 import { avisarMenu, cerrarMenus, alAbrirOtroMenu } from "../helper/menuBarra";
 
 const AYUDA_RUTAS = "No hay rutas encendidas. Enciéndelas con sus casillas en el árbol de la izquierda.";
@@ -135,6 +136,7 @@ const props = defineProps({
     activa: { type: Boolean, default: false },
     puedeAdministrar: { type: Boolean, default: false },
     rutas: { type: Number, default: 0 },
+    rutasApagadas: { type: Number, default: 0 }, // #2882: apagadas que siguen en la lista del panel
     dark: { type: Boolean, default: false },
     arbolAbierto: { type: Boolean, default: true },
     capas: { type: Object, default: () => ({ base: "calles", lugares: false, nombres: false, red: true }) },
@@ -171,7 +173,10 @@ const rutasAbiertas = ref(false);
 const rutasAyuda = ref(false);
 const globito = computed(() => globitoRutas(props.rutas));
 const dosColores = computed(() => props.rutas > 0 && rutasDosColores());
-watch(() => props.rutas, (n) => { if (!n) rutasAbiertas.value = false; });
+const hayLista = computed(() => props.rutas > 0 || props.rutasApagadas > 0);
+const resumenBarra = computed(() => resumenRutas([...Array(props.rutas).fill({ apagada: false }), ...Array(props.rutasApagadas).fill({ apagada: true })]));
+// Con la lista vacía el panel se queda unos segundos (para leer el aviso) y se cierra solo.
+watch(hayLista, (v) => { if (!v) setTimeout(() => { if (!hayLista.value) rutasAbiertas.value = false; }, 4000); });
 // #2587: la lista se abre hacia donde haya espacio dentro del mapa (por omisión a la derecha), no hacia fuera.
 const listaRutas = ref(null);
 const ladoRutas = ref("der");
@@ -225,7 +230,7 @@ const alternarRutasAyuda = () => { rutasAyuda.value = !rutasAyuda.value; if (rut
 // #2697: «Rutas» cierra los demás menús y abre la lista de rutas encendidas (la misma del globito) o, sin rutas, su ayuda.
 const clicRutas = (e) => {
     abierto.value = null;
-    if (props.rutas > 0) { rutasAyuda.value = false; alternarRutas(e); }
+    if (hayLista.value) { rutasAyuda.value = false; alternarRutas(e); }
     else { rutasAbiertas.value = false; alternarRutasAyuda(); }
 };
 const cerrar = () => { abierto.value = null; rutasAbiertas.value = false; rutasAyuda.value = false; };
@@ -468,6 +473,9 @@ onBeforeUnmount(() => {
 .mrb-globito { position: absolute; top: 0; right: -2px; min-width: 16px; height: 16px; padding: 0 3px; border-radius: 8px; background: var(--mrb-on); color: #fff;
     font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; box-shadow: 0 0 0 2px var(--mrb-bg); }
 .mrb-rutasenc { position: relative; }
+.mrb-barra .mrb-btn.mrb-lampara-gris { color: var(--mrb-fg-suave, #8a8f98); }
+.mrb-rutasenc__tit { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-weight: 600; margin-bottom: 4px; }
+.mrb-rutasenc__resumen { font-weight: 400; font-size: 11px; color: var(--mrb-fg-suave, #8a8f98); white-space: nowrap; }
 .mrb-lista.mrb-rutasenc__lista { left: 0; right: auto; min-width: 0; width: min(340px, 90vw); padding: 8px 10px; font-size: 12px; overflow: auto;
     max-height: calc(var(--mrb-mapa-alto, 80vh) - var(--mrb-barra-alto, 40px) - 30px); }
 .mrb-lista.mrb-rutasenc__lista--izq { left: auto; right: 0; }

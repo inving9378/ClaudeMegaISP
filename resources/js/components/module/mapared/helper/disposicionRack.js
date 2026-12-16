@@ -70,6 +70,38 @@ export const posicionesPuertos = (total, disposicion) => {
     return { filas: n ? d.filas : 0, columnas, posiciones };
 };
 
+/**
+ * #2944: lugar de cada puerto del frente. Si el puerto trae `fila` y `columna` guardadas (#2892) se respeta; los que no
+ * las traen toman, en el orden de hoy, la primera celda de la fórmula que nadie ocupa. Sin ninguna guardada = la fórmula.
+ * @param {Array<{fila?:number|null, columna?:number|null, etiqueta?:string|null}>} puertos en el orden del camino
+ * @param {Array<{fila:number, columna:number}>} formula posicionesPuertos(...).posiciones (mismo orden)
+ * @returns {{lugares: Array<{fila:number, columna:number, etiqueta:string|null}>, filas:number, columnas:number}}
+ */
+export const lugaresGuardados = (puertos, formula) => {
+    const entero = (v) => (v !== null && v !== undefined && v !== "" && Number.isInteger(Number(v)) && Number(v) >= 1 ? Number(v) : null);
+    const guardado = puertos.map((p) => {
+        const fila = entero(p?.fila);
+        const columna = entero(p?.columna);
+        return fila && columna ? { fila, columna } : null;
+    });
+    const ocupadas = new Set();
+    const lugares = guardado.map((g) => {
+        if (!g) return null;
+        const k = `${g.fila}:${g.columna}`;
+        if (ocupadas.has(k)) return null; // dos puertos en la misma celda: el segundo cae a la fórmula
+        ocupadas.add(k);
+        return g;
+    });
+    const libres = formula.filter((f) => !ocupadas.has(`${f.fila}:${f.columna}`));
+    let i = 0;
+    const final = puertos.map((p, idx) => {
+        const l = lugares[idx] ?? libres[i++] ?? formula[idx] ?? { fila: 1, columna: idx + 1 };
+        const et = typeof p?.etiqueta === "string" && p.etiqueta.trim() !== "" ? p.etiqueta.trim() : null;
+        return { fila: l.fila, columna: l.columna, etiqueta: et };
+    });
+    return { lugares: final, filas: Math.max(0, ...final.map((l) => l.fila)), columnas: Math.max(0, ...final.map((l) => l.columna)) };
+};
+
 /** La regla a la vista: «1 → 24», «24 ← 1» o «2 filas · impares arriba». */
 export const etiquetaRegla = (disposicion, primero = 1, ultimo = 1) => {
     const d = normalizarDisposicion(disposicion);

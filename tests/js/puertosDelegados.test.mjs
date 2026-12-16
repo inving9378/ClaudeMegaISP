@@ -5,8 +5,17 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const fuente = (ruta) => readFileSync(new URL(`../../resources/js/components/module/mapared/${ruta}`, import.meta.url), 'utf8');
-const importar = (ruta) => import(`data:text/javascript,${encodeURIComponent(fuente(ruta))}`);
-const { eventosDelegados } = await importar('helper/puertosDelegados.js');
+// #3042: puertosDelegados importa ./dobleClicPuerto (sin extensión, la resuelve webpack); aquí se cambia esa
+// ruta por el propio archivo como data: para que node lo cargue igual.
+const comoData = (codigo) => `data:text/javascript,${encodeURIComponent(codigo)}`;
+const importar = (ruta, deps = {}) => {
+    let codigo = fuente(ruta);
+    for (const [especificador, archivo] of Object.entries(deps)) {
+        codigo = codigo.replace(new RegExp(`(["'])${especificador.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}\\1`), `"${comoData(fuente(archivo))}"`);
+    }
+    return import(comoData(codigo));
+};
+const { eventosDelegados } = await importar('helper/puertosDelegados.js', { './dobleClicPuerto': 'helper/dobleClicPuerto.js' });
 
 // DOM mínimo: closest('[attr]') sube por los padres.
 const nodo = (attrs, padre = null) => ({

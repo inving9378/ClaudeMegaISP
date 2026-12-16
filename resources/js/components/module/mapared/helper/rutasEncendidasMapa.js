@@ -4,8 +4,14 @@
 import { TOPE_RUTAS_FIJAS, AVISO_TOPE, refDeRuta, urlDeRuta, puertosDeRuta } from "./rutasFijas";
 import { clavesDeRuta, puntosDeRuta, clientesDeRuta, rutaFiltraClientes } from "./permitidoMapa";
 import { OPCIONES_ETIQUETA_CAJA, ajusteDentro } from "./etiquetasMapa";
+import { resumenRutas, contarRutas, leerApagadas, guardarApagadas, MENSAJES_RUTAS } from "./listaRutasPanel";
 
 export const PALETA_RUTAS = ["#f59e0b", "#06b6d4", "#a855f7", "#22c55e", "#ec4899", "#3b82f6", "#84cc16", "#14b8a6", "#f97316", "#8b5cf6", "#0ea5e9", "#d946ef"];
+// #2882 — lamparita (Material Icons, SVG en línea: sin emoji). Apagada: gris y tachada.
+const SVG = (d, extra = "") => `<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" focusable="false"><path d="${d}"/>${extra}</svg>`;
+const D_LAMPARA = "M9 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H9v1zm3-19C8.14 2 5 5.14 5 9c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74 0-3.86-3.14-7-7-7z";
+export const ICONO_LAMPARA = SVG(D_LAMPARA);
+export const ICONO_LAMPARA_APAGADA = SVG(D_LAMPARA, '<path d="M3 3l18 18" stroke="currentColor" stroke-width="2" fill="none"/>');
 export const PANE_RUTAS = "mapared-rutas";
 export const PREFIJO_CLAVE = "mapared-rutas-fijas:";
 
@@ -63,7 +69,14 @@ export const detalleCortes = (datos) =>
 export const resumenDeRuta = (datos) => {
     const c = datos?.resumen?.cajas ?? datos?.cajas?.length ?? 0;
     const n = datos?.resumen?.clientes ?? datos?.total_clientes ?? 0;
-    return `${c} ${c === 1 ? "caja tocada" : "cajas tocadas"} · ${n} ${n === 1 ? "cliente alcanzado" : "clientes alcanzados"}`;
+    // #2685 — lo que no es seguro o no se ve se dice: cajas por fusión en caja sin corte y cajas sin posición.
+    const inf = datos?.resumen?.cajas_inferidas ?? 0;
+    const sinPos = datos?.resumen?.cajas_sin_posicion ?? 0;
+    const extra = [
+        inf ? `${inf} por fusión sin corte registrado` : null,
+        sinPos ? `${sinPos} sin ubicación en el mapa (no se dibuja${sinPos === 1 ? "" : "n"})` : null,
+    ].filter(Boolean);
+    return `${c} ${c === 1 ? "caja tocada" : "cajas tocadas"}${extra.length ? ` (${extra.join(", ")})` : ""} · ${n} ${n === 1 ? "cliente alcanzado" : "clientes alcanzados"}`;
 };
 /**
  * #2653 — lo que contesta `encender` a quien la pidió (la barra «Ruta de un cliente»): si quedó dibujada o por qué no,
@@ -143,7 +156,54 @@ export function notaEnMapa(datos) {
     return total > 0 && pintables !== undefined && pintables < total ? ` · ${pintables} con ubicación en el mapa` : "";
 }
 
+// #3036 (E5) — chips por estado de cliente en el panel. Los colores vienen de la fuente única del servidor
+// (App\Support\EstadoCliente, en <meta name="mapared-estados-cliente">); aquí no se fija ninguno.
+export const catalogoEstados = () => {
+    try {
+        return typeof document !== "undefined" ? JSON.parse(document.querySelector('meta[name="mapared-estados-cliente"]')?.content || "[]") : [];
+    } catch (e) {
+        return [];
+    }
+};
+/** Cuántos clientes pintables hay por estado en las rutas dadas (`datos` de cada una). */
+export const contarEstados = (listaDatos) => {
+    const n = {};
+    listaDatos.forEach((d) => (d?.clientes_mapa ?? []).forEach((c) => { n[c.estado] = (n[c.estado] ?? 0) + 1; }));
+    return n;
+};
+/** HTML de la fila de chips; vacío si no hay clientes pintables. Un chip apagado (en `ocultos`) esconde ese estado. */
+export function bloqueChipsEstado(catalogo, conteo, ocultos) {
+    const chips = (catalogo ?? []).filter((e) => conteo[e.estado]).map((e) => {
+        const off = ocultos.has(e.estado);
+        return `<a href="#" role="button" data-estado="${esc(e.estado)}" aria-pressed="${off ? "false" : "true"}" class="mapared-rutas-enc__chip${off ? " mapared-rutas-enc__chip--off" : ""}" ` +
+            `style="background:${esc(e.color)};color:${esc(e.letra)}" title="${off ? "Mostrar" : "Ocultar"} clientes ${esc(e.estado)}">${esc(e.estado)} ${conteo[e.estado]}</a>`;
+    });
+    return chips.length ? `<div class="mapared-rutas-enc__chips">${chips.join("")}</div>` : "";
+}
+
 // #2186 — clientes sin ubicación de cada ruta (solo con permiso propio: la lista lleva nombres).
+
+// #3051 (E5/E6) — drops caja→cliente de una ruta: línea recta de cada caja ligada a cada cliente con ubicación, solo
+// con datos que la ruta ya trae (`cajas[].cliente_ids` + `clientes_mapa`). Sin consulta nueva. Son estimados (línea
+// recta, no el trazo real del drop). Por lotes: se dibuja hasta TOPE_DROPS y el resto se informa, no se pinta.
+export const TOPE_DROPS = 300;
+export function dropsDeRuta(datos, tope = TOPE_DROPS) {
+    const pos = new Map((datos?.clientes_mapa ?? []).map((c) => [c.id, [c.lat, c.lng]]));
+    const out = [];
+    let total = 0;
+    for (const caja of datos?.cajas ?? []) {
+        const origen = caja?.posicion ? [caja.posicion.lat, caja.posicion.lng] : null;
+        if (!origen) continue;
+        for (const id of caja.cliente_ids ?? []) {
+            const fin = pos.get(id);
+            if (!fin) continue;
+            total++;
+            if (out.length < tope) out.push({ caja: caja.id, cliente: id, coords: [origen, fin], estimado: true });
+        }
+    }
+    return { drops: out, total, omitidos: total - out.length };
+}
+
 export const PERMISO_SIN_UBICACION = "mapa_red.clientes_sin_ubicacion.ver";
 export const urlSinUbicacion = (elementId) => urlDeRuta(elementId)?.replace("/rutas-encendidas/", "/rutas-sin-ubicacion/") ?? null;
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
@@ -223,33 +283,43 @@ export function crearCapaRutasEncendidas(L, map, opciones) {
     let control = null;
     let cont = null;
     let renderer = null;
+    let mensaje = ""; // #2882: aviso breve bajo la lista tras cada acción
+    const almacenLocal = () => { try { return window.localStorage; } catch (e) { return null; } };
+    const usuarioId = () => document.querySelector('meta[name="user-id"]')?.content || null;
+    const persistirApagadas = () => guardarApagadas(almacenLocal(), usuarioId(), [...rutas.values()].filter((r) => r.apagada).map((r) => r.id));
+    const encendidasN = () => [...rutas.values()].filter((r) => !r.apagada).length;
 
     const grupo = L.layerGroup().addTo(map);
     const grupoCajas = L.layerGroup().addTo(map);
 
     const pintarPanel = () => {
         if (!cont) return;
-        const ocultar = rutas.size === 0;
+        const ocultar = rutas.size === 0 && !mensaje;
         cont.style.display = ocultar ? "none" : "block";
         if (ocultar) { cont.innerHTML = ""; return; }
         const oscuroOn = !!oscuro?.();
         // Sin reasignar className: se perdería «leaflet-control» y el minimapa taparía «Apagar».
         cont.classList.add("mapared-rutas-enc");
         cont.classList.toggle("mapared-rutas-enc--oscuro", oscuroOn);
-        let h = `<div class="mapared-rutas-enc__titulo">💡 Rutas encendidas <small>${textoConteo(rutas.size)}</small></div>`;
+        let h = `<div class="mapared-rutas-enc__titulo">Rutas encendidas <small>${esc(resumenRutas([...rutas.values()]))}</small></div>`;
+        if (!rutas.size) h += `<div class="mapared-rutas-enc__vacia">${esc(MENSAJES_RUTAS.vacia)}</div>`;
         rutas.forEach((r) => {
             const d = r.datos;
-            const cortes = r.cargando || r.error ? [] : cortesDeRuta(d);
-            const nota = r.cargando ? "calculando…" : r.error ? r.motivo || "sin ruta" : notaDeRuta(d, { sinDetalle: cortes.length > 0 });
+            const cortes = r.cargando || r.error || r.apagada ? [] : cortesDeRuta(d);
+            const nota = r.apagada ? "Apagada" : r.cargando ? "calculando…" : r.error ? r.motivo || "sin ruta" : notaDeRuta(d, { sinDetalle: cortes.length > 0 });
             const detalle = ` title="${esc([resumenDeRuta(d), ...(ramasSinDato(d) ? [detalleCortes(d).join(" · ") || d.avisos.map((a) => a.motivo).join(" ")] : [])].join(" — "))}"`;
-            h += `<div class="mapared-rutas-enc__fila"><span class="mapared-rutas-enc__color" style="background:${r.color}"></span>` +
+            h += `<div class="mapared-rutas-enc__fila${r.apagada ? " mapared-rutas-enc__fila--apagada" : ""}"><span class="mapared-rutas-enc__lamp" aria-hidden="true"${r.apagada ? "" : ` style="color:${r.color}"`}>${r.apagada ? ICONO_LAMPARA_APAGADA : ICONO_LAMPARA}</span>` +
                 `<a href="#" data-centrar="${esc(r.id)}" class="mapared-rutas-enc__nombre" title="Centrar el mapa en esta ruta">${esc(r.etiqueta)}<small${detalle}>${esc(nota)}</small></a>` +
-                `<a href="#" data-apagar="${esc(r.id)}" class="mapared-rutas-enc__apagar" title="Apagar esta ruta">Apagar</a></div>`;
+                `<a href="#" role="button" data-alternar="${esc(r.id)}" class="mapared-rutas-enc__apagar" title="${r.apagada ? "Encender esta ruta" : "Apagar esta ruta"}">${r.apagada ? "Encender" : "Apagar"}</a>` +
+                `<a href="#" role="button" data-quitar="${esc(r.id)}" class="mapared-rutas-enc__quitar" title="Quitar de la lista" aria-label="Quitar de la lista">&times;</a></div>`;
+            if (r.apagada) return;
             h += bloqueCortes(r.id, cortes, r.cortesTodos);
             if (opciones.puedeSinUbicacion?.()) h += bloqueSinUbicacion(r.id, r.sin, r.listaAbierta);
         });
+        h += bloqueChipsEstado(catalogoEstados(), contarEstados([...rutas.values()].filter((r) => !r.apagada).map((r) => r.datos)), estadosOcultos);
         if (rutasDosColores()) h += LEYENDA_DOS_COLORES;
-        if (rutas.size > 1) h += '<a href="#" data-apagar-todas="1" class="mapared-rutas-enc__todas">Apagar todas</a>';
+        if (rutas.size > 1) h += '<a href="#" data-apagar-todas="1" class="mapared-rutas-enc__todas">Quitar todas</a>';
+        if (mensaje) h += `<div class="mapared-rutas-enc__msg" role="status" aria-live="polite">${esc(mensaje)}</div>`;
         cont.innerHTML = h;
     };
 
@@ -267,8 +337,10 @@ export function crearCapaRutasEncendidas(L, map, opciones) {
                     const a = e.target.closest("a");
                     if (!a || a.dataset.csv) return; // el CSV lo descarga el navegador
                     e.preventDefault();
-                    if (a.dataset.apagarTodas) apagarTodas();
-                    else if (a.dataset.apagar !== undefined) apagar(a.dataset.apagar);
+                    if (a.dataset.estado !== undefined) alternarEstado(a.dataset.estado);
+                    else if (a.dataset.apagarTodas) apagarTodas();
+                    else if (a.dataset.alternar !== undefined) alternar(a.dataset.alternar);
+                    else if (a.dataset.quitar !== undefined) quitar(a.dataset.quitar);
                     else if (a.dataset.centrar !== undefined) centrar(a.dataset.centrar);
                     else if (a.dataset.lista !== undefined) alternarLista(a.dataset.lista);
                     else if (a.dataset.cortes !== undefined) alternarCortes(a.dataset.cortes);
@@ -281,6 +353,13 @@ export function crearCapaRutasEncendidas(L, map, opciones) {
         control.addTo(map);
     };
 
+    // #3036 — todos los estados encendidos por defecto; apagar un chip esconde esos clientes de la capa Clientes.
+    const estadosOcultos = new Set();
+    const alternarEstado = (estado) => {
+        if (!estadosOcultos.delete(estado)) estadosOcultos.add(estado);
+        pintarPanel();
+        avisarElementos();
+    };
     const alternarLista = (elementId) => {
         const r = rutas.get(elementId);
         if (!r) return;
@@ -320,12 +399,13 @@ export function crearCapaRutasEncendidas(L, map, opciones) {
 
     // #2048 — qué elementos del árbol tocan las rutas encendidas y si alguna sigue sin respuesta.
     const avisarElementos = () => {
-        const todas = [...rutas.values()];
+        const todas = [...rutas.values()].filter((r) => !r.apagada); // #2882: las apagadas no cuentan ni filtran
         opciones.alCambiarElementos?.({
+            apagadas: contarRutas([...rutas.values()]).apagadas,
             claves: [...new Set(todas.flatMap((r) => clavesDeRuta(r.datos)))],
             puntos: Object.assign({}, ...todas.map((r) => puntosDeRuta(r.datos))),
             cargando: todas.some((r) => r.cargando),
-            clientes: Object.assign({}, ...todas.map((r) => clientesDeRuta(r.datos))),
+            clientes: Object.assign({}, ...todas.map((r) => clientesDeRuta(r.datos, estadosOcultos))),
             hayRutas: todas.some(rutaFiltraClientes),
             total: todas.length, // #2499: las rutas encendidas (lo que cuenta el panel), no los elementos que tocan
             puertos: new Set(todas.flatMap((r) => puertosDeRuta(r))),
@@ -420,9 +500,21 @@ export function crearCapaRutasEncendidas(L, map, opciones) {
                 }
                 halo.addTo(grupoCajas); r.marcas.push(halo);
             } else {
-                const m = L.circleMarker(pos, { radius: 5, color: r.color, weight: 2, fillColor: "#fff", fillOpacity: 1, interactive: false });
+                // #2685 — caja alcanzada por fusión en caja sin corte registrado: borde punteado (falta confirmarla)
+                const m = L.circleMarker(pos, { radius: 5, color: r.color, weight: 2, fillColor: "#fff", fillOpacity: 1, interactive: false, ...(c.inferida ? { dashArray: "2 2" } : {}) });
                 m.addTo(grupoCajas); r.marcas.push(m);
             }
+        });
+        // #3051 — drops caja→cliente con hormigas (estimados: línea recta punteada, borde blanco debajo).
+        const dd = dropsDeRuta(d);
+        dd.drops.forEach((x) => {
+            const base = { renderer, interactive: false };
+            const g = L.layerGroup([
+                L.polyline(x.coords, { ...base, color: "#ffffff", weight: 5, opacity: 0.9, className: "ruta-encendida-borde" }),
+                L.polyline(x.coords, { ...base, color: r.color, weight: 3, opacity: 1, lineCap: "butt", className: "ruta-encendida-drop" }),
+            ]);
+            g.addTo(grupoCajas); r.marcas.push(g);
+            todos.push(x.coords[1]);
         });
         // #2509 — cada corte es un icono chico (pin rojo con marca de corte, borde del color de su ruta), sin texto fijo:
         // el letrero sale al pasar el cursor o enfocarlo con Tab, y con clic / Enter / toque se queda abierto como popup.
@@ -454,19 +546,27 @@ export function crearCapaRutasEncendidas(L, map, opciones) {
     const encender = async (elementId, { centrarAlTerminar = false } = {}) => {
         const id = String(elementId);
         if (rutas.has(id)) {
-            // #2653 — ya encendida: se centra (si se pidió) y se dice, en vez de no hacer nada.
             const ya = rutas.get(id);
+            if (ya.apagada) return reactivar(ya, { centrarAlTerminar }); // #2882: vuelve a encenderse desde la lista
+            // #2653 — ya encendida: se centra (si se pidió) y se dice, en vez de no hacer nada.
             if (centrarAlTerminar && !ya.cargando) centrar(id);
             return resultadoDeRuta(ya, { ya: true });
         }
         const url = urlDeRuta(id);
         if (!url) return { estado: "sin_url", motivo: "Este elemento no tiene ruta que encender." };
-        if (rutas.size >= TOPE_RUTAS_FIJAS) { aviso?.(AVISO_TOPE); return { estado: "tope", motivo: AVISO_TOPE }; }
+        if (encendidasN() >= TOPE_RUTAS_FIJAS) { aviso?.(AVISO_TOPE); return { estado: "tope", motivo: AVISO_TOPE }; }
         montarPanel();
         const r = { id, etiqueta: etiquetaDeElemento(id), color: PALETA_RUTAS[usados++ % PALETA_RUTAS.length], cargando: true, lineas: [], marcas: [] };
         rutas.set(id, r);
+        mensaje = "";
         pintarPanel();
         avisarElementos();
+        return cargarRuta(r, url, centrarAlTerminar);
+    };
+
+    /** Pide los datos de la ruta (una sola vez), la dibuja y la deja lista en el panel. */
+    const cargarRuta = async (r, url, centrarAlTerminar) => {
+        const id = r.id;
         try {
             r.datos = (await axios.get(url)).data;
             r.etiqueta = etiquetaConDatos(id, r.datos);
@@ -475,7 +575,8 @@ export function crearCapaRutasEncendidas(L, map, opciones) {
             r.motivo = "No se pudo consultar la ruta.";
         }
         r.cargando = false;
-        if (!rutas.has(id)) return resultadoDeRuta(null); // la apagaron mientras cargaba
+        if (!rutas.has(id)) return resultadoDeRuta(null); // la quitaron mientras cargaba
+        if (r.apagada) { pintarPanel(); avisarElementos(); return resultadoDeRuta(r); } // la apagaron mientras cargaba: queda en la lista sin dibujarse
         if (r.datos && ((r.datos.tramos ?? []).length || (r.datos.cajas ?? []).length)) dibujar(r);
         else if (r.datos) { r.error = true; r.motivo = r.datos.motivo || "No hay camino dibujado para esta ruta."; aviso?.(r.motivo); }
         pintarPanel();
@@ -485,16 +586,68 @@ export function crearCapaRutasEncendidas(L, map, opciones) {
         return resultadoDeRuta(r);
     };
 
+    /** Quita la ruta por completo (de la lista, del mapa y de lo guardado). */
     const apagar = (elementId) => {
         const r = rutas.get(String(elementId));
         if (!r) return;
         quitarDibujo(r);
         rutas.delete(r.id);
+        persistirApagadas();
         pintarPanel();
         avisarElementos();
         opciones.alApagar?.(r.id);
     };
-    const apagarTodas = () => { [...rutas.keys()].forEach(apagar); usados = 0; };
+    // #2882 — apagar sin quitar: deja de dibujarse y de contar, pero conserva su fila y sus datos para volver a encenderla.
+    const apagarSuave = (r) => {
+        quitarDibujo(r);
+        r.apagada = true;
+        persistirApagadas();
+        opciones.alApagar?.(r.id); // sale de las listas guardadas de encendidas (insignia del site, filtros)
+    };
+    const reactivar = (r, { centrarAlTerminar = false } = {}) => {
+        r.apagada = false;
+        persistirApagadas();
+        const url = urlDeRuta(r.id);
+        if (!r.datos && url) { r.cargando = true; r.error = false; pintarPanel(); avisarElementos(); return cargarRuta(r, url, centrarAlTerminar); }
+        if (r.datos && ((r.datos.tramos ?? []).length || (r.datos.cajas ?? []).length)) dibujar(r);
+        pintarPanel();
+        avisarElementos();
+        if (centrarAlTerminar) centrar(r.id);
+        return Promise.resolve(resultadoDeRuta(r));
+    };
+    const alternar = (elementId) => {
+        const r = rutas.get(String(elementId));
+        if (!r) return;
+        if (r.apagada) {
+            if (encendidasN() >= TOPE_RUTAS_FIJAS) { aviso?.(AVISO_TOPE); return; }
+            mensaje = MENSAJES_RUTAS.encendida;
+            opciones.alEncenderDesdePanel?.(r.id);
+            reactivar(r);
+        } else {
+            mensaje = MENSAJES_RUTAS.apagada;
+            apagarSuave(r);
+            pintarPanel();
+            avisarElementos();
+        }
+    };
+    const quitar = (elementId) => {
+        mensaje = MENSAJES_RUTAS.quitada;
+        apagar(elementId);
+        // Con la lista vacía el aviso se queda unos segundos y luego el panel se oculta solo.
+        if (!rutas.size) setTimeout(() => { if (!rutas.size && control) { mensaje = ""; pintarPanel(); } }, 4000);
+    };
+    /** Al montar: las rutas que el usuario dejó apagadas siguen en la lista (sin pedir su detalle hasta encenderlas). */
+    const restaurarApagadas = (ids) => {
+        ids.forEach((id) => {
+            id = String(id);
+            if (rutas.has(id) || !urlDeRuta(id)) return;
+            montarPanel();
+            rutas.set(id, { id, etiqueta: etiquetaDeElemento(id), color: PALETA_RUTAS[usados++ % PALETA_RUTAS.length], apagada: true, cargando: false, lineas: [], marcas: [] });
+        });
+        pintarPanel();
+        avisarElementos();
+    };
+    const apagarTodas = () => { mensaje = MENSAJES_RUTAS.quitada; [...rutas.keys()].forEach(apagar); usados = 0; if (control) setTimeout(() => { if (!rutas.size && control) { mensaje = ""; pintarPanel(); } }, 4000); };
     const centrar = (elementId) => {
         const r = rutas.get(String(elementId));
         if (r?.bounds) map.fitBounds(r.bounds, { padding: [60, 60], maxZoom: 18 });
@@ -515,5 +668,5 @@ export function crearCapaRutasEncendidas(L, map, opciones) {
     };
     /** #2412 — ids de las rutas encendidas que pasan por un puerto (se hayan encendido desde la OLT o desde el cliente). */
     const duenasDelPuerto = (n) => [...rutas.values()].filter((r) => puertosDeRuta(r).includes(Number(n))).map((r) => r.id);
-    return { duenasDelPuerto, encender, apagar, apagarTodas, centrar, sincronizar, destruir, tiene: (i) => rutas.has(String(i)), total: () => rutas.size, repintarPanel: pintarPanel, revisarSinUbicacion };
+    return { duenasDelPuerto, encender, apagar, apagarTodas, alternar, quitar, restaurarApagadas, apagadasGuardadas: () => leerApagadas(almacenLocal(), usuarioId()), centrar, sincronizar, destruir, tiene: (i) => rutas.has(String(i)), total: () => encendidasN(), repintarPanel: pintarPanel, revisarSinUbicacion };
 }

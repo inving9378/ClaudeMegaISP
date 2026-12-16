@@ -143,7 +143,7 @@ class DevicesController extends Controller
     /** #2220 — tipo de conector elegido para el equipo completo (apc|upc); sin el campo no se toca ningún puerto. */
     private function pulidoPedido(Request $request): ?string
     {
-        return $request->validate(['tipo_conector' => 'nullable|in:' . implode(',', TipoConector::PULIDOS)])['tipo_conector'] ?? null;
+        return $request->validate(['tipo_conector' => 'nullable|in:' . implode(',', TipoConector::VALORES)])['tipo_conector'] ?? null;
     }
 
     private function aplicarPulido(MapaRedDevice $equipo, ?string $pulido): void
@@ -213,6 +213,11 @@ class DevicesController extends Controller
             'transceiver' => 'sometimes|nullable|in:vacio,dual,simple',
             'conector_forma' => 'sometimes|nullable|in:LC,SC',
             'pulido' => 'sometimes|nullable|in:UPC,APC',
+            // #2893 — diseñador de puertos (posición, etiqueta y tipo guardados por puerto).
+            'fila' => 'sometimes|nullable|integer|min:1|max:50',
+            'columna' => 'sometimes|nullable|integer|min:1|max:100',
+            'etiqueta' => 'sometimes|nullable|string|max:60',
+            'tipo_puerto' => 'sometimes|nullable|in:sfp,cobre,consola',
         ]);
         $object->fill($request->all());
         $object->save();

@@ -122,6 +122,8 @@
                     <DisposicionPuertosCampos v-if="currentObject" :key="currentObject.id ?? 'nuevo'" :datos="currentObject.data" :equipo="object" />
                     <!-- #1674: reconfigurar disposición (solo redibujar) de este equipo, con confirmación -->
                     <ReconfigurarDisposicion v-if="object && object.id" class="q-mt-md" :equipo-id="object.id" @cambio="refrescarClaves" />
+                    <!-- #2893: diseñador de puertos (reemplaza el panel SFP de #2846) (solo equipos ya guardados, que tienen puertos) -->
+                    <DisenadorPuertos v-if="object?.id" :ports="object.ports" :layer-id="object.layer_id ?? layer_id" />
                     <CampoTipoConector v-model="currentObject.tipo_conector" :equipo="object?.id ? object : null" solo-opticos />
                 </q-form>
             </q-card-section>
@@ -150,6 +152,7 @@ import CampoTipoConector from "./CampoTipoConector.vue";
 import { saveDevice } from "../../helper/devices-request";
 import ReconfigurarDisposicion from "../ReconfigurarDisposicion.vue";
 import DisposicionPuertosCampos from "./DisposicionPuertosCampos.vue";
+import DisenadorPuertos from "./DisenadorPuertos.vue";
 
 defineOptions({
     name: "FormSwitchComponent",

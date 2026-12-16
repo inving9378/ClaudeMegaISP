@@ -26,6 +26,15 @@
                         {{ port.client.client_id }}
                         <q-tooltip>Dirección drop: {{ direccionDe(port) }}</q-tooltip>
                     </div>
+                    <q-badge
+                        v-if="sinSplitter(port)"
+                        color="amber-8"
+                        text-color="black"
+                        class="q-mr-xs"
+                        data-sin-puerto-splitter
+                        label="Sin puerto de splitter"
+                        ><q-tooltip>Falta unir a este cliente a una salida de splitter.</q-tooltip></q-badge
+                    >
                     <q-btn
                         v-if="hasEdit"
                         round
@@ -126,7 +135,7 @@ import { addClientsToServiceBox } from "../../helper/request";
 import { useQuasar } from "../../../../../../../public/plugins/quasar/js/quasar.umd.prod";
 import { getLayerConfig } from "../../helper/layers-request";
 import { connections, devices } from "../../../../../composables/useMapConnections";
-import { MENSAJE_QUITAR_DROP, dropsOcupados, fusionDeCliente } from "../../helper/derivacionCaja";
+import { MENSAJE_QUITAR_DROP, dropsOcupados, fusionDeCliente, sinPuertoDeSplitter } from "../../helper/derivacionCaja";
 
 defineOptions({
     name: "DropOut",
@@ -151,6 +160,8 @@ const alFusionar = (port) => {
     const f = fusion(port);
     if (f.port && !f.texto) emits("toggle", f.port);
 };
+const sinSplitter = (port) =>
+    sinPuertoDeSplitter(port.client_id, { connections: connections.value, devices: devices.value });
 // #2324 — solo se arrastra el cliente con tarjeta en la caja y sin unión.
 const ligable = (port) => {
     if (!props.arrastrable || !props.hasEdit) return false;

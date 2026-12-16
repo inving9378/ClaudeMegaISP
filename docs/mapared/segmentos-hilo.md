@@ -24,3 +24,10 @@ Un hilo (`mapared_fibers`) no es un solo nodo: se parte en **segmentos** en cada
 6. Un cable sin ninguna entrada registrada y sin cortes se trata como un solo segmento (no hay con qué partirlo).
 
 La misma regla aplica al subir (`ponsDesdePuerto`, `ponsDesdeHilos`, `haciaCaja`).
+
+## Diagnóstico de uniones sin dato (#2056)
+`php artisan mapared:uniones-sin-dato [--csv=ruta] [--caja=id]` (solo lectura): causa y regla de completado por caja.
+Las reglas R1–R3 solo se simulan en memoria; cifras y propuesta en `docs/bitacora/2026-11-26-item-2056.md`.
+
+`php artisan mapared:completar-cortes-r3` (#2089) simula la regla R3; con `--aplicar --ids=` la escribe (solo dev) y con
+`--revertir=` borra exactamente esos ids. R2 espera la validación en campo (#2098).

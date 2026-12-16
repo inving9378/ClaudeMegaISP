@@ -27,7 +27,8 @@ export const puntosEncendidos = ref({});
 // #2152 — clientes pintables de las rutas encendidas (clave del árbol → posición) y si alguna filtra la capa.
 export const clientesEncendidos = ref({});
 export const hayRutasEncendidas = ref(false);
-export const totalRutasEncendidas = ref(0); // #2499: mismo número que el panel «Rutas encendidas»
+export const totalRutasEncendidas = ref(0); // #2499: las ENCENDIDAS del panel «Rutas encendidas» (#2882: sin contar las apagadas)
+export const totalRutasApagadas = ref(0); // #2882: apagadas que siguen en la lista del panel
 // #2412 — puertos por los que pasa alguna ruta encendida: el foco del cliente lo lee para saber si está encendido.
 export const puertosRutasMapa = ref(new Set());
 
@@ -36,13 +37,16 @@ export function montarRutasEncendidasMapa(L, map, { axios, aviso, oscuro }) {
     const puedeSinUbicacion = () => store.getters.hasPermission(PERMISO_SIN_UBICACION);
     const capa = crearCapaRutasEncendidas(L, map, {
         axios, aviso, oscuro, puedeSinUbicacion, coloresFibra: { colorPorNumero, resolverColor }, // #2366
-        alCambiarElementos: ({ claves, puntos, cargando, clientes, hayRutas, puertos, total }) => {
+        alCambiarElementos: ({ claves, puntos, cargando, clientes, hayRutas, puertos, total, apagadas }) => {
             totalRutasEncendidas.value = total ?? 0;
+            totalRutasApagadas.value = apagadas ?? 0;
             puertosRutasMapa.value = puertos; // #2412
             puntosEncendidos.value = puntos; rutasCargando.value = cargando; elementosEncendidos.value = claves;
             clientesEncendidos.value = clientes; hayRutasEncendidas.value = hayRutas;
         },
         alApagar: (id) => { quitarDeListas(almacen(), usuario(), id); quitarRutaFija(id); },
+        // #2882: «Encender» desde la lista del panel vuelve a guardar la ruta como encendida (persiste al recargar).
+        alEncenderDesdePanel: (id) => { guardarEnListaMapa(id); releerOtras(); },
     });
     const alCambiar = (ev) => {
         const { id, encendida } = ev.detail ?? {};
@@ -76,6 +80,7 @@ export function montarRutasEncendidasMapa(L, map, { axios, aviso, oscuro }) {
     const detenerPermiso = watch(puedeSinUbicacion, () => capa.revisarSinUbicacion()); // #2186
     const iniciales = new Set([...leerListasDelUsuario(almacen(), usuario()).flatMap((l) => l.ids), ...rutasFijas.value]);
     iniciales.forEach((id) => capa.encender(id));
+    capa.restaurarApagadas(capa.apagadasGuardadas().filter((id) => !iniciales.has(id))); // #2882
     rutasListas.value = true;
-    return { capa, destruir: () => { rutasListas.value = false; detenerOscuro(); detenerPermiso(); window.removeEventListener("mapared:ruta-fija", alCambiar); window.removeEventListener("mapared:ruta-encender", alEncender); window.removeEventListener("mapared:ruta-alternar", alAlternar); capa.destruir(); puertosRutasMapa.value = new Set(); elementosEncendidos.value = []; totalRutasEncendidas.value = 0; rutasCargando.value = false; clientesEncendidos.value = {}; hayRutasEncendidas.value = false; } };
+    return { capa, destruir: () => { rutasListas.value = false; detenerOscuro(); detenerPermiso(); window.removeEventListener("mapared:ruta-fija", alCambiar); window.removeEventListener("mapared:ruta-encender", alEncender); window.removeEventListener("mapared:ruta-alternar", alAlternar); capa.destruir(); puertosRutasMapa.value = new Set(); elementosEncendidos.value = []; totalRutasEncendidas.value = 0; totalRutasApagadas.value = 0; rutasCargando.value = false; clientesEncendidos.value = {}; hayRutasEncendidas.value = false; } };
 }

@@ -43,6 +43,11 @@ class MapaRedDevicePort extends Model
         // #2829 — SFP activos: forma (LC|SC) y pulido (UPC|APC); NULL = legacy.
         'conector_forma',
         'pulido',
+        // #2892 — posición guardada por puerto (NULL = calcular con la disposición del equipo).
+        'fila',
+        'columna',
+        'etiqueta',
+        'tipo_puerto',
     ];
 
     /**
@@ -53,9 +58,26 @@ class MapaRedDevicePort extends Model
      * `dbs` y el nombre del cliente no se copian: el Mapa de Red ya muestra la potencia
      * por su cuenta (ClientComponent → potencia).
      */
-    protected $appends = ['selected', 'model_type', 'element_id', 'device_type',
-        // #2830 — lectura del mapa: NULL sale como simple / SC / APC y la ocupación de hilos ya calculada.
-        'transceiver_modo', 'conector_forma_efectiva', 'pulido_efectivo', 'hilos_ocupados'];
+    protected $appends = ['selected', 'model_type', 'element_id', 'device_type'];
+
+    /**
+     * #2848 — lectura del mapa (#2830): NULL sale como simple / SC / APC y la ocupación de hilos ya
+     * calculada. Solo se serializan en puertos de equipos activos (los que dibujan el SFP y su leyenda);
+     * en pasivos (ODF, caja…) no se calculan ni viajan. La regla de legado vive solo en los accessors.
+     */
+    public const CAMPOS_SFP = ['transceiver_modo', 'conector_forma_efectiva', 'pulido_efectivo', 'hilos_ocupados',
+        'fila_efectiva', 'columna_efectiva', 'etiqueta_efectiva', 'tipo_puerto_efectivo'];
+
+    public const EQUIPOS_ACTIVOS = ['switch', 'router', 'olt'];
+
+    protected function getArrayableAppends()
+    {
+        $appends = parent::getArrayableAppends();
+
+        return in_array($this->device?->type, self::EQUIPOS_ACTIVOS, true)
+            ? array_merge($appends, self::CAMPOS_SFP)
+            : $appends;
+    }
 
     /**
      * El equipo se carga para calcular lo de arriba, pero no se manda en el JSON: la pantalla
@@ -100,6 +122,48 @@ class MapaRedDevicePort extends Model
     public function hilosOcupados(): int
     {
         return ['dual' => 2, 'simple' => 1, 'vacio' => 0][$this->transceiver_modo];
+    }
+
+    public const TIPOS_PUERTO = ['sfp', 'cobre', 'consola'];
+
+    /** #2892 — posición de respaldo (fila, columna) con la disposición actual del equipo; el número sale del nombre. */
+    private function posicionDeRespaldo(): array
+    {
+        $numero = (int) $this->name;
+        $data = is_array($this->device?->data) ? $this->device->data : [];
+        $total = max((int) ($data['ports'] ?? 0), $numero);
+        if ($numero < 1) {
+            return ['fila' => 1, 'columna' => 1];
+        }
+        $pos = \App\Modules\Addons\MapaRed\Support\DisposicionRack::posicionesPuertos($total, $data['disposicion'] ?? null)['posiciones'][$numero - 1];
+
+        return ['fila' => $pos['fila'], 'columna' => $pos['columna']];
+    }
+
+    public function getFilaEfectivaAttribute(): int
+    {
+        return $this->fila !== null ? (int) $this->fila : $this->posicionDeRespaldo()['fila'];
+    }
+
+    public function getColumnaEfectivaAttribute(): int
+    {
+        return $this->columna !== null ? (int) $this->columna : $this->posicionDeRespaldo()['columna'];
+    }
+
+    /** Sin etiqueta guardada = el nombre actual. */
+    public function getEtiquetaEfectivaAttribute(): string
+    {
+        $e = trim((string) $this->etiqueta);
+
+        return $e !== '' ? $e : (string) $this->name;
+    }
+
+    /** Sin tipo guardado = sfp (los equipos activos hoy solo dibujan SFP). */
+    public function getTipoPuertoEfectivoAttribute(): string
+    {
+        $t = strtolower((string) $this->tipo_puerto);
+
+        return in_array($t, self::TIPOS_PUERTO, true) ? $t : 'sfp';
     }
 
     public function getHilosOcupadosAttribute(): int

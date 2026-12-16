@@ -1,7 +1,7 @@
 <template>
     <!-- #2305 — pestaña «Información» de caja de empalme y caja de servicio: la misma estructura que la del site. -->
     <div class="si-pagina si-pagina--dialogo" v-if="f">
-        <div class="si-columnas">
+        <div class="si-columnas" :class="{ 'si-columnas--caja': esServicio }">
             <div class="si-principal">
                 <!-- 1. Identidad -->
                 <q-card flat bordered class="si-identidad">
@@ -83,7 +83,12 @@
                         <div class="si-titulo">Lo conectado</div>
                         <div class="si-conectado" v-for="c in conectado" :key="c.etiqueta">
                             <span>{{ c.etiqueta }}</span>
-                            <strong>{{ c.valor }}</strong>
+                            <strong :class="{ 'si-alerta': c.alerta }"
+                                >{{ c.valor }}<q-tooltip v-if="c.ayuda">{{ c.ayuda }}</q-tooltip></strong
+                            >
+                        </div>
+                        <div class="si-detalle" v-for="c in conectado.filter((x) => x.detalle)" :key="`d-${c.etiqueta}`">
+                            {{ c.detalle }}
                         </div>
                     </q-card-section>
                 </q-card>
@@ -95,8 +100,8 @@
                     <q-card-section class="q-pb-none"><div class="si-titulo">Vista previa del mapa</div></q-card-section>
                     <mapa-punto :lat="punto.lat" :lng="punto.lng" />
                 </q-card>
-                <!-- Hueco para la ficha (siguiente fase de #2808) -->
-                <div class="si-hueco-ficha"></div>
+                <!-- #2860 — ficha «Potencia de la caja» (solo caja de servicio) -->
+                <ficha-potencia-caja v-if="esServicio" class="q-mt-md" :caja-id="object?.id" />
             </div>
         </div>
 
@@ -111,6 +116,7 @@ import AparienciaMapa from "../formulario/AparienciaMapa.vue";
 import CajaNomenclatura from "./CajaNomenclatura.vue";
 import BarraGuardar from "../formulario/BarraGuardar.vue";
 import MapaPunto from "../formulario/MapaPunto.vue";
+import FichaPotenciaCaja from "../caja-servicio/FichaPotenciaCaja.vue";
 import { COLORES_FONDO_CAJA } from "../formulario/muestras";
 import { cambiosDeCaja, cambiosLocales, fichaDeCaja, fotoDeCaja, puntoDeCaja, resumenConectado } from "../../helper/cajaFormulario";
 import { estiloMarcadorCaja, tipoDeCaja } from "../../helper/cajaServicio";
@@ -127,6 +133,7 @@ const props = defineProps({
 });
 const emits = defineEmits(["updated", "cerrar"]);
 
+const esServicio = computed(() => props.object?.dialog === "service_box");
 const f = ref(null);
 const original = ref("");
 const form = ref(null);
@@ -282,9 +289,14 @@ onBeforeUnmount(() => {
 
 <style src="../formulario/formulario.css"></style>
 <style scoped>
+/* #2860 — caja de servicio: dos columnas de ancho parecido; se apilan en angosto. Clase propia, no toca site ni caja de empalme. */
+.si-pagina .si-columnas--caja .si-principal { flex: 1 1 360px; }
+.si-pagina .si-columnas--caja .si-lateral { flex: 1 1 360px; }
 /* Sin .row/.col (Bootstrap estira a los hijos de Quasar). */
 .si-campos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 16px; row-gap: 4px; align-items: start; }
 .si-campos__todo { grid-column: 1 / -1; }
+.si-alerta { background: #ffb300; color: #000; border-radius: 4px; padding: 0 6px; }
+.si-detalle { font-size: 12px; color: #6b6b6b; word-break: break-word; }
 .si-conectado { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; }
 @media (max-width: 700px) {
     .si-campos { grid-template-columns: minmax(0, 1fr); }

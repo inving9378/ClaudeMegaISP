@@ -186,8 +186,9 @@ export const hilosASplitter = (devices, routes, connections) => {
 /**
  * Líneas de los puertos de las tarjetas visibles, con la misma forma que `lineas` de banderasCaja (rombo con calidad,
  * editar y eliminar). El extremo del cable cae en lo más hondo desplegado. Las ocultas con el ojo no se dibujan.
+ * #2665: `potenciaDe(port)` da la lectura del cliente (la misma lista del encabezado); sin ella, la del puerto.
  */
-export const lineasSplitter = (tarjetas, routes, connections, abiertas = [], umbrales = UMBRALES_DB) => {
+export const lineasSplitter = (tarjetas, routes, connections, abiertas = [], umbrales = UMBRALES_DB, potenciaDe = (port) => port?.potencia ?? null) => {
     const indice = indiceCables(routes);
     const abierta = new Set(abiertas);
     const enPantalla = new Map();
@@ -224,7 +225,7 @@ export const lineasSplitter = (tarjetas, routes, connections, abiertas = [], umb
             const h = c[`${otro}_type`] === modelo ? null : indice.hilos.get(`${c[`${otro}_route_id`]}:${c[`${otro}_id`]}`);
             salida = { extremo: lado === "from" ? "a" : "b", cola: enPantalla.get(c[`${lado}_id`]).cola, hilo: h ? Number(h.fibra.number) : null };
             const cliente = c[`${otro}_type`] === modelo ? clientes.get(c[`${otro}_id`]) : null;
-            if (cliente) salida.cliente = { nivel: nivelPotencia(cliente.port.potencia?.actual_dbm) };
+            if (cliente) salida.cliente = { nivel: nivelPotencia(potenciaDe(cliente.port)?.actual_dbm) };
         }
         return [{
             clave: `p>${c.id}`,

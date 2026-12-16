@@ -3491,6 +3491,14 @@ return [
     'mapa_red.caja.confirmar_paso_red' => [
         '/mapa-red/api/change-classification/paso-red',
     ],
+    // #3024 — permisos de la potencia de la caja (actualizar en vivo / capturar antes-después); las rutas llegan en la fase siguiente.
+    'mapa_red.caja.potencia.actualizar' => [
+        '/mapa-red/api/cajas/{id}/potencia/actualizar',
+    ],
+    'mapa_red.caja.potencia.capturar' => [
+        '/mapa-red/api/cajas/{id}/potencia/capturas',
+        '/mapa-red/api/cajas/{id}/potencia/capturas/estado/{token}', // #3025 seguimiento de la lectura en cola
+    ],
     'mapa_red.caja.editar' => [
         '/mapa-red/api/cajas/{id}/acciones/ficha-editar',
     ],

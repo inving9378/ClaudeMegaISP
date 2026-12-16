@@ -131,7 +131,7 @@ const transceiver = ref("");
 const sinHueco = ref(false);
 const sugeridos = ref([]);
 
-const ETIQUETAS = { sc_apc: "SC/APC", sc_upc: "SC/UPC", lc_apc: "LC/APC", lc_upc: "LC/UPC" };
+const ETIQUETAS = { sc_apc: "SC/APC", sc_upc: "SC/UPC", lc_apc: "LC/APC", lc_upc: "LC/UPC", sc_apc_dual: "SC/APC Dual", sc_upc_dual: "SC/UPC Dual", lc_apc_dual: "LC/APC Dual", lc_upc_dual: "LC/UPC Dual" };
 const etiquetaConector = (c) => ETIQUETAS[c] || c || "—";
 const anchoSvg = 300;
 const altoSvg = 40;

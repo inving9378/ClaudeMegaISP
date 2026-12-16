@@ -31,7 +31,8 @@ async function caso({ resultado, falloUpdate = false, falloRed = false }) {
         getLayerConfig: async () => { if (falloRed) throw new Error("red"); return resultado; },
         update: async () => { if (falloUpdate) throw new Error("dibujo"); },
         nextTick: async () => {},
-        separarEncimados: () => {},
+        // #3000: el borde del cuarto envuelve la fila de racks (antes: separarEncimados).
+        ajustarCuartoADibujo: () => {},
         // #2050: indicador propio del lienzo y líneas bajo demanda.
         cargandoEstructura: { value: false },
         lienzoMontado: { value: true },

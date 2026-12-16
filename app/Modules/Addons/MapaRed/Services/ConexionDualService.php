@@ -77,6 +77,69 @@ class ConexionDualService
         });
     }
 
+    /**
+     * #3057 — conecta UN solo lado (A o B) de un puerto dual a un puerto libre de ODF, independiente del otro lado.
+     * Decisión de esquema: sin migración; el lado ya vive en `data.dual.lado` (mismo contrato que `conectar`),
+     * y el `par` se reutiliza si el otro lado ya está conectado.
+     *
+     * @throws ValidationException
+     */
+    public function conectarLado(int $layerId, int $puertoId, int $odfId, string $lado): MapaRedDevicePortConnection
+    {
+        if (! in_array($lado, ['A', 'B'], true)) {
+            $this->falla('El lado debe ser A o B.');
+        }
+        if ($puertoId === $odfId) {
+            $this->falla('El puerto de ODF debe ser distinto al del equipo.');
+        }
+
+        return DB::transaction(function () use ($layerId, $puertoId, $odfId, $lado) {
+            $ids = [$puertoId, $odfId];
+            sort($ids);
+            $puertos = MapaRedDevicePort::whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            if ($puertos->count() !== 2) {
+                $this->falla('Alguno de los puertos no existe.');
+            }
+            $equipo = $puertos[$puertoId];
+            $odf = $puertos[$odfId];
+            if ($equipo->transceiver_modo !== 'dual') {
+                $this->falla('El puerto no tiene un transceiver dual: conéctalo con una sola línea.');
+            }
+            $esPuerto = fn ($c, $id) => ($c->from_id === $id && $c->from_type === MapaRedDevicePort::class)
+                || ($c->to_id === $id && $c->to_type === MapaRedDevicePort::class);
+            $conexiones = MapaRedDevicePortConnection::where(function ($q) use ($ids) {
+                $q->where(fn ($w) => $w->where('from_type', MapaRedDevicePort::class)->whereIn('from_id', $ids))
+                    ->orWhere(fn ($w) => $w->where('to_type', MapaRedDevicePort::class)->whereIn('to_id', $ids));
+            })->get();
+            if ($conexiones->contains(fn ($c) => $esPuerto($c, $odfId))) {
+                $this->falla("El puerto {$odf->name} del ODF ya está ocupado.");
+            }
+            $delEquipo = $conexiones->filter(fn ($c) => $esPuerto($c, $puertoId));
+            if ($delEquipo->contains(fn ($c) => ($c->data['dual']['lado'] ?? null) === $lado)) {
+                $this->falla("El lado {$lado} del puerto ya tiene una conexión.");
+            }
+            if ($delEquipo->contains(fn ($c) => ! isset($c->data['dual']['lado']))) {
+                $this->falla('El puerto ya tiene una conexión simple.');
+            }
+            $par = $delEquipo->first()->data['dual']['par'] ?? (string) \Illuminate\Support\Str::uuid();
+            $conector = fn (MapaRedDevicePort $p) => $p->conector_forma_efectiva . '/' . $p->pulido_efectivo;
+
+            return MapaRedDevicePortConnection::forceCreate([
+                'layer_id' => $layerId,
+                'from_type' => MapaRedDevicePort::class,
+                'from_id' => $puertoId,
+                'to_type' => MapaRedDevicePort::class,
+                'to_id' => $odfId,
+                'from_element' => $equipo->element_id,
+                'to_element' => $odf->element_id,
+                'color' => self::COLOR_PULIDO[$odf->pulido_efectivo],
+                'conector_a' => $conector($equipo),
+                'conector_b' => $conector($odf),
+                'data' => ['dual' => ['par' => $par, 'lado' => $lado]],
+            ]);
+        });
+    }
+
     private function falla(string $mensaje): never
     {
         throw ValidationException::withMessages(['puerto' => $mensaje]);

@@ -39,10 +39,9 @@
                     <div class="mr-acerca__panel" :class="{ 'mr-acerca__panel--atras': cara === 'atras' }">
                         <div v-if="!enRack" class="mr-acerca__titulo">{{ datos.equipo.name }} <small>{{ datos.equipo.type }}</small></div>
                         <div v-if="cara === 'atras' && datos.modelo?.imagen_trasera" class="mr-acerca__trasera" :style="{ backgroundImage: `url(${datos.modelo.imagen_trasera})` }">
-                            <span v-for="p in puertosCara" :key="p.id" class="mr-acerca__puerto-abs" :style="{ left: (p.pos_x ?? 0) + '%', top: (p.pos_y ?? 0) + '%' }" @click.stop="tocarPuerto(p)">
+                            <span v-for="p in puertosCara" :key="p.id" class="mr-acerca__puerto-abs" :class="{ 'mr-acerca__puerto--encendido': puertoEncendido(p.id) }" :style="{ left: (p.pos_x ?? 0) + '%', top: (p.pos_y ?? 0) + '%' }" @click.stop="tocarPuerto(p, $event)">
                                 <span class="mr-acerca__boca" :style="bocaEstilo(p)"></span>
                                 <span v-if="hilosDePuerto(p.id).length" class="mr-acerca__conectado" :style="{ background: hilosDePuerto(p.id)[0].hex }" :title="origenDe(p)"></span>
-                                <button type="button" class="mr-acerca__lampara" :class="{ 'mr-acerca__lampara--on': puertoEncendido(p.id) }" :style="{ '--mr-ruta-ambar': colorRuta(conectorDePuerto(p.id)) }" :title="TITULO_PUNTO" :aria-label="etiquetaPunto(puertoEncendido(p.id))" :aria-pressed="puertoEncendido(p.id) ? 'true' : 'false'" v-on="eventosPunto(elementoDe(p))"></button>
                             </span>
                         </div>
                         <div v-else-if="cara === 'atras' && !puertosCara.length" class="mr-acerca__nota">Este equipo no tiene puertos ni imagen en su vista posterior.</div>
@@ -50,10 +49,9 @@
                             <div v-for="g in grupos" :key="g.titulo" class="mr-acerca__grupo">
                                 <div class="mr-acerca__rotulo" v-if="g.titulo">{{ g.titulo }}</div>
                                 <div class="mr-acerca__fila" :style="{ gridTemplateColumns: `repeat(${g.porFila}, 34px)` }">
-                                    <div v-for="(p, i) in g.puertos" :key="p.id" class="mr-acerca__puerto" :style="estiloLugar(g, p, i)" :class="{ 'mr-acerca__puerto--sel': seleccionado?.id === p.id, 'mr-acerca__puerto--ocupado': hilosDePuerto(p.id).length, 'mr-acerca__puerto--resaltado': puertoResaltado(p.id), 'mr-acerca__puerto--cero': esOlt && esPuertoCero(p), 'mr-acerca__puerto--primero': lugar.get(p.id)?.numero === 1 }" @click.stop="tocarPuerto(p)" @mouseenter="tip = p" @mouseleave="tip = null">
+                                    <div v-for="(p, i) in g.puertos" :key="p.id" class="mr-acerca__puerto" :style="estiloLugar(g, p, i)" :class="{ 'mr-acerca__puerto--sel': seleccionado?.id === p.id, 'mr-acerca__puerto--encendido': puertoEncendido(p.id), 'mr-acerca__puerto--ocupado': hilosDePuerto(p.id).length, 'mr-acerca__puerto--resaltado': puertoResaltado(p.id), 'mr-acerca__puerto--cero': esOlt && esPuertoCero(p), 'mr-acerca__puerto--primero': lugar.get(p.id)?.numero === 1 }" @click.stop="tocarPuerto(p, $event)" @mouseenter="tip = p" @mouseleave="tip = null">
                                         <i class="mr-acerca__led" :class="{ on: p.connected }"></i>
                                         <!-- #2053: control de la ruta (mismo que en la placa del rack); el clic no selecciona el puerto -->
-                                        <button type="button" class="mr-acerca__lampara" :class="{ 'mr-acerca__lampara--on': puertoEncendido(p.id) }" :style="{ '--mr-ruta-ambar': colorRuta(conectorDePuerto(p.id)) }" :title="TITULO_PUNTO" :aria-label="etiquetaPunto(puertoEncendido(p.id))" :aria-pressed="puertoEncendido(p.id) ? 'true' : 'false'" v-on="eventosPunto(elementoDe(p))"></button>
                                         <span class="mr-acerca__boca" :style="bocaEstilo(p)"></span>
                                         <span class="mr-acerca__num">{{ etiquetaDe(p) }}</span>
                                         <!-- #2158: punto del color del hilo conectado -->
@@ -184,9 +182,8 @@ import { colorConector, conLargoDeTrazo, formaConector, gruposDePuertos, nombreC
 import { connections } from "../../../../../composables/useMapConnections";
 import { pulidoDePuerto } from "../../helper/tipoConector";
 import { colorHiloBuffer, cuadriculaDe, espejarFilas, esPuertoCero, columnaUltimaFila, ordenarPorNumero, puertosConDisposicion, tarjetasDeOlt, textoHilo } from "../../helper/placaRack";
-import { puertoEncendido, eventosPunto, conectorDePuerto, alternarRutaDePuerto } from "../../../../../composables/useRutasFijas";
-import { colorRuta } from "../../helper/trazoSite";
-import { etiquetaPunto, TITULO_PUNTO } from "../../helper/rutasFijas";
+import { puertoEncendido, alternarRutaDePuerto } from "../../../../../composables/useRutasFijas";
+import { AVISO_DOBLE_CLIC, crearDetectorDobleClic, tocaAvisar } from "../../helper/dobleClicPuerto";
 import { hilosDePuerto, puertoResaltado } from "../../../../../composables/useHilosPuerto";
 import { hilosDesconectables, textoHiloPuerto } from "../../helper/hilosPuerto";
 import { colorPorNumero, coloresFibra } from "../../../../../helpers/coloresFibra";
@@ -334,10 +331,15 @@ const estiloLugar = (g, p, i) => {
 };
 const colorHilo = (n) => colorPorNumero(n).hex;
 
-// #2221 — en el rack, clic en un puerto lo elige y enciende su ruta (otro clic la apaga) con el motor de siempre.
-const tocarPuerto = (p) => {
+// #3042 — doble clic en cualquier parte del puerto enciende/apaga su ruta (ya sin botoncito); un clic solo lo elige.
+const dobleClic = crearDetectorDobleClic();
+const tocarPuerto = (p, ev) => {
+    if (props.enRack && ev && dobleClic(ev, p.id)) {
+        alternarRutaDePuerto(`puerto-${p.id}`);
+        if (tocaAvisar(window.localStorage)) message(AVISO_DOBLE_CLIC, "info");
+        return;
+    }
     seleccionado.value = p;
-    if (props.enRack) alternarRutaDePuerto(`puerto-${p.id}`);
 };
 const etiquetaDePuerto = (id) => etiquetaDe((datos.value?.puertos ?? []).find((p) => p.id === id)) || "—";
 const soloConHilo = computed(() =>
@@ -349,7 +351,7 @@ const materialResumido = computed(() => {
     return [...m.lineas.map((l) => `${l.concepto}: ${l.cantidad}`), `Latiguillos: ${m.metros} m`, `Total con precio: $${m.total}`].join(" · ");
 });
 
-const CONECTORES = [{ label: "SC/APC", value: "sc_apc" }, { label: "SC/UPC", value: "sc_upc" }, { label: "LC/APC", value: "lc_apc" }, { label: "LC/UPC", value: "lc_upc" }];
+const CONECTORES = [{ label: "SC/APC", value: "sc_apc" }, { label: "SC/UPC", value: "sc_upc" }, { label: "LC/APC", value: "lc_apc" }, { label: "LC/UPC", value: "lc_upc" }, { label: "SC/APC Dual", value: "sc_apc_dual" }, { label: "SC/UPC Dual", value: "sc_upc_dual" }, { label: "LC/APC Dual", value: "lc_apc_dual" }, { label: "LC/UPC Dual", value: "lc_upc_dual" }];
 const editando = ref(false);
 const guardando = ref(false);
 const formPuerto = ref({ conector_tipo: null, transceiver: "", vista: "frente" });
@@ -513,14 +515,12 @@ onMounted(async () => {
 .mr-acerca__titulo small { opacity: .6; margin-left: 6px; }
 .mr-acerca__rotulo { font-size: 11px; letter-spacing: .08em; color: var(--mn-200); margin: 6px 0 4px; }
 .mr-acerca__fila { display: grid; gap: 8px; }
+.mr-acerca__puerto--encendido { outline: 2px solid #ff9800; outline-offset: 1px; border-radius: 4px; box-shadow: 0 0 8px 3px rgba(255, 152, 0, 0.55); }
+.mr-acerca__puerto, .mr-acerca__puerto-abs { touch-action: manipulation; user-select: none; }
 .mr-acerca__puerto { position: relative; display: flex; flex-direction: column; align-items: center; cursor: pointer; padding-bottom: 40px; }
 /* #1614: el puerto 0 de cada tarjeta de una OLT lleva una marca distinta. */
 .mr-acerca__puerto--cero::before { content: ""; position: absolute; left: 2px; top: 2px; width: 0; height: 0; border-left: 7px solid #ffb300; border-bottom: 7px solid transparent; pointer-events: none; }
 .mr-acerca__puerto--sel .mr-acerca__boca { box-shadow: 0 0 0 3px var(--mn-principal); }
-.mr-acerca__lampara { position: absolute; top: 0; right: -2px; width: 9px; height: 9px; padding: 0; border-radius: 50%; border: 1px solid #11141f; background: #9e9e9e; cursor: pointer; z-index: 1; }
-.mr-acerca__lampara::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; }
-.mr-acerca__lampara--on { background: var(--mr-ruta-ambar, #ffb300); box-shadow: 0 0 5px 2px var(--mr-ruta-ambar, #ffb300); }
-.mr-acerca__lampara:focus-visible { outline: 2px solid #90caf9; outline-offset: 1px; }
 .mr-acerca__led { width: 6px; height: 6px; border-radius: 50%; background: #555; margin-bottom: 3px; }
 .mr-acerca__led.on { background: #22e06b; }
 .mr-acerca__boca { background: #0e1018; border-radius: 3px; display: block; }

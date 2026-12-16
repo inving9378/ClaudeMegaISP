@@ -102,6 +102,7 @@ class Kernel extends ConsoleKernel
         $schedule->command('backups:purge-test --force')->dailyAt('02:20')->withoutOverlapping();
         // Item #1270 (MR-33): historial diario de potencia por caja (Mapa de Red).
         $schedule->command('mapared:potencia-capturar')->dailyAt('04:30')->withoutOverlapping();
+        $schedule->command('mapared:potencia-historial-capturar --aplicar')->cron('30 5 1 1,4,7,10 *')->withoutOverlapping(); // #2874: una vez por trimestre
         $schedule->command('crme:propuestas-vencer')->dailyAt('01:10')->withoutOverlapping();
 
         // #1154 (Fase 1b de #576) — modo APRENDER MAC PPPoE: radacct + caller-id de /ppp/active.

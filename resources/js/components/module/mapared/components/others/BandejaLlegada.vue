@@ -2,7 +2,13 @@
     <!-- #2164/#2218: columna fija «Bandeja de llegada» (vista Atrás): hilo por hilo (arrastrar o tocar) o un buffer por fila. -->
     <Teleport to="body">
         <!-- #2218: líneas hilo → puerto. Borde = color del conector (verde APC, azul UPC); centro = color del hilo. -->
-        <svg v-if="!plegada && lineas.length" class="mr-bll-lineas" :style="{ clipPath: recorte }" aria-hidden="true">
+        <svg v-if="!plegada && (lineas.length || trazoCable)" class="mr-bll-lineas" :style="{ clipPath: recorte }" aria-hidden="true">
+            <!-- #3040: cable que baja del ducto a la bandeja; con ruta encendida lleva hormigas. -->
+            <g v-if="trazoCable" data-cable-bandeja :class="{ 'mr-bll-lineas__on': cableEncendido }">
+                <path :d="trazoCable.d" class="mr-bll-lineas__cable-borde" />
+                <path :d="trazoCable.d" class="mr-bll-lineas__cable" />
+                <path v-if="cableEncendido" :d="trazoCable.d" class="mr-bll-lineas__hormigas" />
+            </g>
             <g v-for="l in lineas" :key="l.clave" :data-linea-bandeja="l.clave" :class="{ 'mr-bll-lineas__on': l.puertos.some(puertoEncendido) }">
                 <path :d="l.d" class="mr-bll-lineas__borde" :style="{ stroke: colorDe(l.puertos[0]) }" />
                 <path :d="l.d" class="mr-bll-lineas__hilo" :style="{ stroke: l.hex }" />
@@ -124,7 +130,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { conectarTrasero, desasignarHilos, getHilosCable, getLineasDucto, guardarFusionHilo } from "../../helper/layers-request";
-import { FUSION_MAX_DB, buffersDeBandeja, cableDeBandeja, filasLibres, lineasDeBandeja, colocarEnFila, conFusion, colocarEnPuerto, filasDeTraseros, leerFusion, lugaresDeFilas, pendientesDeLote, posicionBandeja, sumaFusiones, textoPuerto, textoSumaFusiones, tituloHilos } from "../../helper/bandejaLlegada";
+import { FUSION_MAX_DB, buffersDeBandeja, cableDeBandeja, filasLibres, lineasDeBandeja, trazoCableABandeja, colocarEnFila, conFusion, colocarEnPuerto, filasDeTraseros, leerFusion, lugaresDeFilas, pendientesDeLote, posicionBandeja, sumaFusiones, textoPuerto, textoSumaFusiones, tituloHilos } from "../../helper/bandejaLlegada";
 import { calidadEmpalme } from "../../helper/banderasCaja";
 import { colorPorNumero } from "../../../../../helpers/coloresFibra";
 import { conectorDePuerto, puertoEncendido } from "../../../../../composables/useRutasFijas";
@@ -445,6 +451,8 @@ const ubicarFilas = () => {
 // ── #2218: líneas hilo → puerto ─────────────────────────────────────────────────────────────
 const lineas = shallowRef([]);
 const recorte = ref("none");
+const trazoCable = shallowRef(null); // #3040
+const cableEncendido = computed(() => (buffers.value ?? []).some((b) => b.hilos.some((h) => h.puerto_id && puertoEncendido(h.puerto_id))));
 const seccion = ref(null);
 const colorDe = (puertoId) => colorRuta(conectorDePuerto(puertoId));
 // #2626: `ubicar` pasa la caja del equipo que ya midió en el cuadro (el lugar de la bandeja no la cambia).
@@ -452,7 +460,7 @@ const ubicarLineas = (eqDelCuadro = null) => {
     const equipo = document.querySelector(`[data-mr-equipo="${props.equipoId}"]`);
     const lienzo = equipo?.closest(".map-workspace-container");
     const panel = seccion.value;
-    if (!lienzo || !panel || !buffers.value || plegada.value) return (lineas.value = []);
+    if (!lienzo || !panel || !buffers.value || plegada.value) return ((lineas.value = []), (trazoCable.value = null));
     const cajas = (nodos, id) => Object.fromEntries([...nodos].map((n) => [id(n), n.getBoundingClientRect()]).filter(([, c]) => c.width));
     const ids = new Set(buffers.value.flatMap((b) => b.hilos).map((h) => h.puerto_id).filter(Boolean));
     const eq = eqDelCuadro ?? equipo.getBoundingClientRect();
@@ -472,6 +480,9 @@ const ubicarLineas = (eqDelCuadro = null) => {
         ...cajasDelPanel(panel, enGesto(lienzo), cajas),
         equipo: eq,
     });
+    // #3040: línea visible del cable en el ducto (la segunda del grupo; la primera es la zona de toque transparente).
+    const lc = cable.value ? [...document.querySelectorAll(`[data-cable="${cable.value.cable_id}"] line`)].find((n) => n.getAttribute("stroke") !== "transparent") : null;
+    trazoCable.value = trazoCableABandeja(lc?.getBoundingClientRect(), panel.querySelector(".mr-bll__cab")?.getBoundingClientRect());
     // No se dibuja encima de la cabecera ni de la barra de herramientas del diálogo.
     const arriba = fotoPanel && enGesto(lienzo) ? fotoPanel.arriba
         : (lienzo.closest(".q-layout")?.querySelector(".q-header")?.getBoundingClientRect().bottom ?? 0);
@@ -589,6 +600,8 @@ defineExpose({ tocarPuerto, releer });
 .mr-bll-lineas path { fill: none; stroke-linejoin: round; }
 .mr-bll-lineas__borde { stroke-width: 4; opacity: 0.75; }
 .mr-bll-lineas__hilo { stroke-width: 1.8; }
+.mr-bll-lineas__cable-borde { stroke: #1e88e5; stroke-width: 5; opacity: 0.35; }
+.mr-bll-lineas__cable { stroke: #1e88e5; stroke-width: 2.5; }
 .mr-bll-lineas__on .mr-bll-lineas__borde { stroke-width: 7; opacity: 1; }
 .mr-bll-lineas__hormigas { stroke: #111; stroke-width: 2; stroke-dasharray: 6 10; animation: mr-hormigas 0.8s linear infinite; }
 [data-layout-mode="dark"] .mr-bll-lineas__hormigas { stroke: #fff; }

@@ -147,6 +147,43 @@ export const resolverPosicion = (cajas, clave, { pasillo = 80, margen = 10, min 
     return { ...validos[0], ajustada: true };
 };
 
+/**
+ * #3000 (decisión de Irving, 14-dic: «racks legibles sin límite»): los racks del site van en una sola fila, en el
+ * orden de la lista, todos con el mismo ancho legible y la misma separación (el pasillo). Solo es la vista: no se
+ * guarda ni depende del ancho del cuarto. Devuelve la x de cada rack.
+ * @returns {number[]}
+ */
+export const filaDeRacks = (n, { ancho, pasillo = 80, min = 20 } = {}) =>
+    Array.from({ length: Math.max(0, n) }, (_, i) => min + i * (ancho + pasillo));
+
+/**
+ * #3000 (punto 6: «mantener el orden actual»): orden de la fila. La primera vez es el que se ve hoy, de izquierda a
+ * derecha (y de arriba abajo) por la posición guardada; después se conserva y un rack nuevo va al final. Ids.
+ * @param {Array<{id:number, x:number, y:number}>} racks
+ * @param {number[]} previo
+ * @returns {number[]}
+ */
+export const ordenDeFila = (racks, previo = []) => {
+    const vivos = new Set(racks.map((r) => r.id));
+    const orden = previo.filter((id) => vivos.has(id));
+    const nuevos = racks.filter((r) => !orden.includes(r.id));
+    if (!orden.length) nuevos.sort((a, b) => (Number(a.x) || 0) - (Number(b.x) || 0) || (Number(a.y) || 0) - (Number(b.y) || 0));
+    return [...orden, ...nuevos.map((r) => r.id)];
+};
+
+/**
+ * #3000: el borde del cuarto crece para envolver a todos los racks (ancho = el último rack + margen; alto = el rack
+ * más alto + margen), con un mínimo. Sin racks: null (se queda el tamaño guardado). Los metros del cuarto no cambian.
+ * @param {Array<{x:number, y:number, ancho:number, alto:number}>} racks
+ * @returns {{ancho:number, alto:number} | null}
+ */
+export const cuartoDeFila = (racks, { margen = 80, minimo = { ancho: 400, alto: 300 } } = {}) => {
+    if (!racks.length) return null;
+    const ancho = Math.max(...racks.map((r) => r.x + r.ancho)) + margen;
+    const alto = Math.max(...racks.map((r) => r.y + r.alto)) + margen;
+    return { ancho: Math.max(minimo.ancho, Math.ceil(ancho)), alto: Math.max(minimo.alto, Math.ceil(alto)) };
+};
+
 /** #1430: ancho (px del viewBox = px en pantalla a 100 %) de la placa de un equipo; 480 mínimo (24 puertos por fila con su número). */
 export const ANCHO_PLACA_MIN = 480;
 export const anchoPlaca = (device) => {

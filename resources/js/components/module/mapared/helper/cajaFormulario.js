@@ -51,9 +51,26 @@ export const puntoDeCaja = (objeto) => {
 // Respuesta de GET /mapa-red/api/layers/{id}/resumen → filas de «Lo conectado» (null = no mostrar).
 export const resumenConectado = (r) => {
     if (!r?.puertos || !r?.empalmes || !r?.clientes) return null;
-    return [
+    const filas = [
         { etiqueta: "Puertos ocupados", valor: `${r.puertos.ocupados} de ${r.puertos.total}` },
-        { etiqueta: "Empalmes", valor: String(r.empalmes.total) },
+        // #3003 — son las fusiones DENTRO de esta caja; los empalmes de la ruta hasta el site los cuenta «Potencia de la caja».
+        {
+            etiqueta: "Empalmes en esta caja",
+            valor: String(r.empalmes.total),
+            ayuda: "Fusiones dentro de esta caja. Los empalmes de la ruta hasta el site están en «Potencia de la caja».",
+        },
         { etiqueta: "Clientes", valor: `${r.clientes.total} (${r.clientes.activos} activos)` },
     ];
+    if (r.clientes.sin_puerto > 0) {
+        // #2910 — con la lista, el renglón dice CUÁLES clientes (códigos) para corregirlos en campo.
+        const lista = (r.clientes.sin_puerto_clientes ?? []).join(", ");
+        filas.push({
+            etiqueta: "Sin puerto de splitter",
+            valor: String(r.clientes.sin_puerto),
+            alerta: true,
+            detalle: lista,
+            ayuda: "Falta unir a estos clientes a una salida de splitter.",
+        });
+    }
+    return filas;
 };

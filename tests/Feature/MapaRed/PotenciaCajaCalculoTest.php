@@ -49,6 +49,9 @@ class PotenciaCajaCalculoTest extends TestCase
         $this->assertEquals(3.0, $r['desglose']['potencia_inicial_dbm']);
         $this->assertEquals(17.7, $r['desglose']['filas']['splitters']);
         $this->assertEquals(3.5, $r['desglose']['filas']['fibra']);
+        $this->assertSame(1, $r['desglose']['detalle']['empalmes']);
+        $this->assertSame(2, $r['desglose']['detalle']['conectores']);
+        $this->assertCount(2, $r['desglose']['detalle']['splitters']);
         $this->assertNull($r['real_dbm']);
         $this->assertContains('clientes', array_column($r['faltantes'], 'clave'));
     }

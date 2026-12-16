@@ -104,7 +104,7 @@ class RutaEncendidaCompletaTest extends TestCase
         $this->assertSame($aMano, $marcadas, 'La ruta encendida y «Ir al otro extremo» deben tocar las mismas cajas');
         $this->assertContains($nap, $marcadas);
         $this->assertSame(1, $r['total_clientes']);
-        $this->assertSame(['cajas' => 4, 'clientes' => 1], $r['resumen']);
+        $this->assertSame(['cajas' => 4, 'clientes' => 1, 'cajas_inferidas' => 0, 'cajas_sin_posicion' => 0], $r['resumen']); // #2685: contadores del panel
         $this->assertArrayNotHasKey('avisos', $r);
     }
 

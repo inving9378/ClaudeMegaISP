@@ -38,11 +38,15 @@
             </template>
             <template v-slot:after>
                 <div class="mapared-map-container" :class="{ 'mapared-barra-nueva-on': barraNuevaActiva, 'mapared-red-oculta': barraNuevaActiva && !capas.red }" :style="{ marginRight: fichaOcupa + 'px' }">
+                    <div v-if="buscadorOcupado" class="buscador-ocupado" role="status" aria-live="polite">
+                        <q-spinner size="16px" /> {{ buscadorOcupado }}
+                    </div>
                     <!-- #2434: barra nueva en paralelo (apagada por defecto) + «Guía de herramientas» -->
                     <barra-herramientas-mapa
                         :activa="barraNuevaActiva"
                         :puede-administrar="permissons.data.canView('mapa_red_trazar')"
                         :rutas="totalRutasEncendidas"
+                        :rutas-apagadas="totalRutasApagadas"
                         :dark="darkMode"
                         :arbol-abierto="!arbolMin"
                         :capas="capas"
@@ -72,6 +76,16 @@
                             />
                         </template>
                     </barra-herramientas-mapa>
+                    <panel-raqueta
+                        :raqueta="raquetas.sel.value?.raqueta ?? null"
+                        :posicion="raquetas.posArrastre.value"
+                        :guardando="raquetas.guardando.value"
+                        :error="raquetas.error.value"
+                        @guardar="raquetas.guardar"
+                        @cerrar="raquetas.cerrar"
+                        @eliminar="raquetas.eliminar"
+                        @mover="raquetas.mover"
+                    />
                     <button
                         v-if="barraNuevaActiva && arbolMin"
                         type="button"
@@ -260,6 +274,7 @@
         :layer="currentLayerOptions"
         :project="currentProject ?? null"
         :show="dialogs.route"
+        :puede-agregar-raqueta="permissons.data.canView('maps_junction_box_edit')"
         @hide="onDialogHide"
     />
 
@@ -678,6 +693,7 @@
 </template>
 
 <script setup>
+import { cargarGoogleMaps } from "../../../helpers/cargarGoogleMaps";
 import {
     ref,
     computed,
@@ -869,15 +885,18 @@ import { openElementSidePanel, registrarAlVolver, iniciarRecientes, sidePanelRec
 import { anchoOcupado } from "../../../composables/fichaPanelEstado";
 import { crearGestorLamparas } from "./helper/lamparas";
 import BarraHerramientasMapa from "./components/BarraHerramientasMapa.vue"; // #2434
+import PanelRaqueta from "./components/others/PanelRaqueta.vue"; // #2781
+import { useRaquetasMapa } from "./helper/useRaquetasMapa"; // #2781
 import { contarCajas, avisoFiltroLibres, avisoVistaCajas, avisoArbolDerivado } from "./helper/avisosDatos"; // #2667
 import SelectorProyectoActivo from "./components/SelectorProyectoActivo.vue"; // #2535
 import { destinoDibujo, mensajeGuardado, MENSAJE_SIN_PROYECTO, BOTON_ELEGIR, BOTON_VER_EN_ARBOL, ofrecerVerEnArbol, ramasDelNodo } from "./helper/proyectoActivo";
 import { getProyectoActivo, fijarProyectoActivo } from "./helper/proyecto-activo-request";
-import { montarRutasEncendidasMapa, elementosEncendidos, rutasListas, rutasCargando, puntosEncendidos, clientesEncendidos, hayRutasEncendidas, totalRutasEncendidas } from "../../../composables/useRutasEncendidasMapa"; // #1947
-import { conjuntoPermitido, estaPermitida, sincronizarMarcas, nodosPorMarcar, filtrarCobertura, filtrarCortes, filtrarSectores, atenuarCable, cableSoloPorRuta, filtroDeClientes, filtroDeCajas, filtroDeTroncales, visiblePorRutas, recordarElegido, leerSoloDeRutas, guardarSoloDeRutas } from "./helper/permitidoMapa"; // #2048
+import { montarRutasEncendidasMapa, elementosEncendidos, rutasListas, rutasCargando, puntosEncendidos, clientesEncendidos, hayRutasEncendidas, totalRutasEncendidas, totalRutasApagadas } from "../../../composables/useRutasEncendidasMapa"; // #1947
+import { conjuntoPermitido, estaPermitida, sincronizarMarcas, nodosPorMarcar, filtrarCobertura, filtrarCortes, filtrarSectores, atenuarCable, cableSoloPorRuta, filtroDeClientes, filtroDeCajas, filtroDeTroncales, visiblePorRutas, recordarElegido, troncalesAQuitarAlApagar, leerSoloDeRutas, guardarSoloDeRutas } from "./helper/permitidoMapa"; // #2048
 import { puntoDe, geometriaValida, dibujable } from "./helper/geometriaNodo"; // #2236
 import { lamparasPuerto, TOPE_LAMPARAS } from "./helper/lamparasEstado";
 import { crearRutaCajas } from "./helper/rutaCajas";
+import { marcadoresPorLotes, separarPorEncuadre, TAM_LOTE } from "./helper/marcadoresPorLotes"; // #2913
 import { confirmarCambios } from "./helper/cambiosPendientes";
 import { AVISO_RUTA_LUZ, tramosDeRespuesta, colorNivel, COLOR_MARGEN, ROTULO_MARGEN, estiloMargen, potenciaPorId, leerModoColor, guardarModoColor } from "./helper/rutaLuz";
 
@@ -1252,6 +1271,7 @@ const loadingExport = ref({
 const CAPAS_MAPA_RED = [
     { key: "olt", label: "OLT", icon: "mdi-warehouse", dialogs: ["site"] },
     { key: "troncales", label: "Troncales", icon: "mdi-chart-timeline-variant", dialogs: ["route"] },
+    { key: "raquetas", label: "Raquetas", icon: "mdi-lasso", dialogs: [] }, // #2781: icono sobre la troncal; no es una capa de mapared_layers
     { key: "mufas", label: "Cajas de empalme", icon: "mdi-package-variant-closed", dialogs: ["junction_box"] },
     { key: "naps", label: "Cajas de servicio", icon: "mdi-package", dialogs: ["service_box"] },
     { key: "drops", label: "Drops", icon: "mdi-vector-line", dialogs: ["drop"] },
@@ -1282,6 +1302,7 @@ const DIALOG_A_CAPA = CAPAS_MAPA_RED.reduce((acc, capa) => {
 const capasEncendidas = reactive({
     olt: true,
     troncales: true,
+    raquetas: true,
     mufas: true,
     naps: true,
     drops: false,
@@ -1480,6 +1501,21 @@ const pintarFilaSoloRutas = () => {
     const n = Object.keys(clientesEncendidos.value).length;
     filaSoloRutas.conteo.textContent = `Troncales, cajas, clientes y zona de cobertura (${n} ${n === 1 ? "cliente" : "clientes"} en el mapa)`; // #2683
 };
+// #3035: al apagar la última ruta el mapa regresa a lo que había antes de encenderla (sin troncales nuevas).
+let troncalesAntesDeRuta = null;
+watch(hayRutasEncendidas, (hay) => {
+    if (hay) {
+        if (troncalesAntesDeRuta === null) troncalesAntesDeRuta = [...tickedNodes.value];
+        return;
+    }
+    if (troncalesAntesDeRuta === null) return;
+    const quitar = new Set(troncalesAQuitarAlApagar({
+        marcados: tickedNodes.value, antes: troncalesAntesDeRuta, clics: clicsPropios.value, porRuta: marcadosPorRuta.value,
+        esTroncal: (k) => getNodeByKey(k)?.dialog === "route",
+    }));
+    troncalesAntesDeRuta = null;
+    if (quitar.size) tickedNodes.value = tickedNodes.value.filter((k) => !quitar.has(k));
+});
 watch([hayRutasEncendidas, clientesEncendidos], () => {
     if (!hayRutasEncendidas.value) elegidos.value = new Set();
     pintarFilaSoloRutas();
@@ -2032,11 +2068,7 @@ const crearControlCapas = () => {
 
 onBeforeMount(async () => {
     serverData = await getMapRenderConfig();
-    const script = document.createElement("script");
-    script.src = `https://maps.googleapis.com/maps/api/js?key=${serverData.api_key}`;
-    script.async = true;
-    script.defer = true;
-    document.head.appendChild(script);
+    cargarGoogleMaps(serverData.api_key);
 });
 
 onMounted(async () => {
@@ -2217,6 +2249,7 @@ const initMap = async () => {
     // MR-22 Fase 2 (#9990458): render dependiente de zoom (drops>=16 / clientes>=17), independiente
     // del toggle manual del panel de capas — ambas condiciones deben cumplirse a la vez.
     map.on("zoomend", function () {
+        raquetas.pintar(); // #2781
         aplicarVisibilidadCapas();
         aplicarViewportCulling();
         // MR flujo animado Fase 3b (#9990760): guard de zoom — bajo zoom 15 la escala hace
@@ -2440,6 +2473,7 @@ const initMap = async () => {
         setToLocalStorage("map-zoom", map.getZoom());
         setToLocalStorage("map-center", JSON.stringify(map.getCenter()));
         aplicarViewportCulling();
+        pintarPendientesDelEncuadre(); // #2917
         clearTimeout(zonaTimer);
         zonaTimer = setTimeout(medirZona, 300);
     });
@@ -3160,6 +3194,8 @@ onBeforeUnmount(() => {
     window.removeEventListener("mapared:vista-previa-troncal", vistaPreviaTroncal);
     vistaTroncalLayer?.remove();
     window.removeEventListener("mapared:caja-servicio", abrirCajaServicio);
+    window.removeEventListener("mapared:agregar-raqueta", alAgregarRaqueta);
+    window.removeEventListener("mapared:centrar-raqueta", alCentrarRaqueta);
     window.removeEventListener("mapared:dibujo-restaurado", alRestaurarDibujo);
     window.removeEventListener("mapared:lampara-puerto", alternarLamparaPuerto);
     window.removeEventListener("mapared:ficha-puerto-pon", abrirFichaPuertoPon);
@@ -3760,6 +3796,20 @@ const buscarDireccion = (texto) =>
         g.geocode(texto, (r) => resolve(r || []));
     });
 const elegirDireccion = (d) => geocoderCtl?.fire("markgeocode", { geocode: d });
+const buscadorOcupado = ref(null); // #2862: indicador mientras un resultado abre ramas y datos
+// #2862: el globo de siempre (el mismo que abre el clic en el mapa), una vez dibujada la capa.
+const abrirGloboDe = async (nodo) => {
+    for (let i = 0; i < 20; i++) {
+        const capa = getLayerByKeyProperty(nodo.key);
+        if (capa?.getPopup?.()) {
+            await new Promise((r) => setTimeout(r, i ? 0 : 700)); // el mapa termina de volar y el agrupador de pintar
+            reserva.repintar(capa);
+            capa.openPopup();
+            return;
+        }
+        await new Promise((r) => setTimeout(r, 150));
+    }
+};
 const onBuscadorElegir = async (resultado) => {
     lupaAbierta.value = false;
     // #1564: un puerto PON además abre su ficha (#1551).
@@ -3782,8 +3832,11 @@ const onBuscadorElegir = async (resultado) => {
             // #2082: `showElementOnMap` además repinta al llegar (cajas, mufas y el resto).
             const capa = DIALOG_A_CAPA[nodo.dialog];
             if (capa) capasEncendidas[capa] = true;
-            showElementOnMap(nodo);
+            return showElementOnMap(nodo);
         },
+        abrirGlobo: abrirGloboDe,
+        ocupado: (texto) => (buscadorOcupado.value = texto),
+        tiempo: (paso, ms) => console.debug(`[buscador] ${paso}: ${ms} ms`),
         avisar: (textoAviso) => message(textoAviso, "warning"),
     });
 };
@@ -3891,6 +3944,21 @@ const abrirCajaServicio = (ev) => {
     dialogs.value.caja_servicio = true;
 };
 window.addEventListener("mapared:caja-servicio", abrirCajaServicio);
+
+// #2781 — raquetas sobre las troncales (el menú de la troncal avisa con este evento).
+const raquetas = useRaquetasMapa({
+    L,
+    getMap: () => map,
+    rutasDibujadas: () => { const l = []; capasDibujadas.eachLayer((x) => l.push(x)); return l; },
+    encendida: () => capasEncendidas.raquetas,
+    notify: (a) => $q.notify({ position: "top", timeout: 3000, ...a }),
+    puedeEditar: () => permissons.data.canView("maps_junction_box_edit"),
+});
+const alAgregarRaqueta = (e) => raquetas.agregar(e.detail.layerId, e.detail.latlng);
+window.addEventListener("mapared:agregar-raqueta", alAgregarRaqueta);
+const alCentrarRaqueta = (e) => raquetas.centrar(e.detail.rutaId, e.detail.raqueta); // #2836
+window.addEventListener("mapared:centrar-raqueta", alCentrarRaqueta);
+watch(() => capasEncendidas.raquetas, () => raquetas.cargar());
 
 // El tipo/nivel se guarda en el JSON `data` del marcador existente (sin migración).
 const cambiarTipoCaja = async (clave) => {
@@ -4628,7 +4696,43 @@ const drawLayers = (selectedLayers, noSelectedLayers = []) => {
         });
         selectedLayers = selectedLayers.filter((o) => !porPedir.has(o));
     }
-    processInBatches(selectedLayers, 500, (batch) => {
+    // #2917: primero los marcadores del encuadre (+ margen); el resto espera en `marcadoresPendientes`
+    // y se agrega al mover el mapa (moveend). Lo ya agregado nunca se quita por esto.
+    selectedLayers = diferirFueraDeEncuadre(selectedLayers);
+    pintarNodos(selectedLayers);
+    noSelectedLayers.forEach((key) => {
+        marcadoresPendientes.delete(key);
+        removeLayerByKey(key);
+    });
+};
+
+const marcadoresPendientes = new Map(); // #2917: key -> nodo aún sin agregar al mapa
+
+const limitesDelMapa = () => {
+    if (!map) return null;
+    const b = map.getBounds();
+    return { sur: b.getSouth(), oeste: b.getWest(), norte: b.getNorth(), este: b.getEast() };
+};
+
+const diferirFueraDeEncuadre = (nodos) => {
+    const { visibles, resto } = separarPorEncuadre(nodos, limitesDelMapa(), 0.5, puntoDe);
+    // Un nodo ya dibujado se actualiza siempre (no se difiere); los nuevos fuera de encuadre esperan.
+    const aDiferir = resto.filter((o) => !getLayerByKeyProperty(o.key));
+    const actualizar = resto.filter((o) => getLayerByKeyProperty(o.key));
+    aDiferir.forEach((o) => marcadoresPendientes.set(o.key, o));
+    return [...visibles, ...actualizar];
+};
+
+const pintarPendientesDelEncuadre = () => {
+    if (!marcadoresPendientes.size) return;
+    const { visibles } = separarPorEncuadre([...marcadoresPendientes.values()], limitesDelMapa(), 0.5, puntoDe);
+    if (!visibles.length) return;
+    visibles.forEach((o) => marcadoresPendientes.delete(o.key));
+    pintarNodos(visibles);
+};
+
+const pintarNodos = (selectedLayers) => {
+    processInBatches(selectedLayers, TAM_LOTE, (batch) => {
         batch.forEach((o) => {
             // #2048: el permiso se pregunta aquí porque las tandas siguen corriendo después de desmarcar.
             if (!permitida(o.key) || !dibujable(o)) return;
@@ -4683,30 +4787,23 @@ const drawLayers = (selectedLayers, noSelectedLayers = []) => {
         aplicarSaludNaps(selectedLayers);
         cargarTrazabilidadCajas(selectedLayers);
         aplicarVisibilidadCapas();
-    });
-    noSelectedLayers.forEach((key) => {
-        removeLayerByKey(key);
+        raquetas.cargar(); // #2781
     });
 };
 
-const processInBatches = (data, batchSize, processBatch, delay = 0) => {
+// #2913: pinta por lotes de TAM_LOTE (~300) con un cuadro de animación entre lote y lote,
+// para que el mapa no se congele. Ícono, color, clics y globos no cambian.
+const processInBatches = (data, batchSize, processBatch) => {
     return new Promise((resolve) => {
-        let index = 0;
-        function processNextBatch() {
-            const batch = data.slice(index, index + batchSize);
-            processBatch(batch);
-            index += batchSize;
-            if (index < data.length) {
-                if (delay > 0) {
-                    setTimeout(processNextBatch, delay);
-                } else {
-                    setTimeout(processNextBatch, 0);
-                }
-            } else {
-                resolve();
-            }
-        }
-        processNextBatch();
+        const lotes = marcadoresPorLotes(data, TAM_LOTE);
+        let i = 0;
+        const siguiente = () => {
+            if (i >= lotes.length) return resolve();
+            processBatch(lotes[i++]);
+            if (i < lotes.length) requestAnimationFrame(siguiente);
+            else resolve();
+        };
+        siguiente();
     });
 };
 
@@ -5019,6 +5116,7 @@ const toKmlColor = (hexColor, opacity = 1) => {
 };
 </script>
 <style scope>
+.buscador-ocupado { position: absolute; top: 56px; left: 50%; transform: translateX(-50%); z-index: 1200; background: #fff; color: #333; padding: 6px 14px; border-radius: 16px; box-shadow: 0 2px 8px rgba(0,0,0,.3); font-size: 13px; pointer-events: none; }
 /* #2436: cabecera del árbol, pestaña vertical al minimizarlo y «Mi red» oculta (solo con la barra nueva). */
 .mapared-arbol-cab { display: flex; align-items: center; justify-content: space-between; height: 32px; padding: 0 8px; font-weight: 700; background: #fff; color: #1f2937; border-bottom: 1px solid #cbd5e1; }
 .mapared-arbol-cab--oscuro { background: #1f2937; color: #f1f5f9; border-bottom-color: #475569; }

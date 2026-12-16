@@ -28,6 +28,23 @@ export const saveConnection = async (params, alFallar = null) => {
     return data;
 };
 
+/** #2852 — SFP dual a dos puertos del ODF (A y B); el servidor aplica las reglas y pone el color por pulido. */
+export const saveConnectionDual = async (params, alFallar = null) => {
+    let data = null;
+    await axios
+        .post("/mapa-red/api/connections/dual", params)
+        .then((response) => {
+            data = response.data;
+        })
+        .catch((e) => {
+            data = null;
+            const msg422 = e?.response?.status === 422 ? Object.values(e.response.data?.errors ?? {}).flat()[0] : null;
+            if (msg422) alFallar?.(msg422, null);
+            else avisarFallo(e, alFallar);
+        });
+    return data;
+};
+
 export const saveConnectionMultiple = async (id, connections, alFallar = null, bitacora = null) => {
     let data = null;
     await axios

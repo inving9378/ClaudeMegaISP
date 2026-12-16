@@ -56,26 +56,49 @@ export const caminoTexto = (camino = []) => camino.join(" › ");
 
 export const avisoSinUbicacion = (nombre) => `«${nombre}» no tiene ubicación en el mapa`;
 
+export const LENTO_MS = 4000;
+
 /**
- * Lleva un resultado al árbol y al mapa: carga solo las ramas del camino (en orden), las abre, marca el
- * nodo y lo centra. Una carpeta se resalta sin marcar todo lo que cuelga de ella.
- * deps: cargarRama, mezclar, buscarNodo, abrir(claves), resaltar(clave), marcar(nodo), centrar(nodo), avisar(texto).
+ * Lleva un resultado al árbol y al mapa: carga las ramas del camino (en paralelo: no dependen entre sí),
+ * las abre, marca el nodo, lo centra y abre su globo. Una carpeta se resalta sin marcar todo lo que cuelga.
+ * #2862: nunca se queda callado: `ocupado(texto|null)` muestra el indicador (con «Sigue cargando…» pasado
+ * LENTO_MS) y cualquier fallo se avisa con su motivo.
+ * deps: cargarRama, mezclar, buscarNodo, abrir(claves), resaltar(clave), marcar(nodo), centrar(nodo)
+ *       (puede devolver promesa), abrirGlobo(nodo), avisar(texto), ocupado(texto|null), tiempo(paso, ms).
  */
 export const irAResultado = async (r, deps) => {
-    for (const rama of r.ramas ?? []) {
-        await deps.cargarRama(rama);
-    }
-    if (r.nodo) deps.mezclar([r.nodo]);
-    const nodo = r.clave ? await deps.buscarNodo(r.clave) : null;
-    if (nodo) {
-        deps.abrir(r.ramas ?? []);
-        if (r.tipo !== "folder") deps.marcar(nodo);
-        deps.resaltar(nodo.key);
-    }
-    if (!nodo || !(nodo.coords || nodo.has_coords) || r.ubicado === false) {
-        deps.avisar(r.clave && !nodo ? `«${r.nombre}» no se encontró en el árbol; actualízalo` : avisoSinUbicacion(r.nombre));
+    const t0 = Date.now();
+    const paso = (nombre) => deps.tiempo?.(nombre, Date.now() - t0);
+    deps.ocupado?.("Abriendo «" + r.nombre + "»…");
+    const lento = setTimeout(() => deps.ocupado?.("Sigue cargando «" + r.nombre + "»…"), deps.lentoMs ?? LENTO_MS);
+    let etapa = "las ramas del árbol";
+    try {
+        await Promise.all((r.ramas ?? []).map((rama) => deps.cargarRama(rama)));
+        paso("ramas");
+        etapa = "el elemento";
+        if (r.nodo) deps.mezclar([r.nodo]);
+        const nodo = r.clave ? await deps.buscarNodo(r.clave) : null;
+        paso("nodo");
+        if (nodo) {
+            deps.abrir(r.ramas ?? []);
+            if (r.tipo !== "folder") deps.marcar(nodo);
+            deps.resaltar(nodo.key);
+        }
+        if (!nodo || !(nodo.coords || nodo.has_coords) || r.ubicado === false) {
+            deps.avisar(r.clave && !nodo ? `«${r.nombre}» no se encontró en el árbol; actualízalo` : avisoSinUbicacion(r.nombre));
+            return false;
+        }
+        etapa = "el mapa";
+        await deps.centrar(nodo);
+        paso("centrar");
+        if (r.tipo !== "folder") await deps.abrirGlobo?.(nodo);
+        paso("globo");
+        return true;
+    } catch (e) {
+        deps.avisar(`No se pudo abrir «${r.nombre}»: falló ${etapa}${e?.message ? " (" + e.message + ")" : ""}`);
         return false;
+    } finally {
+        clearTimeout(lento);
+        deps.ocupado?.(null);
     }
-    deps.centrar(nodo);
-    return true;
 };

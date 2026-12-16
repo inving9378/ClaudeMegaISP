@@ -80,8 +80,8 @@ export const nodosPorMarcar = (nodos, claves) => {
 export const claveDeCliente = (id) => `client-${id}`;
 
 /** Clientes pintables de una ruta (`clientes_mapa`): clave del árbol → posición. */
-export const clientesDeRuta = (datos) =>
-    Object.fromEntries((datos?.clientes_mapa ?? []).map((c) => [claveDeCliente(c.id), [c.lat, c.lng]]));
+export const clientesDeRuta = (datos, estadosOcultos = null) =>
+    Object.fromEntries((datos?.clientes_mapa ?? []).filter((c) => !estadosOcultos?.has(c.estado)).map((c) => [claveDeCliente(c.id), [c.lat, c.lng]]));
 
 /** Una ruta cuenta como encendida mientras se calcula o si hay algo que pintar; una sin camino no filtra nada. */
 export const rutaFiltraClientes = (r) => !!r && (!!r.cargando || !!(r.datos?.tramos?.length || r.datos?.cajas?.length));
@@ -115,6 +115,16 @@ export const visiblePorRutas = (props, { clientes = null, cajas = null, troncale
     // #2819: una troncal no se libra del filtro por estar marcada (rama, carpeta, sesión anterior): solo cuenta el clic propio, que ya va dentro de `troncales`.
     const marcada = props?.dialog === DIALOG_TRONCAL ? false : marcados.has(props?.key);
     return elegidos.has(props?.key) || marcada || clienteVisible(props?.key, filtro);
+};
+
+/**
+ * #3035: al apagar la última ruta, quita del árbol las troncales que se marcaron MIENTRAS había ruta (rama/carpeta)
+ * y que el filtro mantenía ocultas; el mapa vuelve a lo que había antes de encender. Respeta lo marcado antes de
+ * encender (`antes`), el clic propio y lo que marcó una ruta (ya lo desmarca sincronizarMarcas).
+ */
+export const troncalesAQuitarAlApagar = ({ marcados = [], antes = [], clics = [], porRuta = [], esTroncal = () => false }) => {
+    const previas = new Set(antes), propias = new Set(clics), deRuta = new Set(porRuta);
+    return marcados.filter((k) => esTroncal(k) && !previas.has(k) && !propias.has(k) && !deRuta.has(k));
 };
 
 // #2508 — con rutas encendidas, lo que se ve fuera de la ruta por estar marcado a mano (quizá de una sesión anterior:

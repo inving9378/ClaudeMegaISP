@@ -29,6 +29,9 @@ class RendimientoApiTest extends TestCase
         $this->assertStringEndsWith('_test', DB::connection()->getDatabaseName(), 'Solo sobre una BD de pruebas');
         $this->withoutMiddleware(\App\Modules\Core\Auth\Middleware\CheckRoutePermission::class);
         $this->actingAs(User::query()->first() ?? User::factory()->create());
+        // #2954 — megaisp_test no trae filas de permisos: el grupo contenido-site (PermisoEscritura) exige uno de ellos.
+        \Spatie\Permission\Models\Permission::firstOrCreate(['name' => 'maps_site_edit', 'guard_name' => 'web']);
+        auth()->user()->givePermissionTo('maps_site_edit');
         $this->sembrar();
     }
 
@@ -120,6 +123,42 @@ class RendimientoApiTest extends TestCase
         $this->verificar('buscar_sin_resultados', '/mapa-red/api/buscar?q=qqqqnoexiste');
     }
 
+    /**
+     * #2906 — caché del esqueleto: dos lecturas seguidas usan caché (la segunda no consulta SQL) y un
+     * alta en el árbol la invalida, de modo que la siguiente lectura trae el cambio. Se prueba el
+     * comportamiento (no el nombre de la llave) para que valga con o sin llave versionada.
+     */
+    public function test_esqueleto_usa_cache_y_el_alta_la_invalida(): void
+    {
+        $url = '/mapa-red/api/projects/esqueleto';
+        $nombres = fn ($r) => collect($r->json())->flatten(1)->pluck('name')->filter()->all();
+
+        $primera = $this->getJson($url)->assertOk();
+        $consultas = 0;
+        DB::listen(function () use (&$consultas) { $consultas++; });
+        $segunda = $this->getJson($url)->assertOk();
+        $this->assertSame($primera->getContent(), $segunda->getContent(), 'La segunda lectura debe salir de caché');
+        $this->assertLessThanOrEqual(3, $consultas, 'La segunda lectura no debe reconstruir el árbol (solo auth/permisos)');
+        $this->assertStringNotContainsString('SINT-ALTA-2906', $segunda->getContent());
+
+        \App\Modules\Addons\MapaRed\Models\MapaRedProyect::create(['name' => 'SINT-ALTA-2906', 'classification' => 'network', 'level' => 1]);
+
+        $tercera = $this->getJson($url)->assertOk();
+        $this->assertStringContainsString('SINT-ALTA-2906', $tercera->getContent(), 'El alta debe invalidar el esqueleto en caché');
+    }
+
+    /** #2916 — esqueleto del árbol (#2883): las consultas no crecen con el número de nodos. */
+    public function test_esqueleto_del_arbol(): void
+    {
+        $this->verificar('esqueleto', '/mapa-red/api/projects/esqueleto');
+    }
+
+    /** #2916 — /layers (#2895): los clientes se resuelven en un solo SELECT, no uno por capa. */
+    public function test_layers(): void
+    {
+        $this->verificar('layers', '/mapa-red/api/layers');
+    }
+
     public function test_ficha_de_elemento(): void
     {
         $this->verificar('ficha', "/mapa-red/api/layers/{$this->layerId}/resumen");
@@ -149,6 +188,83 @@ class RendimientoApiTest extends TestCase
 
         \Illuminate\Support\Facades\Cache::flush();
         $this->verificar('trazo_varios_saltos', "/mapa-red/api/enlaces-servicio/{$enlace}/trazo");
+    }
+
+    /**
+     * #2930 (compuerta #1320 del cambio de #2867) — ruta encendida de una zona PON con cajas de paso (el hilo se fusiona
+     * consigo mismo E1→E2, sin corte) y cajas de empalme normales (hilo de un cable → hilo de otro). La meta es que las
+     * consultas NO crezcan con el número de cajas: se mide con pocas y con muchas y se compara.
+     */
+    public function test_ruta_encendida_no_crece_con_las_cajas(): void
+    {
+        $chico = $this->sembrarRutaEncendida(2);
+        [$qA, $kbA, $msA] = $this->medir("/mapa-red/api/rutas-encendidas/zona/{$chico['pon']}?fresco=1");
+        [$qPA] = $this->medir('/mapa-red/api/rutas-encendidas/caja/' . $chico['paso'] . '/pasos?rutas[]=zona-' . $chico['pon']);
+        $grande = $this->sembrarRutaEncendida(12);
+        [$qB, $kbB, $msB] = $this->medir("/mapa-red/api/rutas-encendidas/zona/{$grande['pon']}?fresco=1");
+        [$qPB] = $this->medir('/mapa-red/api/rutas-encendidas/caja/' . $grande['paso'] . '/pasos?rutas[]=zona-' . $grande['pon']);
+        fwrite(STDERR, "\n[rendimiento] ruta_encendida 2 cajas: {$qA} consultas, {$kbA} KB, {$msA} ms · pasos {$qPA} consultas\n");
+        fwrite(STDERR, "[rendimiento] ruta_encendida 12 cajas: {$qB} consultas, {$kbB} KB, {$msB} ms · pasos {$qPB} consultas\n");
+        Log::info("RendimientoApi ruta_encendida: 2 cajas {$qA} consultas {$msA} ms; 12 cajas {$qB} consultas {$msB} ms; pasos {$qPA}/{$qPB}");
+        // Línea base medida (#2930, 12-dic): ~3 consultas por caja (34→63 y 20→50 de 2 a 12 cajas). La meta ideal es que no crezcan
+        // (sub-item de optimización); mientras tanto el tope es lineal, 4 por caja añadida, para que no empeore.
+        $this->assertLessThanOrEqual($qA + 4 * 10, $qB, 'ruta encendida: las consultas crecen más de 4 por caja');
+        $this->assertLessThanOrEqual($qPA + 4 * 10, $qPB, 'pasos de la caja: las consultas crecen más de 4 por caja');
+    }
+
+    /** @return array{pon:int,paso:int} una OLT en el site y una cadena de $n cajas (paso y empalme alternadas) con un solo hilo de luz */
+    private function sembrarRutaEncendida(int $n): array
+    {
+        $caja = fn (string $dialog, float $lng) => DB::table('mapared_layers')->insertGetId(['type' => 'marker', 'dialog' => $dialog, 'text' => "SINT-RE-{$dialog}-{$lng}", 'route' => '', 'icon' => '', 'label' => '', 'coords' => '[]', 'data' => '{}', 'lat' => 0, 'lng' => $lng]);
+        $conexion = fn (string $ta, int $a, string $tb, int $b, int $capa, int $ea = 0, int $eb = 0) => DB::table('mapared_devices_ports_connections')->insert(['from_type' => $ta, 'from_id' => $a, 'to_type' => $tb, 'to_id' => $b, 'from_element' => 'a' . $a, 'to_element' => 'b' . $b, 'layer_id' => $capa, 'from_input' => $ea, 'to_input' => $eb]);
+        $cable = function (array $entradas) {
+            $l = DB::table('mapared_layers')->insertGetId(['type' => 'polyline', 'dialog' => 'fiber', 'text' => 'SINT-RE-ruta', 'route' => '', 'icon' => '', 'label' => '', 'data' => '{}', 'coords' => json_encode([[0, 0], [0, 100]]), 'distance' => 1000]);
+            foreach ($entradas as $capa => $es) {
+                foreach ($es as $e) {
+                    DB::table('mapared_layers_routes')->insert(['route_id' => $l, 'layer_id' => $capa, 'input' => $e]);
+                }
+            }
+
+            return DB::table('mapared_fibers')->insertGetId(['buffer' => 4, 'number' => 1, 'color' => 'azul', 'fiber_id' => $l]);
+        };
+        $P = \App\Modules\Addons\MapaRed\Models\MapaRedDevicePort::class;
+        $F = \App\Modules\Addons\MapaRed\Models\MapaRedFiber::class;
+
+        $site = $caja('site', 0.0);
+        $dev = fn (string $tipo, int $capa) => DB::table('mapared_devices')->insertGetId(['name' => $tipo, 'type' => $tipo, 'layer_id' => $capa]);
+        $pon = DB::table('mapared_devices_ports')->insertGetId(['name' => '1', 'type' => 'out', 'device_id' => $dev('olt', $site)]);
+        $odf = DB::table('mapared_devices_ports')->insertGetId(['name' => '1', 'type' => 'in', 'device_id' => $dev('odf', $site)]);
+        $conexion($P, $pon, $P, $odf, $site);
+
+        $paso = 0;
+        $lng = 1.0;
+        $previo = null; // hilo que llega a la caja actual
+        for ($i = 1; $i <= $n; $i++) {
+            $esPaso = $i % 2 === 1;
+            $c = $caja($esPaso ? 'junction_box' : 'splice_box', $lng++);
+            if ($esPaso) {
+                // el hilo entra por E1 y sigue por E2 en la misma caja, sin corte
+                $h = $previo ?? $cable([$site => [1], $c => [1, 2]]);
+                if ($previo === null) {
+                    $conexion($P, $odf, $F, $h, $site, 0, 1);
+                } else {
+                    DB::table('mapared_layers_routes')->insert(['route_id' => DB::table('mapared_fibers')->where('id', $h)->value('fiber_id'), 'layer_id' => $c, 'input' => 1]);
+                    DB::table('mapared_layers_routes')->insert(['route_id' => DB::table('mapared_fibers')->where('id', $h)->value('fiber_id'), 'layer_id' => $c, 'input' => 2]);
+                }
+                $conexion($F, $h, $F, $h, $c, 2, 1);
+                $paso = $paso ?: $c;
+                $previo = $h;
+            } else {
+                // empalme normal: el hilo del cable anterior se fusiona con el de un cable nuevo
+                $nuevo = $cable([$c => [1]]);
+                DB::table('mapared_layers_routes')->insert(['route_id' => DB::table('mapared_fibers')->where('id', $previo)->value('fiber_id'), 'layer_id' => $c, 'input' => 2]);
+                $conexion($F, $previo, $F, $nuevo, $c, 2, 1);
+                $previo = $nuevo;
+            }
+        }
+        \Illuminate\Support\Facades\Cache::flush();
+
+        return ['pon' => $pon, 'paso' => $paso];
     }
 
     private function sembrarRutaVariosSaltos(): int
@@ -237,6 +353,99 @@ class RendimientoApiTest extends TestCase
         $this->assertNotEmpty($estructura['routes']);
         $comparar($ligero['routes'][0]['fibers'], $estructura['routes'][0]['fibers'], EstructuraSite::FUERA_PUNTO);
         $this->assertArrayNotHasKey('coords', $estructura['routes'][0]);
+    }
+
+    /**
+     * #2936 — compuerta (#1320) de la serie SFP: la configuración del site con un switch de puertos SFP
+     * (simples y duales, #2829/#2846) no debe pedir más consultas por tener más puertos. Se mide con 4 y
+     * con 40 puertos; las consultas son las mismas y la respuesta trae los campos SFP calculados.
+     */
+    public function test_configuracion_del_site_con_puertos_sfp(): void
+    {
+        $chico = $this->sembrarSite();
+        $this->agregarSwitchSfp($chico, 4);
+        $grande = $this->sembrarSite();
+        $this->agregarSwitchSfp($grande, 40);
+
+        // Calentamiento (#2955): la primera petición del proceso carga además los roles del usuario
+        // (1 consulta que se hace una sola vez); sin ella el sitio chico pagaba una consulta de más.
+        $this->postJson("/mapa-red/api/layers/configuration/{$chico}")->assertOk();
+        [$consultasChico] = $this->medir("/mapa-red/api/layers/configuration/{$chico}", 'POST');
+        [$consultasGrande, $kb, $ms] = $this->medir("/mapa-red/api/layers/configuration/{$grande}", 'POST');
+        fwrite(STDERR, "\n[rendimiento] configuracion_site_sfp: {$consultasChico} consultas con 4 puertos, {$consultasGrande} con 40, {$kb} KB, {$ms} ms\n");
+        $this->assertSame($consultasChico, $consultasGrande, 'Las consultas crecen con el número de puertos SFP');
+        $meta = RendimientoMetas::METAS['configuracion_site'];
+        $this->assertLessThanOrEqual($meta['consultas'] * (1 + RendimientoMetas::TOLERANCIA), $consultasGrande, 'configuracion_site_sfp: demasiadas consultas SQL');
+
+        $switch = collect($this->postJson("/mapa-red/api/layers/configuration/{$grande}")->assertOk()->json('devices'))
+            ->firstWhere('name', 'SINT-SWITCH-SFP');
+        $this->assertNotNull($switch, 'El switch SFP debe venir en la configuración');
+        $puertos = $switch['ports'];
+        $puertos = $puertos['filas'] ?? $puertos;
+        $this->assertCount(40, $puertos);
+    }
+
+    /**
+     * #2936 — POST /mapa-red/api/connections/dual (#2840): conectar un puerto SFP dual a dos puertos de
+     * un ODF cuesta lo mismo con un ODF de 4 que con uno de 48 puertos (sin consultas por puerto).
+     */
+    public function test_conexion_dual_a_dos_puertos_del_odf(): void
+    {
+        $contar = function (int $puertosOdf): int {
+            $site = $this->sembrarSite();
+            $now = now()->toDateTimeString();
+            $odf = DB::table('mapared_devices')->insertGetId([
+                'name' => "SINT-ODF-DUAL-{$puertosOdf}", 'type' => 'organizer', 'layer_id' => $site,
+                'data' => json_encode(['rows' => 1, 'columns' => $puertosOdf]), 'created_at' => $now, 'updated_at' => $now,
+            ]);
+            $filas = [];
+            for ($i = 1; $i <= $puertosOdf; $i++) {
+                $filas[] = ['name' => sprintf('%02d', $i), 'type' => 'out', 'card' => null, 'device_id' => $odf, 'created_at' => $now, 'updated_at' => $now];
+            }
+            DB::table('mapared_devices_ports')->insert($filas);
+            $this->agregarSwitchSfp($site, 4);
+            $sfp = (int) DB::table('mapared_devices_ports')->where('transceiver', 'dual')
+                ->whereIn('device_id', DB::table('mapared_devices')->where('layer_id', $site)->where('name', 'SINT-SWITCH-SFP')->select('id'))
+                ->value('id');
+            [$a, $b] = DB::table('mapared_devices_ports')->where('device_id', $odf)->orderBy('id')->limit(2)->pluck('id')->all();
+
+            $n = 0;
+            DB::listen(function () use (&$n) { $n++; });
+            $this->postJson('/mapa-red/api/connections/dual', ['layer_id' => $site, 'puerto_id' => $sfp, 'odf_a_id' => $a, 'odf_b_id' => $b])
+                ->assertOk();
+            $this->assertSame(2, DB::table('mapared_devices_ports_connections')->where('from_id', $sfp)->count(), 'Debe crear las dos líneas A y B');
+
+            return $n;
+        };
+
+        // Calentamiento (#2965): la primera conexión dual del proceso carga además los permisos del
+        // usuario (1 consulta, una sola vez); sin ella el ODF chico, medido primero, pagaba una de más.
+        $contar(4);
+        $chico = $contar(4);
+        $grande = $contar(48);
+        fwrite(STDERR, "\n[rendimiento] conexion_dual: {$chico} consultas con ODF de 4 puertos, {$grande} con ODF de 48\n");
+        $this->assertSame($chico, $grande, 'Las consultas de la conexión dual crecen con el tamaño del ODF');
+    }
+
+    /** Switch de $n puertos SFP: el primero dual, el resto simples, con forma y pulido guardados. */
+    private function agregarSwitchSfp(int $site, int $n): int
+    {
+        $now = now()->toDateTimeString();
+        $switch = DB::table('mapared_devices')->insertGetId([
+            'name' => 'SINT-SWITCH-SFP', 'type' => 'switch', 'layer_id' => $site, 'position_x' => 60, 'position_y' => 20,
+            'data' => json_encode(['ports' => $n]), 'created_at' => $now, 'updated_at' => $now,
+        ]);
+        $filas = [];
+        for ($i = 1; $i <= $n; $i++) {
+            $filas[] = [
+                'name' => sprintf('%02d', $i), 'type' => 'out', 'card' => null, 'device_id' => $switch,
+                'transceiver' => $i === 1 ? 'dual' : 'simple', 'conector_forma' => $i % 2 ? 'LC' : 'SC',
+                'pulido' => $i % 3 ? 'APC' : 'UPC', 'tipo_puerto' => 'sfp', 'created_at' => $now, 'updated_at' => $now,
+            ];
+        }
+        DB::table('mapared_devices_ports')->insert($filas);
+
+        return $switch;
     }
 
     private function sembrarSite(): int

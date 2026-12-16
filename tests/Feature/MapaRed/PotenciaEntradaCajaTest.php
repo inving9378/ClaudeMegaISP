@@ -92,8 +92,8 @@ class PotenciaEntradaCajaTest extends TestCase
 
     public static function splitters(): array
     {
-        // 7.0 − latiguillo .30 − organizador .30 − pigtail .10 − fusión .10 − 3 km × .25 − splitter
-        return ['1:8' => [8, 10.5, -5.05], '1:16' => [16, 13.8, -8.35]];
+        // 7.0 − latiguillo .30 − organizador .30 − pigtail .10 − fusión .10 − 3 km × .25 − entrada al splitter de la mufa 2 .10 (#3003) − splitter
+        return ['1:8' => [8, 10.5, -5.15], '1:16' => [16, 13.8, -8.45]];
     }
 
     /** @dataProvider splitters */
@@ -110,7 +110,7 @@ class PotenciaEntradaCajaTest extends TestCase
         $this->assertSame('capturado', $r['origen']['potencia_origen']);
         $p = array_column($r['perdidas'], null, 'tipo');
         $this->assertEqualsWithDelta(0.75, $p['fibra']['db'], 0.001);
-        $this->assertSame(2, $p['empalmes']['cantidad']); // fusión de la mufa + pigtail
+        $this->assertSame(3, $p['empalmes']['cantidad']); // fusión de la mufa + entrada al splitter de la mufa 2 (#3003) + pigtail
         $this->assertEqualsWithDelta(0.6, $p['conectores']['db'], 0.001);
         $this->assertEqualsWithDelta($splitterDb, $p['splitters']['db'], 0.001); // el splitter de la propia caja no cuenta
         $this->assertSame(['1:'.$razon], $p['splitters']['relaciones']);
@@ -132,26 +132,26 @@ class PotenciaEntradaCajaTest extends TestCase
         $coloca = fn (int $hilo, int $puerto) => DB::table('mapared_asignaciones_hilo')->insert(['layer_id' => $red['site'], 'cable_id' => 990001, 'hilo_id' => $hilo, 'device_port_id' => $puerto]);
         $coloca(990001, $trasero);
         $antes = $this->entrada($red['nap']);
-        $this->assertEqualsWithDelta(-5.05, $antes['entrada_dbm'], 0.001); // colocado sin capturar: igual que antes (#2087)
+        $this->assertEqualsWithDelta(-5.15, $antes['entrada_dbm'], 0.001); // colocado sin capturar: igual que antes (#2087)
 
         $this->assertTrue(AsignacionesHilo::fusion($red['site'], 990001, 0.45, null));
         $r = $this->entrada($red['nap']);
-        $this->assertEqualsWithDelta(-5.40, $r['entrada_dbm'], 0.001);
+        $this->assertEqualsWithDelta(-5.50, $r['entrada_dbm'], 0.001);
         $this->assertEqualsWithDelta($antes['perdida_total_db'] + 0.35, $r['perdida_total_db'], 0.001);
-        $this->assertEqualsWithDelta(0.55, array_column($r['perdidas'], null, 'tipo')['empalmes']['db'], 0.001);
-        $this->assertEqualsWithDelta(-5.40, app(PotenciaEsperadaCajaService::class)->calcular($red['nap'])['entrada_dbm'], 0.001);
+        $this->assertEqualsWithDelta(0.65, array_column($r['perdidas'], null, 'tipo')['empalmes']['db'], 0.001);
+        $this->assertEqualsWithDelta(-5.50, app(PotenciaEsperadaCajaService::class)->calcular($red['nap'])['entrada_dbm'], 0.001);
         $paso = collect(app(PresupuestoCajaService::class)->presupuesto($red['nap'])['pasos'])->firstWhere('concepto', 'fusion_pigtail');
         $this->assertSame([0.45, 'capturado'], [$paso['perdida_db'], $paso['origen']]);
         $this->assertDatabaseHas('mapared_asignaciones_hilo_historial', ['hilo_id' => 990001, 'accion' => 'fusion']);
 
         // quitar y deshacer devuelve el valor capturado
         AsignacionesHilo::desasignar($red['site'], [990001], null, $token);
-        $this->assertEqualsWithDelta(-5.05, $this->entrada($red['nap'])['entrada_dbm'], 0.001);
+        $this->assertEqualsWithDelta(-5.15, $this->entrada($red['nap'])['entrada_dbm'], 0.001);
         AsignacionesHilo::deshacer($red['site'], $token, null);
-        $this->assertEqualsWithDelta(-5.40, $this->entrada($red['nap'])['entrada_dbm'], 0.001);
+        $this->assertEqualsWithDelta(-5.50, $this->entrada($red['nap'])['entrada_dbm'], 0.001);
 
         AsignacionesHilo::fusion($red['site'], 990001, null, null);
-        $this->assertEqualsWithDelta(-5.05, $this->entrada($red['nap'])['entrada_dbm'], 0.001);
+        $this->assertEqualsWithDelta(-5.15, $this->entrada($red['nap'])['entrada_dbm'], 0.001);
         $this->assertFalse(AsignacionesHilo::fusion($red['site'], 990999, 0.2, null));
     }
 
@@ -160,8 +160,8 @@ class PotenciaEntradaCajaTest extends TestCase
         $red = $this->red(8);
         config(['mapared.optica' => ['troncal_db_km' => 1.0, 'splitter_db' => [8 => 11.0]]]);
 
-        // 7.0 − .30 − .30 − .10 − .10 − 3 − 11
-        $this->assertEqualsWithDelta(-7.8, $this->entrada($red['nap'])['entrada_dbm'], 0.001);
+        // 7.0 − .30 − .30 − .10 − .10 − 3 − .10 (entrada al splitter de la mufa 2, #3003) − 11
+        $this->assertEqualsWithDelta(-7.9, $this->entrada($red['nap'])['entrada_dbm'], 0.001);
     }
 
     public function test_ruta_cortada_por_un_corte_sin_registrar_queda_sin_dato(): void
@@ -209,7 +209,7 @@ class PotenciaEntradaCajaTest extends TestCase
 
         $this->assertSame('medida', $r['estado']);
         $this->assertSame(-12.5, $r['entrada_dbm']);
-        $this->assertEqualsWithDelta(-5.05, $r['calculada_dbm'], 0.001);
+        $this->assertEqualsWithDelta(-5.15, $r['calculada_dbm'], 0.001);
     }
 
     public function test_la_potencia_de_la_olt_se_lee_aunque_traiga_la_unidad(): void
@@ -243,6 +243,6 @@ class PotenciaEntradaCajaTest extends TestCase
         $this->assertSame('calculada', $r['estado'], (string) $r['motivo']);
         $this->assertSame('olt', $r['origen']['potencia_origen']);
         $this->assertEqualsWithDelta(7.0, $r['origen']['potencia_dbm'], 0.001);
-        $this->assertEqualsWithDelta(-5.05, $r['entrada_dbm'], 0.001);
+        $this->assertEqualsWithDelta(-5.15, $r['entrada_dbm'], 0.001);
     }
 }

@@ -25,14 +25,26 @@ class MapaRedProyectRepository extends BaseRepository
      * devuelvan en su propia respuesta el árbol viejo.
      */
     public const NODES_CACHE_KEY = 'mapared:nodes:v2';
-    public const NODES_CACHE_TTL = 45;
+    public const NODES_CACHE_TTL = 300; // #2900: era 45 s; se invalida al guardar (eventos de MapaRedProyect/MapaRedLayer)
     /** #2225: árbol sin coordenadas ni datos; misma vigencia e invalidación que el completo. */
     public const SKELETON_CACHE_KEY = 'mapared:nodes:esqueleto:v1';
+    /** #2904: contador de versión del esqueleto; la llave real lo lleva y se incrementa al invalidar. */
+    public const SKELETON_VERSION_KEY = 'mapared:nodes:esqueleto:version';
+    /** #2904: TTL de respaldo del esqueleto (la invalidación real es por versión). */
+    public const SKELETON_CACHE_TTL = 3600;
+
+    public static function skeletonCacheKey(): string
+    {
+        return self::SKELETON_CACHE_KEY . ':' . (int) Cache::get(self::SKELETON_VERSION_KEY, 0);
+    }
 
     public static function invalidateNodesCache(): void
     {
         Cache::forget(self::NODES_CACHE_KEY);
         Cache::forget(self::SKELETON_CACHE_KEY);
+        // #2904: subir la versión deja huérfana la llave anterior, aun si un cálculo en vuelo la escribe tarde.
+        Cache::add(self::SKELETON_VERSION_KEY, 0, 86400 * 30);
+        Cache::increment(self::SKELETON_VERSION_KEY);
         \App\Modules\Addons\MapaRed\Services\MapaRedZonaCache::invalidate();
     }
 
@@ -70,7 +82,7 @@ class MapaRedProyectRepository extends BaseRepository
      */
     public function getEsqueleto(): array
     {
-        return Cache::remember(self::SKELETON_CACHE_KEY, self::NODES_CACHE_TTL, function () {
+        return Cache::remember(self::skeletonCacheKey(), self::SKELETON_CACHE_TTL, function () {
             $nodes = array_map(fn ($n) => $n + ['has_coords' => false], $this->getDefaultNodes());
             $rows = DB::select("with children AS (SELECT id, parent_id, name, classification, FALSE AS is_layer, 'mdi-folder-outline' AS icon, NULL AS icon_color, NULL AS color, NULL AS dialog, NULL AS type, NULL AS text, level, NULL AS layers, FALSE AS has_coords FROM mapared_proyects
                 UNION all
@@ -459,15 +471,15 @@ class MapaRedProyectRepository extends BaseRepository
             'weight' => $node->weight,
             'distance' => $node->distance,
             'dialog' => $node->dialog ?? 'folder',
-            'coords' => json_decode($node->coords) ?? null,
-            'data' => json_decode($node->data) ?? null,
-            'properties' => json_decode($node->data) ?? null,
+            'coords' => json_decode($node->coords ?? "null") ?? null,
+            'data' => json_decode($node->data ?? "null") ?? null,
+            'properties' => json_decode($node->data ?? "null") ?? null,
             'type' => $node->type,
             'color' => $node->color,
             // #1541: se conserva aunque el Paso 0 (#1540) lo marcó sin uso. El front sí lo lee del nodo:
             // mapUtils.js «Recalcular distancia de marcadores» filtra n.layers, y showRoutesLayer/getRoutesByLayer
             // lo leen vía layer.properties (= el nodo, mapUtils.js:633) al mover un marcador sobre sus rutas.
-            'layers' => json_decode($node->layers) ?? null,
+            'layers' => json_decode($node->layers ?? "null") ?? null,
         ];
     }
 
@@ -478,19 +490,8 @@ class MapaRedProyectRepository extends BaseRepository
             'lat' => (float)trim($coords[0]),
             'lng' => (float)trim($coords[1]),
         ];
-        $color = '#5bc0de';
         $state = $item->estado;
-        if ($state == 'Activo') {
-            $color = '#5cb85c';
-        } elseif ($state == 'Bloqueado') {
-            $color = '#b52b2b';
-        } elseif ($state == 'Cancelado') {
-            $color = '#808080';
-        } elseif ($state == 'Desinstalado') {
-            $color = '#a39485';
-        } elseif ($state == 'Inactivo') {
-            $color = '#f0ad4e';
-        }
+        $color = \App\Support\EstadoCliente::color($state);
         return [
             'id' => $item->id,
             'key' => 'client-' . $item->id,

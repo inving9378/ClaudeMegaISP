@@ -399,10 +399,12 @@ import {
     devices,
     enableMultiConnections,
     isLayerModel,
+    isDevicePort,
 } from "../../../../../composables/useMapConnections";
 import {
     saveConnection,
     saveConnectionMultiple,
+    saveConnectionDual,
 } from "../../helper/connections-request";
 import {
     getFromLocalStorage,
@@ -577,10 +579,56 @@ const fusionAll = async (fiber) => {
     }
 };
 
+// #2852 — SFP dual → puertos A y B del ODF: el dual se elige primero, luego dos puertos del organizador.
+const dualOdfA = ref(null);
+const esSfpDual = (p) => isDevicePort(p) && p.device_type !== "organizer" && p.transceiver_modo === "dual";
+const esPuertoOdf = (p) => isDevicePort(p) && p.device_type === "organizer";
+
+const limpiarDual = () => {
+    if (dualOdfA.value) dualOdfA.value.selected = false;
+    dualOdfA.value = null;
+};
+
+const conectarDual = async (odfB) => {
+    const sfp = fromSelected.value;
+    const odfA = dualOdfA.value;
+    showLoading();
+    let aviso = null;
+    const result = await saveConnectionDual(
+        { layer_id: props.object.id, puerto_id: sfp.id, odf_a_id: odfA.id, odf_b_id: odfB.id },
+        (m) => (aviso = m)
+    );
+    hideLoading();
+    limpiarDual();
+    if (result) {
+        update(result);
+        message("Conexión dual guardada: A y B quedaron ocupados en el ODF");
+        (result.avisos ?? []).forEach((a) => message(a, "warning"));
+        unselectAllPort();
+    } else {
+        message(aviso ?? "Error al tratar de crear la conexión dual", "error");
+        odfB.selected = false;
+    }
+};
+
 const togglePort = async (port) => {
     if (!props.hasEdit) {
         return;
     }
+    if (!enableMultiConnections.value && fromSelected.value?.selected && esSfpDual(fromSelected.value) && esPuertoOdf(port)) {
+        if (!dualOdfA.value) {
+            port.selected = true;
+            dualOdfA.value = port;
+            message("Puerto A del ODF elegido; elige ahora el puerto B");
+        } else if (dualOdfA.value.id === port.id) {
+            limpiarDual();
+        } else {
+            port.selected = true;
+            await conectarDual(port);
+        }
+        return;
+    }
+    if (dualOdfA.value) limpiarDual();
     if (enableMultiConnections.value) {
         if (!fromSelected.value) {
             port.selected = true;

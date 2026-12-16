@@ -303,6 +303,7 @@
 </template>
 
 <script setup>
+import { cargarGoogleMaps } from "../../../helpers/cargarGoogleMaps";
 import { ref, onMounted, onBeforeUnmount, watch, reactive, nextTick, onBeforeMount } from "vue";
 import "leaflet/dist/leaflet.css";
 import L from "leaflet";
@@ -470,11 +471,7 @@ const loadingExport = ref({
 
 onBeforeMount(async () => {
     serverData = await getMapRenderConfig();
-    const script = document.createElement("script");
-    script.src = `https://maps.googleapis.com/maps/api/js?key=${serverData.api_key}`;
-    script.async = true;
-    script.defer = true;
-    document.head.appendChild(script);
+    cargarGoogleMaps(serverData.api_key);
 });
 
 onMounted(async () => {

@@ -211,19 +211,8 @@ class MapProyectRepository extends BaseRepository
             'lat' => (float)trim($coords[0]),
             'lng' => (float)trim($coords[1])
         ];
-        $color = '#5bc0de';
         $state = $item->estado;
-        if ($state == 'Activo') {
-            $color = '#5cb85c';
-        } else if ($state == 'Bloqueado') {
-            $color = '#b52b2b';
-        } else if ($state == 'Cancelado') {
-            $color = '#808080';
-        } else if ($state == 'Desinstalado') {
-            $color = '#a39485';
-        } else if ($state == 'Inactivo') {
-            $color = '#f0ad4e';
-        }
+        $color = \App\Support\EstadoCliente::color($state);
         return [
             'id' => $item->id,
             'key' => 'client-' . $item->id,

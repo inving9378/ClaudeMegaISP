@@ -43,9 +43,10 @@ class PresupuestoOptico
         $acum = 0.0;
         $exacta = true;
         $avisos = [];
-        $add = function (array $n, string $concepto, float $perdida, string $origen, array $detalle = []) use (&$pasos, &$acum, $inicial) {
+        $add = function (array $n, string $concepto, float $perdida, string $origen, array $detalle = [], ?float $teorica = null) use (&$pasos, &$acum, $inicial) {
             $acum += $perdida;
-            $pasos[] = ['nodo' => $n['id'], 'tipo' => $n['tipo'], 'concepto' => $concepto, 'perdida_db' => round($perdida, 3), 'origen' => $origen,
+            // #3047: `teorica_db` = lo que saldría solo con el catálogo (la norma); difiere de perdida_db cuando un técnico capturó el valor.
+            $pasos[] = ['nodo' => $n['id'], 'tipo' => $n['tipo'], 'concepto' => $concepto, 'perdida_db' => round($perdida, 3), 'teorica_db' => round($teorica ?? $perdida, 3), 'origen' => $origen,
                 'detalle' => $detalle, 'caja_id' => $n['caja_id'] ?? null, 'perdida_acumulada_db' => round($acum, 3), 'potencia_dbm' => round($inicial - $acum, 3)];
         };
 
@@ -64,8 +65,8 @@ class PresupuestoOptico
                     [$ft, $oft] = $this->valorOrg('frontal_trasera_db', 'organizador_frontal_trasera_db', $a);
                     [$fu, $ofu] = $this->fusionPigtail($a);
                     $det = isset($a['puerto']['motivo']) ? ['motivo' => $a['puerto']['motivo']] : [];
-                    $add($n, 'frontal_trasera', $ft, $oft, $det);
-                    $add($n, 'fusion_pigtail', $fu, $ofu, $det);
+                    $add($n, 'frontal_trasera', $ft, $oft, $det, $this->cat->valor('organizador_frontal_trasera_db'));
+                    $add($n, 'fusion_pigtail', $fu, $ofu, $det, $this->cat->valor('organizador_fusion_pigtail_db'));
                     break;
                 case 'tramo':
                     $aj = $ajustes['troncales'][$n['cable_id'] ?? 0] ?? [];
@@ -88,11 +89,14 @@ class PresupuestoOptico
                     $dbkm = $propia ? (float) $aj['atenuacion_db_km'] : $this->cat->valor('troncal_db_km');
                     $add($n, 'troncal', $dbkm * $m / 1000, $oLong === 'capturado' || $propia ? 'capturado' : ($oLong === 'sin_dato' ? 'sin_dato' : 'automatico'),
                         ['longitud_m' => $m, 'longitud_origen' => $oLong, 'atenuacion_db_km' => $dbkm, 'atenuacion_origen' => $propia ? 'capturado' : 'catalogo']
-                        + ($reserva > 0 && $oLong === 'automatico' ? ['reserva_raquetas_m' => $reserva] : []));
+                        + ($reserva > 0 && $oLong === 'automatico' ? ['reserva_raquetas_m' => $reserva] : []),
+                        $this->cat->valor('troncal_db_km') * $m / 1000);
                     break;
                 case 'empalme':
                     $sinCaja = empty($n['caja_id']);
-                    $add($n, $sinCaja ? 'empalme_intermedio' : 'empalme_caja', $this->cat->valor($sinCaja ? 'empalme_intermedio_db' : 'fusion_db'), 'catalogo');
+                    // #3003: caja de empalme de la ruta sin fusión registrada del hilo (de paso o entrada a un equipo)
+                    $add($n, $sinCaja ? 'empalme_intermedio' : 'empalme_caja', $this->cat->valor($sinCaja ? 'empalme_intermedio_db' : 'fusion_db'), 'catalogo',
+                        empty($n['empalme_supuesto']) ? [] : ['caja_de_empalme' => $n['empalme_supuesto']]);
                     break;
                 case 'splitter':
                     $r = $adapt->razon($n['relacion'] ?? null);
@@ -104,7 +108,7 @@ class PresupuestoOptico
                     $add($n, 'splitter', $this->cat->splitterDb($r), 'catalogo', ['relacion' => '1:'.$r, 'nivel' => $n['nivel'] ?? null]);
                     break;
                 case 'puerto_cliente':
-                    $add($n, 'drop', $this->cat->valor('drop_db'), 'catalogo');
+                    $add($n, 'drop', $this->cat->valor('drop_db'), 'catalogo', ['origen_detalle' => 'fijo (acometida drop_db del catálogo, #2858)']);
                     break;
             }
         }

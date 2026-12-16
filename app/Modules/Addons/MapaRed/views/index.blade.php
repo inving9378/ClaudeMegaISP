@@ -6,6 +6,7 @@
     @if(auth()->user()->can('mapa_red_view'))
         <meta name="mapared-boton-empalmes" content="{{ config('mapared.boton_empalmes_antiguo') ? '1' : '0' }}">
         <meta name="mapared-rutas-dos-colores" content="{{ config('mapared.rutas_dos_colores') ? '1' : '0' }}">
+        <meta name="mapared-estados-cliente" content="{{ json_encode(\App\Support\EstadoCliente::catalogo(), JSON_UNESCAPED_UNICODE) }}">
         <div id="mapared-banderas" hidden
             data-ocultar-administrar-clientes="{{ config('mapared.ocultar_administrar_clientes') ? '1' : '0' }}"
             data-bandeja-llegada="{{ config('mapared.bandeja_llegada_habilitada') ? '1' : '0' }}"></div>

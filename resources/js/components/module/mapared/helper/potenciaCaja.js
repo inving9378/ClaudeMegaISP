@@ -21,4 +21,5 @@ export const peorCliente = (p) => {
 
 // #2807 — barra de la Charola: solo «Esperada» (cálculo único de F1) y «Salida del splitter».
 export const esperadaBarra = (c) => c?.esperada_dbm ?? null;
-export const salidaSplitterBarra = (p) => p?.salida_splitter_dbm ?? null;
+// #2860 — «Salida del splitter» = real_dbm del mismo cálculo que la ficha (mejor cliente + pérdida de su acometida).
+export const salidaSplitterBarra = (c) => c?.real_dbm ?? null;

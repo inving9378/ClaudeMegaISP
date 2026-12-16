@@ -13,12 +13,14 @@ class MapaRedEquipoModelo extends Model
 
     public const TIPOS = ['olt', 'odf', 'router', 'switch', 'servidor', 'splitter', 'organizador', 'ups', 'otro'];
 
-    public const CONECTORES = ['sc_apc', 'sc_upc', 'lc_apc', 'lc_upc'];
+    public const CONECTORES = ['sc_apc', 'sc_upc', 'lc_apc', 'lc_upc', 'sc_apc_dual', 'sc_upc_dual', 'lc_apc_dual', 'lc_upc_dual'];
 
     /** SC/APC y LC/APC verde, SC/UPC y LC/UPC azul (decisión de diseño del mockup). */
     public const COLOR_CONECTOR = [
         'sc_apc' => '#22a447', 'lc_apc' => '#22a447',
         'sc_upc' => '#2563eb', 'lc_upc' => '#2563eb',
+        'sc_apc_dual' => '#22a447', 'lc_apc_dual' => '#22a447',
+        'sc_upc_dual' => '#2563eb', 'lc_upc_dual' => '#2563eb',
     ];
 
     protected $fillable = ['marca_id', 'tipo', 'nombre', 'alto_u', 'imagen_frontal', 'imagen_trasera', 'activo'];

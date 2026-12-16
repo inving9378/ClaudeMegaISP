@@ -134,6 +134,15 @@
                     @click="save"
                 />
                 <q-btn
+                    v-if="object?.id && puedeAgregarRaqueta"
+                    no-caps
+                    flat
+                    color="primary"
+                    icon="mdi-lasso"
+                    label="Agregar raqueta"
+                    @click="agregarRaqueta"
+                />
+                <q-btn
                     no-caps
                     flat
                     color="primary"
@@ -163,6 +172,7 @@ const props = defineProps({
     object: Object,
     project: Object,
     layer: Object,
+    puedeAgregarRaqueta: Boolean,
 });
 
 const emits = defineEmits(["created", "updated", "cancel", "hide"]);
@@ -180,6 +190,12 @@ watch(
         }
     }
 );
+
+// #2878 — «Agregar raqueta» desde la ficha de la troncal: posición = punto medio (sin latlng).
+const agregarRaqueta = () => {
+    window.dispatchEvent(new CustomEvent("mapared:agregar-raqueta", { detail: { layerId: props.object.id, latlng: null } }));
+    dialog.value = false;
+};
 
 const setDefaultData = () => {
     currentObject.value = props.object

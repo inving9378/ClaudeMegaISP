@@ -149,7 +149,7 @@
                     <span class="mr-grupo">
                         <q-btn class="mr-btn34" unelevated color="grey-7" icon="mdi-sync" title="Actualizar" aria-label="Actualizar" @click="loadData" />
                         <q-btn v-if="hasEdit" class="mr-btn34" unelevated color="primary" icon="door_back" title="Agregar rack" aria-label="Agregar rack" @click="createDevice" />
-                        <q-btn v-if="hasEdit && !cuarto" class="mr-btn34" unelevated color="primary" icon="crop_free" title="Definir el cuarto del site" aria-label="Definir el cuarto del site" @click="pedirCuarto = { metros: null, holgura: 1 }" />
+                        <q-btn v-if="hasEdit && !cuartoGuardado" class="mr-btn34" unelevated color="primary" icon="crop_free" title="Definir el cuarto del site" aria-label="Definir el cuarto del site" @click="pedirCuarto = { metros: null, holgura: 1 }" />
                         <q-btn
                             v-if="hasEdit"
                             class="mr-btn34"
@@ -236,15 +236,11 @@
                             v-if="cuarto"
                             class="mr-cuarto"
                             :class="{ 'mr-rechazado-cuarto': rechazada === 'cuarto' }"
-                            :style="{ width: `${cuarto.ancho_px}px`, height: `${cuarto.alto_px}px` }"
+                            :style="{ width: `${cuarto.ancho_px}px`, height: `${cuarto.alto_px}px`, '--mr-inv': 1 / Math.min(zoom || 1, 1) }"
                         >
+                            <!-- #3000: el borde envuelve a todos los racks (crece solo); la medida es la guardada en metros.
+                                 Borde y rótulo se compensan con el zoom alejado para que se vean igual al encuadrar. -->
                             <span class="mr-cuarto__etiqueta">Cuarto{{ medidaCuarto }}</span>
-                            <div
-                                v-if="hasEdit"
-                                class="mr-cuarto__asa"
-                                title="Arrastra para cambiar el tamaño del cuarto"
-                                @pointerdown="redimensionarCuarto"
-                            ></div>
                         </div>
                         <!-- #2182: dónde caería el equipo que se está arrastrando -->
                         <div
@@ -311,9 +307,7 @@
                             :key="'device-' + obj.id"
                             class="map-device shadow-3 rounded-borders"
                             :class="{
-                                'mr-movible': hasEdit,
                                 'mr-rechazado': rechazada === `rack-${obj.id}`,
-                                'mr-sin-guardar': separados.has(obj.id),
                                 'mr-bastidor--origen': rackOrigen === obj.id,
                                 'mr-bastidor': true,
                                 'mr-bastidor--desplegado': rackDesplegado === obj.id,
@@ -421,25 +415,15 @@
                                  que se expande con clic. Se arrastra desde la cabecera y se guarda al soltar. -->
                             <div class="mr-bastidor__cuerpo" :style="{ '--mr-alto-u': `${altoUPx}px` }">
                                 <template v-for="t in tramosDe(obj)" :key="t.clave">
-                                    <div
-                                        v-if="t.tipo === 'libre'"
-                                        class="mr-libres"
-                                        :class="{ 'mr-libres--abierta': libresAbiertos.has(t.clave) }"
-                                        data-no-arrastre
-                                        @pointerdown.stop
-                                        @click.stop="alternarLibres(t.clave)"
-                                    >
-                                        <div class="mr-libres__franja">
-                                            <q-icon :name="libresAbiertos.has(t.clave) ? 'expand_less' : 'expand_more'" size="14px" />
-                                            {{ textoLibres(t) }}
-                                            <q-space />
-                                            <button v-if="hasEdit" type="button" class="mr-libres__marcar" title="Marcar como unidades libres (reservada, ventilación, panel ciego…)" @click.stop="marcarLibres(obj, t)">
+                                    <!-- #2979: cada U libre se dibuja siempre, una por una (sin franja colapsada) -->
+                                    <div v-if="t.tipo === 'libre'" class="mr-libres" data-no-arrastre @pointerdown.stop>
+                                        <div v-for="u in t.n" :key="u" class="mr-libres__u">
+                                            <span class="mr-libres__num">U{{ t.desde + u - 1 }}</span>
+                                            <span class="mr-libres__txt">U libre</span>
+                                            <button v-if="hasEdit && u === 1" type="button" class="mr-libres__marcar" title="Marcar como unidades libres (reservada, ventilación, panel ciego…)" @click.stop="marcarLibres(obj, t)">
                                                 Marcar
                                             </button>
                                         </div>
-                                        <template v-if="libresAbiertos.has(t.clave)">
-                                            <div v-for="u in t.n" :key="u" class="mr-libres__u">U{{ t.desde + u - 1 }}</div>
-                                        </template>
                                     </div>
                                     <!-- #2183: unidades libres marcadas (no son un equipo): clic para cambiarlas o quitarlas -->
                                     <component
@@ -448,7 +432,7 @@
                                         :type="hasEdit ? 'button' : undefined"
                                         class="mr-marcada"
                                         :class="{ 'mr-marcada--editable': hasEdit }"
-                                        :style="{ height: `${t.n * 20}px` }"
+                                        :style="{ height: `calc(${t.n} * var(--mr-alto-u, 20px))` }"
                                         :data-mr-libres="t.bloque.id"
                                         :title="`${textoRango(t.desde, t.n)} · ${textoMarcadas(t)}${hasEdit ? ' (clic para cambiar o quitar)' : ''}`"
                                         data-no-arrastre
@@ -495,6 +479,11 @@
                                             @update="update"
                                         >
                                         </placa-frontal>
+                                        <!-- #2973: subir / bajar una U (sin arrastrar) -->
+                                        <div v-if="hasEdit" class="mr-equipo__uu" data-no-arrastre @pointerdown.stop @click.stop>
+                                            <button type="button" title="Subir una U" aria-label="Subir una U" @click.stop="moverUnaU(obj, t.device, -1)">▲</button>
+                                            <button type="button" title="Bajar una U" aria-label="Bajar una U" @click.stop="moverUnaU(obj, t.device, 1)">▼</button>
+                                        </div>
                                         <!-- #1688 (E2b): cable negro trasero del plan data.entradas_odf del ODF (solo lectura, sin plan no dibuja) -->
                                         <cable-entrada-trasero
                                             v-if="t.device.type === 'organizer' && t.device.data?.entradas_odf"
@@ -866,9 +855,9 @@ import { getConexiones, getConexionesConVersion, getVersionConexiones, getEntrad
 import { contenedorConScroll, useArrastre } from "../../helper/useArrastre";
 import * as panLienzo from "../../helper/panLienzo";
 import { bordeHacia } from "../../helper/numeroPuerto";
-import { ajustar, anchoRackSite, primerHueco, resolverPosicion, seTocan } from "../../helper/lienzoSite";
+import { ajustar, anchoRackSite, cuartoDeFila, filaDeRacks, ordenDeFila, primerHueco, resolverPosicion } from "../../helper/lienzoSite";
 import { textoULibres } from "../../helper/dibujoRejilla";
-import { altoU, anchoRackObjetivo, MARCO_RACK, tramosRack, textoLibres, textoMarcadas } from "../../helper/placaRack";
+import { altoU, anchoRackObjetivo, anchoRackPorFila, MARCO_RACK, tramosRack, textoLibres, textoMarcadas } from "../../helper/placaRack";
 import { pulidoDePuerto } from "../../helper/tipoConector";
 import { diferenciasZonas, etiquetaZona, proponerZonas, zonaValida, zonasFaltantes, zonasRepetidas } from "../../helper/placaRack";
 import axios from "axios";
@@ -1126,7 +1115,7 @@ const loadData = async () => {
         odfPedidas = null;
         if (lineasPedidas.value || cara.value === "atras") cargarEntradasOdf();
         await nextTick();
-        separarEncimados();
+        ajustarCuartoADibujo();
         marcar("lienzo");
         lienzoCargado = true;
         encuadreInicial();
@@ -1163,7 +1152,8 @@ const encuadreInicial = (intentos = 20) => {
         const rectsDe = (sel) => [...workspace.value.querySelectorAll(sel)].map((e) => e.getBoundingClientRect());
         encuadreHecho = true;
         // #2027: también encuadra si algún tubo del ducto queda fuera de la vista aunque haya equipos dentro.
-        if (panLienzo.debeEncuadrarAlAbrir(rectsDe(".mr-equipo"), rectsDe(".mr-ducto__tubo"), vistaPantalla())) ajustarAPantalla();
+        // #3000: con racks, siempre se encuadran todos (se ven completos al abrir).
+        if (racks.value.length || panLienzo.debeEncuadrarAlAbrir(rectsDe(".mr-equipo"), rectsDe(".mr-ducto__tubo"), vistaPantalla())) ajustarAPantalla();
         else pedirVista();
     });
 };
@@ -1195,7 +1185,7 @@ const update = async (data) => {
         cfgDisposicion.value = { ...CONFIG_POR_DEFECTO, ...data.disposicion };
     }
     if (data && "cuarto" in data) {
-        cuarto.value = data.cuarto;
+        ponerCuarto(data.cuarto);
     }
     // Pedido de Irving (12-nov): al entrar al site los ojos arrancan APAGADOS (no se dibuja ninguna
     // línea) y se prenden equipo por equipo. En las recargas siguientes cada conexión conserva lo que
@@ -1203,12 +1193,14 @@ const update = async (data) => {
     const visibleAntes = new Map(connections.value.map((c) => [c.id, c.visible]));
     const primeraCarga = visibleAntes.size === 0;
     setDefaultConnections(data);
+    acomodarEnFila(); // #3000
     if (data?.connections || data?.conexiones_ligeras) {
         connections.value.forEach((c) => {
             c.visible = primeraCarga ? false : visibleAntes.has(c.id) ? visibleAntes.get(c.id) !== false : true;
         });
     }
     await nextTick(() => {
+        ajustarCuartoADibujo(); // #3000
         redrawConnections(workspace);
     });
     // #1596: también los puertos intermedios del rango (la respuesta delta no recarga los equipos).
@@ -1714,19 +1706,13 @@ const equiposPorRack = computed(() => {
     return mapa;
 });
 /**
- * #1595: todos los racks del site miden lo mismo: 640 px si hay espacio, limitado para no invadir el
- * pasillo del rack de la derecha ni salirse del cuarto; nunca menos de lo que pide su equipo más
- * ancho (#1430). No mueve racks ni guarda nada.
+ * #1595: todos los racks del site miden lo mismo: 640 px, nunca menos de lo que pide su equipo más ancho (#1430).
+ * #3000: ya no lo achica el cuarto ni el rack de al lado: los racks van en fila (acomodarEnFila) y el borde crece.
  */
 const anchoRack = computed(() =>
-    anchoRackObjetivo(
-        racks.value.map((r) => ({ x: Number(r.position_x) || 0 })),
-        {
-            pasillo: Number(cfgDisposicion.value.pasillo_px) || 80,
-            minimo: anchoRackSite(equiposPorRack.value, MARCO_RACK),
-            cuartoAncho: cuarto.value?.ancho_px ? Number(cuarto.value.ancho_px) : null,
-        }
-    )
+    anchoRackObjetivo([], {
+        minimo: Math.max(anchoRackSite(equiposPorRack.value, MARCO_RACK), anchoRackPorFila(equiposPorRack.value)),
+    })
 );
 /** #1595: alto de 1U en px (19" : 1.75" del ancho del equipo). */
 const altoUPx = computed(() => altoU(anchoRack.value - MARCO_RACK));
@@ -2310,6 +2296,16 @@ const moverEquipo = async (device, rackId, u) => {
     mostrarAviso(`«${device.name}» quedó en ${rack?.name ?? "el rack"}, ${textoRango(u, altoEfectivo(device))}.`, "exito", deshacer, 6000);
 };
 
+/** #2973: sube (-1) o baja (+1) un equipo una U dentro de su rack; si no cabe, lo dice y no mueve nada. */
+const moverUnaU = async (rack, device, delta) => {
+    const actual = uPorEquipo.value[device.id]?.rack_u;
+    if (!actual) return;
+    const u = actual + delta;
+    const motivo = motivoNoCabe(otrosDe(rack, device.id), u, altoEfectivo(device), capacidadDe(rack, cfgDisposicion.value));
+    if (motivo) return avisoLienzo(motivo, "warning", 5000);
+    await moverEquipo(device, rack.id, u);
+};
+
 const moverDesdeDialogo = ({ rackId, u }) => {
     const device = equipoAMover.value;
     equipoAMover.value = null;
@@ -2772,8 +2768,58 @@ const avisoLienzo = (texto, icon = "info", ms = 5000) =>
 
 const cuarto = ref(null);
 const pedirCuarto = ref(null);
-/** Racks que estaban encimados al abrir: se muestran separados, SIN guardar, hasta que se acomoden. */
-const separados = ref(new Set());
+/**
+ * #3000 (decisión de Irving, 14-dic: «racks legibles sin límite»). El cuarto guardado conserva sus metros, su escala
+ * (metros_por_px) y su holgura para el largo de los cables; el borde que se DIBUJA envuelve a todos los racks y no se
+ * guarda. `cuartoGuardadoPx` es el tamaño guardado (el que dan los metros); null = el site aún no tiene cuarto.
+ */
+const cuartoGuardadoPx = ref(null);
+const cuartoGuardado = computed(() => !!cuartoGuardadoPx.value);
+const ponerCuarto = (c) => {
+    cuarto.value = c;
+    cuartoGuardadoPx.value = c ? { ancho_px: Number(c.ancho_px), alto_px: Number(c.alto_px) } : null;
+};
+/** #3000: margen alrededor de la fila (el mismo pasillo): deja lugar a las marcas de entrada pegadas al borde. */
+const margenFila = () => Number(cfgDisposicion.value.pasillo_px) || 80;
+/**
+ * #3000: racks en una sola fila con la misma separación, en el orden que ya se veía (ordenDeFila; un rack nuevo va al
+ * final). Solo en pantalla: no se guarda por sí solo.
+ */
+let ordenFila = [];
+const acomodarEnFila = () => {
+    ordenFila = ordenDeFila(racks.value.map((r) => ({ id: r.id, x: r.position_x, y: r.position_y })), ordenFila);
+    const m = margenFila();
+    const xs = filaDeRacks(ordenFila.length, { ancho: anchoRack.value, pasillo: m, min: m });
+    const porId = new Map(racks.value.map((r) => [r.id, r]));
+    ordenFila.forEach((id, i) => {
+        const r = porId.get(id);
+        r.position_x = xs[i];
+        r.position_y = m;
+    });
+};
+/** #3000: el borde del cuarto crece (o se ajusta) para contener la fila; sin cuarto guardado se dibuja igual, sin metros. */
+const ajustarCuartoADibujo = () => {
+    const t = cuartoDeFila(cajasDelLienzo().filter((c) => c.tipo === "rack"), { margen: margenFila() });
+    if (!t) return;
+    if (!cuarto.value) {
+        cuarto.value = { ancho_px: t.ancho, alto_px: t.alto, metros_por_px: null, holgura_m: null, sin_guardar: true };
+    } else if (cuarto.value.ancho_px !== t.ancho || cuarto.value.alto_px !== t.alto) {
+        cuarto.value.ancho_px = t.ancho;
+        cuarto.value.alto_px = t.alto;
+    }
+};
+// #3000: si cambia el ancho de los racks o cuántos hay, se rehace la fila; si cambia su alto, el borde.
+watch([anchoRack, () => racks.value.length], () => {
+    acomodarEnFila();
+    nextTick(() => {
+        ajustarCuartoADibujo();
+        redrawConnections(workspace);
+    });
+});
+watch(
+    () => racks.value.map((r) => capacidadDe(r, cfgDisposicion.value)).join(","),
+    () => nextTick(ajustarCuartoADibujo)
+);
 
 const limitesCuarto = () =>
     cuarto.value ? { ancho: cuarto.value.ancho_px, alto: cuarto.value.alto_px } : null;
@@ -2934,9 +2980,10 @@ const guardarLugarM2 = async (item, lado) => {
 
 const medidaCuarto = computed(() => {
     const c = cuarto.value;
-    if (!c?.metros_por_px) return "";
+    const g = cuartoGuardadoPx.value; // #3000: medida real (la guardada), no la del borde que envuelve la fila
+    if (!c?.metros_por_px || !g) return "";
     const m = (px) => (px * c.metros_por_px).toFixed(1);
-    return ` · ${m(c.ancho_px)} × ${m(c.alto_px)} m · holgura ${Number(c.holgura_m)} m`;
+    return ` · ${m(g.ancho_px)} × ${m(g.alto_px)} m · holgura ${Number(c.holgura_m)} m`;
 });
 
 const claveDe = (tipo, item) => (tipo === "rack" ? `rack-${item.id}` : `entrada-${item.route_id}`);
@@ -2993,38 +3040,6 @@ const guardarLienzo = (movida, extra = {}) => {
     });
 };
 
-/** Al abrir: si hay racks encimados (p. ej. creados en la misma esquina), se separan en pantalla. */
-const separarEncimados = () => {
-    separados.value = new Set();
-    const cfg = cfgDisposicion.value;
-    const cajas = cajasDelLienzo();
-    racks.value.forEach((rack, i) => {
-        const yo = cajas.find((c) => c.clave === `rack-${rack.id}`);
-        if (!yo) return;
-        const antes = racks.value.slice(0, i).map((r) => cajas.find((c) => c.clave === `rack-${r.id}`));
-        if (!antes.some((o) => o && seTocan(yo, o, 0))) return;
-        const otras = cajas.filter((c) => c.clave !== yo.clave);
-        const lugar = primerHueco(otras, yo.ancho, yo.alto, {
-            pasillo: cfg.pasillo_px,
-            margen: cfg.margen_px,
-            min: cfg.min_px,
-            paso: cfg.cuadricula_px,
-            anchoMax: cuarto.value?.ancho_px || workspace.value?.clientWidth || Infinity,
-        });
-        rack.position_x = yo.x = lugar.x;
-        rack.position_y = yo.y = lugar.y;
-        separados.value.add(rack.id);
-    });
-    if (separados.value.size) {
-        nextTick(() => redrawConnections(workspace));
-        avisoLienzo(
-            `Había ${separados.value.size} rack(s) encimados: se muestran separados y marcados, sin guardar. Arrástralos a su lugar.`,
-            "warning",
-            7000
-        );
-    }
-};
-
 const crearCuarto = async () => {
     const pedido = pedirCuarto.value;
     const racksEnLienzo = cajasDelLienzo().filter((c) => c.tipo === "rack");
@@ -3037,14 +3052,10 @@ const crearCuarto = async () => {
         avisoLienzo(r.message, "error");
         return;
     }
-    cuarto.value = r.data.cuarto;
+    ponerCuarto(r.data.cuarto);
     pedirCuarto.value = null;
-    avisoLienzo("Cuarto creado. Agrándalo o achícalo desde su esquina inferior derecha.", "success");
-};
-
-const redimensionarCuarto = (e) => {
-    if (!props.hasEdit || !cuarto.value) return;
-    iniciarArrastre(e, { tipo: "cuarto", item: cuarto.value, x0: cuarto.value.ancho_px, y0: cuarto.value.alto_px });
+    nextTick(ajustarCuartoADibujo); // #3000
+    avisoLienzo("Cuarto creado. Sus metros dan la escala del largo de los cables; el borde crece solo con los racks.", "success");
 };
 
 const soltarCuarto = async (ctx) => {
@@ -3150,7 +3161,6 @@ const soltar = async (ctx) => {
         avisoLienzo(r.message, "error");
         return;
     }
-    if (tipo === "rack") separados.value.delete(item.id);
     redrawConnections(workspace);
     armarDeshacer(async () => {
         item.position_x = x0;
@@ -3209,7 +3219,8 @@ const { iniciar: iniciarArrastre, arrastrando: arrastrandoLienzo } = useArrastre
 
 // ── #1431: barra de zoom y minimapa ─────────────────────────────────────────────────────────────
 // M-S7 F1 (#1570): zoom 25–800 %, rueda centrada en el cursor, pan con fondo/botón medio y memoria por site (sesión).
-const ZOOM_MIN = 0.25;
+// #3000: desde 10 %, para que al abrir quepan completos varios racks altos (42U miden ~2400 px de alto).
+const ZOOM_MIN = 0.1;
 const ZOOM_MAX = 8;
 // M-S7 F2 (#1571): bajo este zoom se ocultan números de puerto y lámparas (solo CSS, el DOM no cambia).
 const ZOOM_DETALLE = 0.6;
@@ -3413,7 +3424,8 @@ watch([zoom, cuarto], () => nextTick(pedirVista));
 
 /** Solo con permiso y solo desde el encabezado (useArrastre ya ignora sus botones). */
 const moverDesde = (e, tipo, item) => {
-    if (!props.hasEdit) return;
+    // #3000: los racks van en fila, en el orden de la lista: ya no se arrastran.
+    if (!props.hasEdit || tipo === "rack") return;
     const encabezado = tipo === "rack" ? ".map-splitter-header" : ".map-device-header";
     if (!e.target?.closest?.(encabezado)) return;
     iniciarArrastre(e, {
@@ -3519,15 +3531,14 @@ body.mr-arrastrando * {
     outline: 3px solid #c10015 !important;
     outline-offset: 2px;
 }
-/* Rack separado al abrir porque estaba encimado: se ve aparte pero NO se ha guardado. */
-.map-device.mr-sin-guardar {
-    outline: 2px dashed #f2a100;
-    outline-offset: 3px;
-}
 /* #1331/#1595 — equipos del rack: se arrastran desde su cabecera compacta (dentro de su altura en U). */
 .mr-equipo {
     position: relative;
 }
+.mr-equipo__uu { position: absolute; right: 2px; bottom: 2px; z-index: 3; display: flex; gap: 2px; opacity: 0; transition: opacity 0.12s; }
+.mr-equipo:hover .mr-equipo__uu, .mr-equipo--sel .mr-equipo__uu, .mr-equipo__uu:focus-within { opacity: 1; }
+.mr-equipo__uu button { width: 18px; height: 16px; padding: 0; border: 0; border-radius: 2px; background: #1e88e5; color: #fff; font-size: 9px; line-height: 16px; cursor: pointer; }
+.mr-equipo__uu button:hover { background: #1565c0; }
 .mr-movible-equipo .mr-placa-equipo__barra,
 .mr-movible-equipo .map-device-header {
     cursor: move;
@@ -3611,7 +3622,7 @@ body.mr-arrastrando * {
     position: absolute;
     left: 0;
     top: 0;
-    border: 2px dashed #90a4ae;
+    border: calc(2px * var(--mr-inv, 1)) dashed #90a4ae;
     border-radius: 4px;
     pointer-events: none;
     z-index: 0;
@@ -3621,22 +3632,10 @@ body.mr-arrastrando * {
 }
 .mr-cuarto__etiqueta {
     position: absolute;
-    right: 8px;
-    bottom: 4px;
-    font-size: 11px;
+    right: calc(8px * var(--mr-inv, 1));
+    bottom: calc(4px * var(--mr-inv, 1));
+    font-size: calc(11px * var(--mr-inv, 1));
     color: #607d8b;
-}
-.mr-cuarto__asa {
-    position: absolute;
-    right: -8px;
-    bottom: -8px;
-    width: 16px;
-    height: 16px;
-    border-radius: 3px;
-    background: #607d8b;
-    cursor: nwse-resize;
-    pointer-events: auto;
-    touch-action: none;
 }
 .q-field.row,
 .q-field__control.row {
@@ -3696,7 +3695,9 @@ body.mr-arrastrando * {
 .mr-libres { cursor: pointer; color: #8791ad; font-size: 11px; user-select: none; }
 .mr-libres__franja { display: flex; align-items: center; gap: 4px; height: 16px; padding: 0 6px; border: 1px dashed #3f465c; border-radius: 2px; margin: 1px 0; }
 .mr-libres:hover .mr-libres__franja { border-color: var(--mn-principal); color: #c5cbe0; }
-.mr-libres__u { height: 20px; line-height: 20px; padding-left: 6px; font-family: monospace; font-size: 10px; color: #5f6782; border-bottom: 1px dotted #343a4d; }
+.mr-libres__u { display: flex; align-items: center; gap: 8px; box-sizing: border-box; height: var(--mr-alto-u, 20px); padding: 0 6px; margin: 1px 0; font-family: monospace; font-size: 10px; color: #5f6782; border: 1px dashed #3f465c; border-radius: 2px; }
+.mr-libres__num { min-width: 26px; color: #8791ad; }
+.mr-libres__txt { flex: 1 1 auto; }
 /* #2183: unidades libres marcadas: rayado gris sutil con borde punteado (el bastidor es oscuro en ambos temas). */
 .mr-marcada { display: flex; align-items: center; justify-content: center; width: 100%; box-sizing: border-box; padding: 0 6px; border: 1px dashed #7b849c; border-radius: 2px; background: repeating-linear-gradient(45deg, rgba(148, 157, 180, 0.2) 0 6px, transparent 6px 12px); color: #c5cbe0; font-size: 11px; line-height: 14px; overflow: hidden; user-select: none; }
 .mr-marcada span { background: #20242f; padding: 0 8px; border-radius: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }

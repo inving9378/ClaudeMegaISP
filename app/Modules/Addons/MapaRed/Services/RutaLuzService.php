@@ -49,6 +49,7 @@ class RutaLuzService
     private bool $lienzo = false;
     private ?array $unionesLienzo = null;
     private ?int $observada = null;  // #2176 — caja de la que se anotan los pasos de luz
+    private bool $seguirSinCorte = false; // #2685 — ruta encendida: seguir fusiones en cajas sin corte registrado
     private array $pasos = [];
 
     /** #2047 — copia que además sigue las conexiones del lienzo nuevo (asignaciones hilo → puerto). */
@@ -56,6 +57,20 @@ class RutaLuzService
     {
         $c = clone $this;
         $c->lienzo = true;
+
+        return $c;
+    }
+
+    /**
+     * #2685 — copia que, en una caja donde el hilo pasa SIN corte registrado, sigue igual sus fusiones hacia otros hilos
+     * o puertos (cajas de segundo nivel por cable derivado). Sin corte el hilo es continuo, así que la luz que llega
+     * también sale por esa fusión; lo que cuelga de ahí queda marcado `inferido` (falta el corte para confirmarlo).
+     * Solo para la ruta encendida: el árbol normal y la vista «Banderas» siguen sin adivinar.
+     */
+    public function conSinCorte(): self
+    {
+        $c = clone $this;
+        $c->seguirSinCorte = true;
 
         return $c;
     }
@@ -205,9 +220,21 @@ class RutaLuzService
                     [$ot, $oid, $miEntrada, $otraEntrada] = $this->otroLado($u, $tc, $id);
                     $capaUnion = $u->layer_id ? (int) $u->layer_id : null;
                     $padreUnion = $nuevoPadre;
+                    $inferido = false;
                     if ($t === 'F') {
                         $sale = $this->extremo($id, (int) $capaUnion, $miEntrada);
-                        if ($sale['motivo'] !== null) {
+                        if ($sale['motivo'] !== null && $this->seguirSinCorte && $sale['motivo'] === SegmentosHilo::SIN_CORTE
+                            && $ot === $F && $oid !== $id && $this->caeEnSegmento($id, (int) $capaUnion, $entrada['seg'])) {
+                            $inferido = true; // #2685/#2867 — solo hilo→OTRO hilo (continuo por la caja) se infiere; hilo→puerto sigue como hueco con aviso
+                            // #2508/#2811 — se sigue como inferida, pero el aviso de falta de corte se conserva
+                            $claveAviso = 'D'.$id.':'.$capaUnion.':'.$miEntrada;
+                            if (! isset($visitados[$claveAviso]) && $this->puedeCaerEn($id, (int) $capaUnion, $entrada['seg'])) {
+                                $visitados[$claveAviso] = true;
+                                $nidAviso = 'n'.(++$n);
+                                $nodos[$nidAviso] = $this->nodo($nidAviso, 'empalme', $nuevoPadre, null, ['sin_dato' => true, 'motivo' => $sale['motivo'], 'caja_aviso_id' => $capaUnion]);
+                                $r['sin_dato']++;
+                            }
+                        } elseif ($sale['motivo'] !== null) {
                             if ($sale['motivo'] === SegmentosHilo::SIN_CORTE && $ot === $F && $oid === $id) {
                                 // #2811: fusión del hilo consigo mismo sin corte = el cable pasa por la caja; no es dato faltante
                                 if ($capaUnion === $this->observada) {
@@ -227,7 +254,7 @@ class RutaLuzService
 
                             continue;
                         }
-                        if (! $this->otroExtremo($entrada, $sale)) {
+                        if (! $inferido && ! $this->otroExtremo($entrada, $sale)) {
                             continue;
                         }
                     }
@@ -243,7 +270,13 @@ class RutaLuzService
                         $visitados[$clave] = true;
                         $nid = 'n'.(++$n);
                         $cajaOk = $capaUnion && ($this->capas[$capaUnion] ?? null);
-                        $nodos[$nid] = $this->nodo($nid, 'empalme', $nuevoPadre, $cajaOk ? $capaUnion : null, ['sin_dato' => ! $cajaOk]);
+                        $nodos[$nid] = $this->nodo($nid, 'empalme', $nuevoPadre, $cajaOk ? $capaUnion : null, ['sin_dato' => ! $cajaOk] + ($inferido ? ['inferido' => true] : []));
+                        $padreUnion = $nid;
+                    } elseif ($inferido) {
+                        // #2685 — hilo → puerto en caja sin corte: nodo propio para marcar lo que cuelga como inferido
+                        $nid = 'n'.(++$n);
+                        $cajaOk = $capaUnion && ($this->capas[$capaUnion] ?? null);
+                        $nodos[$nid] = $this->nodo($nid, 'empalme', $nuevoPadre, $cajaOk ? $capaUnion : null, ['sin_dato' => ! $cajaOk, 'inferido' => true]);
                         $padreUnion = $nid;
                     }
                     if ($capaUnion !== null && $capaUnion === $this->observada) {
@@ -561,6 +594,14 @@ class RutaLuzService
         $suyo = $s->segmentoDe($caja);
 
         return $suyo === null || $suyo === $seg;
+    }
+
+    /** #2685 — la caja (sin corte de este hilo) cae dentro del segmento por el que va la luz; sin cortes, siempre. */
+    private function caeEnSegmento(int $fibra, int $caja, ?int $seg): bool
+    {
+        $s = $this->segmentosDe($fibra);
+
+        return ! $s->cortado() || ($seg !== null && $s->segmentoDe($caja) === $seg);
     }
 
     /**

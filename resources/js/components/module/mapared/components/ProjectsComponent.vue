@@ -268,7 +268,7 @@
                             :style="{ color: prop.node.color }"
                         />
                     </q-item-section>
-                    <q-item-section>
+                    <q-item-section class="mapared-nombre-fila" style="min-width: 7em">
                         <q-item-label lines="1" class="q-ml-sm" :title="prop.node.name ?? prop.node.text_node ?? prop.node.text">
                             <span :class="{ 'mapared-coincidencia': filtro?.claves.has(prop.node.key) }">
                                 {{ prop.node.name ?? prop.node.text_node ?? prop.node.text }}
@@ -298,7 +298,7 @@
                         style="padding-left: 2px !important"
                         v-if="rotuloOrigenTroncal(prop.node)"
                     >
-                        <q-badge outline color="grey-8" class="marca-a-mano" title="Esta troncal está marcada pero no se dibuja mientras «Solo de rutas encendidas» esté activa; marca su casilla o apaga la casilla para verla.">
+                        <q-badge outline color="grey-8" class="marca-a-mano marca-sin-dibujar" :title="`${rotuloOrigenTroncal(prop.node)}: esta troncal está marcada pero no se dibuja mientras «Solo de rutas encendidas» esté activa (solo se dibuja la que marcas con su casilla o la de una ruta encendida). Vuelve a marcar su casilla o apaga «Solo de rutas encendidas» para verla.`">
                             {{ rotuloOrigenTroncal(prop.node) }}
                         </q-badge>
                     </q-item-section>
@@ -589,6 +589,15 @@
                                 </q-item-section>
                             </q-item>
                             <q-item
+                                v-if="prop.node.dialog === 'route' && prop.node.id !== null && permissons.data.canView('maps_junction_box_edit')"
+                                clickable
+                                :disable="hasLayerEdit"
+                                @click="agregarRaqueta(prop.node)"
+                            >
+                                <q-item-section avatar><q-icon size="xs" name="mdi-lasso" /></q-item-section>
+                                <q-item-section>Agregar raqueta</q-item-section>
+                            </q-item>
+                            <q-item
                                 v-if="!tienePosicion(prop.node) && !prop.node.is_layer && permissons.data.canView('maps_folder_add')"
                                 clickable
                                 :disable="hasLayerEdit"
@@ -626,6 +635,19 @@
                             >
                                 <q-item-section avatar><q-icon size="xs" name="mdi-link-variant" /></q-item-section>
                                 <q-item-section>Copiar enlace</q-item-section>
+                            </q-item>
+                            <q-item
+                                v-if="prop.node.dialog"
+                                clickable
+                                :disable="!puedeEliminarNodo(prop.node) || carpetaConContenido(prop.node) || hasLayerEdit"
+                                @click="deleteObject(prop.node)"
+                            >
+                                <q-item-section avatar><q-icon size="xs" color="negative" name="mdi-delete-outline" /></q-item-section>
+                                <q-item-section>
+                                    <q-item-label class="text-negative">Eliminar</q-item-label>
+                                    <q-item-label caption v-if="!puedeEliminarNodo(prop.node)">Sin permiso para eliminar</q-item-label>
+                                    <q-item-label caption v-else-if="carpetaConContenido(prop.node)">Vacía la carpeta primero</q-item-label>
+                                </q-item-section>
                             </q-item>
                         </q-list>
                     </q-menu>
@@ -1205,6 +1227,10 @@ const ramaDe = (node) =>
 const descargarMateriales = (node) => {
     window.location.href = `/mapa-red/api/projects/${node.id}/export/bom`;
 };
+// #2878 — «Agregar raqueta» desde el árbol: sin clic en el mapa, la posición es el punto medio de la troncal.
+const agregarRaqueta = (node) => {
+    window.dispatchEvent(new CustomEvent("mapared:agregar-raqueta", { detail: { layerId: node.id, latlng: null } }));
+};
 const tieneRama = (node) => node.dialog === "site" || (!tienePosicion(node) && !node.is_layer);
 const ramaEncendida = (node) => !!ramasEncendidas.value[ramaDe(node)?.key];
 
@@ -1603,6 +1629,10 @@ const confirmarMoverNodo = () => {
     treeData.value = [...treeData.value];
 };
 
+// #2794: «Eliminar» del clic derecho. Mismo permiso del panel lateral; una carpeta con contenido no se borra.
+const puedeEliminarNodo = (node) => props.permissons.data.canView(`maps_${node.dialog}_remove`);
+const carpetaConContenido = (node) => !tienePosicion(node) && !node.is_layer && (node.children?.length ?? 0) > 0;
+
 const editNode = (node) => {
     if (tienePosicion(node)) {
         treeRef.value.setTicked([node.key], true);
@@ -1851,6 +1881,9 @@ const isDropTarget = (node, position) => {
 </script>
 
 <style lang="scss">
+// #2881: las insignias laterales no deben aplastar el nombre de la fila; la de «sin dibujar» se recorta.
+.mapared-nombre-fila { min-width: 7em; }
+.marca-sin-dibujar { max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; }
 /* #2096: filtro del árbol. La lista de resultados se acorta para dejar a la vista las ramas abiertas. */
 .mapared-buscador-arbol .buscador-mapa-red .buscador-mapa-red__lista {
     max-height: 30vh;

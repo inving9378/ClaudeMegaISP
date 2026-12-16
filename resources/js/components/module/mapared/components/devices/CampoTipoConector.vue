@@ -9,7 +9,7 @@
             no-caps
             :clearable="!!equipo"
             toggle-color="primary"
-            :options="PULIDOS"
+            :options="CONECTORES_ALTA"
             aria-label="Tipo de conector"
             @update:model-value="emit('update:modelValue', $event)"
         />
@@ -19,7 +19,7 @@
 
 <script setup>
 import { computed, onMounted } from "vue";
-import { PULIDOS, pulidoDeEquipo } from "../../helper/tipoConector";
+import { CONECTORES_ALTA, pulidoDeEquipo } from "../../helper/tipoConector";
 
 defineOptions({ name: "CampoTipoConector" });
 
@@ -41,6 +41,6 @@ const ayuda = computed(() => {
 });
 
 onMounted(() => {
-    if (!props.equipo && !props.modelValue) emit("update:modelValue", "apc");
+    if (!props.equipo && !props.modelValue) emit("update:modelValue", props.soloOpticos ? "lc_apc" : "sc_apc");
 });
 </script>

@@ -128,6 +128,15 @@ const tarjetasCli = S.tarjetasSplitter(conClientes, routes, aCliente, 7);
 const clientes = {
     salidas: tarjetasCli[0].salidas.map((p) => [p.libre, p.cliente?.device.id ?? null, p.con]),
     lineas: S.lineasSplitter(tarjetasCli, routes, aCliente, []).map((l) => [l.a.clave, l.b.clave, l.salida.extremo, l.salida.cliente.nivel, l.salida.hilo]),
+    // #2665 — con la lista del encabezado (por port_id) manda ella; sin fila, respaldo a la del puerto.
+    deLista: [
+        [{ port_id: 900, actual_dbm: -25.5 }, { port_id: 901, actual_dbm: -20 }],
+        [{ port_id: 900, actual_dbm: null }],
+        [],
+    ].map((lista) => {
+        const porPuerto = new Map(lista.map((c) => [c.port_id, c]));
+        return S.lineasSplitter(tarjetasCli, routes, aCliente, [], undefined, (port) => porPuerto.get(port?.id) ?? port?.potencia ?? null).map((l) => l.salida.cliente.nivel);
+    }),
     sinClientes: S.tarjetasSplitter(equipos, routes, [], 7)[0].salidas.filter((p) => p.libre && !p.cliente).length,
     niveles: [-18, -23.99, -24, -26.99, -27, -31, null, "", undefined].map((v) => S.nivelPotencia(v)),
     franjas: ["Activo", "Bloqueado", "Inactivo", "Nuevo", "Cancelado", null].map((e) => S.franjaEstado(e)),

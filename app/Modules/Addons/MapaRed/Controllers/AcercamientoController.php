@@ -146,6 +146,7 @@ class AcercamientoController extends Controller
 
     private function normaliza(?string $t): string
     {
-        return strtoupper(str_replace([' ', '-', '_'], ['', '/', '/'], trim((string) $t)));
+        // #3062: «SC/APC/DUAL» cuenta como su conector base (SC/APC).
+        return preg_replace('#/DUAL$#', '', strtoupper(str_replace([' ', '-', '_'], ['', '/', '/'], trim((string) $t))));
     }
 }
