@@ -52,6 +52,24 @@ final class TextoAsterisk
             && (bool) preg_match('/^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.?$/D', $host);
     }
 
+    /**
+     * «servidor» o «servidor:puerto» → [servidor, puerto] (5060 si no lo trae); null si no vale.
+     * Para el proxy de salida de la línea de Blaster (15-dic): el servidor con la misma regla que
+     * hostValido(), sin «sip:», «;» ni espacios, porque va tal cual a `outbound_proxy` de Asterisk.
+     *
+     * @return array{0: string, 1: int}|null
+     */
+    public static function hostYPuerto(?string $texto): ?array
+    {
+        $texto = trim((string) $texto);
+        $puerto = 5060;
+        if (preg_match('/^(.+):(\d{1,5})$/D', $texto, $m)) {
+            [$texto, $puerto] = [$m[1], (int) $m[2]];
+        }
+
+        return $texto !== '' && self::hostValido($texto) && $puerto >= 1 && $puerto <= 65535 ? [$texto, $puerto] : null;
+    }
+
     /** Usuario SIP de una cuenta: letras, números y . _ - + * # ! ~ % & = @ (sin espacios, saltos de línea, «:» ni «;»). */
     public static function usuarioValido(?string $usuario): bool
     {

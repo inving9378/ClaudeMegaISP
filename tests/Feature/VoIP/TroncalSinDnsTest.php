@@ -24,9 +24,9 @@ class TroncalSinDnsTest extends TestCase
     private const TABLAS = [
         'ps_auths'           => 'id VARCHAR(40) PRIMARY KEY, auth_type VARCHAR(20), username VARCHAR(80), password VARCHAR(80)',
         'ps_aors'            => 'id VARCHAR(40) PRIMARY KEY, contact VARCHAR(200), max_contacts INT, qualify_frequency INT',
-        'ps_endpoints'       => 'id VARCHAR(40) PRIMARY KEY, transport VARCHAR(40), aors VARCHAR(200), outbound_auth VARCHAR(40), '
+        'ps_endpoints'       => 'id VARCHAR(40) PRIMARY KEY, transport VARCHAR(40), media_address VARCHAR(40), bind_rtp_to_media_address VARCHAR(5), aors VARCHAR(200), outbound_auth VARCHAR(40), '
             . 'context VARCHAR(40), disallow VARCHAR(200), allow VARCHAR(200), direct_media VARCHAR(5), from_user VARCHAR(80), '
-            . 'from_domain VARCHAR(80), send_pai VARCHAR(5), callerid VARCHAR(80), identify_by VARCHAR(40)',
+            . 'from_domain VARCHAR(80), outbound_proxy VARCHAR(255), send_pai VARCHAR(5), callerid VARCHAR(80), identify_by VARCHAR(40)',
         'ps_registrations'   => 'id VARCHAR(40) PRIMARY KEY',
         'ps_endpoint_id_ips' => 'id VARCHAR(40) PRIMARY KEY, endpoint VARCHAR(40), `match` VARCHAR(200)',
     ];

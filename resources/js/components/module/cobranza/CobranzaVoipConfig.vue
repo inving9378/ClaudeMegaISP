@@ -71,7 +71,32 @@
                             <p v-if="errors.sip_port" class="cp-error">{{ primero('sip_port') }}</p>
                         </div>
                     </div>
-                    <!-- 14-dic: la línea de Blaster es aparte y entra por IP: sale por la IP privada y el NAT la lleva a la que el proveedor reconoce. -->
+                    <!-- 15-dic: proxy de salida (Servnet: el que cambia el número por llamada). La llamada va al servidor, que pide la contraseña, pero sale por el proxy. -->
+                    <div class="cp-campo-grupo">
+                        <label for="cvc-proxy" class="cp-etiqueta">Proxy de salida <span class="cp-opcional">· opcional</span></label>
+                        <input id="cvc-proxy" v-model.trim="form.sip_outbound_proxy" class="cp-campo" placeholder="proxy.proveedor.mx"
+                               autocomplete="off" spellcheck="false" :aria-invalid="!!errors.sip_outbound_proxy" aria-describedby="cvc-proxy-ayuda">
+                        <p v-if="errors.sip_outbound_proxy" class="cp-error">{{ primero('sip_outbound_proxy') }}</p>
+                        <p v-else id="cvc-proxy-ayuda" class="cp-ayuda">Solo si el proveedor te pide que las llamadas salgan por un proxy. La llamada sigue yendo al servidor de arriba, que es quien pide la contraseña; el proxy solo la deja pasar. Puerto: 5060, salvo que escribas otro (proxy.proveedor.mx:5080).</p>
+                    </div>
+                    <!-- 17-dic: por qué IP sale la línea. Solo cambia la IP: la llamada sigue yendo al servidor, con su cuenta y por el proxy. -->
+                    <div class="cp-campo-grupo">
+                        <span id="cvc-salida-etiqueta" class="cp-etiqueta">Salir por</span>
+                        <div class="cvc-segmentos" role="radiogroup" aria-labelledby="cvc-salida-etiqueta" aria-describedby="cvc-salida-ayuda">
+                            <label class="cvc-segmento" :class="{ 'cvc-segmento--elegido': form.sip_salida !== 'publica' }">
+                                <input v-model="form.sip_salida" type="radio" name="cvc-salida" value="privada" class="cvc-oculto">
+                                <i class="fa fa-building" aria-hidden="true"></i>IP privada
+                            </label>
+                            <label class="cvc-segmento" :class="{ 'cvc-segmento--elegido': form.sip_salida === 'publica', 'cvc-segmento--apagado': !ipPublica }">
+                                <input v-model="form.sip_salida" type="radio" name="cvc-salida" value="publica" class="cvc-oculto"
+                                       :disabled="!ipPublica && form.sip_salida !== 'publica'">
+                                <i class="fa fa-globe" aria-hidden="true"></i>IP pública<template v-if="ipPublica"> · {{ ipPublica }}</template>
+                            </label>
+                        </div>
+                        <p v-if="errors.sip_salida" class="cp-error">{{ primero('sip_salida') }}</p>
+                        <p v-else id="cvc-salida-ayuda" class="cp-ayuda">{{ textoSalida }}</p>
+                    </div>
+                    <!-- 14-dic: la línea de Blaster es aparte y puede entrar por IP: el proveedor la reconoce por la IP desde la que sale. -->
                     <div class="cp-campo-grupo">
                         <span id="cvc-modo-etiqueta" class="cp-etiqueta">Cómo se conecta la línea</span>
                         <div class="cvc-segmentos" role="radiogroup" aria-labelledby="cvc-modo-etiqueta" aria-describedby="cvc-modo-ayuda">
@@ -85,7 +110,7 @@
                             </label>
                         </div>
                         <p id="cvc-modo-ayuda" class="cp-ayuda">{{ form.por_ip
-                            ? 'Sale por la IP privada de esta central y el NAT la lleva a la IP que reconoce el proveedor: no lleva contraseña ni se registra.'
+                            ? 'El proveedor reconoce la línea por la IP desde la que sale (ver «Salir por»): no lleva contraseña ni se registra.'
                             : 'La línea llama con su usuario y contraseña.' }}</p>
                     </div>
                     <div class="cvc-fila">
@@ -206,7 +231,7 @@
                             <p class="cvc-registro-texto">{{ registro.texto }}</p>
                         </div>
                     </div>
-                    <!-- 11-dic: cada paso de la prueba real (servidor, el proveedor contesta, Asterisk, cuenta) -->
+                    <!-- 11-dic: cada paso de la prueba real (servidor, el proveedor contesta, Asterisk y, desde el 14-dic, el intento de llamada) -->
                     <ol v-if="testResult && testResult.pasos && testResult.pasos.length" class="cvc-pasos">
                         <li v-for="p in testResult.pasos" :key="p.clave" class="cvc-paso" :class="`cvc-paso--${p.ok === true ? 'bien' : (p.ok === false ? 'mal' : 'nada')}`">
                             <i class="fa" :class="p.ok === true ? 'fa-check' : (p.ok === false ? 'fa-times' : 'fa-minus')" aria-hidden="true"></i>
@@ -277,7 +302,7 @@ import CampanasSelector from './CampanasSelector.vue';
 import CampanasGrupoNuevo from './CampanasGrupoNuevo.vue';
 
 const FORM_VACIO = {
-    sip_host: '', sip_port: 5060, por_ip: false, sip_username: '', sip_secret: '', sip_fromuser: '', sip_fromdomain: '',
+    sip_host: '', sip_port: 5060, por_ip: false, sip_username: '', sip_secret: '', sip_fromuser: '', sip_fromdomain: '', sip_outbound_proxy: '', sip_salida: 'privada',
     callerid_nombre: 'Meganet Telecomunicaciones', callerid_numero: '', grupo_entrante_id: null,
 };
 const MODO = { ringall: 'Todas a la vez', hunt: 'Una por una, en orden', memoryhunt: 'Una por una, rotando' };
@@ -302,6 +327,8 @@ export default {
             form:            { ...FORM_VACIO },
             guardado:        huella(FORM_VACIO),
             grupos:          [],
+            // 17-dic: la IP pública de la central para «Salir por» (null = no tiene).
+            ipPublica:       null,
             errors:          {},
             cargando:        true,
             errorCarga:      '',
@@ -336,6 +363,15 @@ export default {
         };
     },
     computed: {
+        textoSalida() {
+            if (this.form.sip_salida === 'publica') {
+                return this.ipPublica
+                    ? `Sale directo por la IP pública ${this.ipPublica}, la llamada y el audio. El proveedor (y su proxy) tienen que tener autorizada esa IP.`
+                    : 'Esta central ya no tiene una IP pública para llamar: elige «IP privada».';
+            }
+            return 'Sale por la IP privada de esta central y el router la convierte en la IP pública que el proveedor tiene autorizada.'
+                + (this.ipPublica ? '' : ' Esta central no tiene una IP pública para llamar; la configura «Instalar dependencias» de VoIP cuando el servidor tiene una.');
+        },
         tieneSecret() {
             return this.config.sip_secret === '••••••••';
         },
@@ -356,13 +392,16 @@ export default {
         },
         registro() {
             const t = this.testResult;
-            if (this.probando) return { tono: 'neutro', icono: 'fa-spinner fa-spin', titulo: 'Probando…', texto: 'Preguntando a Asterisk por el registro.' };
+            if (this.probando) return { tono: 'neutro', icono: 'fa-spinner fa-spin', titulo: 'Probando…', texto: 'Probando la línea con el proveedor.' };
             if (t && t.desactivada) return { tono: 'neutro', icono: 'fa-power-off', titulo: t.titulo, texto: t.texto };
-            if (!t) return { tono: 'neutro', icono: 'fa-plug', titulo: 'Sin probar', texto: this.config.por_ip
-                ? 'Prueba la conexión: revisa el servidor, que el proveedor conteste y que Asterisk tenga la línea por IP.'
-                : 'Prueba la conexión: revisa el servidor, que el proveedor conteste, que Asterisk tenga la línea y que la cuenta esté registrada.' };
+            if (!t) return { tono: 'neutro', icono: 'fa-plug', titulo: 'Sin probar',
+                texto: this.config.por_ip
+                    ? 'Prueba la conexión: revisa el servidor, que el proveedor conteste y que Asterisk tenga la línea, y hace un intento de llamada sin contraseña a un número que no existe (no suena nada) para ver si el proveedor reconoce la IP.'
+                    : 'Prueba la conexión: revisa el servidor, que el proveedor conteste y que Asterisk tenga la línea, y le pide al proveedor validar el usuario y la contraseña (sin dar de alta nada).' };
             // 11-dic: el título y el motivo los da la prueba real del servidor.
-            if (t.registrado) return { tono: 'bien', icono: 'fa-check-circle', titulo: t.titulo || 'Lista para llamar', texto: t.texto || '' };
+            if (t.registrado) return { tono: 'bien', icono: 'fa-check-circle', titulo: t.titulo || 'Conexión correcta', texto: t.texto || '' };
+            // 14-dic: el proveedor contestó algo que no dice si acepta la línea; no es una falla.
+            if (t.sin_confirmar) return { tono: 'neutro', icono: 'fa-question-circle', titulo: t.titulo || 'Sin confirmar', texto: t.texto || '' };
             return { tono: 'mal', icono: 'fa-times-circle', titulo: t.titulo || 'No va a poder llamar', texto: t.texto || t.output || 'No se pudo probar la línea.' };
         },
         gruposSelector() {
@@ -409,6 +448,7 @@ export default {
                 const { data } = await axios.get(`${this.baseUrl}/voip/configuracion`);
                 const { grupos, ...config } = data || {};
                 this.grupos = grupos || [];
+                this.ipPublica = config.ip_publica || null;
                 if (config.id) {
                     this.config = config;
                     this.form = { ...FORM_VACIO, ...Object.fromEntries(CAMPOS.map(k => [k, config[k] ?? FORM_VACIO[k]])), sip_secret: '' };
@@ -619,6 +659,8 @@ export default {
 .cvc-segmento--elegido { background: var(--cp-superficie); color: var(--cp-tinta); box-shadow: 0 1px 2px rgba(16, 24, 40, .12); }
 .cd-dark .cvc-segmento--elegido { background: rgba(255, 255, 255, .12); box-shadow: none; }
 .cvc-segmento:has(input:focus-visible) { box-shadow: 0 0 0 2px var(--cp-acento); }
+.cvc-segmento--apagado:not(.cvc-segmento--elegido) { opacity: .5; cursor: not-allowed; }
+.cvc-segmento--apagado:not(.cvc-segmento--elegido):hover { color: var(--cp-tenue); }
 .cvc-secreto .cp-campo { padding-right: 42px; }
 .cvc-ojo {
     position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 32px; height: 30px; border: 0; border-radius: 6px;

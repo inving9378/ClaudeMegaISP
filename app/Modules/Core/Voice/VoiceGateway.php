@@ -57,7 +57,9 @@ class VoiceGateway
      *
      * @param array $cfg  host, port, username, secret (TEXTO PLANO), fromuser,
      *                    fromdomain, callerid_nombre, callerid_numero, por_ip
-     *                    (14-dic: true = el proveedor la reconoce por IP; sin cuenta ni outbound_auth)
+     *                    (14-dic: true = el proveedor la reconoce por IP; sin cuenta ni outbound_auth),
+     *                    outbound_proxy (15-dic), transporte + ip_salida (17-dic: por qué IP sale la
+     *                    línea; sin ellos, el transporte general y la IP de la ruta)
      * @return array{ok:bool, warnings:array<int,string>, ips:string}
      */
     public function configureTrunk(array $cfg): array
@@ -126,9 +128,39 @@ class VoiceGateway
             $warnings[] = 'El usuario (o el From User) lleva caracteres que no pueden ir como remitente de la llamada (como @ o #): las llamadas salen sin él. Escribe en «From User» la cuenta sin esos caracteres.';
         }
 
+        // 15-dic: proxy de salida. La llamada sigue dirigida al servidor (sip:número@servidor) y
+        // Asterisk la manda al proxy con «Route: <sip:proxy;lr>». En las tablas realtime el «;»
+        // separa valores: se escribe «^3B» (Asterisk lo lee como «;»). Sin proxy, null (lo quita).
+        $proxy = null;
+        if (trim((string) ($cfg['outbound_proxy'] ?? '')) !== '') {
+            $partes = TextoAsterisk::hostYPuerto($cfg['outbound_proxy']);
+            if ($partes === null) {
+                $warnings[] = 'El proxy de salida no es válido: las llamadas salen directo al servidor.';
+            } else {
+                $proxy = "sip:{$partes[0]}:{$partes[1]}^3Blr";
+            }
+        }
+
+        // 17-dic (Irving): por qué IP sale la línea. Por defecto, el transporte general (escucha en
+        // todas): sale por la IP de la ruta, la privada, y el router la convierte en la que el proveedor
+        // autorizó. Con «IP pública», el transporte amarrado a esa IP (el de los teléfonos de fuera) y
+        // el audio desde la misma IP; si no, el proveedor vería la señalización de una IP y el audio de
+        // otra. No cambia a dónde va la llamada, ni la cuenta, ni el proxy. null limpia lo de antes.
+        $transporte = trim((string) ($cfg['transporte'] ?? ''));
+        $ipSalida   = trim((string) ($cfg['ip_salida'] ?? ''));
+        if ($transporte !== '' && (! preg_match('/^[A-Za-z0-9_.-]+$/', $transporte) || ! filter_var($ipSalida, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4))) {
+            $warnings[] = 'Esta central no tiene una IP pública válida para llamar: las llamadas salen por la IP privada.';
+            $transporte = '';
+        }
+        if ($transporte === '') {
+            $ipSalida = '';
+        }
+
         $this->upsert('ps_endpoints', [
             'id'            => $this->trunkEndpointId,
-            'transport'     => 'transport-udp',
+            'transport'     => $transporte !== '' ? $transporte : 'transport-udp',
+            'media_address' => $ipSalida !== '' ? $ipSalida : null,
+            'bind_rtp_to_media_address' => $ipSalida !== '' ? 'yes' : null,
             'aors'          => $this->trunkAorId,
             'outbound_auth' => $porIp ? null : $this->trunkAuthId,
             'context'       => $this->trunkContext,
@@ -137,6 +169,7 @@ class VoiceGateway
             'direct_media'  => 'no',
             'from_user'     => $fromUser,
             'from_domain'   => $cfg['fromdomain'] ?? null,
+            'outbound_proxy' => $proxy,
             'send_pai'      => trim((string) ($cfg['callerid_numero'] ?? '')) !== '' ? 'yes' : 'no',
             'callerid'      => $this->buildCallerId($cfg['callerid_nombre'] ?? null, $cfg['callerid_numero'] ?? null),
             // Solo por IP (11-dic): con «username» entraba cualquiera poniendo «servnet» en el From.

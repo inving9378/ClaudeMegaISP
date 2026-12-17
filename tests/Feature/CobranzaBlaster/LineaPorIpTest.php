@@ -23,9 +23,9 @@ class LineaPorIpTest extends TestCase
     private const TABLAS = [
         'ps_auths'           => 'id VARCHAR(40) PRIMARY KEY, auth_type VARCHAR(20), username VARCHAR(80), password VARCHAR(80)',
         'ps_aors'            => 'id VARCHAR(40) PRIMARY KEY, contact VARCHAR(200), max_contacts INT, qualify_frequency INT',
-        'ps_endpoints'       => 'id VARCHAR(40) PRIMARY KEY, transport VARCHAR(40), aors VARCHAR(200), outbound_auth VARCHAR(40), '
+        'ps_endpoints'       => 'id VARCHAR(40) PRIMARY KEY, transport VARCHAR(40), media_address VARCHAR(40), bind_rtp_to_media_address VARCHAR(5), aors VARCHAR(200), outbound_auth VARCHAR(40), '
             . 'context VARCHAR(40), disallow VARCHAR(200), allow VARCHAR(200), direct_media VARCHAR(5), from_user VARCHAR(80), '
-            . 'from_domain VARCHAR(80), send_pai VARCHAR(5), callerid VARCHAR(80), identify_by VARCHAR(40)',
+            . 'from_domain VARCHAR(80), outbound_proxy VARCHAR(255), send_pai VARCHAR(5), callerid VARCHAR(80), identify_by VARCHAR(40)',
         'ps_registrations'   => 'id VARCHAR(40) PRIMARY KEY',
         'ps_endpoint_id_ips' => 'id VARCHAR(40) PRIMARY KEY, endpoint VARCHAR(40), `match` VARCHAR(200)',
     ];
@@ -74,6 +74,87 @@ class LineaPorIpTest extends TestCase
     private function rt()
     {
         return DB::connection('asterisk_rt');
+    }
+
+    /**
+     * 15-dic (Servnet): proxy de salida. Asterisk manda la llamada al proxy con «Route: <sip:proxy;lr>».
+     * En las tablas realtime el «;» separa valores: va como «^3B», que Asterisk lee como «;».
+     */
+    public function test_proxy_de_salida_va_con_lr(): void
+    {
+        foreach (['Proxy.Prueba.test' => 'sip:Proxy.Prueba.test:5060^3Blr', '192.0.2.40:5080' => 'sip:192.0.2.40:5080^3Blr'] as $proxy => $esperado) {
+            $r = $this->alta(['username' => 'cuenta', 'secret' => 'clave', 'outbound_proxy' => $proxy]);
+
+            $this->assertSame([], $r['warnings']);
+            $this->assertSame($esperado, $this->rt()->table('ps_endpoints')->where('id', 'linea-prueba')->value('outbound_proxy'));
+            $this->assertSame('sip:192.0.2.30:5060', $this->rt()->table('ps_aors')->where('id', 'linea-prueba')->value('contact'), 'la llamada sigue dirigida al servidor');
+        }
+    }
+
+    public function test_sin_proxy_lo_quita(): void
+    {
+        $this->alta(['username' => 'cuenta', 'secret' => 'clave', 'outbound_proxy' => '192.0.2.40']);
+        $this->assertNotNull($this->rt()->table('ps_endpoints')->where('id', 'linea-prueba')->value('outbound_proxy'));
+        $this->alta(['username' => 'cuenta', 'secret' => 'clave', 'outbound_proxy' => '  ']);
+
+        $this->assertNull($this->rt()->table('ps_endpoints')->where('id', 'linea-prueba')->value('outbound_proxy'));
+    }
+
+    /**
+     * 17-dic (Irving): «Salir por» la IP pública. Solo cambia la IP: sigue con la cuenta de la troncal y
+     * por el proxy. La señalización por el transporte amarrado a esa IP y el audio desde la misma IP.
+     */
+    public function test_por_la_ip_publica_sale_por_su_transporte_con_la_cuenta_y_el_proxy(): void
+    {
+        $r = $this->alta(['username' => 'cuenta', 'secret' => 'clave', 'outbound_proxy' => '192.0.2.40',
+            'transporte' => 'transport-externo', 'ip_salida' => '192.0.2.50']);
+
+        $this->assertSame([], $r['warnings']);
+        $e = $this->rt()->table('ps_endpoints')->where('id', 'linea-prueba')->first();
+        $this->assertSame('transport-externo', $e->transport);
+        $this->assertSame('192.0.2.50', $e->media_address);
+        $this->assertSame('yes', $e->bind_rtp_to_media_address);
+        $this->assertSame('linea-prueba-auth', $e->outbound_auth, 'se sigue autenticando con la cuenta');
+        $this->assertSame('sip:192.0.2.40:5060^3Blr', $e->outbound_proxy, 'sigue saliendo por el proxy');
+        $this->assertSame('sip:192.0.2.30:5060', $this->rt()->table('ps_aors')->where('id', 'linea-prueba')->value('contact'), 'la llamada sigue dirigida al servidor');
+    }
+
+    public function test_volver_a_la_ip_privada_lo_limpia(): void
+    {
+        $this->alta(['username' => 'cuenta', 'secret' => 'clave', 'transporte' => 'transport-externo', 'ip_salida' => '192.0.2.50']);
+        $r = $this->alta(['username' => 'cuenta', 'secret' => 'clave']);
+
+        $this->assertSame([], $r['warnings']);
+        $e = $this->rt()->table('ps_endpoints')->where('id', 'linea-prueba')->first();
+        $this->assertSame('transport-udp', $e->transport);
+        $this->assertNull($e->media_address);
+        $this->assertNull($e->bind_rtp_to_media_address);
+    }
+
+    /** Sin una IP pública válida (o con un transporte con caracteres raros) sale por la privada y lo avisa. */
+    public function test_una_salida_invalida_sale_por_la_privada(): void
+    {
+        foreach ([['transport-externo', null], ['transport-externo', ''], ['transport-externo', 'basura'], ['transport-externo', 'fd00::5'],
+            ['x;y', '192.0.2.50'], ["transport-externo\nX", '192.0.2.50']] as [$transporte, $ip]) {
+            $r = $this->alta(['username' => 'cuenta', 'secret' => 'clave', 'transporte' => $transporte, 'ip_salida' => $ip]);
+
+            $e = $this->rt()->table('ps_endpoints')->where('id', 'linea-prueba')->first();
+            $caso = json_encode([$transporte, $ip]);
+            $this->assertSame('transport-udp', $e->transport, $caso);
+            $this->assertNull($e->media_address, $caso);
+            $this->assertNull($e->bind_rtp_to_media_address, $caso);
+            $this->assertStringContainsString('salen por la IP privada', implode(' ', $r['warnings']), $caso);
+        }
+    }
+
+    public function test_un_proxy_invalido_no_llega_a_asterisk(): void
+    {
+        foreach (['sip:192.0.2.40;lr', "192.0.2.40\nX: y", 'proxy;lr', '192.0.2.40:0'] as $proxy) {
+            $r = $this->alta(['username' => 'cuenta', 'secret' => 'clave', 'outbound_proxy' => $proxy]);
+
+            $this->assertNull($this->rt()->table('ps_endpoints')->where('id', 'linea-prueba')->value('outbound_proxy'), json_encode($proxy));
+            $this->assertStringContainsString('proxy de salida no es válido', implode(' ', $r['warnings']));
+        }
     }
 
     public function test_por_ip_la_linea_no_lleva_cuenta(): void

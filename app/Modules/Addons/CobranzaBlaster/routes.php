@@ -122,9 +122,9 @@ Route::middleware(['web', 'auth'])->prefix('cobranza')->group(function () {
         ->middleware('throttle:20,1,cobranza-voip-linea')
         ->name('cobranza.voip.linea');
 
-    // Con límite (11-dic): la prueba compara contraseñas con las de las troncales de VoIP.
+    // Con límite (14-dic): cada prueba le manda al proveedor un intento de llamada (a un número que no existe).
     Route::get('/voip/test',           [VoipConfiguracionController::class, 'testConexion'])
-        ->middleware('throttle:20,1,cobranza-voip-probar')
+        ->middleware('throttle:6,1,cobranza-voip-probar')
         ->name('cobranza.voip.test');
 
     // Tarifa del proveedor (6-dic): cuánto saldo consume cada llamada

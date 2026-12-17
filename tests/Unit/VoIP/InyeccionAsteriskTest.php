@@ -229,4 +229,14 @@ class InyeccionAsteriskTest extends TestCase
         $nombre = \App\Modules\Addons\VoIP\Services\AsteriskProvisioningService::nombreMiembro($e);
         $this->assertSame('Ventas Turno A 1765 cola PJSIP/1001 CONNECT 1', $nombre);
     }
+
+    /** 15-dic: proxy de salida, «servidor» o «servidor:puerto»; va tal cual a outbound_proxy de Asterisk. */
+    public function test_host_y_puerto_del_proxy(): void
+    {
+        $this->assertSame(['proxy.proveedor.mx', 5060], \App\Modules\Core\Voice\TextoAsterisk::hostYPuerto(' proxy.proveedor.mx '));
+        $this->assertSame(['192.0.2.4', 5080], \App\Modules\Core\Voice\TextoAsterisk::hostYPuerto('192.0.2.4:5080'));
+        foreach (['', 'sip:proxy.mx', 'proxy.mx;lr', "proxy.mx\r\nX: y", 'proxy.mx:0', 'proxy.mx:65536', 'proxy.mx:', ':5060', 'pro xy.mx', '[::1]:5060', 'proxy.mx:50:60'] as $malo) {
+            $this->assertNull(\App\Modules\Core\Voice\TextoAsterisk::hostYPuerto($malo), json_encode($malo));
+        }
+    }
 }

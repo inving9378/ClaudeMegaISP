@@ -11,7 +11,7 @@ class VoipConfiguracion extends BaseModel
 
     protected $fillable = [
         'nombre', 'sip_host', 'sip_port', 'sip_username', 'sip_secret', 'por_ip',
-        'sip_fromuser', 'sip_fromdomain', 'estado', 'ultimo_registro_at',
+        'sip_fromuser', 'sip_fromdomain', 'sip_outbound_proxy', 'sip_salida', 'estado', 'ultimo_registro_at',
         'callerid_nombre', 'callerid_numero', 'activa', 'grupo_entrante_id',
         'tarifa_minuto', 'tarifa_cobro_segundos',
     ];

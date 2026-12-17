@@ -250,10 +250,9 @@ class LineaCampanasEncenderTest extends TestCase
         $this->assertFalse($this->gateway->llamadas[0][1]['por_ip']);
     }
 
-    public function test_probar_conexion_por_ip_no_busca_registro(): void
+    /** Una «Probar conexión» falsa que anota con qué la llamó el controlador. */
+    private function pruebaFalsa(): object
     {
-        $this->linea('activa', true);
-        VoipConfiguracion::find(1)->update(['por_ip' => true]);
         $prueba = new class extends \App\Modules\Addons\CobranzaBlaster\Services\PruebaLineaCampanas {
             public array $pedidos = [];
 
@@ -261,18 +260,271 @@ class LineaCampanasEncenderTest extends TestCase
             {
             }
 
-            public function probar(string $host, ?int $puerto, string $usuario, ?string $endpoint = null, bool $porIp = false): array
+            public function probar(string $host, ?int $puerto, string $usuario, ?string $endpoint = null, bool $porIp = false,
+                ?string $clave = null, ?string $deUsuario = null, ?string $deDominio = null, ?string $proxy = null,
+                ?string $transporte = null): array
             {
-                $this->pedidos[] = compact('host', 'usuario', 'porIp');
+                $this->pedidos[] = compact('host', 'usuario', 'porIp', 'clave', 'deUsuario', 'deDominio', 'proxy', 'transporte');
 
                 return ['ok' => true, 'registrado' => true, 'listo' => true, 'titulo' => 'x', 'texto' => 'x', 'pasos' => [], 'output' => ''];
             }
         };
         $this->app->instance(\App\Modules\Addons\CobranzaBlaster\Services\PruebaLineaCampanas::class, $prueba);
 
+        return $prueba;
+    }
+
+    /** Por IP el intento va sin contraseña, aunque quedara una guardada; la cuenta sí va de remitente. */
+    public function test_probar_conexion_por_ip_no_manda_contrasena(): void
+    {
+        $this->linea('activa', true);
+        VoipConfiguracion::find(1)->update(['por_ip' => true]);
+        $prueba = $this->pruebaFalsa();
+
         $this->actingAs($this->usuario())->getJson('/cobranza/voip/test')->assertOk();
 
-        $this->assertSame([['host' => '192.0.2.10', 'usuario' => 'cuenta-prueba', 'porIp' => true]], $prueba->pedidos);
+        $this->assertSame([['host' => '192.0.2.10', 'usuario' => 'cuenta-prueba', 'porIp' => true, 'clave' => null,
+            'deUsuario' => 'cuenta-prueba', 'deDominio' => '192.0.2.10', 'proxy' => null, 'transporte' => 'transport-udp']], $prueba->pedidos);
+    }
+
+    /** Con usuario y contraseña: la guardada; sin From User, el remitente es la cuenta (como VoiceGateway). */
+    public function test_probar_conexion_con_contrasena_manda_la_guardada_y_el_remitente(): void
+    {
+        $this->linea('activa', true);
+        VoipConfiguracion::find(1)->update(['sip_fromuser' => '  ', 'sip_fromdomain' => null]);
+        $prueba = $this->pruebaFalsa();
+
+        $this->actingAs($this->usuario())->getJson('/cobranza/voip/test')->assertOk();
+
+        $this->assertSame([['host' => '192.0.2.10', 'usuario' => 'cuenta-prueba', 'porIp' => false, 'clave' => 'clave-de-prueba',
+            'deUsuario' => 'cuenta-prueba', 'deDominio' => null, 'proxy' => null, 'transporte' => 'transport-udp']], $prueba->pedidos);
+    }
+
+    // ---------------------------------------------------------------- proxy de salida (15-dic)
+
+    /** Servnet: la llamada va al servidor de la cuenta pero sale por su proxy. */
+    public function test_guardar_con_proxy_de_salida_lo_manda_a_asterisk(): void
+    {
+        $this->linea('activa', true);
+
+        $r = $this->actingAs($this->usuario())->postJson('/cobranza/voip/configuracion', [
+            'sip_host' => '192.0.2.20', 'sip_port' => 5060, 'sip_username' => 'cuenta-prueba', 'callerid_nombre' => 'Prueba',
+            'sip_outbound_proxy' => ' 192.0.2.40:5080 ',
+        ]);
+
+        $r->assertOk()->assertJson(['ok' => true]);
+        $this->assertSame('192.0.2.40:5080', $this->gateway->llamadas[0][1]['outbound_proxy']);
+        $this->assertSame('192.0.2.40:5080', VoipConfiguracion::find(1)->sip_outbound_proxy);
+        $this->actingAs($this->usuario())->getJson('/cobranza/voip/configuracion')->assertOk()->assertJson(['sip_outbound_proxy' => '192.0.2.40:5080']);
+    }
+
+    public function test_dejar_el_proxy_vacio_lo_quita(): void
+    {
+        $this->linea('activa', true);
+        VoipConfiguracion::find(1)->update(['sip_outbound_proxy' => '192.0.2.40']);
+
+        $this->actingAs($this->usuario())->postJson('/cobranza/voip/configuracion', [
+            'sip_host' => '192.0.2.20', 'sip_port' => 5060, 'sip_username' => 'cuenta-prueba', 'callerid_nombre' => 'Prueba',
+            'sip_outbound_proxy' => '',
+        ])->assertOk();
+
+        $this->assertNull($this->gateway->llamadas[0][1]['outbound_proxy']);
+        $this->assertNull(VoipConfiguracion::find(1)->sip_outbound_proxy);
+    }
+
+    public function test_proxy_mal_escrito_no_se_guarda(): void
+    {
+        $this->linea('activa', true);
+        foreach (['sip:192.0.2.40;lr', "192.0.2.40\r\nX: y", '192.0.2.40:99999', 'proxy con espacio'] as $proxy) {
+            $r = $this->actingAs($this->usuario())->postJson('/cobranza/voip/configuracion', [
+                'sip_host' => '192.0.2.20', 'sip_port' => 5060, 'sip_username' => 'cuenta-prueba', 'callerid_nombre' => 'Prueba',
+                'sip_outbound_proxy' => $proxy,
+            ]);
+
+            $r->assertStatus(422)->assertJsonValidationErrors('sip_outbound_proxy');
+        }
+        $this->assertSame([], $this->gateway->llamadas);
+        $this->assertNull(VoipConfiguracion::find(1)->sip_outbound_proxy);
+    }
+
+    public function test_proxy_que_no_existe_no_se_guarda(): void
+    {
+        $this->linea('activa', true);
+        $this->app->instance(\App\Modules\Addons\CobranzaBlaster\Services\PruebaLineaCampanas::class, new \App\Modules\Addons\CobranzaBlaster\Services\PruebaLineaCampanas(
+            new class extends \App\Modules\Core\Voice\AmiClient {
+                public function __construct()
+                {
+                }
+            },
+            fn (string $host) => [],
+        ));
+
+        $r = $this->actingAs($this->usuario())->postJson('/cobranza/voip/configuracion', [
+            'sip_host' => '192.0.2.20', 'sip_port' => 5060, 'sip_username' => 'cuenta-prueba', 'callerid_nombre' => 'Prueba',
+            'sip_outbound_proxy' => 'proxy.no-existe.test',
+        ]);
+
+        $r->assertStatus(422)->assertJsonValidationErrors('sip_outbound_proxy');
+        $this->assertStringContainsString('proxy.no-existe.test', $r->json('errors.sip_outbound_proxy.0'));
+        $this->assertSame([], $this->gateway->llamadas);
+    }
+
+    public function test_activar_la_da_de_alta_con_su_proxy(): void
+    {
+        $this->linea('inactiva', false);
+        VoipConfiguracion::find(1)->update(['sip_outbound_proxy' => '192.0.2.40']);
+
+        $this->actingAs($this->usuario())->postJson('/cobranza/voip/linea', ['activa' => true])->assertOk();
+
+        $this->assertSame('192.0.2.40', $this->gateway->llamadas[0][1]['outbound_proxy']);
+    }
+
+    public function test_probar_conexion_manda_el_proxy(): void
+    {
+        $this->linea('activa', true);
+        VoipConfiguracion::find(1)->update(['sip_outbound_proxy' => '192.0.2.40']);
+        $prueba = $this->pruebaFalsa();
+
+        $this->actingAs($this->usuario())->getJson('/cobranza/voip/test')->assertOk();
+
+        $this->assertSame('192.0.2.40', $prueba->pedidos[0]['proxy']);
+    }
+
+    // ---------------------------------------------------------------- salir por la IP pública (17-dic)
+
+    /** Irving: elegir la IP de salida. Solo cambia la IP: la cuenta y el proxy siguen igual. */
+    public function test_salir_por_la_ip_publica_lo_manda_a_asterisk(): void
+    {
+        config(['voip.asterisk.bind_externo' => '192.0.2.50:5080']);
+        $this->linea('activa', true);
+
+        $r = $this->actingAs($this->usuario())->postJson('/cobranza/voip/configuracion', [
+            'sip_host' => '192.0.2.20', 'sip_port' => 5060, 'sip_username' => 'cuenta-prueba', 'callerid_nombre' => 'Prueba',
+            'sip_outbound_proxy' => '192.0.2.40', 'sip_salida' => 'publica',
+        ]);
+
+        $r->assertOk()->assertJson(['ok' => true]);
+        $cfg = $this->gateway->llamadas[0][1];
+        $this->assertSame('transport-externo', $cfg['transporte']);
+        $this->assertSame('192.0.2.50', $cfg['ip_salida']);
+        $this->assertSame('192.0.2.40', $cfg['outbound_proxy']);
+        $this->assertSame('cuenta-prueba', $cfg['username']);
+        $this->assertSame('publica', VoipConfiguracion::find(1)->sip_salida);
+        $this->actingAs($this->usuario())->getJson('/cobranza/voip/configuracion')->assertOk()
+            ->assertJson(['sip_salida' => 'publica', 'ip_publica' => '192.0.2.50']);
+    }
+
+    public function test_por_la_ip_privada_no_manda_transporte(): void
+    {
+        config(['voip.asterisk.bind_externo' => '192.0.2.50:5080']);
+        $this->linea('activa', true);
+        VoipConfiguracion::find(1)->update(['sip_salida' => 'publica']);
+
+        $this->actingAs($this->usuario())->postJson('/cobranza/voip/configuracion', [
+            'sip_host' => '192.0.2.20', 'sip_port' => 5060, 'sip_username' => 'cuenta-prueba', 'callerid_nombre' => 'Prueba',
+            'sip_salida' => 'privada',
+        ])->assertOk();
+
+        $this->assertNull($this->gateway->llamadas[0][1]['transporte']);
+        $this->assertNull($this->gateway->llamadas[0][1]['ip_salida']);
+        $this->assertSame('privada', VoipConfiguracion::find(1)->sip_salida);
+    }
+
+    /** Sin IP pública en la central (sin ASTERISK_BIND_EXTERNO) no se puede elegir, y no se toca Asterisk. */
+    public function test_sin_ip_publica_no_se_puede_elegir(): void
+    {
+        foreach (['', '0.0.0.0:5080'] as $bind) {
+            config(['voip.asterisk.bind_externo' => $bind]);
+            $this->linea('activa', true);
+            $this->gateway->llamadas = [];
+
+            $r = $this->actingAs($this->usuario())->postJson('/cobranza/voip/configuracion', [
+                'sip_host' => '192.0.2.20', 'sip_port' => 5060, 'sip_username' => 'cuenta-prueba', 'callerid_nombre' => 'Prueba',
+                'sip_salida' => 'publica',
+            ]);
+
+            $r->assertStatus(422)->assertJsonValidationErrors('sip_salida');
+            $this->assertStringContainsString('IP privada', $r->json('errors.sip_salida.0'));
+            $this->assertSame([], $this->gateway->llamadas, $bind);
+            $this->assertSame('privada', VoipConfiguracion::find(1)->sip_salida, $bind);
+            $this->actingAs($this->usuario())->getJson('/cobranza/voip/configuracion')->assertOk()->assertJson(['ip_publica' => null]);
+        }
+    }
+
+    /** Sin línea guardada todavía, la pantalla igual sabe si la central tiene IP pública. */
+    public function test_sin_linea_guardada_dice_si_hay_ip_publica(): void
+    {
+        VoipConfiguracion::query()->delete();
+        config(['voip.asterisk.bind_externo' => '192.0.2.50:5080']);
+
+        $this->actingAs($this->usuario())->getJson('/cobranza/voip/configuracion')->assertOk()
+            ->assertJsonMissingPath('id')->assertJson(['ip_publica' => '192.0.2.50']);
+    }
+
+    public function test_un_valor_raro_de_salida_no_se_guarda(): void
+    {
+        config(['voip.asterisk.bind_externo' => '192.0.2.50:5080']);
+        $this->linea('activa', true);
+
+        $this->actingAs($this->usuario())->postJson('/cobranza/voip/configuracion', [
+            'sip_host' => '192.0.2.20', 'sip_port' => 5060, 'sip_username' => 'cuenta-prueba', 'callerid_nombre' => 'Prueba',
+            'sip_salida' => 'transport-externo',
+        ])->assertStatus(422)->assertJsonValidationErrors('sip_salida');
+
+        $this->assertSame([], $this->gateway->llamadas);
+    }
+
+    /** Una pantalla vieja que no manda el campo no cambia la salida guardada. */
+    public function test_sin_el_campo_se_conserva_la_salida(): void
+    {
+        config(['voip.asterisk.bind_externo' => '192.0.2.50:5080']);
+        $this->linea('activa', true);
+        VoipConfiguracion::find(1)->update(['sip_salida' => 'publica']);
+
+        $this->actingAs($this->usuario())->postJson('/cobranza/voip/configuracion', [
+            'sip_host' => '192.0.2.20', 'sip_port' => 5060, 'sip_username' => 'cuenta-prueba', 'callerid_nombre' => 'Prueba',
+        ])->assertOk();
+
+        $this->assertSame('publica', VoipConfiguracion::find(1)->sip_salida);
+        $this->assertSame('transport-externo', $this->gateway->llamadas[0][1]['transporte']);
+    }
+
+    public function test_activar_la_da_de_alta_por_la_ip_elegida(): void
+    {
+        config(['voip.asterisk.bind_externo' => '192.0.2.50:5080']);
+        $this->linea('inactiva', false);
+        VoipConfiguracion::find(1)->update(['sip_salida' => 'publica']);
+
+        $this->actingAs($this->usuario())->postJson('/cobranza/voip/linea', ['activa' => true])->assertOk();
+
+        $this->assertSame('transport-externo', $this->gateway->llamadas[0][1]['transporte']);
+        $this->assertSame('192.0.2.50', $this->gateway->llamadas[0][1]['ip_salida']);
+    }
+
+    public function test_probar_conexion_revisa_el_transporte_elegido(): void
+    {
+        config(['voip.asterisk.bind_externo' => '192.0.2.50:5080']);
+        $this->linea('activa', true);
+        $prueba = $this->pruebaFalsa();
+
+        $this->actingAs($this->usuario())->getJson('/cobranza/voip/test')->assertOk();
+        VoipConfiguracion::find(1)->update(['sip_salida' => 'publica']);
+        $this->actingAs($this->usuario())->getJson('/cobranza/voip/test')->assertOk();
+
+        $this->assertSame(['transport-udp', 'transport-externo'], array_column($prueba->pedidos, 'transporte'));
+    }
+
+    /** Cada prueba le manda un intento al proveedor: 6 por minuto. */
+    public function test_probar_conexion_tiene_limite(): void
+    {
+        $this->linea('activa', true);
+        $this->pruebaFalsa();
+        $u = $this->usuario();
+
+        for ($i = 0; $i < 6; $i++) {
+            $this->actingAs($u)->getJson('/cobranza/voip/test')->assertOk();
+        }
+        $this->actingAs($u)->getJson('/cobranza/voip/test')->assertStatus(429);
     }
 
     /** De por IP a usuario y contraseña: la contraseña se borró, así que hay que escribirla. */

@@ -5,6 +5,7 @@ namespace App\Modules\Addons\CobranzaBlaster\Controllers;
 use App\Http\Controllers\Controller;
 use App\Modules\Addons\CobranzaBlaster\Models\VoipConfiguracion;
 use App\Modules\Addons\CobranzaBlaster\Services\PruebaLineaCampanas;
+use App\Modules\Addons\VoIP\Services\AsteriskProvisioningService;
 use App\Modules\Addons\VoIP\Services\DialplanGeneratorService;
 use App\Modules\Core\Voice\VoiceGateway;
 use Illuminate\Http\JsonResponse;
@@ -43,8 +44,11 @@ class VoipConfiguracionController extends Controller
         $config = VoipConfiguracion::first();
         $grupos = $this->gruposTimbrado();
 
+        // 17-dic: la IP pública de la central, si tiene (la del transporte de los teléfonos de fuera).
+        $ipPublica = AsteriskProvisioningService::ipTransporteExterno();
+
         if (!$config) {
-            return response()->json(['grupos' => $grupos]);
+            return response()->json(['grupos' => $grupos, 'ip_publica' => $ipPublica]);
         }
 
         // Devolver sin el secret desencriptado por seguridad — el frontend solo sabe si está configurado
@@ -58,6 +62,9 @@ class VoipConfiguracionController extends Controller
             'por_ip'          => (bool) $config->por_ip,
             'sip_fromuser'    => $config->sip_fromuser,
             'sip_fromdomain'  => $config->sip_fromdomain,
+            'sip_outbound_proxy' => $config->sip_outbound_proxy,
+            'sip_salida'      => $config->sip_salida === 'publica' ? 'publica' : 'privada',
+            'ip_publica'      => $ipPublica,
             'callerid_nombre' => $config->callerid_nombre,
             'callerid_numero' => $config->callerid_numero,
             'grupo_entrante_id' => $config->grupo_entrante_id,
@@ -124,6 +131,8 @@ class VoipConfiguracionController extends Controller
             'sip_secret'      => $porIp ? 'nullable' : 'sometimes|required|string|min:4',   // por IP se ignora
             'sip_fromuser'    => 'nullable|string|max:100',
             'sip_fromdomain'  => 'nullable|string|max:255',
+            'sip_outbound_proxy' => 'nullable|string|max:255',
+            'sip_salida'      => 'nullable|in:privada,publica',
             // Van en cada llamada de campaña dentro de la acción AMI: sin saltos de línea (11-dic).
             'callerid_nombre' => ['nullable', 'string', 'max:100', \App\Modules\Core\Voice\TextoAsterisk::SIN_SALTOS],
             'callerid_numero' => ['nullable', 'string', 'max:30', 'regex:/^\+?[0-9]*$/'],
@@ -143,6 +152,37 @@ class VoipConfiguracionController extends Controller
             throw ValidationException::withMessages([
                 'sip_host' => "No se encuentra «{$data['sip_host']}» en internet (DNS). Revisa que esté completo; por ejemplo, que termine en .mx.",
             ]);
+        }
+
+        // 15-dic: proxy de salida (Servnet: el que cambia el número por llamada). La llamada va al
+        // servidor de la cuenta, que pide la contraseña, pero se manda al proxy.
+        $proxy = trim((string) ($data['sip_outbound_proxy'] ?? ''));
+        if ($proxy !== '') {
+            $partes = \App\Modules\Core\Voice\TextoAsterisk::hostYPuerto($proxy);
+            if ($partes === null) {
+                throw ValidationException::withMessages([
+                    'sip_outbound_proxy' => 'Escribe solo el nombre del proxy o su IP, y si hace falta el puerto (por ejemplo, proxy.proveedor.mx o proxy.proveedor.mx:5060), sin «sip:» ni espacios.',
+                ]);
+            }
+            if (! app(PruebaLineaCampanas::class)->ipsDe($partes[0])) {
+                throw ValidationException::withMessages([
+                    'sip_outbound_proxy' => "No se encuentra «{$partes[0]}» en internet (DNS). Revisa que esté completo.",
+                ]);
+            }
+        }
+        $data['sip_outbound_proxy'] = $proxy !== '' ? $proxy : null;
+
+        // 17-dic (Irving): por qué IP sale la línea. Solo cambia la IP de salida: la llamada sigue
+        // yendo al servidor, con su cuenta y por el proxy. La pública es la del transporte de los
+        // teléfonos de fuera; si la central no lo tiene, no se puede elegir. Sin el campo se
+        // conserva lo guardado.
+        if (array_key_exists('sip_salida', $data)) {
+            $data['sip_salida'] = $data['sip_salida'] ?: 'privada';
+            if ($data['sip_salida'] === 'publica' && AsteriskProvisioningService::ipTransporteExterno() === null) {
+                throw ValidationException::withMessages([
+                    'sip_salida' => 'Esta central no tiene una IP pública para llamar: la configura «Instalar dependencias» de VoIP cuando el servidor tiene una. Elige «IP privada».',
+                ]);
+            }
         }
 
         // 11-dic: sin contraseña escrita se conserva la guardada; si no hay una que se pueda leer
@@ -276,6 +316,10 @@ class VoipConfiguracionController extends Controller
                 'por_ip'          => (bool) $config->por_ip,   // 14-dic: sin cuenta ni registro
                 'fromuser'        => $config->sip_fromuser,
                 'fromdomain'      => $config->sip_fromdomain,
+                'outbound_proxy'  => $config->sip_outbound_proxy,   // 15-dic
+                // 17-dic: por la IP pública, el transporte amarrado a ella y el audio desde ella.
+                'transporte'      => $config->sip_salida === 'publica' ? AsteriskProvisioningService::TRANSPORTE_EXTERNO : null,
+                'ip_salida'       => $config->sip_salida === 'publica' ? AsteriskProvisioningService::ipTransporteExterno() : null,
                 'callerid_nombre' => $config->callerid_nombre,
                 'callerid_numero' => $config->callerid_numero,
             ]);
@@ -320,9 +364,10 @@ class VoipConfiguracionController extends Controller
     }
 
     /**
-     * «Probar conexión» (11-dic): prueba real de la línea de Campañas, paso por paso (servidor,
-     * Servnet contesta, Asterisk la tiene, la cuenta está registrada). Antes leía el estado del
-     * endpoint en ARI, que sale «online» aunque nada funcione. Ver PruebaLineaCampanas.
+     * «Probar conexión» (11-dic): prueba real de la línea de Blaster, paso por paso (servidor, el
+     * proveedor contesta, Asterisk la tiene y, desde el 14-dic, el proveedor la acepta en un intento
+     * de llamada a un número que no existe). Antes leía el estado del endpoint en ARI, que sale
+     * «online» aunque nada funcione. Ver PruebaLineaCampanas.
      */
     public function testConexion(): JsonResponse
     {
@@ -348,8 +393,14 @@ class VoipConfiguracionController extends Controller
         }
 
         try {
+            // El remitente, como VoiceGateway::configureTrunk: el From User o, si no hay, la cuenta.
             return response()->json(app(PruebaLineaCampanas::class)->probar(
                 (string) $config->sip_host, $config->sip_port, (string) $config->sip_username, porIp: (bool) $config->por_ip,
+                clave: $config->por_ip ? null : $config->sip_secret,
+                deUsuario: trim((string) $config->sip_fromuser) !== '' ? $config->sip_fromuser : $config->sip_username,
+                deDominio: $config->sip_fromdomain,
+                proxy: $config->sip_outbound_proxy,
+                transporte: $config->sip_salida === 'publica' ? AsteriskProvisioningService::TRANSPORTE_EXTERNO : 'transport-udp',
             ));
         } catch (\Throwable $e) {
             Log::error('CobranzaBlaster: fallo al probar la línea de Campañas', ['error' => $e->getMessage()]);
