@@ -11,8 +11,13 @@ export const BOTON_ELEGIR = "Elegir proyecto";
 /** Texto del chip de la barra. */
 export const textoChip = (proyecto) => (proyecto?.name ? `Dibujando en: ${proyecto.name}` : TEXTO_SIN_PROYECTO);
 
+// #3083: la copia de una carpeta que sale bajo «Red» es la MISMA fila que su carpeta de «Proyectos»; lo que se
+// dibuja con ella elegida nace planeado en esa carpeta de Proyectos.
+export const avisoDibujoEnGemela = (nombre) => `Se dibuja en Proyectos › ${nombre} (planeado)`;
+
 /** Aviso de éxito tras guardar un elemento. */
-export const mensajeGuardado = (proyecto) => (proyecto?.name ? `Guardado en ${proyecto.name}` : null);
+export const mensajeGuardado = (proyecto) =>
+    proyecto?.name ? (proyecto.desdeRed ? `Guardado en Proyectos › ${proyecto.name} (planeado)` : `Guardado en ${proyecto.name}`) : null;
 
 // #2725: acción del aviso de alta que lleva al elemento recién creado dentro del árbol.
 export const BOTON_VER_EN_ARBOL = "Ver en el árbol";
@@ -71,11 +76,31 @@ export const nodoDeProyecto = (proyecto) =>
 
 const esCarpetaProyecto = (n) => !!n && n.classification === "project" && n.id != null;
 
+/** #3083: carpeta (no elemento, no la raíz) de la copia «Red» del árbol. */
+export const esCarpetaDeRed = (n) =>
+    !!n && n.classification === "network" && n.id != null && !n.is_layer && !(n.coords || n.has_coords)
+    && (n.key == null || /^network-\d+$/.test(String(n.key)));
+
+/** #3083: su carpeta gemela de «Proyectos» (misma fila de mapared_proyects), como nodo de destino. */
+export const gemelaDeProyectos = (n) => {
+    if (!esCarpetaDeRed(n)) return null;
+    const nombre = n.name ?? n.text_node ?? "";
+    return { id: Number(n.id), key: `project-${n.id}`, name: nombre, text_node: nombre, classification: "project",
+        parent_id: n.parent_id ?? null, is_layer: false, dialog: "folder", desdeRed: true };
+};
+
 /**
  * Destino de un alta. La carpeta elegida en el árbol (Proyectos) manda para esa alta; si no hay, con la barra
  * nueva se usa el proyecto activo. Sin ninguno → `{ proyecto: null, mensaje }`.
+ * #3083: una carpeta elegida bajo «Red» manda igual, pero el alta va a su gemela de Proyectos (nace planeada)
+ * y trae `aviso` para decirlo.
  */
 export function destinoDibujo({ seleccion = null, activo = null, barraNueva = false } = {}) {
+    if (esCarpetaDeRed(seleccion)) {
+        const gemela = gemelaDeProyectos(seleccion);
+        return { proyecto: gemela, origen: "red", aviso: avisoDibujoEnGemela(gemela.name) };
+    }
+    if (esCarpetaProyecto(seleccion) && seleccion.desdeRed) return { proyecto: seleccion, origen: "red", aviso: avisoDibujoEnGemela(seleccion.name) };
     if (esCarpetaProyecto(seleccion) && !seleccion.desdeActivo) return { proyecto: seleccion, origen: "arbol" };
     if (barraNueva) {
         const nodo = nodoDeProyecto(activo);

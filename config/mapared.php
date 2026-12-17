@@ -10,10 +10,11 @@ return [
     'ocultar_administrar_clientes' => filter_var(env('MAPARED_OCULTAR_ADMINISTRAR_CLIENTES', true), FILTER_VALIDATE_BOOLEAN),
 
     /*
-    | #2755/#2767 — bandeja de llegada nueva de la vista trasera (columna Buffer/Hilo). APAGADA por defecto
-    | (MAPARED_BANDEJA_LLEGADA_HABILITADA); apagada, el mapa se ve exactamente como siempre.
+    | #2755/#2767 — bandeja de llegada nueva de la vista trasera (columna Buffer/Hilo).
+    | ENCENDIDA por defecto desde el 16-dic (orden de Irving: lo que se ve en dev se ve igual en producción; la V1.139
+    | la lleva encendida). Para apagarla: MAPARED_BANDEJA_LLEGADA_HABILITADA=false en el .env.
     */
-    'bandeja_llegada_habilitada' => filter_var(env('MAPARED_BANDEJA_LLEGADA_HABILITADA', false), FILTER_VALIDATE_BOOLEAN),
+    'bandeja_llegada_habilitada' => filter_var(env('MAPARED_BANDEJA_LLEGADA_HABILITADA', true), FILTER_VALIDATE_BOOLEAN),
 
     /*
     | #1608 — fuente de los datos de OLT que ve el mapa (tarjetas, puertos PON, ONUs) a través del contrato

@@ -4,7 +4,7 @@ import { currentSearch } from "../hook/comunValues";
 import * as mapsUtils from "../components/module/maps/helper/mapUtils";
 import { routes } from "./useMapConnections";
 import { getDetalle, getHijos, getProjects, zonaActiva } from "../components/module/mapared/helper/request";
-import { registrarClics } from "../components/module/mapared/helper/permitidoMapa";
+import { registrarClics, clicsDeMarca } from "../components/module/mapared/helper/permitidoMapa";
 import { completarSobre, enLotes, tienePosicion } from "../components/module/mapared/helper/arbolLigero";
 
 let firstInit = true;
@@ -39,7 +39,7 @@ watch(tickedNodes, (ahora, antes) => {
     if (r.length !== clicsPropios.value.length || r.some((k, i) => k !== clicsPropios.value[i])) clicsPropios.value = r;
 });
 watch(tocadasPorRuta, (v) => setToLocalStorage("tocadas-por-ruta", v));
-// #2819: casillas que la persona tocó una por una en esta sesión (no se recuerdan: lo de otra sesión no pasa el filtro de troncales).
+// #2819: marcas propias de la persona (clic, carpeta o rama; #3079: también las recordadas de la sesión anterior, menos las de ruta).
 export const clicsPropios = ref([]);
 // Lo que agregó cada «Encender toda la rama», por clave de la carpeta: {key: [claves]}.
 export const ramasEncendidas = ref(getFromLocalStorage("ramas-encendidas") ?? {});
@@ -339,6 +339,10 @@ export const sincronizeRoutes = () => {
 watch(treeData, () => {
     if (firstInit) {
         tickedNodes.value = getFromLocalStorage("tickeds-nodes") ?? [];
+        // #3079: lo que la persona dejó marcado (no lo que puso una ruta) sigue siendo SU marca tras el F5: pasa el
+        // filtro «Solo de rutas encendidas» y #3035 no lo desmarca al apagar la ruta. Antes se perdía: con una ruta
+        // recordada, al recargar solo salían las troncales de la ruta y al apagarla se desmarcaban todas.
+        clicsPropios.value = clicsDeMarca({ clics: clicsPropios.value, ahora: tickedNodes.value, porRuta: marcadosPorRuta.value });
         const dialog = getFromLocalStorage("dialog-config") ?? null;
         let layer = getFromLocalStorage("layer-config");
         // #2446: si la URL pide un nodo (?nodo=), manda la URL: no se reabre el diálogo guardado

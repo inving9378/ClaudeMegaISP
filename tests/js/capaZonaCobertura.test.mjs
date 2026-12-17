@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-    CAPA_ZONA_COBERTURA, ZONA_COBERTURA_ENCENDIDA_POR_DEFECTO, COLOR_ZONA_POR_DEFECTO, colorZona, estiloZona,
+    CAPA_ZONA_COBERTURA, ZONA_COBERTURA_ENCENDIDA_POR_DEFECTO, PANE_ZONAS_COBERTURA, COLOR_ZONA_POR_DEFECTO, colorZona, estiloZona,
     zonasVisibles, zonasDeRutas, puntoEnZona, popupZona, poligonoDesdeGeometria, poligonoDesdeLatLngs, latLngsDesdePoligono, cuadroAlrededor,
 } from '../../resources/js/components/module/mapared/helper/capaZonaCobertura.js';
 import { CAPA_COBERTURA_WIFI } from '../../resources/js/components/module/mapared/helper/capaCoberturaWifi.js';
@@ -88,4 +88,16 @@ test('cuadro inicial de una zona nueva', () => {
     const c = cuadroAlrededor(19.7, -99.0, 300);
     assert.equal(c.length, 4);
     assert.ok(c[0][0] > 19.7 && c[2][0] < 19.7);
+});
+
+// #3113: las zonas no tapan ni roban el clic a las rutas (pane propio bajo overlayPane y sin eventos).
+test('las zonas van debajo de los trazos y sin eventos', () => {
+    assert.ok(PANE_ZONAS_COBERTURA.zIndex < 400, 'debajo de overlayPane (rutas en canvas)');
+    assert.ok(PANE_ZONAS_COBERTURA.zIndex > 381, 'arriba de «Cobertura vendible»');
+    const vue = readFileSync(new URL('../../resources/js/components/module/mapared/LeafletMapRed.vue', import.meta.url), 'utf8');
+    assert.match(vue, /pane: PANE_ZONAS_COBERTURA\.nombre[^\n]*\n\s*interactive: false,/);
+    assert.match(vue, /paneZonas\.style\.pointerEvents = "none"/);
+    const e = estiloZona({ publicada: true }); // relleno y borde de siempre
+    assert.equal(e.weight, 2);
+    assert.equal(e.fillOpacity, 0.12);
 });

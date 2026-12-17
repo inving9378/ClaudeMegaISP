@@ -151,6 +151,17 @@ export const registrarClics = ({ antes = [], ahora = [], clics = [], porRuta = [
     return vigentes;
 };
 
+/**
+ * #3079 — una marca que la persona hizo en el árbol en esta sesión (casilla de una carpeta, «Encender toda la rama»):
+ * TODO lo que agregó cuenta como clic propio, no solo cuando entra una casilla. Lo que puso una ruta no cuenta.
+ * Devuelve los clics con las claves nuevas al final (sin repetir); sin claves nuevas, los mismos clics.
+ */
+export const clicsDeMarca = ({ clics = [], antes = [], ahora = [], porRuta = [] }) => {
+    const previas = new Set(antes), deRuta = new Set(porRuta), ya = new Set(clics);
+    const nuevas = ahora.filter((k) => !previas.has(k) && !deRuta.has(k) && !ya.has(k));
+    return nuevas.length ? [...clics, ...new Set(nuevas)] : clics;
+};
+
 /** Por qué una troncal marcada se dibuja o no fuera de ruta: 'mano' | 'rama' | 'otra-ruta' | 'sesion' (marca recordada). */
 export const origenDeMarca = (key, { clics = new Set(), enRama = new Set(), porRuta = new Set() } = {}) =>
     clics.has(key) ? "mano" : enRama.has(key) ? "rama" : porRuta.has(key) ? "otra-ruta" : "sesion";

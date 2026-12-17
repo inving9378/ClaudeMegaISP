@@ -20,8 +20,9 @@ class BandejaLlegadaF1aTest extends TestCase
         $this->assertNull(DB::table('mapared_asignaciones_hilo')->where('id', $id)->value('perdida_fusion_db'));
     }
 
-    public function test_llave_bandeja_llegada_default_apagada(): void
+    // 16-dic (orden de Irving): la bandeja de llegada va encendida por defecto, igual en dev y en producción.
+    public function test_llave_bandeja_llegada_default_encendida(): void
     {
-        $this->assertFalse((bool) config('mapared.bandeja_llegada_habilitada'));
+        $this->assertTrue((bool) config('mapared.bandeja_llegada_habilitada'));
     }
 }

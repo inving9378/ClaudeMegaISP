@@ -7,6 +7,8 @@
             <q-icon name="folder" size="18px" /><span class="mrp-texto">{{ textoChip(proyecto) }}</span><q-icon name="expand_more" size="16px" />
         </button>
         <div v-if="abierto" class="mrb-lista mrp-lista" role="listbox" aria-label="Proyectos">
+            <!-- #3083: el alta sin destino abre esta lista con el aviso aquí, junto a la barra (antes era un toast en la esquina). -->
+            <div v-if="aviso" class="mrp-aviso" role="alert"><q-icon name="info" size="18px" /><span>{{ aviso }}</span></div>
             <input v-if="conBuscador(opciones)" ref="buscador" v-model="filtro" type="search" class="mrp-buscar"
                 placeholder="Buscar proyecto…" aria-label="Buscar proyecto" />
             <div v-if="cargando" class="mrb-nota">Cargando proyectos…</div>
@@ -47,6 +49,7 @@ const abierto = ref(false);
 const cargando = ref(false);
 const guardando = ref(false);
 const filtro = ref("");
+const aviso = ref("");
 const filas = ref([]);
 const opciones = computed(() => (filas.value === null ? null : opcionesProyectos(filas.value, props.proyecto)));
 const visibles = computed(() => filtrarProyectos(opciones.value ?? [], filtro.value));
@@ -58,8 +61,9 @@ const cargar = async () => {
     await nextTick();
     buscador.value?.focus();
 };
-const abrir = () => { avisarMenu("proyecto"); abierto.value = true; filtro.value = ""; cargar(); }; // #2642: cierra los demás menús de la barra
-const cerrar = () => { abierto.value = false; };
+// #2642: cierra los demás menús de la barra. #3083: `aviso` (opcional) se muestra arriba de la lista.
+const abrir = ({ aviso: texto = "" } = {}) => { avisarMenu("proyecto"); abierto.value = true; filtro.value = ""; aviso.value = texto; cargar(); };
+const cerrar = () => { abierto.value = false; aviso.value = ""; };
 const alternar = () => (abierto.value ? cerrar() : abrir());
 
 const elegir = async (o) => {
@@ -89,6 +93,8 @@ defineExpose({ abrir });
 .mrp-chip--vacio:hover { background: #1565c0; }
 .mrp-texto { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mrp-lista { min-width: 280px; max-width: 340px; }
+.mrp-aviso { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; padding: 6px 8px; border-radius: 6px; background: #e3f2fd; color: #0d47a1; font-weight: 600; }
+.mrb-oscuro .mrp-aviso { background: #0d3a63; color: #e3f2fd; }
 .mrp-opciones { display: flex; flex-direction: column; max-height: 300px; overflow-y: auto; }
 .mrp-buscar { margin: 2px 2px 6px; padding: 6px 8px; border: 1px solid var(--mrb-borde); border-radius: 6px; background: transparent; color: inherit; font: inherit; }
 .mrp-buscar:focus-visible { outline: 2px solid #1e88e5; outline-offset: 0; }

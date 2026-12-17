@@ -220,7 +220,8 @@
             no-nodes-label="No existen proyectos"
             selected-color="primary"
             v-model:selected="selected"
-            v-model:ticked="tickedNodes"
+            :ticked="tickedNodes"
+            @update:ticked="alMarcarEnArbol"
             v-model:expanded="expandedNodes"
             no-transition
             @update:selected="onSelectedNode"
@@ -862,6 +863,7 @@ import {
 } from "../helper/request";
 import { copiaParaDeshacer, avisarBorradoConDeshacer } from "../helper/deshacerBorrado";
 import { arbolLigeroActivo, tienePosicion } from "../helper/arbolLigero";
+import { esCarpetaDeRed } from "../helper/proyectoActivo"; // #3083
 import { message } from "../../../../helpers/toastMsg";
 import { menuOptions, hasLayerEdit, currentMarker } from "../helper/mapUtils";
 import { enlaceNodo } from "../helper/enlaceNodo";
@@ -900,7 +902,7 @@ import {
     ramasEncendidas,
     nodoEncontrado,
 } from "../../../../composables/useNodeMap";
-import { hojasDeRama, encenderRama, apagarRama, marcadaAMano, rotuloDeTroncal } from "../helper/permitidoMapa"; // #2048
+import { hojasDeRama, encenderRama, apagarRama, marcadaAMano, rotuloDeTroncal, clicsDeMarca } from "../helper/permitidoMapa"; // #2048, #3079
 import { hayRutasEncendidas, elementosEncendidos } from "../../../../composables/useRutasEncendidasMapa"; // #2508
 import { consultaValida } from "../helper/buscadorArbol";
 import { filtrarArbol, resumenCoincidencias, memoriaDeRamas } from "../helper/filtroArbol"; // #2096
@@ -1255,6 +1257,8 @@ const onEncenderRama = async (node) => {
         [rama.key]: [...new Set([...previas, ...r.agregadas])],
     };
     marcadosPorRuta.value = r.porRuta;
+    // #3079: lo que la persona enciende con la rama en esta sesión cuenta como marca a mano (pasa «Solo de rutas encendidas»).
+    clicsPropios.value = clicsDeMarca({ clics: clicsPropios.value, antes: tickedNodes.value, ahora: r.marcados, porRuta: r.porRuta });
     tickedNodes.value = r.marcados;
     message(`${r.agregadas.length} elemento(s) encendidos de «${rama.name}»`, "info");
 };
@@ -1318,11 +1322,23 @@ const cargarRamaYTildes = async (key) => {
     // contiene se pinta en el mapa igual que con el árbol completo (tick-strategy "leaf").
     const i = tickedNodes.value.indexOf(key);
     if (i >= 0 && hijos.length) {
+        // #3079: si la carpeta la marcó la persona, sus hijos heredan la marca a mano.
+        if (clicsPropios.value.includes(key)) {
+            clicsPropios.value = clicsDeMarca({ clics: clicsPropios.value, ahora: hijos.map((h) => h.key), porRuta: marcadosPorRuta.value });
+        }
         tickedNodes.value = [
             ...tickedNodes.value.filter((k) => k !== key),
             ...hijos.map((h) => h.key),
         ];
     }
+};
+
+// #3079 — el q-tree emite update:ticked solo por un clic de la persona (o por setTicked de una acción suya): todo lo
+// que agrega esa marca cuenta como clic propio, también una carpeta con cientos de elementos. Antes solo contaba
+// una casilla suelta (#2819) y, con una ruta encendida, las troncales de la carpeta no se dibujaban.
+const alMarcarEnArbol = (nuevos) => {
+    clicsPropios.value = clicsDeMarca({ clics: clicsPropios.value, antes: tickedNodes.value, ahora: nuevos, porRuta: marcadosPorRuta.value });
+    tickedNodes.value = nuevos;
 };
 
 const onLazyLoad = async ({ key, done }) => {
@@ -1377,6 +1393,11 @@ const onSelectedNode = async (key) => {
     }
     if (node && node.classification === "project" && !tienePosicion(node)) {
         projectNode.value = node;
+        emits("selected", node);
+    } else if (esCarpetaDeRed(node)) {
+        // #3083: una carpeta de «Red» también es destino de «Agregar elemento»: el mapa dibuja en su gemela de
+        // Proyectos (destinoDibujo). Se queda resaltada para que se vea dónde se va a dibujar.
+        projectNode.value = null;
         emits("selected", node);
     } else {
         projectNode.value = null;

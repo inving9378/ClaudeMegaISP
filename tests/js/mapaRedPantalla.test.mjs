@@ -28,8 +28,10 @@ test('el mapa llega hasta el pie y el crédito libra los botones flotantes', () 
     assert.match(mapa, /body:has\(#fullscreen-map\) \.footer \.text-sm-end \{\s*padding-right: \d+px/);
 });
 
-test('en /mapa-red el menú marca Mapas y Desarrollador no se ve activo', () => {
-    assert.match(leer('resources/views/module-sidebar/mapas.blade.php'), /class="link-mapas" data-activo-en="\/mapa-red"/);
+// #3124: en /mapa-red solo se resalta su propia entrada («Mapa de red → Mapa»); «Mapas» es el módulo viejo y
+// ya no se enciende ahí. El mecanismo data-activo-en se conserva para otras entradas.
+test('en /mapa-red el menú NO marca Mapas y Desarrollador no se ve activo', () => {
+    assert.doesNotMatch(leer('resources/views/module-sidebar/mapas.blade.php'), /data-activo-en="\/mapa-red"/);
     assert.match(leer('app/Modules/Core/Layout/views/vendor-scripts.blade.php'), /getAttribute\('data-activo-en'\)/);
     const menu = leer('app/Modules/Core/Layout/views/sidebar.blade.php');
     const fija = /a\.link-desarrollador \{([^}]*)\}/.exec(menu)[1];

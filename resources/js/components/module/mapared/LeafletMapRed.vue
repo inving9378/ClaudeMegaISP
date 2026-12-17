@@ -800,7 +800,7 @@ import { getTrazoEnlace } from "./helper/enlaces-request";
 import { getCoberturaCapa, consultarCobertura, getCoberturaWifi } from "./helper/cobertura-request";
 import { CAPA_COBERTURA_WIFI, COBERTURA_WIFI_ENCENDIDA_POR_DEFECTO, RADIO_SENAL_INICIAL_M, RADIO_SENAL_MIN_M, RADIO_SENAL_MAX_M, ZOOM_MIN_COBERTURA_WIFI, normalizarRadioSenal, crearCapaCoberturaWifi } from "./helper/capaCoberturaWifi"; // #2523, #2525, #2682
 import { CAPA_COBERTURA_VENDIBLE, COBERTURA_VENDIBLE_ENCENDIDA_POR_DEFECTO, RADIO_VENDIBLE_INICIAL_M, RADIO_VENDIBLE_MIN_M, RADIO_VENDIBLE_MAX_M, COLOR_COBERTURA_VENDIBLE, PANE_RELLENO_VENDIBLE, PANE_CONTORNO_VENDIBLE, PANE_RELLENO_OPACIDAD, CONTORNO_VENDIBLE, normalizarRadioVendible, centrosVendibles } from "./helper/capaCoberturaVendible"; // #2691
-import { CAPA_ZONA_COBERTURA, ZONA_COBERTURA_ENCENDIDA_POR_DEFECTO, estiloZona, zonasVisibles, zonasDeRutas, popupZona } from "./helper/capaZonaCobertura"; // #2529, #2684
+import { CAPA_ZONA_COBERTURA, ZONA_COBERTURA_ENCENDIDA_POR_DEFECTO, estiloZona, zonasVisibles, zonasDeRutas, popupZona, PANE_ZONAS_COBERTURA } from "./helper/capaZonaCobertura"; // #2529, #2684
 import { getZonasCobertura } from "./helper/zonas-cobertura-request"; // #2529
 import { getSectoresCapa } from "./helper/sectores-request";
 import { getTiposSplitter, crearNapRapida } from "./helper/nap-alta-request";
@@ -1132,6 +1132,12 @@ watch(
     { immediate: true }
 );
 const avisoSinProyecto = () => {
+    // #3083: con la barra a la vista, el aviso sale junto a ella y el selector de proyecto ya abierto (en pantalla
+    // completa la barra no se ve: ahí sigue el toast). Se abre en el siguiente tic para que el mismo clic no lo cierre.
+    if (barraNuevaActiva.value && selectorProyecto.value && !isFullScreen.value) {
+        setTimeout(() => selectorProyecto.value?.abrir({ aviso: MENSAJE_SIN_PROYECTO }), 0);
+        return;
+    }
     const Toast = Swal.mixin({ toast: true, position: "top-end", timer: 6000, timerProgressBar: true, target: isFullScreen.value ? "#map" : "body" });
     Toast.fire({ icon: "info", text: MENSAJE_SIN_PROYECTO, showConfirmButton: true, confirmButtonText: BOTON_ELEGIR, confirmButtonColor: "#1E88E5" })
         .then((r) => { if (r.isConfirmed) setTimeout(() => selectorProyecto.value?.abrir(), 0); });
@@ -1141,6 +1147,7 @@ const prepararDestino = ({ avisar = true } = {}) => {
     const d = destinoDibujo({ seleccion: currentProject.value, activo: proyectoActivo.value, barraNueva: barraNuevaActiva.value });
     if (d.proyecto) {
         if (d.proyecto !== currentProject.value) currentProject.value = d.proyecto;
+        if (avisar && d.aviso) message(d.aviso, "info"); // #3083: carpeta de Red → se dibuja en su gemela de Proyectos
         return true;
     }
     if (avisar && d.mensaje) avisoSinProyecto();
@@ -1349,7 +1356,7 @@ const troncalesFiltradas = computed(() =>
         hayRutas: hayRutasEncendidas.value,
         mostrarTodas: mostrarTodasTroncales.value && barraNuevaActiva.value,
         // Las troncales con clic propio en el árbol entran al filtro en ambas barras (la barra vieja no pasa marcados a visiblePorRutas).
-        elementos: [...elementosEncendidos.value, ...clicsPropios.value], // #2819: solo el clic propio, no rama/carpeta/sesión anterior
+        elementos: [...elementosEncendidos.value, ...clicsPropios.value], // #2819/#3079: marcas propias (clic, carpeta, rama o recordadas), no las de otra ruta
     })
 );
 const marcadosAMano = computed(() => (barraNuevaActiva.value ? new Set(tickedNodes.value) : new Set())); // #2500: con la barra vieja, como hoy
@@ -1846,6 +1853,8 @@ const pintarZonasCobertura = () => {
         puntos: [...Object.values(puntosEncendidos.value ?? {}), ...Object.values(clientesEncendidos.value ?? {})],
     });
     L.geoJSON({ type: "FeatureCollection", features }, {
+        pane: PANE_ZONAS_COBERTURA.nombre, // #3113: debajo de los trazos y sin eventos
+        interactive: false,
         style: (feature) => estiloZona(feature.properties),
         onEachFeature: (feature, layer) => layer.bindPopup(popupZona(feature.properties)),
     }).addTo(zonasCoberturaLayer);
@@ -2216,6 +2225,10 @@ const initMap = async () => {
 
     // #2529: zonas de cobertura comerciales (casilla propia en Capas). Se piden al cargar el mapa
     // para saber si se muestra el botón de administración.
+    // #3113: pane propio debajo de rutas, cajas y puntos, sin eventos (las zonas ya no se quedan con el clic).
+    const paneZonas = map.getPane(PANE_ZONAS_COBERTURA.nombre) || map.createPane(PANE_ZONAS_COBERTURA.nombre);
+    paneZonas.style.zIndex = String(PANE_ZONAS_COBERTURA.zIndex);
+    paneZonas.style.pointerEvents = "none";
     zonasCoberturaLayer = L.layerGroup().addTo(map);
     cargarCapaZonasCobertura();
 

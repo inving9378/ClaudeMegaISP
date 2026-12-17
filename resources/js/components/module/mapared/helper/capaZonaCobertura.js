@@ -12,6 +12,11 @@ export const CAPA_ZONA_COBERTURA = Object.freeze({
 
 export const ZONA_COBERTURA_ENCENDIDA_POR_DEFECTO = false;
 
+// #3113: las zonas van en su propio pane, DEBAJO de los trazos (overlayPane = 400) y sin eventos, para que no
+// tapen ni roben el clic a rutas, cajas y puntos. Arriba de «Cobertura vendible» (380/381, #2691). Mismo
+// relleno y borde que siempre (estiloZona no cambia).
+export const PANE_ZONAS_COBERTURA = Object.freeze({ nombre: "zonasCobertura", zIndex: 390 });
+
 export const COLOR_ZONA_POR_DEFECTO = "#1E88E5";
 
 // «con servicio» usa el color propio de la zona; los otros dos estados se distinguen por color fijo.

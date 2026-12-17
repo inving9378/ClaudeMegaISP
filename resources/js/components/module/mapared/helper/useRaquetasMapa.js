@@ -2,8 +2,12 @@
 // Solo muestra y guarda lo que entrega la API (#2796–#2798); no calcula distancias de cajas.
 import { reactive, ref } from "vue";
 import { htmlRaqueta, htmlGrupo, puntosDeLinea, puntoEnLinea, posicionMasCercana, ZOOM_POSICION, ZOOM_AGRUPAR } from "./capaRaquetas";
+import { marcadoresPorLotes } from "./marcadoresPorLotes";
 
 const BASE = "/mapa-red/api";
+// #3079: con toda la red encendida (miles de troncales) una sola URL con todos los ids daba 414 y no salía ninguna
+// raqueta; se piden por lotes que caben en la URL y en el tope del servidor (500 ids por petición).
+export const IDS_POR_PETICION = 400;
 
 export const useRaquetasMapa = ({ L, getMap, rutasDibujadas, encendida, notify, puedeEditar }) => {
     const datos = reactive({}); // rutaId => {cable_id, largo_geometrico_m, raquetas[]}
@@ -23,10 +27,11 @@ export const useRaquetasMapa = ({ L, getMap, rutasDibujadas, encendida, notify, 
         if (!ids.length || !encendida()) { Object.keys(datos).forEach((k) => delete datos[k]); return pintar(); }
         const peticion = ++pintando;
         try {
-            const r = await window.axios.get(`${BASE}/rutas/raquetas`, { params: { ids: ids.join(",") } });
+            const partes = await Promise.all(marcadoresPorLotes(ids, IDS_POR_PETICION).map((lote) =>
+                window.axios.get(`${BASE}/rutas/raquetas`, { params: { ids: lote.join(",") } })));
             if (peticion !== pintando) return;
             Object.keys(datos).forEach((k) => delete datos[k]);
-            Object.assign(datos, r.data ?? {});
+            partes.forEach((r) => Object.assign(datos, r.data ?? {}));
         } catch { /* sin raquetas: el mapa queda como siempre */ }
         pintar();
     };
