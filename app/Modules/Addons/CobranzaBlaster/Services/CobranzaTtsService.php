@@ -382,7 +382,7 @@ class CobranzaTtsService
 
         } catch (\Throwable $e) {
             Log::error('OpenAI TTS excepción', ['error' => $e->getMessage()]);
-            return ['ok' => false, 'error' => 'No se pudo generar la voz. Revisa la IA «Voz de Campañas» en Asistente IA → Base de conocimiento → Hijas.'];
+            return ['ok' => false, 'error' => 'El servicio de voz no contestó. Revisa la IA «Voz de Campañas» en Asistente IA → Base de conocimiento → Hijas.'];
         }
     }
 

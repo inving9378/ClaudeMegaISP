@@ -21,6 +21,16 @@ use Illuminate\Support\Facades\DB;
  *
  * Se traen todos los candidatos en una consulta (unos 6,000) y lo demás se cuenta aquí: así los
  * números de los estados, de cada zona y de cada caja salen de la misma lista que se llama.
+ *
+ * El lugar va en cascada (18-dic, pedido de Irving): distrito → zona → caja. La zona se repite en cada
+ * distrito (Z1 existe en D1, D2 y D21), así que una zona sola no dice nada: se elige el distrito y
+ * dentro de él la zona, y dentro de ella la caja. La salida (lo que va después de «:») está en la casa
+ * del cliente y no filtra.
+ *
+ * La deuda (18-dic, pedido de Irving: «no todas las campañas son para morosos»): a todos, solo a los
+ * que deben (`solo_deudores` de la campaña) o solo a los que no deben (`no_deben` de la audiencia).
+ * Las dos últimas son complementarias con los mismos días: «deben» = tienen una factura vencida
+ * hace N días o más con saldo; «no deben» = no tienen ninguna.
  */
 class AudienciaCampana
 {
@@ -100,15 +110,18 @@ class AudienciaCampana
 
     /**
      * Filtros limpios. Lo que no se reconoce se descarta, nunca se ensancha: una zona mal escrita
-     * no se vuelve «todas las zonas».
+     * no se vuelve «todas las zonas». Distrito, zona y caja van en cascada: la caja dice su zona y la
+     * zona su distrito; si no cuadran, se queda el nivel de arriba (una zona de otro distrito se
+     * descarta y el distrito sigue).
      *
-     * @return array{estados: string[], zona: ?string, caja: ?string}
+     * @return array{estados: string[], distrito: ?string, zona: ?string, caja: ?string, no_deben: bool}
      */
     public static function normalizar(?array $a): array
     {
         $a = $a ?? [];
         $estados = array_values(array_intersect(array_keys(self::ESTADOS), (array) ($a['estados'] ?? self::ESTADOS_POR_OMISION)));
 
+        $distrito = self::claveDistrito($a['distrito'] ?? null);
         $zona = self::clave($a['zona'] ?? null, false);
         $caja = self::clave($a['caja'] ?? null, true);
         if ($caja !== null) {
@@ -119,15 +132,32 @@ class AudienciaCampana
                 $zona = $deLaCaja;
             }
         }
+        if ($zona !== null) {
+            $delaZona = self::distritoDeZona($zona);
+            if ($distrito !== null && $distrito !== $delaZona) {
+                $zona = $caja = null;   // una zona de otro distrito: se queda el distrito
+            } else {
+                $distrito = $delaZona;
+            }
+        }
 
-        return ['estados' => $estados, 'zona' => $zona, 'caja' => $caja];
+        // Llega como true/false (JSON) o «1»/«0» (URL); lo que no se entiende es «no»: a todos.
+        $noDeben = filter_var($a['no_deben'] ?? false, FILTER_VALIDATE_BOOLEAN);
+
+        return ['estados' => $estados, 'distrito' => $distrito, 'zona' => $zona, 'caja' => $caja, 'no_deben' => $noDeben];
+    }
+
+    /** «Solo los que no deben» cuenta solo sin «solo los que deben»: las dos juntas no tienen a nadie. */
+    public static function noDeben(?array $filtros, bool $soloDeudores): bool
+    {
+        return ! $soloDeudores && self::normalizar($filtros)['no_deben'];
     }
 
     /**
-     * «D1Z54C7:3» → ['zona' => 'D1Z54', 'caja' => 'D1Z54C7', 'distrito' => 1, 'letra' => 'Z', 'z' => 54, 'c' => 7].
-     * Las de WiFi llevan W en vez de Z (D1W10C1): son otra zona aunque tengan el mismo número.
+     * «D1Z54C7:3» → ['clave_distrito' => 'D1', 'zona' => 'D1Z54', 'caja' => 'D1Z54C7', 'distrito' => 1, 'letra' => 'Z', 'z' => 54, 'c' => 7].
+     * Las de WiFi llevan W en vez de Z (D1W10C1): son otra zona aunque tengan el mismo número, del mismo distrito.
      *
-     * @return array{zona: string, caja: string, distrito: int, letra: string, z: int, c: int}|null
+     * @return array{clave_distrito: string, zona: string, caja: string, distrito: int, letra: string, z: int, c: int}|null
      */
     public static function leerNomenclatura(?string $nombre): ?array
     {
@@ -137,7 +167,7 @@ class AudienciaCampana
         }
         [$d, $l, $z, $c] = [(int) $m[1], $m[2], (int) $m[3], (int) $m[4]];
 
-        return ['zona' => "D{$d}{$l}{$z}", 'caja' => "D{$d}{$l}{$z}C{$c}", 'distrito' => $d, 'letra' => $l, 'z' => $z, 'c' => $c];
+        return ['clave_distrito' => "D{$d}", 'zona' => "D{$d}{$l}{$z}", 'caja' => "D{$d}{$l}{$z}C{$c}", 'distrito' => $d, 'letra' => $l, 'z' => $z, 'c' => $c];
     }
 
     /** El estado de la ficha como llave de ESTADOS («activo », «ACTIVO» → «Activo»); null si es otro. */
@@ -165,8 +195,11 @@ class AudienciaCampana
      * 4-dic: `$soloIds` = la lista de una campaña fija (esos clientes, con el estado que tengan).
      * `$excluir`: 'todas' = sin los que ya tienen una llamada en la campaña (las que llaman una vez);
      * 'hoy' = sin los que ya tienen una de hoy (las que cargan cada día: mañana se les vuelve a llamar).
+     *
+     * 18-dic: `$noDeben` (sin `$soloDeudores`) = solo los que no tienen ninguna factura vencida con
+     * saldo, con los mismos días que «solo los que deben»: entre las dos está todo el que entra.
      */
-    public function candidatos(?CobranzaCampana $campana, bool $soloDeudores, int $diasVencimiento, ?array $soloIds = null, string $excluir = 'todas'): Collection
+    public function candidatos(?CobranzaCampana $campana, bool $soloDeudores, int $diasVencimiento, ?array $soloIds = null, string $excluir = 'todas', bool $noDeben = false): Collection
     {
         $q = DB::table('clients as c')
             ->join('client_main_information as cmi', 'cmi.client_id', '=', 'c.id')
@@ -200,6 +233,13 @@ class AudienciaCampana
                 ->select('client_id', DB::raw('SUM(pending_balance) as monto'));
             $q->joinSub($adeudos, 'deuda', 'deuda.client_id', '=', 'c.id')->addSelect('deuda.monto');
         } else {
+            if ($noDeben) {
+                $q->whereNotExists(
+                    CobranzaCampanaService::facturasVencidas($diasVencimiento)
+                        ->select(DB::raw(1))
+                        ->whereColumn('invoices.client_id', 'c.id')
+                );
+            }
             $q->addSelect(DB::raw('0 as monto'));
         }
 
@@ -218,17 +258,18 @@ class AudienciaCampana
     }
 
     /**
-     * Lo que ve la pantalla con estos filtros: a cuántos se llama, cuántos por estado, las zonas y
-     * cajas que tienen clientes (con cuántos) y, con `$conLista`, la lista para revisarla.
-     * `sin_caja`: los de esos estados sin nomenclatura nueva; al filtrar por zona no aparecen.
+     * Lo que ve la pantalla con estos filtros: a cuántos se llama, cuántos por estado, los distritos,
+     * zonas y cajas que tienen clientes (con cuántos) y, con `$conLista`, la lista para revisarla.
+     * `sin_caja`: los de esos estados sin nomenclatura nueva; al filtrar por distrito no aparecen.
      *
      * Los números de cada estado no dependen de qué estados estén marcados (para saber cuántos
-     * entrarían al marcarlo), y los de zonas y cajas no dependen de la zona o caja elegida.
+     * entrarían al marcarlo), y los de distritos, zonas y cajas no dependen del lugar elegido.
      */
     public static function resumir(Collection $candidatos, array $filtros, bool $conLista): array
     {
         $f = self::normalizar($filtros);
         $porEstado = array_fill_keys(array_keys(self::ESTADOS), 0);
+        $distritos = [];
         $zonas = [];
         $clientes = [];
         $sinTelefono = 0;
@@ -257,6 +298,8 @@ class AudienciaCampana
                 $sinCaja++;   // con zona o sin ella: es a quien el filtro por zona no puede encontrar
             }
             if ($caja !== null && $telefono !== null) {
+                $distritos[$caja['clave_distrito']] ??= ['clave' => $caja['clave_distrito'], 'distrito' => $caja['distrito'], 'clientes' => 0];
+                $distritos[$caja['clave_distrito']]['clientes']++;
                 $z = &$zonas[$caja['zona']];
                 $z ??= ['clave' => $caja['zona'], 'distrito' => $caja['distrito'], 'letra' => $caja['letra'], 'zona' => $caja['z'], 'clientes' => 0, 'cajas' => []];
                 $z['clientes']++;
@@ -285,6 +328,8 @@ class AudienciaCampana
             }
         }
 
+        $distritos = array_values($distritos);
+        usort($distritos, fn ($a, $b) => $a['distrito'] <=> $b['distrito']);
         $zonas = array_values($zonas);
         usort($zonas, fn ($a, $b) => [$a['distrito'], $a['letra'], $a['zona']] <=> [$b['distrito'], $b['letra'], $b['zona']]);
         foreach ($zonas as &$z) {
@@ -300,6 +345,7 @@ class AudienciaCampana
             'sin_caja'     => $sinCaja,
             'monto'        => round($monto, 2),
             'por_estado'   => $porEstado,
+            'distritos'    => $distritos,
             'zonas'        => $zonas,
         ];
         if ($conLista) {
@@ -317,17 +363,21 @@ class AudienciaCampana
     public function vista(CobranzaCampana $campana, array $filtros, bool $soloDeudores, int $diasVencimiento, bool $conLista): array
     {
         $excluir = $campana->cargaCadaDia() ? 'hoy' : 'todas';
+        // La deuda que de verdad se aplicó: es la que se guarda con la campaña al activarla.
+        $noDeben = self::noDeben($filtros, $soloDeudores);
+        $filtros = ['no_deben' => $noDeben] + $filtros;
 
         return $campana->clase === 'fija'
-            ? self::resumirFija($this->candidatos($campana, $soloDeudores, $diasVencimiento, $campana->idsFijos(), $excluir), $conLista)
-            : self::resumir($this->candidatos($campana, $soloDeudores, $diasVencimiento, null, $excluir), $filtros, $conLista);
+            ? self::resumirFija($this->candidatos($campana, $soloDeudores, $diasVencimiento, $campana->idsFijos(), $excluir, $noDeben), $conLista, $noDeben)
+            : self::resumir($this->candidatos($campana, $soloDeudores, $diasVencimiento, null, $excluir, $noDeben), $filtros, $conLista);
     }
 
     /**
      * La lista de una campaña fija (4-dic): los clientes elegidos con el estado que tengan (también
      * Cancelado) y sin filtros de zona. Mismo formato que resumir() para la revisión y la carga.
+     * `$noDeben`: los candidatos ya vienen sin los que deben; solo se anota en los filtros.
      */
-    public static function resumirFija(Collection $candidatos, bool $conLista): array
+    public static function resumirFija(Collection $candidatos, bool $conLista, bool $noDeben = false): array
     {
         $porEstado = [];
         $clientes = [];
@@ -358,12 +408,13 @@ class AudienciaCampana
         }
 
         $r = [
-            'filtros'      => ['estados' => [], 'zona' => null, 'caja' => null],
+            'filtros'      => ['estados' => [], 'distrito' => null, 'zona' => null, 'caja' => null, 'no_deben' => $noDeben],
             'clientes_n'   => array_sum($porEstado),
             'sin_telefono' => $sinTelefono,
             'sin_caja'     => 0,
             'monto'        => round($monto, 2),
             'por_estado'   => $porEstado,
+            'distritos'    => [],
             'zonas'        => [],
         ];
         if ($conLista) {
@@ -470,8 +521,27 @@ class AudienciaCampana
         if ($f['zona'] !== null) {
             return $caja !== null && $caja['zona'] === $f['zona'];
         }
+        if ($f['distrito'] !== null) {
+            return $caja !== null && $caja['clave_distrito'] === $f['distrito'];
+        }
 
         return true;
+    }
+
+    /** «d01» → «D1»; lo que no es un distrito, null. */
+    private static function claveDistrito(mixed $valor): ?string
+    {
+        if (! is_string($valor) && ! is_int($valor)) {
+            return null;
+        }
+
+        return preg_match('/^D(\d+)$/', mb_strtoupper(trim((string) $valor)), $m) ? 'D' . (int) $m[1] : null;
+    }
+
+    /** «D1Z54» / «D1W10» → «D1». */
+    private static function distritoDeZona(string $zona): string
+    {
+        return (string) preg_replace('/[ZW].*$/', '', $zona);
     }
 
     private static function clave(mixed $valor, bool $conCaja): ?string

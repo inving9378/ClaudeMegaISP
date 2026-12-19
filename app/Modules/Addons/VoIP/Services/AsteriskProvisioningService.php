@@ -166,7 +166,10 @@ class AsteriskProvisioningService
 
     /**
      * Endpoints con un teléfono registrado ahora mismo (contacto vigente en ps_contacts),
-     * y qué equipo es. Lo usan Extensiones y Grupos para pintar quién está conectado.
+     * y qué equipo es. Lo usan Extensiones, Grupos y el Diagnóstico para decir quién está conectado.
+     *
+     * La lista va en texto, igual que el número de la extensión: PHP vuelve entero una llave como
+     * «1001», y Grupos y el Diagnóstico comparan estricto (18-dic: los pintaba sin teléfono).
      *
      * @return array{0: list<string>, 1: array<string, ?string>}  [endpoints, user_agent por endpoint]
      */
@@ -178,7 +181,7 @@ class AsteriskProvisioningService
 
         $porEndpoint = $contactos->keyBy(fn ($c) => explode('/', (string) $c->endpoint)[0]);
 
-        return [$porEndpoint->keys()->values()->all(), $porEndpoint->map(fn ($c) => $c->user_agent)->all()];
+        return [array_map('strval', $porEndpoint->keys()->all()), $porEndpoint->map(fn ($c) => $c->user_agent)->all()];
     }
 
     // ─────────────────────────────────────────────────────────────────────────

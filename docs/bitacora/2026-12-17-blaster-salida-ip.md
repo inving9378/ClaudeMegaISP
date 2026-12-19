@@ -41,3 +41,17 @@ en prod la de prod) en su proxy y en su plataforma; hoy solo tiene autorizada la
 - Si la central perdió su IP pública después de elegirla, la prueba pedía «Guardar y aplicar», que con
   la pública da error. Ahora dice que elija «IP privada».
 - Pruebas: PruebaLineaCampanasTest 54, LineaCampanasEncenderTest 43; 4 mutaciones más, atrapadas.
+
+## 2026-12-17 — Publicado en la V1.140-17.12.2026
+
+- Versión parcial sobre la V1.139: 24 archivos de main, iguales a main; ninguno lo tocaron la V1.137,
+  la V1.138 ni la V1.139. Lleva «Probar conexión» real (14-dic), el 5xx que ya no da por lista la línea,
+  la contraseña validada con REGISTER Expires 0, el proxy de salida (15-dic) y «Salir por» con su
+  revisión (17-dic).
+- 2 migraciones aditivas (sip_outbound_proxy, sip_salida). Sin retenidos ni datos reales; copia limpia
+  compilada completa; pruebas de los 7 archivos en la copia.
+- Commit dfef073a9, fila `releases` #260, GitHub Release creado; main registra la versión con merge ours.
+- En prod: aplicar con «Buscar actualizaciones», F5, y en Config. VoIP de Blaster servidor
+  sip.serv.net.mx con la cuenta de la troncal, proxy sip-proxy-02.serv.net.mx, «Salir por» IP privada;
+  «Guardar y aplicar», «Probar conexión» y una llamada de prueba en el Sandbox. No hace falta
+  «Instalar dependencias».

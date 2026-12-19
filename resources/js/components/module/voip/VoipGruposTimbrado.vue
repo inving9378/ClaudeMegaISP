@@ -251,6 +251,7 @@
 
 <script>
 import { darkMode } from '../../../hook/appConfig.js';
+import { vigilarEstados } from './estadoTelefonos.js';
 
 export default {
     name: 'VoipGruposTimbrado',
@@ -280,7 +281,7 @@ export default {
             // Extensiones con teléfono conectado ahora (Asterisk), se refresca cada 30 s.
             conectadas:       [],
             estadosCargados:  false,
-            intervaloEstados: null,
+            dejarDeVigilar:   null,
         };
     },
 
@@ -299,12 +300,11 @@ export default {
     mounted() {
         this.cargar();
         this.cargarExtensiones();
-        this.cargarEstados();
-        this.intervaloEstados = setInterval(() => this.cargarEstados(), 30000);
+        this.dejarDeVigilar = vigilarEstados(() => this.cargarEstados());
     },
 
     beforeUnmount() {
-        clearInterval(this.intervaloEstados);
+        this.dejarDeVigilar?.();
     },
 
     methods: {
@@ -336,10 +336,14 @@ export default {
                 if (r.ok) {
                     this.conectadas = (await r.json()).conectadas ?? [];
                     this.estadosCargados = true;
+                    return;
                 }
             } catch (e) {
                 // Sin estado no se pinta nada en verde; la tabla sigue funcionando.
             }
+            // Si una consulta falla después de otra buena, que lo diga y no deje el verde viejo (antes lo dejaba sin aviso).
+            this.conectadas = [];
+            this.estadosCargados = false;
         },
 
         estaConectada(numero) {

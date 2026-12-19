@@ -31,7 +31,7 @@ class AudienciaCampanasTest extends TestCase
 
     public function test_la_nomenclatura_dice_distrito_zona_y_caja(): void
     {
-        $this->assertSame(['zona' => 'D1Z54', 'caja' => 'D1Z54C7', 'distrito' => 1, 'letra' => 'Z', 'z' => 54, 'c' => 7], Audiencia::leerNomenclatura('D1Z54C7:3'));
+        $this->assertSame(['clave_distrito' => 'D1', 'zona' => 'D1Z54', 'caja' => 'D1Z54C7', 'distrito' => 1, 'letra' => 'Z', 'z' => 54, 'c' => 7], Audiencia::leerNomenclatura('D1Z54C7:3'));
         // WiFi: otra zona aunque tenga el mismo número
         $this->assertSame('D1W54', Audiencia::leerNomenclatura('D1W54C7:3')['zona']);
         $this->assertSame('D1Z5C70', Audiencia::leerNomenclatura(' d01z05c070 ')['caja']);
@@ -41,15 +41,39 @@ class AudienciaCampanasTest extends TestCase
 
     public function test_un_filtro_que_no_se_entiende_no_ensancha_la_lista(): void
     {
-        $this->assertSame(['estados' => ['Activo', 'Bloqueado'], 'zona' => null, 'caja' => null], Audiencia::normalizar(null));
+        $this->assertSame(['estados' => ['Activo', 'Bloqueado'], 'distrito' => null, 'zona' => null, 'caja' => null, 'no_deben' => false], Audiencia::normalizar(null));
         $this->assertSame([], Audiencia::normalizar(['estados' => ['Cancelado']])['estados']);
-        $this->assertSame(['estados' => ['Inactivo'], 'zona' => 'D1Z54', 'caja' => 'D1Z54C7'],
+        $this->assertSame(['estados' => ['Inactivo'], 'distrito' => 'D1', 'zona' => 'D1Z54', 'caja' => 'D1Z54C7', 'no_deben' => false],
             Audiencia::normalizar(['estados' => ['Inactivo'], 'caja' => 'd1z54c7']));
         // Una caja de otra zona: se queda la zona elegida.
         $this->assertSame(['zona' => 'D1Z54', 'caja' => null],
             array_intersect_key(Audiencia::normalizar(['zona' => 'D1Z54', 'caja' => 'D2Z21C1']), ['zona' => 1, 'caja' => 1]));
         $this->assertNull(Audiencia::normalizar(['zona' => 'Z54'])['zona']);
         $this->assertSame('D1W10C1', Audiencia::normalizar(['caja' => 'd1w10c1'])['caja']);
+    }
+
+    public function test_no_deben_se_lee_de_la_url_y_del_json_y_lo_raro_es_no(): void
+    {
+        foreach ([true, 1, '1', 'true'] as $si) {
+            $this->assertTrue(Audiencia::normalizar(['no_deben' => $si])['no_deben'], var_export($si, true));
+        }
+        foreach ([false, 0, '0', 'false', '', null, 'quizá', ['1']] as $no) {
+            $this->assertFalse(Audiencia::normalizar(['no_deben' => $no])['no_deben'], var_export($no, true));
+        }
+    }
+
+    public function test_no_deben_no_cuenta_con_solo_los_que_deben(): void
+    {
+        $this->assertTrue(Audiencia::noDeben(['no_deben' => true], false));
+        $this->assertFalse(Audiencia::noDeben(['no_deben' => true], true));
+        $this->assertFalse(Audiencia::noDeben(null, false));
+    }
+
+    public function test_la_fija_anota_no_deben_en_sus_filtros(): void
+    {
+        $this->assertTrue(Audiencia::resumirFija($this->candidatos(), false, true)['filtros']['no_deben']);
+        $this->assertFalse(Audiencia::resumirFija($this->candidatos(), false)['filtros']['no_deben']);
+        $this->assertTrue(Audiencia::resumir($this->candidatos(), ['estados' => ['Activo'], 'no_deben' => '1'], false)['filtros']['no_deben']);
     }
 
     public function test_sin_zona_entran_todos_los_del_estado_con_telefono(): void
@@ -82,6 +106,48 @@ class AudienciaCampanasTest extends TestCase
         $this->assertSame(1, $d1['sin_telefono']);
     }
 
+    public function test_el_distrito_va_arriba_de_la_zona_y_la_caja(): void
+    {
+        // La caja dice su zona y la zona su distrito.
+        $this->assertSame(['distrito' => 'D2', 'zona' => 'D2Z21', 'caja' => 'D2Z21C1'],
+            array_intersect_key(Audiencia::normalizar(['caja' => 'D2Z21C1']), ['distrito' => 1, 'zona' => 1, 'caja' => 1]));
+        $this->assertSame('D1', Audiencia::normalizar(['zona' => 'd1w10'])['distrito']);
+        $this->assertSame('D21', Audiencia::normalizar(['distrito' => ' d021 '])['distrito']);
+        // Una zona de otro distrito se descarta y se queda el distrito (nunca se ensancha).
+        $this->assertSame(['distrito' => 'D2', 'zona' => null, 'caja' => null],
+            array_intersect_key(Audiencia::normalizar(['distrito' => 'D2', 'zona' => 'D1Z54', 'caja' => 'D1Z54C7']), ['distrito' => 1, 'zona' => 1, 'caja' => 1]));
+        foreach (['Z1', '1', 'D', 'D1Z1', ['D1'], 7] as $malo) {
+            $this->assertNull(Audiencia::normalizar(['distrito' => $malo])['distrito'], var_export($malo, true));
+        }
+    }
+
+    public function test_la_misma_zona_en_otro_distrito_no_se_mezcla(): void
+    {
+        $candidatos = collect([
+            $this->cliente(1, 'Activo', '5512345601', 'D1Z1C1:1'),
+            $this->cliente(2, 'Activo', '5512345602', 'D1Z1C2:3'),
+            $this->cliente(3, 'Activo', '5512345603', 'D2Z1C1:1'),
+            $this->cliente(4, 'Activo', '5512345604', 'D21Z1C1:2'),
+            $this->cliente(5, 'Activo', '5512345605', 'D1W1C1:1'),
+            $this->cliente(6, 'Activo', '5512345606', null),
+        ]);
+        $todos = ['estados' => ['Activo']];
+
+        $r = Audiencia::resumir($candidatos, $todos, false);
+        $this->assertSame([['clave' => 'D1', 'distrito' => 1, 'clientes' => 3], ['clave' => 'D2', 'distrito' => 2, 'clientes' => 1],
+            ['clave' => 'D21', 'distrito' => 21, 'clientes' => 1]], $r['distritos']);
+
+        $ids = fn (array $f) => array_column(Audiencia::resumir($candidatos, $todos + $f, true)['clientes'], 'id');
+        $this->assertSame([1, 2, 5], $ids(['distrito' => 'D1']));
+        $this->assertSame([4], $ids(['distrito' => 'D21']));
+        $this->assertSame([1, 2], $ids(['distrito' => 'D1', 'zona' => 'D1Z1']));
+        $this->assertSame([3], $ids(['zona' => 'D2Z1']));
+        $this->assertSame([2], $ids(['distrito' => 'D1', 'zona' => 'D1Z1', 'caja' => 'D1Z1C2']));
+        $this->assertSame([], $ids(['distrito' => 'D9']));
+        // Los distritos no dependen del lugar elegido: se ve cuántos hay en los otros.
+        $this->assertCount(3, Audiencia::resumir($candidatos, $todos + ['distrito' => 'D2'], false)['distritos']);
+    }
+
     public function test_las_zonas_y_cajas_cuentan_solo_a_quien_se_puede_llamar(): void
     {
         $r = Audiencia::resumir($this->candidatos(), ['estados' => ['Activo', 'Bloqueado'], 'zona' => 'D1Z54'], false);
@@ -109,6 +175,7 @@ class AudienciaCampanasTest extends TestCase
         $this->assertSame([], $r['clientes']);
         $this->assertSame(0, $r['clientes_n']);
         $this->assertSame([], $r['zonas']);
+        $this->assertSame([], $r['distritos']);
     }
 
     public function test_un_estado_escrito_distinto_no_tumba_la_lista(): void

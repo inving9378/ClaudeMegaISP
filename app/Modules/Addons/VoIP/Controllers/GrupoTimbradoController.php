@@ -42,7 +42,9 @@ class GrupoTimbradoController extends Controller
             'ring_time'        => $g->ring_time,
             'destino_fallback' => $g->destino_fallback,
             'activo'           => $g->activo,
-            'miembros'         => $g->extensiones->map(fn ($e) => [
+            // En la lista van de menor a mayor por número (18-dic); el orden de timbrado lo lleva cada uno
+            // en «orden» (lo usa el diálogo de editar) y el grupo timbra igual.
+            'miembros'         => $g->extensiones->sortBy('numero', SORT_NATURAL)->map(fn ($e) => [
                 'id'     => $e->id,
                 'numero' => $e->numero,
                 'nombre' => $e->nombre,
@@ -76,7 +78,7 @@ class GrupoTimbradoController extends Controller
         }
 
         return response()->json(
-            Extension::orderBy('numero')->get(['id', 'numero', 'nombre'])
+            Extension::get(['id', 'numero', 'nombre'])->sortBy('numero', SORT_NATURAL)->values()
         );
     }
 

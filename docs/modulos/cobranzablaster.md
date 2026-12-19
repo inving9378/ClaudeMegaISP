@@ -63,7 +63,10 @@ Menú Campañas/Blaster → **Dashboard** (o el botón «Dashboard» de la pági
 
 ## 6. Tipos de campaña, periodo, eliminar y Sandbox (desde el 4-dic-2026)
 - **Temporal o fija** (`cobranza_campanas.clase`):
-  - **Temporal:** a quién se le llama sale de **condiciones** (estado del cliente, zona, caja, «solo los que deben»). Cada día que llama arma la lista de ese día con quien las cumpla, aunque ya se le haya llamado antes. Lo de días anteriores que quedó pendiente se cierra con su último resultado o como «No se alcanzó» (`sin_marcar`).
+  - **Temporal:** a quién se le llama sale de **condiciones** (estado del cliente, distrito, zona, caja y deuda). Cada día que llama arma la lista de ese día con quien las cumpla, aunque ya se le haya llamado antes. Lo de días anteriores que quedó pendiente se cierra con su último resultado o como «No se alcanzó» (`sin_marcar`).
+    - Una campaña nueva abre **sin filtros**: los tres estados y la deuda en «Todos» (18-dic-2026).
+    - **Lugar, en cascada (18-dic-2026):** distrito → zona → caja, cada uno opcional. Sale de la nomenclatura del cliente `D1Z1C3:4` (distrito 1, zona 1, caja 3; lo de después de «:» es la salida del splitter en la casa del cliente y no filtra). El número de zona se repite en cada distrito (la zona 1 existe en D1, D2 y D21), así que la zona solo se elige dentro de un distrito y la caja dentro de una zona. Las campañas guardadas antes, con solo la zona, toman el distrito de su zona. Los clientes sin nomenclatura nueva (solo la vieja, `T0P2C8:4`, texto libre) no aparecen al filtrar por lugar.
+    - **Deuda (18-dic-2026):** «Todos», «Los que deben» (`solo_deudores`, factura vencida hace N días o más) o «Los que no deben» (`audiencia.no_deben`, ninguna factura vencida hace N días o más). Con los mismos días, las dos se reparten a todos.
   - **Fija:** clientes **elegidos uno por uno**, sin importar su estado (también cancelados). La lista vive en `cobranza_campana_clientes`. En el alta se buscan por nombre, número de cliente o teléfono, o se pega una columna de números de cliente.
   - Con más de un día, la fija elige **«Una vez»** (a cada cliente una vez en todo el periodo, `repetir=una_vez`) o **«Cada día»** (toda la lista cada día, `cada_dia`).
 - **Periodo** (`periodo`):

@@ -13,7 +13,6 @@ use App\Modules\Addons\VoIP\Services\SegmentosTelefono;
 use App\Modules\Core\Voice\TextoAsterisk;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -124,7 +123,8 @@ class ExtensionController extends Controller
             $enAsterisk = null;
         }
 
-        $extensiones = Extension::with('agente')->orderBy('numero')->get()->map(fn (Extension $e) => [
+        // De menor a mayor por número (19-dic): la columna es texto y ordenada ahí «990» salía después de «8810».
+        $extensiones = Extension::with('agente')->get()->sortBy('numero', SORT_NATURAL)->map(fn (Extension $e) => [
             'id'              => $e->id,
             'numero'          => $e->numero,
             'nombre'          => $e->nombre,
@@ -142,7 +142,7 @@ class ExtensionController extends Controller
             'numero_anterior' => $e->numero_anterior,
             'tiene_secret'    => ! empty($e->attributes['secret'] ?? null),
             'en_asterisk'     => $enAsterisk === null ? null : isset($enAsterisk[$e->endpointId()]),
-        ]);
+        ])->values();
 
         return response()->json($extensiones);
     }
@@ -394,12 +394,11 @@ class ExtensionController extends Controller
             return response()->json(['error' => 'Forbidden'], 403);
         }
 
+        // Sin caché (18-dic): la pantalla vuelve a preguntar en cuanto un teléfono web se registra, y con los
+        // 10 s de antes recibía la respuesta vieja y seguía diciendo «Desconectada». Es una consulta chica.
         try {
-            [$conectadas, $equipos] = Cache::remember('voip_ext_estados', 10, function () {
-                [$conectadas, $agentes] = $this->provisioner->conexiones();
-
-                return [$conectadas, array_map(fn ($ua) => self::clasificarEquipo($ua), $agentes)];
-            });
+            [$conectadas, $agentes] = $this->provisioner->conexiones();
+            $equipos = array_map(fn ($ua) => self::clasificarEquipo($ua), $agentes);
         } catch (\Throwable $e) {
             Log::warning("VoIP: no se pudo leer ps_contacts para estados — {$e->getMessage()}");
             return response()->json(['error' => $e->getMessage()], 500);
@@ -420,6 +419,11 @@ class ExtensionController extends Controller
         }
 
         $uaLow = strtolower($ua);
+
+        // El teléfono web de MegaISP (JsSIP): salía como «Desconocido» aunque estuviera conectado (19-dic).
+        if (str_starts_with($uaLow, 'jssip')) {
+            return ['tipo' => 'web', 'modelo' => 'Navegador', 'user_agent' => $ua];
+        }
 
         $fisicos = [
             'grandstream', 'yealink', 'cisco', 'polycom', 'snom', 'fanvil',

@@ -469,14 +469,16 @@
                             <p v-if="erroresFijos" class="cp-error" role="alert">{{ erroresFijos }}</p>
                             <div class="cp-cuenta">
                                 <campanas-audiencia id-base="cp-n" solo-deben :estados="[]"
-                                                    v-model:solo-deudores="nueva.solo_deudores" v-model:dias="nueva.dias_vencimiento" />
+                                                    v-model:solo-deudores="nueva.solo_deudores" v-model:no-deben="nueva.audiencia.no_deben"
+                                                    v-model:dias="nueva.dias_vencimiento" />
                             </div>
                         </template>
                         <template v-else>
                         <campanas-audiencia id-base="cp-n"
-                                            v-model:estados="nueva.audiencia.estados" v-model:zona="nueva.audiencia.zona"
-                                            v-model:caja="nueva.audiencia.caja" v-model:solo-deudores="nueva.solo_deudores"
-                                            v-model:dias="nueva.dias_vencimiento"
+                                            v-model:estados="nueva.audiencia.estados" v-model:distrito="nueva.audiencia.distrito"
+                                            v-model:zona="nueva.audiencia.zona" v-model:caja="nueva.audiencia.caja"
+                                            v-model:solo-deudores="nueva.solo_deudores"
+                                            v-model:no-deben="nueva.audiencia.no_deben" v-model:dias="nueva.dias_vencimiento"
                                             :resumen="audNueva.resumen" :cargando="audNueva.cargando" />
                         <div v-if="nueva.audiencia.estados.length" class="cp-cuenta" aria-live="polite">
                             <p v-if="audNueva.error" class="cp-error cp-sin-margen">
@@ -543,9 +545,10 @@
                         </div>
                         <div v-if="activar.editando" id="cp-a-filtros" class="cp-revisar-editor">
                             <campanas-audiencia id-base="cp-a" compacta :solo-deben="activarFija"
-                                                v-model:estados="activar.filtros.estados" v-model:zona="activar.filtros.zona"
-                                                v-model:caja="activar.filtros.caja" v-model:solo-deudores="activar.soloDeudores"
-                                                v-model:dias="activar.dias"
+                                                v-model:estados="activar.filtros.estados" v-model:distrito="activar.filtros.distrito"
+                                                v-model:zona="activar.filtros.zona" v-model:caja="activar.filtros.caja"
+                                                v-model:solo-deudores="activar.soloDeudores"
+                                                v-model:no-deben="activar.filtros.no_deben" v-model:dias="activar.dias"
                                                 :resumen="activar.resumen" :cargando="activar.cargando" />
                         </div>
                     </div>
@@ -567,7 +570,8 @@
                         <template #vacio>
                             <template v-if="activarFija && !activar.errorLista && activar.resumen">
                                 <div><strong>Nadie de la lista se puede llamar</strong></div>
-                                <div class="cp-tenue">{{ activar.soloDeudores ? 'Nadie de la lista debe, o no tienen ningún teléfono de 10 dígitos.' : 'Nadie de la lista tiene un teléfono de 10 dígitos.' }}</div>
+                                <div class="cp-tenue">{{ activar.vistaDeudores ? 'Nadie de la lista debe, o no tienen ningún teléfono de 10 dígitos.'
+                                    : (activar.vistaNoDeben ? 'Todos los de la lista deben, o no tienen ningún teléfono de 10 dígitos.' : 'Nadie de la lista tiene un teléfono de 10 dígitos.') }}</div>
                             </template>
                             <template v-else-if="!activarFija && !activar.filtros.estados.length">
                                 <div><strong>Marca al menos un estado del cliente</strong></div>
@@ -582,7 +586,7 @@
                             </template>
                             <template v-else-if="activar.resumen">
                                 <div><strong>{{ permiteListaVacia ? 'Hoy nadie entra con estos filtros' : 'Nadie entra con estos filtros' }}</strong></div>
-                                <div class="cp-tenue">{{ permiteListaVacia ? 'Puedes activarla igual: cada día que llama se vuelve a armar la lista.' : 'Marca otro estado o elige otra zona.' }}</div>
+                                <div class="cp-tenue">{{ permiteListaVacia ? 'Puedes activarla igual: cada día que llama se vuelve a armar la lista.' : 'Marca otro estado o elige otro distrito o zona.' }}</div>
                                 <button v-if="!activar.editando" type="button" class="cp-enlace" @click="activar.editando = true">Cambiar los filtros</button>
                             </template>
                             <div v-else>No hay elementos para mostrar</div>
@@ -773,7 +777,7 @@ import CampanasFijos from './CampanasFijos.vue';
 import CampanasConmutador, { resumenConmutador } from './CampanasConmutador.vue';
 import { useTableUrlState } from '../../../hook/useTableUrlState.js';
 import { PARAMETROS_CAMPANAS, filtrosCampanasDeUrl, urlDeFiltrosCampanas } from './urlLista.js';
-import { ESTADOS_POR_OMISION, filtrosDe, resumenAudiencia, zonasRepetidas, tieneVariables, NUMEROS, numerosALlamar } from './audiencia.js';
+import { ESTADOS_NUEVA, filtrosDe, resumenAudiencia, textoDeuda, tieneVariables, NUMEROS, numerosALlamar } from './audiencia.js';
 import { primerMensaje, llevarAlError } from './erroresFormulario.js';
 
 // Fecha de hoy en la hora local (toISOString da la de UTC: después de las 6 p.m. ya era «mañana»).
@@ -823,8 +827,8 @@ const plano = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, 
 function activarVacio(c = null) {
     return {
         campana: c, filtros: filtrosDe(c), soloDeudores: !!(c && c.solo_deudores), dias: Number((c && c.dias_vencimiento) ?? 1),
-        // La lista que se cargó y con qué «solo los que deben»: el saldo se muestra según la lista, no según la casilla.
-        resumen: null, clientes: [], vistaDeudores: false, quitados: {},
+        // La lista que se cargó y con qué deuda: el saldo se muestra según la lista, no según lo elegido.
+        resumen: null, clientes: [], vistaDeudores: false, vistaNoDeben: false, quitados: {},
         // A qué número (6-dic): el de toda la lista (el que tenía la campaña) y los que van distinto.
         numero: (c && c.audiencia && NUMEROS[c.audiencia.numero]) ? c.audiencia.numero : 'telefono', numeros: {},
         buscar: '', vista: 'todos', editando: false, cargando: false, enviando: false, errorLista: '', error: '',
@@ -874,12 +878,15 @@ function copiaConmutador(c) {
 
 function nuevaCampana(opcionesVoz, base = null, editar = false) {
     const c = {
-        nombre: '', color: null, tipo: 'cobranza', solo_deudores: true, max_canales_simultaneos: null,
+        // Abre sin filtros (18-dic, pedido de Irving: «no todas las campañas son para morosos»): todos
+        // los estados, deban o no, y de motivo «Aviso». Elegir «Cobranza» propone «los que deben».
+        nombre: '', color: null, tipo: 'aviso', solo_deudores: false, max_canales_simultaneos: null,
         clase: 'temporal', periodo: 'dia', repetir: 'una_vez', fijos: [],
-        audiencia: { estados: [...ESTADOS_POR_OMISION], zona: null, caja: null },
+        audiencia: { estados: [...ESTADOS_NUEVA], distrito: null, zona: null, caja: null, no_deben: false },
         fecha_inicio: hoyLocal(), fecha_fin: '', hora_inicio: '09:00', hora_fin: '20:00',
         max_intentos: 3, minutos_entre_intentos: 180, dias_vencimiento: 1,
-        notas: opcionesVoz.plantilla || '',
+        // El mensaje de cobranza de siempre dice el saldo: llega al elegir «los que deben».
+        notas: '',
         voz: opcionesVoz.voz || 'nova', voz_velocidad: opcionesVoz.velocidad.defecto, voz_tono: '',
         // Conmutador (6-dic): null = sin opciones; si no, { opciones: [{ tecla, accion, destino, frase }], promociones }.
         conmutador: null,
@@ -1099,8 +1106,8 @@ export default {
         },
         resumenActivar() {
             const a = this.activar;
-            if (this.activarFija) return this.textoFija(this.activar.campana.fijos_n ?? a.clientes.length, a.soloDeudores, a.dias);
-            return resumenAudiencia(a.filtros, a.soloDeudores, a.dias, zonasRepetidas(a.resumen && a.resumen.zonas));
+            if (this.activarFija) return this.textoFija(this.activar.campana.fijos_n ?? a.clientes.length, a.soloDeudores, a.dias, a.filtros.no_deben);
+            return resumenAudiencia(a.filtros, a.soloDeudores, a.dias);
         },
         // Una temporal de varios días, o cuyo día no es hoy, se activa aunque hoy nadie entre: la lista
         // se arma el día que llama.
@@ -1154,9 +1161,10 @@ export default {
         },
         puedeConfirmarActivacion() {
             const a = this.activar;
-            // La casilla y la lista tienen que ir de acuerdo: se manda «solo los que deben» de la lista.
+            // Lo elegido y la lista tienen que ir de acuerdo: se manda la deuda de la lista.
             return !!(a.campana && a.resumen && (this.activarFija || a.filtros.estados.length)
                 && (this.aLlamar > 0 || this.permiteListaVacia) && a.soloDeudores === a.vistaDeudores
+                && (!a.soloDeudores && !!a.filtros.no_deben) === a.vistaNoDeben
                 && !a.cargando && !a.enviando && !a.errorLista && !this.sinMensajeFijo);
         },
         textoBotonActivar() {
@@ -1187,10 +1195,10 @@ export default {
         },
         'nueva.audiencia': { deep: true, handler() { if (!this.reemplazando) this.contarNueva(); } },
         'nueva.clase'() { if (!this.reemplazando) this.contarNueva(); },
-        'nueva.dias_vencimiento'() { if (!this.reemplazando && this.nueva.solo_deudores) this.contarNueva(); },
+        'nueva.dias_vencimiento'() { if (!this.reemplazando && (this.nueva.solo_deudores || this.nueva.audiencia.no_deben)) this.contarNueva(); },
         'activar.filtros': { deep: true, handler() { if (!this.reemplazando && this.dialogo.activar) this.cargarRevision(); } },
         'activar.soloDeudores'() { if (!this.reemplazando && this.dialogo.activar) this.cargarRevision(); },
-        'activar.dias'() { if (!this.reemplazando && this.dialogo.activar && this.activar.soloDeudores) this.cargarRevision(); },
+        'activar.dias'() { if (!this.reemplazando && this.dialogo.activar && (this.activar.soloDeudores || this.activar.filtros.no_deben)) this.cargarRevision(); },
         'dialogo.nueva'(abierto) {
             if (!abierto) this.detenerMuestra();
         },
@@ -1268,16 +1276,14 @@ export default {
             if (c.periodo !== 'dia') partes.push(c.repetir === 'cada_dia' ? 'toda la lista cada día' : 'una vez a cada uno');
             return partes.join(' · ');
         },
-        textoFija(k, soloDeudores, dias) {
+        textoFija(k, soloDeudores, dias, noDeben = false) {
             const partes = [k != null ? `Lista fija de ${this.n(k)} ${+k === 1 ? 'cliente' : 'clientes'}` : 'Lista fija'];
-            if (soloDeudores) {
-                const d = Number(dias || 0);
-                partes.push(d > 0 ? `solo los que deben (${d} ${d === 1 ? 'día' : 'días'} o más)` : 'solo los que deben');
-            }
+            const deuda = textoDeuda(soloDeudores, noDeben, dias);
+            if (deuda) partes.push(deuda);
             return partes.join(' · ');
         },
         aQuienTexto(c) {
-            let t = c.clase === 'fija' ? this.textoFija(c.fijos_n, !!c.solo_deudores, c.dias_vencimiento)
+            let t = c.clase === 'fija' ? this.textoFija(c.fijos_n, !!c.solo_deudores, c.dias_vencimiento, filtrosDe(c).no_deben)
                 : resumenAudiencia(filtrosDe(c), !!c.solo_deudores, c.dias_vencimiento);
             const q = c.audiencia && c.audiencia.quitados_n;
             if (q) t += ` · ${this.n(q)} ${q === 1 ? 'quitado' : 'quitados'} de la lista`;
@@ -1432,7 +1438,7 @@ export default {
                     'Motivo': this.tipoInfo(c.tipo).label,
                     'Tipo de campaña': this.claseTexto(c),
                     'Periodo': (PERIODOS[c.periodo] || {}).label || '',
-                    'A quién': c.clase === 'fija' ? this.textoFija(c.fijos_n, c.solo_deudores, c.dias_vencimiento)
+                    'A quién': c.clase === 'fija' ? this.textoFija(c.fijos_n, c.solo_deudores, c.dias_vencimiento, filtrosDe(c).no_deben)
                         : (c.audiencia ? resumenAudiencia(filtrosDe(c), c.solo_deudores, c.dias_vencimiento) : ''),
                     'Quitados de la lista': c.audiencia ? (c.audiencia.quitados_n || 0) : '',
                     'Estado': this.estadoInfo(c.estado).label,
@@ -1598,8 +1604,10 @@ export default {
         // reaccionaba al cambio de formulario y le quitaba la casilla a la copia.
         alCambiarMotivo() {
             const t = this.nueva.tipo;
-            if (t === 'cobranza') this.nueva.solo_deudores = true;
-            else if (this.motivoAnterior === 'cobranza') this.nueva.solo_deudores = false;
+            if (t === 'cobranza') {
+                this.nueva.solo_deudores = true;
+                this.nueva.audiencia.no_deben = false;
+            } else if (this.motivoAnterior === 'cobranza') this.nueva.solo_deudores = false;
             this.motivoAnterior = t;
         },
         // Alta y editar: con continuar (borrador que se puede lanzar) sigue a revisar la lista.
@@ -1751,9 +1759,12 @@ export default {
         // Filtros sueltos en la URL: axios 0.x no anida objetos en los parámetros de un GET.
         paramsAudiencia(filtros, soloDeudores, dias, extra = {}) {
             const p = { 'estados[]': filtros.estados, solo_deudores: soloDeudores ? 1 : 0, ...extra };
+            const noDeben = !soloDeudores && !!filtros.no_deben;
+            if (noDeben) p.no_deben = 1;
+            if (filtros.distrito) p.distrito = filtros.distrito;
             if (filtros.zona) p.zona = filtros.zona;
             if (filtros.caja) p.caja = filtros.caja;
-            if (soloDeudores) p.dias_vencimiento = Number(dias) || 0;
+            if (soloDeudores || noDeben) p.dias_vencimiento = Number(dias) || 0;
             return p;
         },
         // Lo que conviene saber de la lista, además del número.
@@ -1762,8 +1773,8 @@ export default {
             if (r.sin_telefono) {
                 notas.push(`${this.n(r.sin_telefono)} ${r.sin_telefono === 1 ? 'no tiene' : 'no tienen'} ningún teléfono de 10 dígitos en su ficha: no se les llama.`);
             }
-            if (filtros.zona && r.sin_caja) {
-                notas.push(`${this.n(r.sin_caja)} ${r.sin_caja === 1 ? 'cliente' : 'clientes'} de estos estados no ${r.sin_caja === 1 ? 'tiene' : 'tienen'} caja en la nomenclatura nueva: al filtrar por zona no aparecen.`);
+            if ((filtros.distrito || filtros.zona) && r.sin_caja) {
+                notas.push(`${this.n(r.sin_caja)} ${r.sin_caja === 1 ? 'cliente' : 'clientes'} de estos estados no ${r.sin_caja === 1 ? 'tiene' : 'tienen'} caja en la nomenclatura nueva: al filtrar por distrito no aparecen.`);
             }
             return notas;
         },
@@ -1822,20 +1833,22 @@ export default {
             a.cargando = true;
             const pedido = ++this.pedidoAudiencia;
             const deudores = a.soloDeudores;
+            const noDeben = !deudores && !!a.filtros.no_deben;
             this.temporizadorRevision = setTimeout(async () => {
                 try {
                     const { data } = await axios.get(`${this.baseUrl}/campanas/audiencia`, {
                         params: this.paramsAudiencia(a.filtros, deudores, a.dias, { campana: a.campana.id, lista: 1 }),
                     });
                     if (pedido !== this.pedidoAudiencia || this.activar !== a) return;
-                    // Con zona, ordenados por caja y salida; sin zona, por nombre.
-                    const porCaja = !!a.filtros.zona;
+                    // Con distrito o zona, ordenados por zona, caja y salida; sin lugar, por nombre.
+                    const porCaja = !!(a.filtros.distrito || a.filtros.zona);
                     data.clientes.sort((x, y) => (porCaja ? ORDEN_NOMBRES.compare(x.nomenclatura || '~', y.nomenclatura || '~') : 0)
                         || ORDEN_NOMBRES.compare(x.nombre, y.nombre));
                     a.clientes = Object.freeze(data.clientes);
                     delete data.clientes;
                     a.resumen = data;
                     a.vistaDeudores = deudores;
+                    a.vistaNoDeben = noDeben;
                     a.pagina = 1;
                 } catch (e) {
                     if (pedido === this.pedidoAudiencia) a.errorLista = this.errorDe(e, 'El servidor no respondió. Inténtalo otra vez en un momento.');
@@ -1882,7 +1895,7 @@ export default {
                 const { data } = await axios.post(`${this.baseUrl}/campanas/${a.campana.id}/activar`, {
                     solo_deudores:    a.vistaDeudores,
                     dias_vencimiento: Number(a.dias) || 0,
-                    audiencia:        a.filtros,
+                    audiencia:        { ...a.filtros, no_deben: a.vistaNoDeben },
                     clientes:         a.clientes.filter(c => !a.quitados[c.id]).map(c => c.id),
                     quitados:         a.clientes.filter(c => a.quitados[c.id]).map(c => c.id),
                     numero:           a.numero,

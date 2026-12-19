@@ -50,7 +50,6 @@ class SincronizacionController extends Controller
             Log::info('VoIP: sincronización con Asterisk por ' . auth()->user()->login_user, [
                 'tareas' => count($r['tareas']), 'pendientes' => count($r['pendientes']), 'fallas' => $r['fallas'],
             ]);
-            Cache::forget('voip_ext_estados');
 
             return response()->json($r);
         } finally {

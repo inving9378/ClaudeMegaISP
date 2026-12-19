@@ -167,7 +167,7 @@ class CampanaController extends Controller
         $data = $request->validate($this->reglasCampana() + $this->reglasAudiencia() + $this->reglasFijos(), $this->mensajesAudiencia() + $this->mensajesConmutador());
 
         $data['solo_deudores'] = (bool) ($data['solo_deudores'] ?? false);
-        $data['audiencia'] = $this->audienciaDe($request);
+        $data['audiencia'] = $this->audienciaDe($request, $data['solo_deudores']);
         $fijos = $data['clientes_fijos'] ?? [];
         unset($data['clientes_fijos']);
         $data = $this->prepararCampana($data, $data['solo_deudores']);
@@ -225,7 +225,7 @@ class CampanaController extends Controller
             $soloDeudores = (bool) $campana->solo_deudores;
         } else {
             $soloDeudores = $data['solo_deudores'] = (bool) ($data['solo_deudores'] ?? false);
-            $data['audiencia'] = $this->audienciaDe($request);
+            $data['audiencia'] = $this->audienciaDe($request, $soloDeudores);
         }
         $data = $this->prepararCampana($data, $soloDeudores);
         if (empty($data['color'])) {
@@ -430,15 +430,17 @@ class CampanaController extends Controller
         ]);
     }
 
-    /** Estados, zona y caja de «A quién se le llama». La zona y la caja son claves D1Z54 / D1Z54C7. */
+    /** Estados, distrito, zona y caja de «A quién se le llama». Claves D1 / D1Z54 / D1Z54C7. */
     private function reglasAudiencia(): array
     {
         return [
             'audiencia'           => 'nullable|array',
             'audiencia.estados'   => 'required_with:audiencia|array|min:1',
             'audiencia.estados.*' => ['string', Rule::in(array_keys(AudienciaCampana::ESTADOS))],
+            'audiencia.distrito'  => ['nullable', 'string', 'regex:/^D\d+$/i'],
             'audiencia.zona'      => ['nullable', 'string', 'regex:/^D\d+[ZW]\d+$/i'],
             'audiencia.caja'      => ['nullable', 'string', 'regex:/^D\d+[ZW]\d+C\d+$/i'],
+            'audiencia.no_deben'  => 'nullable|boolean',
         ];
     }
 
@@ -449,14 +451,20 @@ class CampanaController extends Controller
             'audiencia.estados.required_with' => 'Marca al menos un estado del cliente.',
             'audiencia.estados.min'           => 'Marca al menos un estado del cliente.',
             'audiencia.estados.*.in'          => 'Los estados son Activo, Bloqueado o Inactivo.',
+            'audiencia.distrito.regex'        => 'El distrito no es válido (se espera algo como D1).',
             'audiencia.zona.regex'            => 'La zona no es válida (se espera algo como D1Z54).',
             'audiencia.caja.regex'            => 'La caja no es válida (se espera algo como D1Z54C7).',
+            'audiencia.no_deben.boolean'      => '«Solo los que no deben» es sí o no.',
         ];
     }
 
-    private function audienciaDe(Request $request): array
+    /** Con «solo los que deben», «solo los que no deben» no se guarda: no habría a quién llamarle. */
+    private function audienciaDe(Request $request, bool $soloDeudores): array
     {
-        return AudienciaCampana::normalizar($request->input('audiencia'));
+        $a = AudienciaCampana::normalizar($request->input('audiencia'));
+        $a['no_deben'] = AudienciaCampana::noDeben($a, $soloDeudores);
+
+        return $a;
     }
 
     private function reglasVoz(): array
@@ -517,7 +525,7 @@ class CampanaController extends Controller
 
         $r = $this->service->activar(
             $campana,
-            $this->audienciaDe($request),
+            $this->audienciaDe($request, (bool) $data['solo_deudores']),
             (bool) $data['solo_deudores'],
             (int) ($data['dias_vencimiento'] ?? $campana->dias_vencimiento),
             $data['clientes'],
@@ -618,28 +626,32 @@ class CampanaController extends Controller
             return response()->json(['error' => $campana ? $this->sinPermiso($campana) : 'No tienes permiso para gestionar campañas.'], 403);
         }
 
-        // Los filtros llegan sueltos en la URL (estados[], zona, caja): axios 0.x no anida objetos.
+        // Los filtros llegan sueltos en la URL (estados[], distrito, zona, caja): axios 0.x no anida objetos.
         $data = $request->validate([
             'solo_deudores'    => 'nullable|boolean',
             'dias_vencimiento' => 'nullable|integer|min:0|max:3650',
             'lista'            => 'nullable|boolean',
             'estados'          => 'nullable|array',
             'estados.*'        => ['string', Rule::in(array_keys(AudienciaCampana::ESTADOS))],
+            'distrito'         => ['nullable', 'string', 'regex:/^D\d+$/i'],
             'zona'             => ['nullable', 'string', 'regex:/^D\d+[ZW]\d+$/i'],
             'caja'             => ['nullable', 'string', 'regex:/^D\d+[ZW]\d+C\d+$/i'],
+            'no_deben'         => 'nullable|boolean',
         ]);
 
         $soloDeudores = (bool) ($data['solo_deudores'] ?? false);
         $dias = (int) ($data['dias_vencimiento'] ?? ($campana->dias_vencimiento ?? 1));
+        $filtros = $request->only(['estados', 'distrito', 'zona', 'caja', 'no_deben']);
+        $filtros['no_deben'] = AudienciaCampana::noDeben($filtros, $soloDeudores);
 
         // De una campaña: la fija con su lista y la temporal con estos filtros (4-dic).
         if ($campana) {
-            return response()->json($audiencia->vista($campana, $request->only(['estados', 'zona', 'caja']), $soloDeudores, $dias, $request->boolean('lista')));
+            return response()->json($audiencia->vista($campana, $filtros, $soloDeudores, $dias, $request->boolean('lista')));
         }
 
         return response()->json(AudienciaCampana::resumir(
-            $audiencia->candidatos(null, $soloDeudores, $dias),
-            $request->only(['estados', 'zona', 'caja']),
+            $audiencia->candidatos(null, $soloDeudores, $dias, null, 'todas', $filtros['no_deben']),
+            $filtros,
             $request->boolean('lista')
         ));
     }

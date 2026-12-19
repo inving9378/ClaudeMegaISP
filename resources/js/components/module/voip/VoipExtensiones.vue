@@ -16,6 +16,11 @@
             </div>
         </div>
 
+        <!-- Si no se puede consultar, que se diga: antes se quedaban todas en «Desconectada» (19-dic). -->
+        <div v-if="estadosCargados === false" class="alert alert-warning py-2 small mb-3" role="status">
+            <i class="fa fa-exclamation-triangle me-1"></i>No se pudo consultar qué teléfonos están conectados. Se vuelve a intentar solo cada 10 segundos.
+        </div>
+
         <!-- Tabla -->
         <div class="card">
             <div class="card-body p-0">
@@ -60,9 +65,17 @@
                                     </span>
                                 </td>
                                 <td style="white-space:nowrap">
-                                    <template v-if="equipos[e.numero]">
+                                    <span v-if="!estadosCargados" class="text-muted small">—</span>
+                                    <template v-else-if="equipos[e.numero]">
                                         <template v-if="equipos[e.numero].tipo === 'fisico'">
                                             <i class="fa fa-phone text-secondary me-1"
+                                               :title="equipos[e.numero].user_agent"></i>
+                                            <span :title="equipos[e.numero].user_agent" style="cursor:default">
+                                                {{ equipos[e.numero].modelo }}
+                                            </span>
+                                        </template>
+                                        <template v-else-if="equipos[e.numero].tipo === 'web'">
+                                            <i class="fa fa-globe text-success me-1"
                                                :title="equipos[e.numero].user_agent"></i>
                                             <span :title="equipos[e.numero].user_agent" style="cursor:default">
                                                 {{ equipos[e.numero].modelo }}
@@ -101,20 +114,18 @@
                                         <i class="fa fa-circle-notch me-1"></i>Sin provisionar
                                     </span>
                                     <span v-if="e.en_asterisk !== false && (e.provisionado_at || e.en_asterisk)" class="ms-2">
-                                        <span v-if="conectadas.includes(e.numero)" class="tc-status is-ok">
+                                        <span v-if="!estadosCargados" class="tc-status is-slate">
+                                            {{ estadosCargados === null ? 'Consultando…' : 'Sin dato' }}
+                                        </span>
+                                        <span v-else-if="conectadas.includes(e.numero)" class="tc-status is-ok">
                                             <i class="fa fa-wifi me-1"></i>Conectada
                                         </span>
                                         <span v-else class="tc-status is-slate">
                                             Desconectada
                                         </span>
                                     </span>
-                                    <span v-if="verificaciones[e.id]" class="ms-2">
-                                        <span v-if="verificaciones[e.id].ok" class="tc-status is-ok">
-                                            {{ verificaciones[e.id].estado }}
-                                        </span>
-                                        <span v-else class="tc-status is-bad">
-                                            {{ verificaciones[e.id].estado || 'error' }}
-                                        </span>
+                                    <span v-if="verificado(e)" class="ms-2">
+                                        <span class="tc-status" :class="verificado(e).tono" :title="verificado(e).detalle" data-verificacion>{{ verificado(e).texto }}</span>
                                     </span>
                                 </td>
                                 <td class="text-center">
@@ -394,6 +405,10 @@
 
 <script>
 import { darkMode } from '../../../hook/appConfig.js';
+import { vigilarEstados } from './estadoTelefonos.js';
+
+// «Verificar» es una foto de ese momento: pasado este rato se quita de la fila.
+const VERIFICACION_MS = 30 * 1000;
 
 export default {
     name: 'VoipExtensiones',
@@ -421,8 +436,9 @@ export default {
             mostrarSecret:  false,
             verificaciones:  {},
             conectadas:      [],
+            estadosCargados: null,   // null: aún no contesta la primera consulta; false: falló la última
             equipos:         {},
-            intervaloEstados: null,
+            dejarDeVigilar:  null,
             toastMsg:        '',
             toastTipo:      'success',
             form:           this.formVacio(),
@@ -447,12 +463,11 @@ export default {
     mounted() {
         this.cargar();
         this.cargarUsuarios();
-        this.cargarEstados();
-        this.intervaloEstados = setInterval(() => this.cargarEstados(), 30000);
+        this.dejarDeVigilar = vigilarEstados(() => this.cargarEstados());
     },
 
     unmounted() {
-        clearInterval(this.intervaloEstados);
+        this.dejarDeVigilar?.();
     },
 
     methods: {
@@ -485,6 +500,7 @@ export default {
 
         async cargar() {
             this.cargando = true;
+            this.verificaciones = {};   // provisionar, sincronizar o editar cambian lo que se había verificado
             try {
                 const r = await fetch(`${this.baseUrl}/extensiones/data`, { headers: this.headers() });
                 if (r.ok) this.extensiones = await r.json();
@@ -533,14 +549,42 @@ export default {
         },
 
         async cargarEstados() {
+            // La consulta de cada 10 s y la de «Verificar» pueden ir a la vez: si la más vieja contesta al último, no cuenta.
+            const turno = this._turnoEstados = (this._turnoEstados ?? 0) + 1;
+            let body = null;
             try {
-                const r    = await fetch(`${this.baseUrl}/extensiones/estados`, { headers: this.headers() });
-                const body = await r.json();
-                if (r.ok) {
-                    this.conectadas = body.conectadas ?? [];
-                    this.equipos    = body.equipos    ?? {};
-                }
-            } catch { /* silencioso — los badges simplemente no aparecen */ }
+                const r = await fetch(`${this.baseUrl}/extensiones/estados`, { headers: this.headers() });
+                if (r.ok) body = await r.json();
+            } catch (e) {
+                // Sin red o respuesta ilegible: igual que un error, lo dice el aviso de arriba de la tabla.
+            }
+            if (turno < (this._turnoAplicado ?? 0)) return;
+            this._turnoAplicado = turno;
+            this.estadosCargados = !! body;
+            if (body) {
+                this.conectadas = body.conectadas ?? [];
+                this.equipos    = body.equipos    ?? {};
+            }
+            const ahora = Date.now();
+            this.verificaciones = Object.fromEntries(Object.entries(this.verificaciones).filter(([, v]) => v.hasta > ahora));
+        },
+
+        // La lista sale del registro guardado; «Verificar» le pregunta a Asterisk si lo alcanza en ese momento. Lo
+        // verificado solo vale mientras la fila siga como estaba entonces (19-dic: se quedaba pegado al cambiar).
+        verificado(e) {
+            const v = this.verificaciones[e.id];
+            if (! v || v.numero !== e.numero) return null;
+            if (v.estado === 'not_found' || (v.estado === 'offline' && e.en_asterisk === false)) {
+                return { tono: 'is-bad', texto: 'No existe en Asterisk' };
+            }
+            if (! ['online', 'offline'].includes(v.estado)) return { tono: 'is-bad', texto: 'No se pudo verificar' };
+
+            const conectada = this.estadosCargados ? this.conectadas.includes(e.numero) : null;
+            if (conectada !== null && v.conectada !== null && conectada !== v.conectada) return null;
+            if (v.estado === 'online') return conectada === false ? null : { tono: 'is-ok', texto: 'Verificada: conectada' };
+            return conectada
+                ? { tono: 'is-bad', texto: 'No responde', detalle: 'El teléfono está registrado, pero Asterisk no logra comunicarse con él: puede estar apagado o sin internet.' }
+                : { tono: 'is-slate', texto: 'Verificada: desconectada' };
         },
 
         abrirModal(ext = null) {
@@ -671,13 +715,22 @@ export default {
 
         async verificar(e) {
             this.verificando = e.id;
+            let body = {};
             try {
-                const r    = await fetch(`${this.baseUrl}/extensiones/${e.id}/verificar`, { headers: this.headers() });
-                const body = await r.json();
-                this.verificaciones = { ...this.verificaciones, [e.id]: body };
+                const r = await fetch(`${this.baseUrl}/extensiones/${e.id}/verificar`, { headers: this.headers() });
+                body = await r.json();
+            } catch (err) {
+                // Sin red: queda como «No se pudo verificar».
             } finally {
                 this.verificando = null;
             }
+            // Que la lista diga lo mismo que la verificación (18-dic: decía «online» junto a «Desconectada»). El
+            // resultado se apunta después, con lo que la lista dice ya al día.
+            await this.cargarEstados();
+            this.verificaciones = { ...this.verificaciones, [e.id]: {
+                estado: body.estado ?? null, numero: e.numero, hasta: Date.now() + VERIFICACION_MS,
+                conectada: this.estadosCargados ? this.conectadas.includes(e.numero) : null,
+            } };
         },
 
         headers() {

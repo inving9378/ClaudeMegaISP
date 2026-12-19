@@ -13,7 +13,7 @@
                 <div class="mv-head">
                     <span class="mv-yo">
                         {{ iniciales(nombre) || '?' }}
-                        <span class="mv-dot" :class="'mv-dot--' + estado"></span>
+                        <span class="mv-dot" :class="'mv-dot--' + estadoBurbuja"></span>
                     </span>
                     <div class="mv-head-txt">
                         <div class="mv-titulo">{{ nombre }}</div>
@@ -24,6 +24,22 @@
                     </button>
                 </div>
 
+                <!-- En otra pestaña: ahí suena y desde ahí se marca; aquí se puede pedir. -->
+                <div v-if="enOtraPestana" class="mv-otra">
+                    <p v-if="llamadaEnOtra" class="mv-otra-txt">
+                        <i class="fa fa-phone-volume"></i>
+                        {{ llamadaEnOtra.fase === 'entrante' ? 'Te están llamando' : 'Hay una llamada' }}<template v-if="llamadaEnOtra.remoto"> ({{ numeroLegible(llamadaEnOtra.remoto) }})</template>
+                        en la pestaña donde está el teléfono. Ve a esa pestaña para atenderla.
+                    </p>
+                    <p v-else-if="['error', 'inactivo'].includes(registroEnOtra)" class="mv-otra-txt mv-otra-txt--mal">
+                        El teléfono está en otra pestaña, pero ahí no está conectado: no te van a entrar llamadas. Úsalo aquí para volver a conectarlo.
+                    </p>
+                    <p v-else class="mv-otra-txt">El teléfono está abierto en otra pestaña: ahí suena y desde ahí se marca.</p>
+                    <button class="mv-boton mv-boton--bloque" @click="usarAqui" :disabled="!! llamadaEnOtra">
+                        <i class="fa fa-exchange-alt"></i> Usar el teléfono aquí
+                    </button>
+                </div>
+                <template v-else>
                 <div class="mv-marcar">
                     <input class="mv-input" v-model="destino" placeholder="Número a marcar…"
                            @input="consultarDisponibilidad" @keyup.enter="llamar"
@@ -36,15 +52,16 @@
                 <div v-if="destino" class="mv-disponibilidad" :class="'mv-disponibilidad--' + claseDisponibilidad">
                     <span class="mv-disp-dot"></span>{{ textoDisponibilidad }}
                 </div>
+                </template>
             </div>
         </transition>
 
         <!-- Burbuja -->
-        <button class="mv-bubble" :class="sinHttps ? 'mv-bubble--sinhttps' : 'mv-bubble--' + estado"
+        <button class="mv-bubble" :class="sinHttps ? 'mv-bubble--sinhttps' : 'mv-bubble--' + estadoBurbuja"
                 @click="clicBurbuja"
                 :title="sinHttps ? 'Requiere HTTPS' : (estadoLlamada ? 'Ver la llamada' : etiquetaEstado)">
             <i class="fa fa-phone"></i>
-            <span v-if="estadoLlamada" class="mv-badge"></span>
+            <span v-if="estadoLlamada || llamadaEnOtra" class="mv-badge"></span>
         </button>
 
         <!-- Ventana de llamada, estilo teléfono: flota sin tapar la pantalla, se arrastra a
@@ -236,6 +253,8 @@
 import JsSIP from 'jssip';
 import { markRaw, nextTick } from 'vue';
 import { revisarNumero } from './numeroMarcado.js';
+import { avisarRegistro } from '../module/voip/estadoTelefonos.js';
+import { turnoTelefono } from './turnoTelefono.js';
 
 export default {
     name: 'MegaVozTelefono',
@@ -245,7 +264,13 @@ export default {
             tieneTelefono: false,
             sinHttps: false,
             abierto: false,
-            estado: 'inactivo', // inactivo | registrando | registrado | error
+            estado: 'inactivo', // inactivo | registrando | registrado | error | otra_pestana
+            // Una sola pestaña tiene el teléfono (turnoTelefono.js, 18-dic): las demás lo dicen y ofrecen
+            // «Usar el teléfono aquí»; llamadaEnOtra = {fase, remoto} de la llamada de la que lo tiene.
+            enOtraPestana: false,
+            llamadaEnOtra: null,
+            // Si la pestaña que tiene el teléfono está conectada (inactivo | registrando | registrado | error).
+            registroEnOtra: null,
             numero: '',
             nombre: '',
             destino: '',
@@ -306,12 +331,19 @@ export default {
     },
 
     computed: {
+        // En otra pestaña que no pudo conectarse, la burbuja lo dice en rojo (si no, se perderían llamadas sin notarlo).
+        estadoBurbuja() {
+            if (this.enOtraPestana && ['error', 'inactivo'].includes(this.registroEnOtra)) return 'error';
+            return this.estado;
+        },
         etiquetaEstado() {
+            if (this.estadoBurbuja === 'error' && this.enOtraPestana) return 'En otra pestaña, sin conexión';
             const mapa = {
                 inactivo:   'Sin conexión',
                 registrando:'Conectando…',
                 registrado: 'En línea — listo para llamar',
                 error:      'No se pudo conectar',
+                otra_pestana: 'Abierto en otra pestaña',
             };
             return mapa[this.estado] || this.estado;
         },
@@ -393,6 +425,42 @@ export default {
     },
 
     watch: {
+        // Las demás pestañas saben si esta (la que tiene el teléfono) está en una llamada.
+        estadoLlamada(fase) {
+            this._turno?.avisarLlamada(fase, this.remotoId);
+        },
+        // Si la persona cierra el panel, ya no se lo cierra la llamada (ni si lo vuelve a abrir).
+        abierto(v) {
+            if (! v) this._abiertoPorLlamada = false;
+        },
+        // …y si está conectada.
+        estado(e) {
+            this._turno?.avisarConexion(e);
+        },
+        // Si suena en la pestaña que tiene el teléfono, aquí se abre el panel para decirlo, y se cierra solo al
+        // contestar o colgar allá (si lo abrió la llamada).
+        llamadaEnOtra(llamada, antes) {
+            if (llamada?.fase === 'entrante') {
+                if (antes?.fase === 'entrante') return;   // sigue sonando: si lo cerró, que no se reabra
+                if (! this.abierto) this._abiertoPorLlamada = true;
+                this.abierto = true;
+                // También suena la pestaña que se está viendo: la que tiene el teléfono puede estar olvidada
+                // en el fondo, donde el navegador a veces no deja sonar.
+                if (document.visibilityState === 'visible' && ! this._timbreOtra) {
+                    this._timbreOtra = true;
+                    this.iniciarTimbreEntrante();
+                }
+                return;
+            }
+            if (this._timbreOtra) {
+                this._timbreOtra = false;
+                this.detenerTonoLlamando();
+            }
+            if (this._abiertoPorLlamada) {
+                this._abiertoPorLlamada = false;
+                this.abierto = false;
+            }
+        },
         // Al aparecer o cambiar de tamaño, que no quede fuera de la pantalla.
         faseVentana(nueva, antes) {
             if (nueva && ! antes) nextTick(() => this.acotarVentana());
@@ -426,15 +494,20 @@ export default {
                 if (guardada && Number.isFinite(guardada.x) && Number.isFinite(guardada.y)) this.posVentana = guardada;
             } catch (e) { /* sin almacenamiento: posición por defecto */ }
             window.addEventListener('resize', this.alRedimensionar);
-            this.iniciarUA(body);
+            window.addEventListener('pagehide', this.alOcultarPagina);
+            window.addEventListener('pageshow', this.alMostrarPagina);
+            this.tomarTurno(body);
         } catch (e) {
             // Sin teléfono asignado o error de red — el widget simplemente no aparece.
         }
     },
 
     beforeUnmount() {
-        if (this.ua) this.ua.stop();
+        if (this._turno) this._turno.soltar();
+        else if (this.ua) this.ua.stop();
         window.removeEventListener('resize', this.alRedimensionar);
+        window.removeEventListener('pagehide', this.alOcultarPagina);
+        window.removeEventListener('pageshow', this.alMostrarPagina);
         this.soltarArrastre();
         clearInterval(this._timerId);
         clearTimeout(this._dispDebounce);
@@ -443,7 +516,57 @@ export default {
     },
 
     methods: {
+        // Una sola pestaña tiene el teléfono (ver turnoTelefono.js): esta espera su turno.
+        tomarTurno(cred) {
+            this._cred = cred;
+            this.enOtraPestana = true;
+            this.estado = 'otra_pestana';
+            this._turno = turnoTelefono({
+                numero: cred.numero,
+                alTomar: () => { this.enOtraPestana = false; this.llamadaEnOtra = null; this.registroEnOtra = null; this.iniciarUA(cred); },
+                alPerder: () => this.soltarUA(),
+                alCambiarOtra: (otra) => {
+                    this.llamadaEnOtra = otra?.fase ? { fase: otra.fase, remoto: otra.remoto } : null;
+                    this.registroEnOtra = otra?.registro ?? null;
+                },
+            });
+        },
+
+        // Otra pestaña tomó el teléfono: esta lo suelta (sus eventos ya no cuentan, ver iniciarUA).
+        soltarUA() {
+            const ua = this.ua;
+            this.ua = null;
+            if (this.sesion || this.estadoLlamada) this.limpiarSesion();
+            if (ua) {
+                try { ua.stop(); } catch (e) { /* ya detenido */ }
+            }
+            this.enOtraPestana = true;
+            this.estado = 'otra_pestana';
+            avisarRegistro(this.numero, false);
+        },
+
+        usarAqui() {
+            if (this.llamadaEnOtra) return;   // no se le quita a una pestaña con una llamada
+            this._turno?.pasarAqui();
+        },
+
+        // Si el navegador guarda la página al ir «Atrás» (bfcache), suelta el teléfono; al volver, pide su turno.
+        alOcultarPagina(e) {
+            if (! e.persisted || ! this._turno) return;
+            this._turno.soltar();
+            this._turno = null;
+        },
+        alMostrarPagina(e) {
+            if (e.persisted && ! this._turno && this._cred) this.tomarTurno(this._cred);
+        },
+
         iniciarUA(cred) {
+            // Nunca dos teléfonos vivos en la misma pestaña.
+            if (this.ua) {
+                const viejo = this.ua;
+                this.ua = null;
+                try { viejo.stop(); } catch (e) { /* ya detenido */ }
+            }
             const socket = new JsSIP.WebSocketInterface(cred.wss_url);
             socket.via_transport = 'wss';
 
@@ -507,11 +630,23 @@ export default {
                 keepalive_interval: 30,
             }));
 
+            const ua = this.ua;
             this.estado = 'registrando';
 
-            this.ua.on('registered', () => { this.estado = 'registrado'; });
-            this.ua.on('unregistered', () => { this.estado = 'inactivo'; });
-            this.ua.on('registrationFailed', () => { this.estado = 'error'; });
+            // avisarRegistro: Extensiones y Grupos de timbrado abiertos en esta pestaña vuelven a consultar
+            // quién está conectado en cuanto cambia el registro (18-dic), en vez de esperar su siguiente vuelta.
+            // Los de un teléfono que ya se soltó (otra pestaña lo tomó) no cuentan: no pisan «en otra pestaña».
+            this.ua.on('registered', () => { if (this.ua !== ua) return; this.estado = 'registrado'; avisarRegistro(cred.numero, true); });
+            this.ua.on('unregistered', () => { if (this.ua !== ua) return; this.estado = 'inactivo'; avisarRegistro(cred.numero, false); });
+            this.ua.on('registrationFailed', () => { if (this.ua !== ua) return; this.estado = 'error'; avisarRegistro(cred.numero, false); });
+            // Si no se puede conectar con la central (o se cae la conexión), JsSIP no avisa «registrationFailed»: lo
+            // dice «disconnected» y vuelve a intentar solo; al reconectar, «registered» lo pone en línea otra vez.
+            this.ua.on('disconnected', () => {
+                if (this.ua !== ua) return;
+                const estaba = this.estado;
+                this.estado = 'error';
+                if (estaba === 'registrado') avisarRegistro(cred.numero, false);
+            });
 
             // JsSIP dispara este MISMO evento para las dos direcciones —
             // entrante (originator 'remote') Y saliente (originator 'local',
@@ -524,6 +659,11 @@ export default {
             // `data.originator`, en vez de que `llamar()` y este handler se
             // pisen entre sí.
             this.ua.on('newRTCSession', (data) => {
+                // De un teléfono ya soltado no se toma ninguna llamada.
+                if (this.ua !== ua) {
+                    data.session.terminate();
+                    return;
+                }
                 // Ya hay una sesión activa — no se apilan llamadas en este mini-teléfono.
                 if (this.sesion) {
                     data.session.terminate();
@@ -1162,6 +1302,7 @@ export default {
 .mv-bubble--registrado  { background: #16a34a; }
 .mv-bubble--error       { background: #dc2626; }
 .mv-bubble--sinhttps    { background: #94a3b8; }
+.mv-bubble--otra_pestana { background: #475569; }
 
 .mv-badge {
     position: absolute; top: -2px; right: -2px; width: 14px; height: 14px;
@@ -1216,6 +1357,13 @@ export default {
 .mv-dot--registrando { background: #d97706; }
 .mv-dot--registrado  { background: #16a34a; }
 .mv-dot--error       { background: #dc2626; }
+.mv-dot--otra_pestana { background: #64748b; }
+
+.mv-otra-txt { margin: 0 0 12px; color: #374151; line-height: 1.45; }
+.mv-otra-txt .fa { color: #16a34a; margin-right: 4px; }
+.mv-otra-txt--mal { color: #b91c1c; }
+.mv-boton--bloque { display: block; width: 100%; }
+.mv-boton:disabled { opacity: .45; cursor: not-allowed; transform: none; }
 
 .mv-marcar { display: flex; gap: 8px; }
 .mv-input {
