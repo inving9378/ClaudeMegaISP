@@ -341,6 +341,9 @@ Route::middleware(['web', 'auth', 'check_route_permission'])
             Route::get('/recorridos/pin/{hid}/para-orden', [TalentoRecorridoController::class, 'paraOrden'])->whereNumber('hid');
             // 2-dic-2026 (jefe de planta externa): el día de cada persona (órdenes, trayectos, estimado contra real).
             Route::get('/recorridos/productividad',     [\App\Modules\Addons\Talento\Controllers\TalentoTrayectosController::class, 'productividad']);
+            // 17-dic-2026 (jefe de planta externa): puntos por horas de la semana contra la meta (46 h desde 2027).
+            Route::get('/recorridos/puntos-semana',     [\App\Modules\Addons\Talento\Controllers\TalentoTrayectosController::class, 'puntos']);
+            Route::put('/recorridos/puntos-semana/meta', [\App\Modules\Addons\Talento\Controllers\TalentoTrayectosController::class, 'guardarMeta']);
             Route::get('/recorridos/{id}',              [TalentoRecorridoController::class, 'show']);
             Route::put('/recorridos/{id}',              [TalentoRecorridoController::class, 'update']);
             Route::delete('/recorridos/{id}',           [TalentoRecorridoController::class, 'destroy']);
@@ -660,6 +663,7 @@ Route::middleware(['auth:sanctum', 'talento.cuenta_activa', 'talento.idempotente
         // 7-dic-2026 (jefe de planta externa): horas en órdenes y en traslados; la suya (hoy y la semana) y la de su gente.
         Route::get('/tiempos/mio',           [\App\Modules\Addons\Talento\Controllers\TalentoTrayectosController::class, 'mio']);
         Route::get('/tiempos/equipo',        [\App\Modules\Addons\Talento\Controllers\TalentoTrayectosController::class, 'productividad']);
+        Route::get('/tiempos/puntos',        [\App\Modules\Addons\Talento\Controllers\TalentoTrayectosController::class, 'puntos']);
         // 28-nov-2026: la ubicación del día (desde «Iniciar mi día» hasta «Terminar mi día») y dónde va la gente.
         Route::post('/asistencia/ubicacion', [TalentoMobileUbicacionController::class, 'guardar'])->middleware('throttle:30,1');
         Route::get('/equipo/ubicaciones',    [TalentoMobileUbicacionController::class, 'equipo']);

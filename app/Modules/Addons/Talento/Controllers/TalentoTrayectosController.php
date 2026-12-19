@@ -5,6 +5,7 @@ namespace App\Modules\Addons\Talento\Controllers;
 use App\Http\Controllers\Controller;
 use App\Modules\Addons\Talento\Models\TalentoColaborador;
 use App\Modules\Addons\Talento\Services\MapaCampoService;
+use App\Modules\Addons\Talento\Services\PuntosHorasService;
 use App\Modules\Addons\Talento\Services\TrayectosService;
 use App\Modules\Addons\Talento\Support\Actor;
 use App\Modules\Addons\Talento\Support\HechoEn;
@@ -99,7 +100,45 @@ class TalentoTrayectosController extends Controller
             'otros_min'     => $p['otros_min'],
         ] : null;
 
-        return response()->json(['hoy' => $solo($hoy), 'semana' => $solo($semana)]);
+        // 17-dic-2026: y sus puntos por horas de la semana de pago contra la meta (para «Mi semana» de la app).
+        $p = collect(app(PuntosHorasService::class)->semana(null, $c->id)['personas'])->first();
+        $puntos = [
+            'puntos'          => $p['puntos'] ?? 0.0,
+            'por_validar'     => $p['por_validar'] ?? 0.0,
+            'meta'            => app(PuntosHorasService::class)->meta(),
+            'faltan'          => $p['faltan'] ?? app(PuntosHorasService::class)->meta(),
+            'horas_ahorradas' => $p['horas_ahorradas'] ?? 0.0,
+        ];
+
+        return response()->json(['hoy' => $solo($hoy), 'semana' => $solo($semana), 'puntos' => $puntos]);
+    }
+
+    /**
+     * GET /talento/api/recorridos/puntos-semana?semana=AAAA-MM-DD (web) y GET /talento/api/tiempos/puntos (app del jefe).
+     * 17-dic-2026 (jefe de planta externa): los puntos por horas de la semana de pago por persona, contra la meta
+     * (46 h desde 2027), con lo por validar y las horas ahorradas (PuntosHorasService). Solo mide, no paga.
+     */
+    public function puntos(Request $request, PuntosHorasService $puntos)
+    {
+        abort_unless(self::veTiempos($request->user()), 403, 'No tienes permiso para ver los tiempos del personal.');
+        $data = $request->validate(['semana' => 'nullable|date', 'colaborador_id' => 'nullable|integer']);
+        $en = isset($data['semana']) ? Carbon::parse($data['semana'])->setTime(12, 0) : null;
+
+        return response()->json($puntos->semana($en, $data['colaborador_id'] ?? null) + [
+            'puede_cambiar_meta' => (bool) $request->user()->can('talento.work_orders.manage'),
+        ]);
+    }
+
+    /** PUT /talento/api/recorridos/puntos-semana/meta {meta} — la meta de puntos (horas) por semana. */
+    public function guardarMeta(Request $request, PuntosHorasService $puntos)
+    {
+        abort_unless($request->user()?->can('talento.work_orders.manage'), 403, 'Solo quien administra órdenes cambia la meta.');
+        $data = $request->validate(['meta' => 'required|numeric|min:1|max:168'], [
+            'meta.min' => 'La meta es de al menos 1 punto.',
+            'meta.max' => 'La meta no puede pasar de 168 puntos (las horas de una semana).',
+        ]);
+
+        return response()->json(['meta' => $puntos->guardarMeta((float) $data['meta'])]);
     }
 
     /** Quien ve los tiempos de todo el personal: el jefe que revisa las carpetas o quien administra órdenes. */

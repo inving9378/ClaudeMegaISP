@@ -45,7 +45,8 @@ class PinesEncargadoAppTest extends TestCase
         $this->tipo = TalentoWorkOrderType::create([
             'name' => 'Tipo sintético ' . Str::random(6), 'category' => 'campo', 'area' => TalentoWorkOrderType::AREA_PLANTA_EXTERNA,
             'talento_area_id' => $this->area->id,
-            'project_id' => DB::table('projects')->whereNull('deleted_at')->value('id'),
+            'project_id' => DB::table('projects')->whereNull('deleted_at')->value('id')
+                ?? DB::table('projects')->insertGetId(['title' => 'Proyecto sintético', 'project_lead' => 'Prueba', 'created_at' => now(), 'updated_at' => now()]),
             'points' => 0, 'is_billable' => false, 'requires_validation' => true, 'active' => true,
         ]);
         DB::table('talento_work_order_templates')->insert([

@@ -7,8 +7,10 @@
       <div class="tc-modo align-self-end" role="group" aria-label="Ver por">
         <button type="button" :class="{ activo: modo === 'dia' }" :aria-pressed="modo === 'dia'" @click="cambiarModo('dia')">Día</button>
         <button type="button" :class="{ activo: modo === 'semana' }" :aria-pressed="modo === 'semana'" @click="cambiarModo('semana')">Semana</button>
+        <button type="button" :class="{ activo: modo === 'puntos' }" :aria-pressed="modo === 'puntos'" @click="cambiarModo('puntos')">Puntos</button>
       </div>
-      <template v-if="modo === 'dia'">
+      <template v-if="modo === 'puntos'"></template>
+      <template v-else-if="modo === 'dia'">
         <div>
           <label class="form-label small mb-1" for="tc_fecha">Día</label>
           <input id="tc_fecha" v-model="fecha" type="date" class="form-control form-control-sm" @change="cargar">
@@ -28,12 +30,14 @@
         <button type="button" class="btn btn-sm btn-outline-secondary" @click="moverSemana(-1)" aria-label="Semana anterior"><i class="fa fa-chevron-left"></i></button>
         <button type="button" class="btn btn-sm btn-outline-secondary" @click="moverSemana(1)" aria-label="Semana siguiente"><i class="fa fa-chevron-right"></i></button>
       </template>
-      <div class="small text-muted ms-auto">
+      <div v-if="modo !== 'puntos'" class="small text-muted ms-auto">
         Jornada = de «Iniciar mi día» a «Terminar mi día». Otros = lo que no fue orden ni trayecto.
       </div>
     </div>
 
-    <div v-if="cargando" class="text-center py-4"><i class="fa fa-spinner fa-spin"></i></div>
+    <!-- 17-dic-2026: puntos por horas de la semana contra la meta (46). -->
+    <puntos-semana-campo v-if="modo === 'puntos'"></puntos-semana-campo>
+    <div v-else-if="cargando" class="text-center py-4"><i class="fa fa-spinner fa-spin"></i></div>
     <div v-else-if="error" class="alert alert-danger py-2 small">{{ error }}</div>
     <div v-else-if="!personas.length" class="text-muted small py-3">Nadie registró órdenes, trayectos ni jornada {{ modo === 'dia' ? 'ese día' : 'esos días' }}.</div>
 
@@ -191,10 +195,13 @@
 </template>
 
 <script>
+import PuntosSemanaCampo from "./PuntosSemanaCampo.vue";
+
 const MINUTOS_DIA = 8 * 60;
 
 export default {
   name: "TiemposCampo",
+  components: { PuntosSemanaCampo },
   data() {
     const hoy = new Date();
     const lunes = new Date(hoy);
@@ -238,7 +245,7 @@ export default {
       this.modo = modo;
       this.personas = [];
       this.abiertos = {};
-      this.cargar();
+      if (modo !== "puntos") this.cargar();
     },
     moverSemana(n) {
       const mover = (v) => {

@@ -316,6 +316,20 @@
                       <span v-if="createModal.colaborador_id === p.colaborador_id">&nbsp;· líder</span>
                     </label>
                   </div>
+                  <!-- 17-dic-2026 (jefe de planta externa): gente de otras áreas, solo de auxiliar. -->
+                  <div v-if="asignacionEquipo.otras.length" class="mt-2">
+                    <label class="form-label small mb-1" for="no_otras">Otras áreas <span class="text-muted">(solo de auxiliar)</span></label>
+                    <div v-if="otrasElegidas.length" class="d-flex flex-wrap gap-1 mb-1">
+                      <span v-for="p in otrasElegidas" :key="p.colaborador_id" class="ord-aux">
+                        {{ p.nombre }}
+                        <button type="button" class="ord-aux-quitar" :aria-label="`Quitar a ${p.nombre}`" @click="alternarPersona(p, true)">&times;</button>
+                      </span>
+                    </div>
+                    <select id="no_otras" class="form-select tc-select" @change="agregarOtra">
+                      <option value="">— Agregar a alguien de otra área —</option>
+                      <option v-for="p in otrasDisponibles" :key="p.colaborador_id" :value="p.colaborador_id">{{ p.nombre }}</option>
+                    </select>
+                  </div>
                 </template>
                 <div class="form-text">El líder queda como responsable de la orden; los demás la ven en su «Mi día» y reciben aviso. Hasta {{ asignacionEquipo.max }} personas. {{ textoReparto }}</div>
               </div>
@@ -1134,7 +1148,7 @@ export default {
       // #1325: órdenes en equipo (lo dice GET /talento/api/ordenes/asignacion) y el buscador de auxiliares.
       equipo: { activo: false, planta_externa: false, max_auxiliares: 5, reparto: { activo: false, responsable: 100, auxiliar: 100 } },
       // #1200 Fase E3: equipos y personas del área del tipo elegido (bloque «Asignación»).
-      asignacionEquipo: { tipoId: null, area: null, equipos: [], personas: [], max: 6 },
+      asignacionEquipo: { tipoId: null, area: null, equipos: [], personas: [], otras: [], max: 6 },
       auxSearch: '',
       auxSuggestions: [],
       auxSearchTimeout: null,
@@ -1275,6 +1289,9 @@ export default {
         && !!this.asignacionEquipo.area && this.asignacionEquipo.tipoId === this.createModal.type_id;
     },
     equipoSel() { return this.asignacionEquipo.equipos.find(e => e.id === this.createModal.equipo_id) || null; },
+    // 17-dic-2026: las de otras áreas elegidas (van de auxiliares) y las que faltan por elegir.
+    otrasElegidas() { return this.asignacionEquipo.otras.filter(p => this.createModal.personas.includes(p.colaborador_id)); },
+    otrasDisponibles() { return this.asignacionEquipo.otras.filter(p => !this.createModal.personas.includes(p.colaborador_id)); },
     // Personas cuya carga se ve en el calendario: la del equipo o las elegidas, o la persona de siempre.
     idsCarga() {
       if (!this.bloqueAsignacion) return this.createModal.colaborador_id;
@@ -1595,14 +1612,14 @@ export default {
     presente(id) { return this.presentes.find(p => p.id === id) || null; },
     // ── Asignación a equipo (#1200 Fase E3) ─────────────────────────
     async cargarAsignacion(tipoId) {
-      this.asignacionEquipo = { tipoId: null, area: null, equipos: [], personas: [], max: 6 };
+      this.asignacionEquipo = { tipoId: null, area: null, equipos: [], personas: [], otras: [], max: 6 };
       Object.assign(this.createModal, { modo: null, equipo_id: null, personas: [] });
       const tipo = this.types.find(t => t.id === tipoId);
       if (!tipo || tipo.area !== 'planta_externa' || !tipo.talento_area_id || !(this.equipo.activo || this.equipo.planta_externa) || !this.puedeAsignarEquipo) return;
       try {
         const { data } = await axios.get('/talento/api/equipos-asignables', { params: { type_id: tipoId } });
         if (this.createModal.type_id !== tipoId || !data?.area) return;
-        this.asignacionEquipo = { tipoId, area: data.area, equipos: data.equipos || [], personas: data.personas || [], max: data.max_integrantes || 6 };
+        this.asignacionEquipo = { tipoId, area: data.area, equipos: data.equipos || [], personas: data.personas || [], otras: data.otras_personas || [], max: data.max_integrantes || 6 };
         this.cambiarModo(this.asignacionEquipo.equipos.length ? 'equipo' : 'personas');
       } catch (e) {
         // Sin el bloque, la orden se asigna como siempre (una persona y sus auxiliares).
@@ -1620,19 +1637,25 @@ export default {
       this.createModal.colaborador_id = persona.colaborador_id;
       this.createModal.colaborador_name = persona.nombre;
     },
-    alternarPersona(persona) {
+    // otra = de otra área: va de auxiliar, nunca de líder (el servidor exige un líder del área).
+    alternarPersona(persona, otra = false) {
       const m = this.createModal;
       if (m.personas.includes(persona.colaborador_id)) {
         m.personas = m.personas.filter(id => id !== persona.colaborador_id);
         if (m.colaborador_id === persona.colaborador_id) {
-          const sigue = this.asignacionEquipo.personas.find(p => p.colaborador_id === m.personas[0]);
+          const sigue = this.asignacionEquipo.personas.find(p => m.personas.includes(p.colaborador_id));
           this.marcarLider(sigue || { colaborador_id: null, nombre: '' });
         }
         return;
       }
       if (m.personas.length >= this.asignacionEquipo.max) { m.error = `Una orden lleva como máximo ${this.asignacionEquipo.max} personas.`; return; }
       m.personas = [...m.personas, persona.colaborador_id];
-      if (!m.colaborador_id) this.marcarLider(persona);
+      if (!m.colaborador_id && !otra) this.marcarLider(persona);
+    },
+    agregarOtra(e) {
+      const p = this.asignacionEquipo.otras.find(x => String(x.colaborador_id) === String(e.target.value));
+      e.target.value = '';
+      if (p) this.alternarPersona(p, true);
     },
     // ── Auxiliares (#1325) ───────────────────────────────────────────
     nombresAuxiliares(o) { return (o.auxiliares || []).map(a => a.nombre).join(', '); },
@@ -1826,6 +1849,7 @@ export default {
       this.createModal.choque = null;
       if (this.bloqueAsignacion && this.createModal.modo === 'equipo' && !this.createModal.equipo_id) { this.createModal.error = 'Elige el equipo.'; return; }
       if (this.bloqueAsignacion && this.createModal.modo === 'personas' && !this.createModal.personas.length) { this.createModal.error = 'Elige a las personas de la orden.'; return; }
+      if (this.bloqueAsignacion && this.createModal.modo === 'personas' && !this.createModal.colaborador_id) { this.createModal.error = `El líder tiene que ser del área ${this.asignacionEquipo.area?.nombre || ''}: elige al menos a una persona del área.`; return; }
       if (!this.createModal.colaborador_id) { this.createModal.error = this.bloqueAsignacion ? 'Marca al líder de la orden.' : 'Selecciona un colaborador.'; return; }
       if (this.eligeArea && !this.createModal.area) { this.createModal.error = 'Elige el área de la orden.'; return; }
       if (!this.createModal.type_id) { this.createModal.error = 'Selecciona un tipo de orden.'; return; }

@@ -62,7 +62,8 @@ class AsignacionEquipoOrdenesTest extends TestCase
         $this->area = TalentoArea::create(['nombre' => 'Área sintética ' . Str::random(6), 'active' => true]);
         $this->tipo = TalentoWorkOrderType::create([
             'name' => 'Tipo sintético ' . Str::random(6), 'category' => 'campo', 'area' => 'planta_externa',
-            'talento_area_id' => $this->area->id, 'project_id' => DB::table('projects')->whereNull('deleted_at')->value('id'),
+            'talento_area_id' => $this->area->id, 'project_id' => DB::table('projects')->whereNull('deleted_at')->value('id')
+                ?? DB::table('projects')->insertGetId(['title' => 'Proyecto sintético', 'project_lead' => 'Prueba', 'created_at' => now(), 'updated_at' => now()]),
             'points' => 0, 'is_billable' => false, 'requires_validation' => true, 'active' => true,
         ]);
         $this->a = $this->colaborador($this->area->nombre);
@@ -184,7 +185,7 @@ class AsignacionEquipoOrdenesTest extends TestCase
         $this->actingAs($propio)->getJson('/talento/api/equipos-asignables?type_id=' . $this->tipo->id)
             ->assertOk()->assertJsonPath('equipos.0.id', $this->equipo->id)->assertJsonCount(2, 'equipos.0.integrantes');
         $this->actingAs($ajeno)->getJson('/talento/api/equipos-asignables?type_id=' . $this->tipo->id)
-            ->assertOk()->assertJsonCount(0, 'equipos')->assertJsonCount(0, 'personas');
+            ->assertOk()->assertJsonCount(0, 'equipos')->assertJsonCount(0, 'personas')->assertJsonCount(0, 'otras_personas');
         $this->actingAs($sinPermiso)->getJson('/talento/api/equipos-asignables?type_id=' . $this->tipo->id)->assertStatus(403);
     }
 
@@ -250,15 +251,39 @@ class AsignacionEquipoOrdenesTest extends TestCase
             ->assertStatus(422)->assertJsonPath('error', 'Las órdenes en equipo todavía no están activas.');
     }
 
-    public function test_modo_personas_solo_acepta_gente_del_area(): void
+    public function test_modo_personas_el_lider_es_del_area_y_los_auxiliares_pueden_ser_de_otra(): void
     {
         $admin = $this->admin();
         $deOtraArea = $this->colaborador('Departamento ajeno ' . Str::random(4));
 
-        $this->crear($admin, ['colaborador_id' => $this->a->id, 'auxiliares' => [$deOtraArea->id], 'modo_asignacion' => 'personas'])
+        // 17-dic-2026: de líder, solo alguien del área.
+        $this->crear($admin, ['colaborador_id' => $deOtraArea->id, 'auxiliares' => [$this->a->id], 'modo_asignacion' => 'personas'])
             ->assertStatus(422);
-        $ok = $this->crear($admin, ['colaborador_id' => $this->a->id, 'auxiliares' => [$this->b->id], 'modo_asignacion' => 'personas'])->assertStatus(201);
+        // De auxiliar, también alguien de otra área (antes se rechazaba).
+        $conOtra = $this->crear($admin, ['colaborador_id' => $this->a->id, 'auxiliares' => [$deOtraArea->id], 'modo_asignacion' => 'personas'])
+            ->assertStatus(201);
+        $this->assertCount(2, $this->participantes((int) $conOtra->json('id')));
+        // A otra hora: a las 10:00 ya tiene la de arriba (choque de agenda).
+        $ok = $this->crear($admin, ['colaborador_id' => $this->a->id, 'auxiliares' => [$this->b->id], 'modo_asignacion' => 'personas',
+            'scheduled_at' => now()->toDateString() . ' 13:00'])->assertStatus(201);
         $this->assertNull($this->participantes((int) $ok->json('id'))[0]->equipo_id, 'Sin equipo, la copia no trae equipo de origen.');
+    }
+
+    public function test_la_lista_trae_aparte_a_la_gente_de_otras_areas(): void
+    {
+        $deOtraArea = $this->colaborador('Departamento ajeno ' . Str::random(4));
+        // Quien ve a todos (como el jefe de planta externa con «administrar órdenes»).
+        $admin = $this->admin();
+        $admin->givePermissionTo(['talento.work_orders.view', 'talento.work_orders.assign_team']);
+        app(\Spatie\Permission\PermissionRegistrar::class)->forgetCachedPermissions();
+        $resp = $this->actingAs($admin)->getJson('/talento/api/equipos-asignables?type_id=' . $this->tipo->id)->assertOk();
+
+        $delArea = collect($resp->json('personas'))->pluck('colaborador_id');
+        $otras = collect($resp->json('otras_personas'))->pluck('colaborador_id');
+        $this->assertTrue($delArea->contains($this->a->id));
+        $this->assertFalse($otras->contains($this->a->id), 'Quien es del área no se repite en otras.');
+        $this->assertTrue($otras->contains($deOtraArea->id), 'La persona de otra área sale aparte.');
+        $this->assertFalse($delArea->contains($deOtraArea->id));
     }
 
     public function test_sin_equipo_la_orden_sigue_siendo_de_una_sola_persona(): void

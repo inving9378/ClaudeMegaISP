@@ -522,13 +522,13 @@ class TalentoWorkOrderController extends Controller
         if (is_string($auxiliares)) {
             return $this->rechazo(['auxiliares' => $auxiliares]);
         }
-        // #1200 Fase E3: en modo «Personas», todas deben ser del área del tipo.
+        // #1200 Fase E3: en modo «Personas», el líder debe ser del área del tipo.
+        // 17-dic-2026 (jefe de planta externa): los auxiliares pueden ser de otra área (p. ej. un vendedor que también
+        // sale a campo); antes también tenían que ser del área y no había forma de sumarlos a la cuadrilla.
         if (! $asignacion && ($data['modo_asignacion'] ?? null) === 'personas' && $type->talento_area_id) {
             $area = TalentoArea::find($type->talento_area_id);
-            foreach ([$colaborador, ...$auxiliares] as $persona) {
-                if ($area && ! AreaColaborador::pertenece($persona, $area)) {
-                    return $this->rechazo(['auxiliares' => EquiposService::nombreDe($persona) . " no es del área «{$area->nombre}»."]);
-                }
+            if ($area && ! AreaColaborador::pertenece($colaborador, $area)) {
+                return $this->rechazo(['auxiliares' => EquiposService::nombreDe($colaborador) . " no es del área «{$area->nombre}»: el líder tiene que ser del área."]);
             }
         }
 
