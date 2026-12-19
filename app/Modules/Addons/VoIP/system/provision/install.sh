@@ -71,6 +71,8 @@ source "${SCRIPT_DIR}/lib/30-acceso-web.sh"
 source "${SCRIPT_DIR}/lib/40-proxy-ws.sh"
 # shellcheck source=lib/45-proteccion-sip.sh
 source "${SCRIPT_DIR}/lib/45-proteccion-sip.sh"
+# shellcheck source=lib/46-rotacion-log.sh
+source "${SCRIPT_DIR}/lib/46-rotacion-log.sh"
 # shellcheck source=lib/50-bot-voz.sh
 source "${SCRIPT_DIR}/lib/50-bot-voz.sh"
 # shellcheck source=lib/55-campanas.sh
@@ -186,13 +188,15 @@ summary() {
         && printf '  %s\n' "Protección SIP: fail2ban bloquea 24 h a quien falle ${PROTECCION_MAXRETRY} veces en un minuto (jaula ${PROTECCION_JAULA})."
 
     # Pendiente = solo lo que la revisión final encontró mal, no una lista fija.
-    if (( ${#VERIF_PENDIENTES[@]} == 0 && SINCRONIZAR_FALLAS == 0 && BOT_VOZ_FALLA == 0 && CAMPANAS_FALLA == 0 && PROTECCION_FALLA == 0 )); then
+    if (( ${#VERIF_PENDIENTES[@]} == 0 && SINCRONIZAR_FALLAS == 0 && BOT_VOZ_FALLA == 0 && CAMPANAS_FALLA == 0 && PROTECCION_FALLA == 0 && ROTACION_FALLA == 0 )); then
         printf '\n'
         log_ok "Nada pendiente: la central quedó configurada."
     elif (( ${#VERIF_PENDIENTES[@]} > 0 )); then
         printf '\n  %s\n' "Pendiente (lo encontró la revisión final):"
         printf '    - %s\n' "${VERIF_PENDIENTES[@]}"
     fi
+    (( ROTACION_FALLA == 0 )) \
+        || log_warn "El log de Asterisk se quedó sin rotación (paso 46): va a seguir creciendo. El motivo está arriba."
 }
 
 main() {
@@ -205,6 +209,7 @@ main() {
     provision_proxy_ws        # 40 — /ws en el vhost (nginx o Apache)
     finalize                  # cierre — config + verificación
     provision_proteccion_sip  # 45 — fail2ban contra ataques SIP; si falla, sigue
+    provision_rotacion_log    # 46 — logrotate del log de Asterisk; si falla, sigue
     provision_sincronizar     # 60 — MegaISP ↔ Asterisk (extensiones, troncales, colas, plan)
     provision_bot_voz         # 50 — servicio del asistente de voz (María); si falla, sigue
     provision_campanas        # 55 — Campañas/Blaster: audios, ffmpeg, servicio de estados; si falla, sigue

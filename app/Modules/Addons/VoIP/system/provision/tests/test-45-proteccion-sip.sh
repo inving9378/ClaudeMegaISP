@@ -20,6 +20,8 @@ mkdir -p "$T/bin" "$T/root" "$T/f2b/filter.d" "$T/astlog"
 cat > "$T/bin/systemctl" <<'SH'
 #!/usr/bin/env bash
 echo "systemctl $*" >> "$FAKE_LOG"
+[ "$1 $2" = "restart fail2ban" ] && [ -n "${FAKE_MUERE:-}" ] && { touch "$FAKE_MUERE"; rm -f "$FAKE_REGLA"; exit 1; }
+[ "$1 $2" = "restart fail2ban" ] && [ "${FAKE_REGLA_TERCA:-0}" = 0 ] && [ -f "${FAKE_REGLA:-/no}" ] && sed -i 's/l4proto tcp/l4proto { tcp, udp }/' "$FAKE_REGLA"
 [ "$1" = is-active ] && { [ "${FAKE_F2B_ACTIVO:-0}" = 1 ] && exit 0 || exit 3; }
 exit 0
 SH
@@ -34,6 +36,7 @@ cat > "$T/bin/fail2ban-client" <<'SH'
 echo "fail2ban-client $*" >> "$FAKE_LOG"
 if [ "$1" = status ]; then
     [ "${FAKE_JAULA_NO:-0}" = 1 ] && exit 255
+    [ -f "${FAKE_MUERE:-/no}" ] && exit 255
     printf 'Status for the jail: megaisp-asterisk\n|- Filter\n`- Actions\n   |- Currently banned:\t3\n'
 fi
 exit 0
@@ -46,6 +49,8 @@ if [ "${FAKE_FILTRO_NO:-0}" = 1 ]; then echo "Lines: 1 lines, 0 ignored, 0 match
 SH
 cat > "$T/bin/nft" <<'SH'
 #!/usr/bin/env bash
+# La regla que hay puesta: FAKE_REGLA (archivo). Reiniciar la jaula o fail2ban la vuelve a crear.
+[ "$1 $2" = "list ruleset" ] && [ -f "${FAKE_REGLA:-/no}" ] && cat "$FAKE_REGLA"
 exit 0
 SH
 cat > "$T/bin/python3" <<'SH'
@@ -56,6 +61,8 @@ SH
 cat > "$T/bin/php" <<'SH'
 #!/usr/bin/env bash
 # `php artisan voip:ips-confiables`
+[ "${FAKE_IPS_FALLA:-0}" = 1 ] && { echo "SQLSTATE[HY000] 2002"; exit 1; }
+[ "${FAKE_SIN_DNS:-0}" = 1 ] && { echo "# sin IP: sip.proveedor.example"; exit 0; }
 echo "198.51.100.20"
 echo "192.168.105.0/24"
 echo "esto-no-es-ip; rm -rf /"
@@ -70,10 +77,10 @@ JAIL="$T/f2b/jail.d/megaisp-asterisk.conf"
 run() {
     : > "$FAKE_LOG"
     MEGAISP_ROOT="$T/root" MEGAISP_USER="$YO" MEGAISP_ENV="$T/env" PHP_BIN="$T/bin/php" \
-    F2B_DIR="$T/f2b" ASTERISK_LOG_DIR="$T/astlog" AUTH_LOG="${AUTH:-$T/no-existe}" PROTECCION_ESPERA=2 \
+    F2B_DIR="$T/f2b" ASTERISK_LOG_DIR="$T/astlog" AUTH_LOG="${AUTH:-$T/no-existe}" RESOLV_CONF="$T/resolv.conf" PROTECCION_ESPERA=2 \
     bash -c "set -euo pipefail; source '$LIB/common.sh'; source '$LIB/45-proteccion-sip.sh'; $1" > "$T/out" 2>&1
 }
-: > "$T/env"
+: > "$T/env"; printf 'search local\nnameserver 203.0.113.53\nnameserver fe80::1%%eth0\n' > "$T/resolv.conf"
 con_f2b() { cp "$T/bin/fail2ban-client.real" "$T/bin/fail2ban-client"; }
 sin_f2b() { rm -f "$T/bin/fail2ban-client"; }
 
@@ -94,6 +101,7 @@ check 'grep -q "^maxretry = 20$" "$JAIL" && grep -q "^findtime = 60$" "$JAIL" &&
 check 'grep -q "^banaction = nftables\[type=allports\]$" "$JAIL"' "bloquea con nftables (Debian 12 no trae iptables)"
 check 'grep -q "^ignoreip = .*192.168.0.0/16.*198.51.100.20 192.168.105.0/24$" "$JAIL"' "no bloquea la red local ni a los proveedores"
 check '! grep -q "rm -rf" "$JAIL"' "descarta lo que no es IP"
+check 'grep -q "^ignoreip = .* 203.0.113.53 " "$JAIL" && ! grep -q "eth0" "$JAIL"' "ni a los DNS del servidor (el origen UDP se falsifica)"
 check 'grep -q "^\[sshd\]$" "$JAIL" && grep -q "^backend = systemd$" "$JAIL"' "sin auth.log: la jaula de SSH lee el journal"
 check 'grep -q "systemctl enable fail2ban" "$FAKE_LOG" && grep -q "systemctl start fail2ban" "$FAKE_LOG"' "habilita y arranca fail2ban"
 check 'grep -q "IPs bloqueadas ahora: 3" "$T/out"' "dice cuántas IPs bloqueó"
@@ -103,6 +111,39 @@ echo "2) Segunda corrida igual (idempotente)"
 FAKE_F2B_ACTIVO=1 run 'provision_proteccion_sip; echo "FALLA=$PROTECCION_FALLA"'; rc=$?
 check '[[ $rc == 0 ]] && grep -q "FALLA=0" "$T/out" && grep -q "OMITIDO (ya existe): jaula" "$T/out"' "no reescribe la jaula"
 check '! grep -q "apt-get" "$FAKE_LOG" && grep -q "fail2ban-client reload" "$FAKE_LOG"' "no reinstala; recarga fail2ban"
+check '! grep -q "reload --restart\|systemctl restart" "$FAKE_LOG"' "sin cambios ni regla vieja no reinicia nada"
+
+echo "2b) Servidor con la jaula de antes (solo cortaba TCP): la corrige y reinicia la jaula"
+check 'grep -q "^protocol = tcp,udp$" "$JAIL"' "la jaula corta TCP y UDP (el SIP entra por UDP)"
+REGLA="$T/regla"; VIEJA=$'table inet f2b-table {\n\tchain f2b-chain {\n\t\tmeta l4proto tcp ip saddr @addr-set-megaisp-asterisk reject\n\t}\n}'
+sed -i '/^protocol/d' "$JAIL"; printf '%s\n' "$VIEJA" > "$REGLA"
+FAKE_REGLA="$REGLA" FAKE_F2B_ACTIVO=1 run 'provision_proteccion_sip; echo "FALLA=$PROTECCION_FALLA"'
+check 'grep -q "FALLA=0" "$T/out" && grep -q "^protocol = tcp,udp$" "$JAIL"' "reescribe la jaula"
+check 'grep -q "fail2ban-client reload --restart megaisp-asterisk" "$FAKE_LOG"' "reinicia la jaula (recargar no cambia la regla puesta)"
+check 'grep -q "systemctl restart fail2ban" "$FAKE_LOG" && grep -q udp "$REGLA"' "si la regla vieja sigue puesta, reinicia fail2ban"
+
+echo "2c) Jaula ya corregida pero la regla vieja sigue en el firewall"
+printf '%s\n' "$VIEJA" > "$REGLA"
+FAKE_REGLA="$REGLA" FAKE_F2B_ACTIVO=1 run 'provision_proteccion_sip; echo "FALLA=$PROTECCION_FALLA"'
+check 'grep -q "FALLA=0" "$T/out" && grep -q "OMITIDO (ya existe): jaula" "$T/out" && grep -q udp "$REGLA"' "la detecta y la cambia"
+printf '%s\n' "$VIEJA" > "$REGLA"
+FAKE_REGLA_TERCA=1 FAKE_REGLA="$REGLA" FAKE_F2B_ACTIVO=1 run 'provision_proteccion_sip; echo "FALLA=$PROTECCION_FALLA"'; rc=$?
+check '[[ $rc == 0 ]] && grep -q "FALLA=1" "$T/out" && grep -q "solo corta TCP" "$T/out" && ! grep -q "Protección activa" "$T/out"' "si no se pudo cambiar no dice que protege"
+
+check '[[ $(grep -n "reload --restart" "$FAKE_LOG" | head -n1 | cut -d: -f1) -lt $(grep -n "fail2ban-client reload$" "$FAKE_LOG" | head -n1 | cut -d: -f1) ]]' "reinicia la jaula antes de recargar"
+
+echo "2d) fail2ban no vuelve a arrancar tras el reinicio"
+printf '%s\n' "$VIEJA" > "$REGLA"; rm -f "$T/muerto"
+FAKE_MUERE="$T/muerto" FAKE_REGLA="$REGLA" FAKE_F2B_ACTIVO=1 run 'provision_proteccion_sip; echo "FALLA=$PROTECCION_FALLA"'
+check 'grep -q "FALLA=1" "$T/out" && ! grep -q "Protección activa" "$T/out"' "no dice que protege con el estado viejo"
+
+echo "2e) No se sabe quiénes son los proveedores: se quedan los que ya estaban"
+FAKE_IPS_FALLA=1 run 'provision_proteccion_sip; echo "FALLA=$PROTECCION_FALLA"'; rc=$?
+check '[[ $rc == 0 ]] && grep -q "^ignoreip = .*198.51.100.20" "$JAIL" && grep -q "no pudo decir las IPs" "$T/out"' "MegaISP falla: conserva y avisa"
+FAKE_SIN_DNS=1 run 'provision_proteccion_sip; echo "FALLA=$PROTECCION_FALLA"'
+check 'grep -q "^ignoreip = .*198.51.100.20" "$JAIL" && grep -q "no se pudieron resolver por DNS: sip.proveedor.example" "$T/out"' "el DNS no resuelve: conserva y dice cuál"
+rm -f "$JAIL"; FAKE_IPS_FALLA=1 run 'provision_proteccion_sip; echo "FALLA=$PROTECCION_FALLA"'; rc=$?
+check '[[ $rc == 0 && -f "$JAIL" ]] && grep -q "^ignoreip = .*192.168.0.0/16" "$JAIL" && ! grep -q SQLSTATE "$JAIL"' "sin jaula anterior también sigue"
 
 echo "3) Con auth.log: no toca la jaula de SSH"
 rm -f "$JAIL"; touch "$T/auth.log"

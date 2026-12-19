@@ -15,8 +15,14 @@
 #     Asterisk y bloquea por 24 h (en todos los puertos) a la IP que falle 20 veces en un
 #     minuto. Un teléfono mal configurado falla unas cuantas veces por minuto; un ataque,
 #     miles;
-#   - nunca bloquea: la red local (10/8, 172.16/12, 192.168/16, ASTERISK_LOCAL_NET) ni los
-#     servidores de los proveedores de las troncales (`php artisan voip:ips-confiables`);
+#   - el bloqueo corta TCP **y UDP** (2026-12-19): fail2ban solo corta TCP si no se le dice otra
+#     cosa, y los ataques SIP entran por UDP. La IP salía «bloqueada» y seguía entrando (en prod
+#     una mandaba 72 intentos por minuto, con el límite en 20). Una recarga no cambia la regla que ya está
+#     puesta en el firewall: se reinicia la jaula (los bloqueos se conservan) y se revisa la regla;
+#   - nunca bloquea: la red local (10/8, 172.16/12, 192.168/16, ASTERISK_LOCAL_NET), los servidores
+#     de los proveedores de las troncales (`php artisan voip:ips-confiables`) ni los DNS del servidor
+#     (en UDP el origen se puede falsificar). Si no se pudo saber quiénes son los proveedores, se
+#     quedan también los que ya tenía la jaula: bloquear al proveedor deja sin llamadas 24 h;
 #   - se prueba solo: le pasa a fail2ban-regex una línea de ataque de ejemplo y no activa la
 #     jaula si el filtro no la reconoce.
 #
@@ -31,6 +37,7 @@
 : "${PROTECCION_FINDTIME:=60}"
 : "${PROTECCION_BANTIME:=86400}"
 : "${AUTH_LOG:=/var/log/auth.log}"
+: "${RESOLV_CONF:=/etc/resolv.conf}"
 PROTECCION_FALLA=0
 
 _proteccion_jail_path() { printf '%s/jail.d/%s.conf' "${F2B_DIR%/}" "$PROTECCION_JAULA"; }
@@ -44,13 +51,29 @@ _proteccion_log() {
     return 1
 }
 
-# Red local + proveedores, separados por espacio, sin repetir.
+# Red local + DNS + proveedores, separados por espacio, sin repetir. Los avisos van a stderr.
 _proteccion_ignoreip() {
     local -a ips=(127.0.0.1/8 ::1 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16)
-    local linea
+    local linea salida dudas=""
+    while IFS= read -r linea; do
+        [[ "$linea" =~ ^[0-9a-fA-F.:]+$ ]] && ips+=("$linea")
+    done < <(awk '$1 == "nameserver" { print $2 }' "$RESOLV_CONF" 2>/dev/null || true)
+
+    if salida="$(run_as "$MEGAISP_USER" bash -c "cd '${MEGAISP_ROOT}' && ${PHP_BIN:-php} artisan voip:ips-confiables" 2>/dev/null)"; then
+        dudas="$(sed -n 's/^# sin IP: //p' <<<"$salida" | paste -sd, - | sed 's/,/, /g')"
+        [[ -z "$dudas" ]] || log_warn "Estos servidores de proveedores no se pudieron resolver por DNS: ${dudas}. Se conservan las IPs que la protección ya tenía."
+    else
+        dudas=todo
+        log_warn "MegaISP no pudo decir las IPs de los proveedores (voip:ips-confiables). Se conservan las que la protección ya tenía."
+    fi
     while IFS= read -r linea; do
         [[ "$linea" =~ ^[0-9a-fA-F.:/]+$ ]] && ips+=("$linea")
-    done < <(run_as "$MEGAISP_USER" bash -c "cd '${MEGAISP_ROOT}' && ${PHP_BIN:-php} artisan voip:ips-confiables" 2>/dev/null || true)
+    done <<<"$salida"
+    if [[ -n "$dudas" && -f "$(_proteccion_jail_path)" ]]; then
+        while IFS= read -r linea; do
+            [[ "$linea" =~ ^[0-9a-fA-F.:/]+$ ]] && ips+=("$linea")
+        done < <(sed -n 's/^ignoreip = //p' "$(_proteccion_jail_path)" | tr ' ' '\n')
+    fi
     printf '%s\n' "${ips[@]}" | awk '!visto[$0]++' | paste -sd' ' -
 }
 
@@ -60,6 +83,30 @@ _proteccion_banaction() {
     if have nft; then printf 'nftables[type=allports]'
     elif have iptables; then printf 'iptables-allports'
     else return 1
+    fi
+}
+
+# Qué protocolos corta. Sin esto fail2ban usa «tcp» y el SIP por UDP pasa de largo.
+# iptables-allports de versiones viejas de fail2ban no acepta una lista, pero «all» sí.
+_proteccion_protocolo() {
+    case "$1" in
+        nftables*) printf 'tcp,udp' ;;
+        *)         printf 'all' ;;
+    esac
+}
+
+# ¿El firewall tiene puesta la regla vieja de la jaula, la que solo corta TCP? Sin bloqueos todavía
+# no hay regla (fail2ban la pone con el primero): entonces no hay nada que corregir.
+_proteccion_regla_solo_tcp() {
+    local reglas=""
+    if have nft; then
+        reglas="$(nft list ruleset 2>/dev/null | grep -E "@addr-set-${PROTECCION_JAULA}([[:space:]]|$)" || true)"
+        [[ -n "$reglas" ]] && ! grep -q 'udp' <<<"$reglas"
+    elif have iptables; then
+        reglas="$(iptables -S INPUT 2>/dev/null | grep -E -- "-j f2b-${PROTECCION_JAULA}$" || true)"
+        [[ -n "$reglas" ]] && grep -q -- '-p tcp' <<<"$reglas"
+    else
+        return 1
     fi
 }
 
@@ -76,7 +123,7 @@ _proteccion_sshd() {
 }
 
 _proteccion_jail() {
-    local log="$1" ignoreip="$2" banaction="$3"
+    local log="$1" ignoreip="$2" banaction="$3" protocolo="$4"
     cat <<JAIL
 # Generado por el instalador de VoIP de MegaISP (paso 45). Se reescribe en cada instalación.
 # Bloquea 24 h a quien falle ${PROTECCION_MAXRETRY} veces en ${PROTECCION_FINDTIME} s contra la central.
@@ -89,6 +136,7 @@ maxretry = ${PROTECCION_MAXRETRY}
 findtime = ${PROTECCION_FINDTIME}
 bantime  = ${PROTECCION_BANTIME}
 banaction = ${banaction}
+protocol = ${protocolo}
 ignoreip = ${ignoreip}
 JAIL
     _proteccion_sshd
@@ -105,6 +153,17 @@ _proteccion_filtro_ok() {
     local salida; salida="$(fail2ban-regex "$muestra" "$filtro" 2>&1 || true)"
     rm -f "$muestra"
     grep -Eq 'Failregex: 1 total|^Lines: 1 lines, 0 ignored, 1 matched' <<<"$salida"
+}
+
+# Lo que dice fail2ban de la jaula; espera un momento a que la levante. Vacío = no está.
+_proteccion_estado() {
+    local i estado=""
+    for (( i = 0; i < ${PROTECCION_ESPERA:-10}; i++ )); do
+        estado="$(fail2ban-client status "$PROTECCION_JAULA" 2>/dev/null || true)"
+        [[ -n "$estado" ]] && break
+        sleep 1
+    done
+    printf '%s' "$estado"
 }
 
 provision_proteccion_sip() {
@@ -145,32 +204,45 @@ provision_proteccion_sip() {
     fi
 
     local jail; jail="$(_proteccion_jail_path)"
-    local nuevo; nuevo="$(_proteccion_jail "$log" "$(_proteccion_ignoreip)" "$banaction")"
+    local nuevo; nuevo="$(_proteccion_jail "$log" "$(_proteccion_ignoreip)" "$banaction" "$(_proteccion_protocolo "$banaction")")"
+    local cambio=0
     mkdir -p "$(dirname "$jail")"
     if [[ -f "$jail" ]] && [[ "$(cat "$jail")" == "$nuevo" ]]; then
         log_skip "jaula ${PROTECCION_JAULA} (${jail})"
     else
         printf '%s\n' "$nuevo" > "$jail"
         chmod 644 "$jail"
+        cambio=1
         log_ok "Jaula ${PROTECCION_JAULA}: bloquea 24 h tras ${PROTECCION_MAXRETRY} fallos en ${PROTECCION_FINDTIME} s (${jail})"
     fi
 
     systemctl enable fail2ban >/dev/null 2>&1 || true
     if systemctl is-active --quiet fail2ban; then
+        # La recarga no toca la regla del firewall que ya está puesta: se reinicia la jaula. Los
+        # bloqueos vigentes se conservan (fail2ban los guarda en su base). Va ANTES de recargar: la
+        # recarga cambia los datos con los que fail2ban quitaría la regla vieja, y se quedaría puesta.
+        if (( cambio == 1 )) || _proteccion_regla_solo_tcp; then
+            fail2ban-client reload --restart "$PROTECCION_JAULA" >/dev/null 2>&1 \
+                || systemctl restart fail2ban >/dev/null 2>&1 || true
+        fi
         fail2ban-client reload >/dev/null 2>&1 || systemctl restart fail2ban >/dev/null 2>&1 || true
     else
         systemctl start fail2ban >/dev/null 2>&1 || true
     fi
 
-    # fail2ban tarda un momento en levantar las jaulas.
-    local i estado=""
-    for (( i = 0; i < ${PROTECCION_ESPERA:-10}; i++ )); do
-        estado="$(fail2ban-client status "$PROTECCION_JAULA" 2>/dev/null || true)"
-        [[ -n "$estado" ]] && break
-        sleep 1
-    done
+    local i estado; estado="$(_proteccion_estado)"
+    if [[ -n "$estado" ]] && _proteccion_regla_solo_tcp; then
+        systemctl restart fail2ban >/dev/null 2>&1 || true
+        for (( i = 0; i < ${PROTECCION_ESPERA:-10}; i++ )); do _proteccion_regla_solo_tcp || break; sleep 1; done
+        estado="$(_proteccion_estado)"   # lo de antes del reinicio ya no vale: pudo no volver a arrancar
+    fi
     if [[ -z "$estado" ]]; then
         log_warn "fail2ban no levantó la jaula ${PROTECCION_JAULA}; revisa: fail2ban-client status ${PROTECCION_JAULA} (o el log /var/log/fail2ban.log)."
+        PROTECCION_FALLA=1
+        return 0
+    fi
+    if _proteccion_regla_solo_tcp; then
+        log_warn "La regla del firewall de ${PROTECCION_JAULA} solo corta TCP y los ataques SIP entran por UDP: las IPs salen bloqueadas pero siguen entrando. Reinicia el servidor o fail2ban y vuelve a instalar."
         PROTECCION_FALLA=1
         return 0
     fi

@@ -1,0 +1,62 @@
+{
+    "slug": "addon-seguridad",
+    "name": "Seguridad",
+    "version": "1.0.0",
+    "description": "Panel de seguridad del servidor en Administración: quién ataca (IP), qué servicio (VoIP/SIP, SSH, web y cualquier puerto expuesto), cuántos intentos y cuánto tráfico, con historial por hora. Bloquea IPs por un tiempo o para siempre, solo o a mano, y pasa a permanente a quien regresa. Nunca bloquea la red del servidor, los proveedores de las troncales ni las IPs confiables.",
+    "type": "addon",
+    "dependencies": [],
+    "active": true,
+
+    "system": {
+        "install": "system/install.sh",
+        "purge": "system/purge.sh",
+        "description": "Instala el servicio de protección (megaisp-seguridad, corre como root): aplica los bloqueos en nftables, cuenta el tráfico por puerto y lee SSH y fail2ban. Más el recolector que corre cada minuto como el usuario web."
+    },
+
+    "permissions": [
+        { "name": "seguridad.ver",        "description": "Ver el panel de seguridad: ataques, IPs, tráfico y bloqueos" },
+        { "name": "seguridad.bloquear",   "description": "Bloquear y desbloquear IPs (por un tiempo o para siempre)" },
+        { "name": "seguridad.configurar", "description": "Cambiar las reglas automáticas y la lista de IPs confiables" }
+    ],
+
+    "menu": [],
+
+    "admin_cards": [
+        {
+            "title": "Seguridad",
+            "description": "Ataques al servidor (VoIP, SSH, web y demás puertos): IPs, intentos, tráfico e historial. Bloquear por un tiempo o para siempre.",
+            "icon": "shield-alt",
+            "url": "/admin/seguridad",
+            "permission": "seguridad.ver"
+        }
+    ],
+
+    "api_endpoints": [
+        { "method": "GET",    "path": "/admin/seguridad",                   "description": "Pantalla del panel de seguridad",                                   "scope": "seguridad.ver",        "permission": "seguridad.ver" },
+        { "method": "GET",    "path": "/admin/seguridad/resumen",           "description": "Indicadores, gráfica de intentos y estado del servicio de protección", "scope": "seguridad.ver",     "permission": "seguridad.ver" },
+        { "method": "GET",    "path": "/admin/seguridad/ips",               "description": "IPs que atacaron en el periodo (intentos, servicios, estado)",      "scope": "seguridad.ver",        "permission": "seguridad.ver" },
+        { "method": "GET",    "path": "/admin/seguridad/ip",                "description": "Detalle e historial de una IP",                                      "scope": "seguridad.ver",        "permission": "seguridad.ver" },
+        { "method": "GET",    "path": "/admin/seguridad/bloqueos",          "description": "Bloqueos activos o historial",                                       "scope": "seguridad.ver",        "permission": "seguridad.ver" },
+        { "method": "GET",    "path": "/admin/seguridad/puertos",           "description": "Puertos expuestos y su tráfico por IP",                              "scope": "seguridad.ver",        "permission": "seguridad.ver" },
+        { "method": "GET",    "path": "/admin/seguridad/reglas",            "description": "Reglas automáticas e IPs confiables",                               "scope": "seguridad.ver",        "permission": "seguridad.ver" },
+        { "method": "POST",   "path": "/admin/seguridad/recolectar",        "description": "Lee ya lo nuevo de los logs (además de cada minuto)",               "scope": "seguridad.ver",        "permission": "seguridad.ver" },
+        { "method": "POST",   "path": "/admin/seguridad/bloqueos",          "description": "Bloquea una IP o red por un tiempo o para siempre",                 "scope": "seguridad.bloquear",   "permission": "seguridad.bloquear" },
+        { "method": "DELETE", "path": "/admin/seguridad/bloqueos/{bloqueo}", "description": "Quita un bloqueo",                                                  "scope": "seguridad.bloquear",   "permission": "seguridad.bloquear" },
+        { "method": "POST",   "path": "/admin/seguridad/desbloquear",       "description": "Quita todos los bloqueos de una IP",                                 "scope": "seguridad.bloquear",   "permission": "seguridad.bloquear" },
+        { "method": "PUT",    "path": "/admin/seguridad/reglas/{clave}",    "description": "Cambia una regla automática",                                        "scope": "seguridad.configurar", "permission": "seguridad.configurar" },
+        { "method": "POST",   "path": "/admin/seguridad/confiables",        "description": "Agrega una IP o red confiable (nunca se bloquea)",                  "scope": "seguridad.configurar", "permission": "seguridad.configurar" },
+        { "method": "DELETE", "path": "/admin/seguridad/confiables/{confiable}", "description": "Quita una IP o red confiable",                                  "scope": "seguridad.configurar", "permission": "seguridad.configurar" }
+    ],
+
+    "ai": {
+        "knowledge": "Seguridad (Administración → Seguridad) muestra los ataques al servidor: qué IP, qué servicio (VoIP/SIP de la central, SSH, la página web o cualquier otro puerto expuesto), cuántos intentos fallidos hizo, cuánto tráfico mandó, qué usuarios o extensiones probó y cuándo, con historial por hora y por día. Los intentos salen de los logs (Asterisk, nginx/Apache y SSH) y el tráfico del firewall, cada minuto. Se puede bloquear una IP o una red (mínimo /16) por 1 hora, 24 horas, 7 días, 30 días o para siempre, y desbloquearla. Solo bloquea por 24 h a quien pasa el límite de su servicio (VoIP 20 intentos fallidos en 1 minuto, SSH 10 en 10 minutos, web 30 peticiones de escaneo en 5 minutos; se cambian en Reglas) y pasa a bloqueo permanente a quien fue bloqueado 3 veces en 7 días. Nunca bloquea la red del servidor, las redes privadas (de forma automática), los proveedores de las troncales ni las IPs confiables. También muestra los bloqueos de fail2ban. Los bloqueos los aplica el servicio de protección (megaisp-seguridad), que se instala con «Instalar dependencias» del módulo. Solo super-administrador y DESARROLLADOR.",
+        "example_intents": [
+            "quién está atacando la central",
+            "bloquear una IP para siempre",
+            "cuántos intentos hizo una IP"
+        ],
+        "sensitive_actions": ["bloquear IP", "desbloquear IP", "cambiar reglas automáticas"]
+    },
+    "client_tab": null,
+    "service_type": null
+}

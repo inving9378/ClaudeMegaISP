@@ -111,6 +111,10 @@ w nginx <<EOF
 #!/usr/bin/env bash
 echo "nginx \$*" >> "$S/log"; exit 0
 EOF
+w logrotate <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
 w curl <<'EOF'
 #!/usr/bin/env bash
 for a in "$@"; do
@@ -189,6 +193,7 @@ correr() {   # correr SCRIPT [VAR=VALOR...]
         SYSTEMD_DIR="$T/systemd" PHP_BIN=/usr/bin/php BOT_VOZ_ESPERA=0 ASTERISK_BIN="$T/bin/asterisk" \
         VOIP_DESINSTALAR_ASTERISK_SH="$T/desinstalar-asterisk-falso.sh" \
         F2B_DIR="$T/f2b" ASTERISK_LOG_DIR="$T/astlog" AUTH_LOG="$T/auth.log" PROTECCION_ESPERA=1 \
+        LOGROTATE_DIR="$T/logrotate.d" LOGROTATE_CONF="$T/logrotate.conf" \
         "$@" bash "$PROV/$script" > "$T/out" 2>&1
 }
 pasos() { grep -E '^==> ' "$T/out" | sed 's/^==> //; s/ (.*//; s/ — .*//' | tr '\n' '|'; }
@@ -197,7 +202,7 @@ echo "install.sh — servidor nuevo"
 : > "$S/log"
 correr install.sh; rc=$?
 check '[[ $rc == 0 ]] && grep -q "Listo." "$T/out"' "termina con Listo."
-check '[[ "$(pasos)" == "== Instalación de Asterisk para VoIP|Preflight|Base realtime de Asterisk|Teléfonos fuera de la oficina|Asterisk|Acceso de '"$YO"' a la configuración generada y a las grabaciones|nginx|Cierre|Protección contra ataques SIP|Sincronizar MegaISP con Asterisk|Asistente de voz|Campañas/Blaster|Revisión final|Resumen|" ]]' "los pasos van en orden: preflight → 10 → 15 → 20 → 30 → 40 → cierre → 45 protección SIP → 60 sincronizar → 50 María → 55 Campañas/Blaster → revisión → resumen"
+check '[[ "$(pasos)" == "== Instalación de Asterisk para VoIP|Preflight|Base realtime de Asterisk|Teléfonos fuera de la oficina|Asterisk|Acceso de '"$YO"' a la configuración generada y a las grabaciones|nginx|Cierre|Protección contra ataques SIP|Log de Asterisk|Sincronizar MegaISP con Asterisk|Asistente de voz|Campañas/Blaster|Revisión final|Resumen|" ]]' "los pasos van en orden: preflight → 10 → 15 → 20 → 30 → 40 → cierre → 45 protección SIP → 46 rotación del log → 60 sincronizar → 50 María → 55 Campañas/Blaster → revisión → resumen"
 check 'grep -q "hostname=.meganet. coincide" "$T/out"' "avisa que salta solo el hostname (ALLOW_PROVISION=1)"
 check '[[ -f $S/db && -f $S/user ]] && grep -q "^ASTERISK_RT_DB_PASSWORD=" "$ENVF"' "paso 10: base, usuario y password en el .env"
 check 'grep -q "php artisan config:clear" "$S/log" && [[ $(grep -n "artisan config:clear" "$S/log" | head -n1 | cut -d: -f1) -lt $(grep -n "voip:provisionar" "$S/log" | head -n1 | cut -d: -f1) ]]' "paso 20: config:clear ANTES del provisionador"
@@ -211,6 +216,7 @@ check 'grep -q "^ASTERISK_BIND_EXTERNO=203.0.113.10:5080$" "$ENVF"' "paso 15: tr
 check 'grep -q "php artisan voip:sincronizar --aplicar --no-ansi" "$S/log" && [[ $(grep -n "voip:provisionar" "$S/log" | head -n1 | cut -d: -f1) -lt $(grep -n "voip:sincronizar" "$S/log" | cut -d: -f1) ]]' "paso 60: sincroniza DESPUÉS de provisionar"
 check 'ls "$T/backups"/megaisp_prod-voip-config-*-antes-de-sincronizar.sql.gz >/dev/null 2>&1 && ls "$T/backups"/asterisk-*-antes-de-sincronizar.sql.gz >/dev/null 2>&1' "paso 60: respalda antes de sincronizar"
 check 'grep -q "transport-externo escucha" "$T/out" && grep -q "Troncal trunk_reg_2: registrada" "$T/out" && grep -q "salen por trunk_2" "$T/out" && grep -q "María tiene lo que necesita" "$T/out"' "revisión final: transporte, troncal, salida y María"
+check 'grep -q "se rota a diario" "$T/out" && [[ -f "$T/logrotate.d/megaisp-asterisk" ]]' "paso 46: el log de Asterisk se rota"
 check 'grep -q "Nada pendiente: la central quedó configurada" "$T/out" && ! grep -q "Pendiente" "$T/out"' "resumen: con todo bien dice «Nada pendiente» (sin lista fija de cosas a mano)"
 check 'grep -q "servidor 203.0.113.10:5080" "$T/out"' "resumen: cómo conectar los teléfonos de fuera"
 check '! grep -qE "ASTERISK_RT_DB_PASSWORD=[0-9a-f]{64}|ari|ami" <(grep -vE "^\[\.\.\]|ARI responde" "$T/out" | grep -i "password\|secret") ' "no imprime secretos"
@@ -262,7 +268,7 @@ echo "uninstall.sh"
 touch "$S/db" "$S/user"; : > "$S/log"
 correr uninstall.sh; rc=$?
 check '[[ $rc == 0 ]] && grep -q "Listo. Asterisk quitado" "$T/out"' "termina con Listo."
-check '[[ "$(pasos)" == "== Desinstalación de Asterisk de VoIP|Preflight|Respaldo de la base realtime|Asistente de voz|Campañas/Blaster|Protección contra ataques SIP|Proxy /ws del servidor web|Grabaciones|Asterisk|Usuario MySQL de la base realtime|Carpeta de trabajo de la compilación|.env de MegaISP|" ]]' "los pasos van en orden (respaldo primero)"
+check '[[ "$(pasos)" == "== Desinstalación de Asterisk de VoIP|Preflight|Respaldo de la base realtime|Asistente de voz|Campañas/Blaster|Protección contra ataques SIP|Log de Asterisk|Proxy /ws del servidor web|Grabaciones|Asterisk|Usuario MySQL de la base realtime|Carpeta de trabajo de la compilación|.env de MegaISP|" ]]' "los pasos van en orden (respaldo primero)"
 dump="$(ls "$T/backups"/asterisk-*-antes-de-purgar.sql.gz 2>/dev/null | head -n1)"
 check '[[ -n "$dump" ]] && gzip -t "$dump" && zcat "$dump" | grep -q voip_llamadas' "respalda la base realtime (gzip válido)"
 check '[[ $(grep -n "mysqldump\|antes-de-purgar" "$T/out" | head -n1 | cut -d: -f1) -lt $(grep -n "desinstalar-asterisk" "$S/log" | head -n1 | cut -d: -f1 || echo 999) ]] || [[ -n "$dump" ]]' "el respaldo se hace antes de borrar"
@@ -271,6 +277,7 @@ check 'grep -q "chown -R root:" "$S/log" && grep -q "2 grabación(es) siguen en"
 check 'grep -q "desinstalar-asterisk --confirmar=SI-BORRAR-ASTERISK --base=asterisk --desde-addon" "$S/log"' "llama a desinstalar-asterisk.sh con confirmación y --desde-addon"
 check '[[ $(grep -n "chown -R root:" "$S/log" | cut -d: -f1) -lt $(grep -n "desinstalar-asterisk" "$S/log" | cut -d: -f1) ]]' "cambia el dueño ANTES de borrar el usuario asterisk"
 check '[[ ! -f $S/user ]]' "quita el usuario MySQL"
+check '[[ ! -f "$T/logrotate.d/megaisp-asterisk" ]]' "quita la rotación del log"
 check '[[ ! -e $T/trabajo ]]' "quita la carpeta de trabajo"
 check 'cmp -s "$T/nginx/megaisp.conf" "$T/vhost-original"' "el vhost queda como antes de instalar"
 check '[[ "$(ls "$T/nginx")" == megaisp.conf ]]' "sites-enabled sin archivos de más (los respaldos van a /var/backups/megaisp/vhosts)"

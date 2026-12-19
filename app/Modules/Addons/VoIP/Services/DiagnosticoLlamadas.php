@@ -244,7 +244,8 @@ class DiagnosticoLlamadas
         }
 
         $vistas = [];
-        foreach (array_reverse(array_keys($invites)) as $n) {
+        $fallan = rescue(fn () => app(AtaquesSip::class)->ipsQueFallan(), [], false);
+        foreach (self::ordenDeLlamadas($invites, $fallan) as $n) {
             $detalle = $this->cli("pjsip show history entry {$n}");
             if (! preg_match('/^Call-ID:\s*(\S+)/mi', $detalle, $c) || isset($vistas[$c[1]])) {
                 continue;
@@ -272,6 +273,35 @@ class DiagnosticoLlamadas
         }
 
         return $s;
+    }
+
+    /**
+     * En qué orden se enseñan las llamadas grabadas: de la más nueva a la más vieja, y al final las que
+     * entran de IPs con intentos fallidos.
+     *
+     * 2026-12-19: solo caben MAX_LLAMADAS_SIP y en prod los ataques mandan unas 16 llamadas falsas por
+     * minuto: en medio minuto tapaban la llamada de prueba. Las de IPs que fallan no se esconden: un
+     * teléfono con la contraseña mal también está ahí.
+     *
+     * @param  array<int, string>  $invites  lo que da entradas()
+     * @param  array<string, int>  $fallan   IPs con intentos fallidos
+     * @return list<int>
+     */
+    public static function ordenDeLlamadas(array $invites, array $fallan): array
+    {
+        $buenas = $sospechosas = [];
+        foreach ($invites as $n => $linea) {
+            $ip = preg_match('/^(?:<==|==>) (\S+):\d+\s/', $linea, $m) ? trim($m[1], '[]') : '';
+            if (isset($fallan[$ip]) && ! str_starts_with($linea, '==>')) {
+                $sospechosas[] = $n;
+            } else {
+                $buenas[] = $n;
+            }
+        }
+        rsort($buenas);
+        rsort($sospechosas);
+
+        return array_merge($buenas, $sospechosas);
     }
 
     /**

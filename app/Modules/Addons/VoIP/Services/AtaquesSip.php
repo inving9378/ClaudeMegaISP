@@ -27,14 +27,8 @@ class AtaquesSip
      */
     public function resumen(?string $log = null): array
     {
-        $lineas = $this->ultimoMinuto($log);
-        $ips = [];
-        foreach ($lineas as $l) {
-            if (preg_match("/failed for '([0-9a-fA-F.:\\[\\]]+?)(?::\\d+)?'/", $l, $m)) {
-                $ips[$m[1]] = ($ips[$m[1]] ?? 0) + 1;
-            }
-        }
-        arsort($ips);
+        $lineas = $this->fallidos(60, $log);
+        $ips = self::porIp($lineas ?? []);
         $porMinuto = array_sum($ips);
 
         return [
@@ -46,18 +40,42 @@ class AtaquesSip
         ];
     }
 
-    /** @return list<string>|null las líneas de intentos fallidos del último minuto (null: log ilegible) */
-    private function ultimoMinuto(?string $ruta): ?array
+    /**
+     * Todas las IPs con intentos fallidos en los últimos $segundos, con cuántos (sin log legible, ninguna).
+     *
+     * @return array<string, int>
+     */
+    public function ipsQueFallan(int $segundos = 600, ?string $log = null): array
+    {
+        return self::porIp($this->fallidos($segundos, $log) ?? []);
+    }
+
+    /** @return array<string, int> de más a menos intentos */
+    private static function porIp(array $lineas): array
+    {
+        $ips = [];
+        foreach ($lineas as $l) {
+            if (preg_match("/failed for '([0-9a-fA-F.:\\[\\]]+?)(?::\\d+)?'/", $l, $m)) {
+                $ips[$m[1]] = ($ips[$m[1]] ?? 0) + 1;
+            }
+        }
+        arsort($ips);
+
+        return $ips;
+    }
+
+    /** @return list<string>|null las líneas de intentos fallidos de los últimos $segundos (null: log ilegible) */
+    private function fallidos(int $segundos, ?string $ruta): ?array
     {
         $log = LogAsterisk::cola(self::COLA_LOG, fn ($l) => str_contains($l, "failed for '"), $ruta);
         if (! $log->leido) {
             return null;
         }
 
-        return array_values(array_filter($log->lineas, function ($l) use ($log) {
+        return array_values(array_filter($log->lineas, function ($l) use ($log, $segundos) {
             $hace = $log->hace($l);
 
-            return $hace !== null && $hace <= 60;
+            return $hace !== null && $hace <= $segundos;
         }));
     }
 }

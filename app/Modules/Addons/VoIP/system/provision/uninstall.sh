@@ -30,6 +30,8 @@ source "${SCRIPT_DIR}/lib/common.sh"
 source "${SCRIPT_DIR}/lib/40-proxy-ws.sh"
 # shellcheck source=lib/45-proteccion-sip.sh
 source "${SCRIPT_DIR}/lib/45-proteccion-sip.sh"
+# shellcheck source=lib/46-rotacion-log.sh
+source "${SCRIPT_DIR}/lib/46-rotacion-log.sh"
 # shellcheck source=lib/50-bot-voz.sh
 source "${SCRIPT_DIR}/lib/50-bot-voz.sh"
 # shellcheck source=lib/55-campanas.sh
@@ -53,6 +55,7 @@ main() {
     quitar_bot_voz               # 1b — servicio del asistente de voz (María)
     quitar_campanas              # 1c — servicio de estados de Campañas/Blaster
     quitar_proteccion_sip        # 1d — jaula de fail2ban (vigila el log de Asterisk)
+    quitar_rotacion_log          # 1e — logrotate del log de Asterisk
     quitar_proxy_ws              # 2 — /ws del servidor web
     desinstalar_grabaciones      # 3 — se quedan; cambia el dueño
     desinstalar_asterisk         # 4 — servicio, binarios, config, datos, base, usuario
