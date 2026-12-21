@@ -7,7 +7,7 @@ hacen las cosas; pero para **qué datos pide** una pantalla usa siempre la guía
 
 - `modulos/auditoria` — **Auditoría**: Es el historial que registra cambios en el sistema.
 - `modulos/clientes` — **Clientes**: Gestiona la información integral de los clientes activos del ISP.
-- `modulos/cobranzablaster` — **Campañas/Blaster (llamadas automáticas de cobranza)**: llama por teléfono, en automático y con voz generada, a los clientes que deben dinero para recordarles que paguen.
+- `modulos/cobranzablaster` — **Campañas/Blaster (antes «Cobranza»)**: llama por teléfono, en automático y con voz generada, a los clientes que deben dinero para recordarles que paguen.
 - `modulos/configuracion` — **Configuración**: Ajustes globales del sistema MegaISP.
 - `modulos/crm` — **CRM**: Es la herramienta para gestionar prospectos y clientes del ISP.
 - `modulos/dashboard` — **Dashboard**: Pantalla de inicio que muestra información operativa clave.

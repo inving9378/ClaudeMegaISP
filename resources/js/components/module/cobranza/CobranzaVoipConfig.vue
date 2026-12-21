@@ -297,6 +297,7 @@
 </template>
 
 <script>
+import './campanas.css';
 import { darkMode } from '../../../hook/appConfig.js';
 import CampanasSelector from './CampanasSelector.vue';
 import CampanasGrupoNuevo from './CampanasGrupoNuevo.vue';

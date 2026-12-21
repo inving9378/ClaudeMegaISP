@@ -708,6 +708,7 @@
 </template>
 
 <script>
+import '../cobranza/campanas.css';
 import { darkMode } from '../../../hook/appConfig.js';
 import { message } from '../../../helpers/toastMsg.js';
 import CampanasDialogo from '../cobranza/CampanasDialogo.vue';

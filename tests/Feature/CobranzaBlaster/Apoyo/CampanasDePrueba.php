@@ -21,10 +21,15 @@ trait CampanasDePrueba
     /** El AMI del contenedor: de mentira, para que nada de la prueba llegue nunca a la central. */
     protected AmiFalso $amiDelContenedor;
 
+    protected ConsolaFalsa $consola;
+
     protected function prepararCampanas(): void
     {
         $this->amiDelContenedor = new AmiFalso();
         $this->app->instance(\App\Modules\Addons\CobranzaBlaster\Services\AmiConnectionService::class, $this->amiDelContenedor);
+        // 21-dic: cada prueba del Sandbox graba el historial SIP por la consola de Asterisk.
+        $this->consola = new ConsolaFalsa();
+        $this->app->instance(\App\Modules\Core\Voice\AmiClient::class, $this->consola);
         $this->withoutMiddleware(\App\Http\Middleware\VerifyCsrfToken::class);
         config(['database.connections.asterisk_rt' => ['driver' => 'sqlite', 'database' => '/nada/no-existe.sqlite', 'prefix' => '']]);
         DB::purge('asterisk_rt');

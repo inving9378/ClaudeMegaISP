@@ -5,6 +5,7 @@ namespace App\Modules\Addons\VoIP\Services;
 use App\Modules\Addons\VoIP\Models\GrupoTimbrado;
 use App\Modules\Addons\VoIP\Models\Troncal;
 use App\Modules\Core\Voice\AmiClient;
+use App\Modules\Core\Voice\HistorialSip;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
@@ -44,17 +45,17 @@ class DiagnosticoLlamadas
         return implode("\n", $salida);
     }
 
+    // 21-dic: la grabación se comparte con el Sandbox de Campañas (HistorialSip): ninguno se la borra ni se la apaga al otro.
     public function grabar(): void
     {
-        $this->cli('pjsip set history clear');
-        $this->cli('pjsip set history on');
+        rescue(fn () => $this->historial()->usar('diagnostico', 600), report: false);
         Cache::put(self::GRABANDO, now()->format('H:i:s'), now()->addMinutes(10));
     }
 
     /** Apaga la grabación; lo grabado se queda para leerlo hasta la siguiente. */
     public function detener(): void
     {
-        $this->cli('pjsip set history off');
+        rescue(fn () => $this->historial()->soltar('diagnostico'), report: false);
         Cache::forget(self::GRABANDO);
     }
 
@@ -63,10 +64,15 @@ class DiagnosticoLlamadas
         $desde = Cache::get(self::GRABANDO);
         if ($desde === null) {
             // Pasaron los 10 minutos: que no se quede grabando para siempre.
-            $this->cli('pjsip set history off');
+            rescue(fn () => $this->historial()->soltar('diagnostico'), report: false);
         }
 
         return $desde;
+    }
+
+    private function historial(): HistorialSip
+    {
+        return new HistorialSip($this->ami);
     }
 
     public function informe(): string

@@ -44,6 +44,13 @@ class ProcessCallResultJob implements ShouldQueue
             return;
         }
 
+        // Este intento ya se anotó como ocupado (el Hangup llegó primero): el «falló» que manda Asterisk después
+        // no dice nada más, y como último evento haría cerrar el día como «fallida».
+        if ($this->evento === 'FAILED' && CobranzaLlamadaEvento::where('llamada_id', $llamada->id)
+            ->where('evento', 'BUSY')->where('payload->Uniqueid', $this->uniqueid)->exists()) {
+            return;
+        }
+
         $campana = $llamada->campana;
         $cambio  = self::siguienteEstado(
             $this->evento,
@@ -82,6 +89,7 @@ class ProcessCallResultJob implements ShouldQueue
      *   como no_contesto / ocupado / fallida.
      * - Eso solo cuenta mientras la llamada está «marcando»: un evento repetido o tardío
      *   no reabre una que ya terminó ni la que ya volvió a la fila.
+     * - Ocupado le gana a «falló» del mismo intento: Asterisk avisa los dos y en cualquier orden (21-dic).
      * - El Hangup y el «1» solo quedan en la bitácora de la llamada. El Hangup anotado dice además que
      *   una contestada ya no ocupa canal (12-dic, CobranzaLlamada::canalesEnUso).
      *
@@ -93,6 +101,10 @@ class ProcessCallResultJob implements ShouldQueue
             return in_array($estadoActual, ['contestada', 'pagada', 'excluida'], true)
                 ? null
                 : ['estado' => 'contestada', 'reintentar' => false];
+        }
+
+        if ($evento === 'BUSY' && $estadoActual === 'fallida') {
+            return ['estado' => 'ocupado', 'reintentar' => false];
         }
 
         if (!isset(self::FINAL[$evento]) || $estadoActual !== 'marcando') {

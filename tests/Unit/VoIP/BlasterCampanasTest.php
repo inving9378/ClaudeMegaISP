@@ -81,6 +81,17 @@ class BlasterCampanasTest extends TestCase
         ];
     }
 
+    /** 21-dic: Asterisk 22 da Reason 0 también en un ocupado; lo dice la causa del Hangup. */
+    public function test_el_ocupado_se_sabe_por_como_colgo(): void
+    {
+        $colgo = fn (array $e) => Listener::colgoOcupado($e + ['Event' => 'Hangup', 'ChannelStateDesc' => 'Down']);
+        $this->assertTrue($colgo(['Cause' => '17', 'TechCause' => '486']));
+        $this->assertTrue($colgo(['Cause' => '17', 'ChannelStateDesc' => 'Ringing']));
+        $this->assertFalse($colgo(['Cause' => '17', 'ChannelStateDesc' => 'Up']), 'ya había contestado');
+        $this->assertFalse($colgo(['Cause' => '38', 'TechCause' => '500']));
+        $this->assertFalse($colgo(['Cause' => '17', 'Event' => 'OriginateResponse']));
+    }
+
     // ── Estado de la llamada ───────────────────────────────────────────────────
 
     public function test_contestada_gana_y_nada_la_vuelve_fallida(): void
@@ -106,6 +117,9 @@ class BlasterCampanasTest extends TestCase
     {
         $this->assertNull(Resultado::siguienteEstado('NOANSWER', 'pendiente', 1, 3));
         $this->assertNull(Resultado::siguienteEstado('BUSY', 'ocupado', 3, 3));
+        // El mismo intento avisa «falló» y «ocupado»: queda ocupado, y una que ya volvió a la fila se queda ahí.
+        $this->assertSame(['estado' => 'ocupado', 'reintentar' => false], Resultado::siguienteEstado('BUSY', 'fallida', 1, 1));
+        $this->assertNull(Resultado::siguienteEstado('BUSY', 'pendiente', 1, 3));
         $this->assertNull(Resultado::siguienteEstado('FAILED', 'pagada', 1, 3));
         $this->assertNull(Resultado::siguienteEstado('HANGUP', 'marcando', 1, 3));
         $this->assertNull(Resultado::siguienteEstado('DTMF', 'contestada', 1, 3));

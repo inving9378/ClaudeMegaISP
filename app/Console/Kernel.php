@@ -321,6 +321,9 @@ class Kernel extends ConsoleKernel
         // 11-dic (auditoría de llamadas): con el add-on apagado no se marca; sin campañas activas
         // igual se resuelven las llamadas que se quedaron «marcando».
         $schedule->call(function () {
+            // 21-dic: si una prueba del Sandbox se cayó a medias, que Asterisk no se quede grabando el tráfico SIP.
+            rescue(fn () => app(\App\Modules\Core\Voice\HistorialSip::class)->apagarSiVencio(), report: false);
+
             $blast = \App\Modules\Addons\CobranzaBlaster\Jobs\BlastCampanaJob::class;
             if (! $blast::addonEncendido()) {
                 return;

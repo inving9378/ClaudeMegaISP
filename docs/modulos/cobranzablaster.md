@@ -15,6 +15,8 @@ Motor de **llamadas automáticas de cobranza** (robocall): arma campañas de mor
 ## 2. Para qué sirve
 Le ahorra al equipo de cobranza el trabajo manual de marcar a cada cliente moroso: crea una campaña, el sistema carga automáticamente a los clientes con saldo vencido, los llama en el horario configurado y reintenta si no contestan. **No suspende el servicio:** desde el 25-nov-2026, agotar los intentos solo deja la llamada como «no contestó», «ocupado» o «fallida»; el corte por adeudo sigue siendo el de facturación. También expone la pantalla de configuración VoIP/SIP que usa el blaster para originar llamadas.
 
+Si una llamada del Sandbox falla, su botón **«Registro»** dice por qué (qué contestó el proveedor) y trae la conversación con el proveedor y los logs de esa llamada, con «Copiar todo» para mandarlo a soporte o al proveedor. No hace falta ir a Logs de terceros (detalle en la sección 6).
+
 ## 3. Cómo funciona
 - **Modelos/tablas:**
   - `cobranza_campanas` (`CobranzaCampana`) — una campaña: estado (`borrador→activa→pausada/completada`), ventana horaria (`hora_inicio`/`hora_fin`), `max_intentos`, `minutos_entre_intentos`, `dias_vencimiento`, mensaje de audio, `color` (1–8, su color en el Dashboard).
@@ -81,8 +83,15 @@ Menú Campañas/Blaster → **Dashboard** (o el botón «Dashboard» de la pági
   - **Probar:** se elige cualquier campaña (también borradores) y hasta 10 clientes de prueba, y se les llama ya, con el mensaje y la voz de la campaña y un solo intento (`ProbarCampanaJob`, el mismo candado que el marcador).
   - **Lo que no cuentan:** las llamadas de prueba (`cobranza_llamadas.prueba = 1`, sin `client_id`) no cuentan en la campaña, en el resumen ni en el Dashboard. En VoIP → Dashboard salen como «Sandbox · campaña».
   - **Resultados:** la lista muestra cómo le fue a cada una (contestó, no contestó, falló y por qué, si marcó 1, duración y grabación).
+  - **Registro (21-dic-2026, pedido del usuario):** el botón «Registro» de cada llamada abre, sin salir del Sandbox ni ir a Logs de terceros:
+    - **El motivo**, en palabras (también sale en la lista): qué contestó el proveedor y qué hacer. Lo decide `Services/MotivoLlamada.php` con la última respuesta a la llamada; el 401 del principio es la petición normal de contraseña y no cuenta.
+    - **La conversación con el proveedor** (los mensajes SIP completos). Es donde se ve un rechazo: Asterisk no lo escribe en `messages.log`. Se graba sola en cada prueba (`Core/Voice/HistorialSip`, `pjsip set history`) y se apaga al terminar la última; si algo se cae, la apaga el cron. Convive con el «Diagnóstico» de VoIP → Troncales: ninguno le borra ni le apaga la grabación al otro.
+    - **El log de Asterisk** de esa llamada, separado de los avisos de otras cosas en ese momento y sin los intentos de los ataques; **el log del sistema** de Campañas en ese rato, y los pasos de la llamada.
+    - **«Copiar todo»** lo deja en texto para mandarlo a soporte o al proveedor. No lleva la contraseña ni su respuesta cifrada, y los teléfonos que no son el de la prueba salen tapados.
+    - Se guarda al terminar la llamada (`GuardarRegistroPruebaJob` → `cobranza_llamada_registros`, a lo más 4 min después de marcar) y se borra a los 30 días. Las llamadas anteriores a esto dicen el motivo si el servicio `megaisp-campanas-ami` guardó el código del proveedor al colgar, pero no tienen la conversación.
+    - Solo existe para llamadas de prueba: las de las campañas son de clientes.
   - **Si no sale:** el motivo dice qué falta. Sin voz no se marca, y la lista dice por qué no se generó: falta la carpeta de audios del servidor (`/var/lib/asterisk/sounds/cobranza`), no se puede escribir en ella, ffmpeg o la IA «Voz de Campañas». Lo del servidor lo deja «Instalar dependencias» de VoIP (paso 55); en dev ese instalador no corre y la carpeta se crea a mano. Una de prueba que se queda «Marcando» más de 10 min sin noticias de la central (sin el servicio `megaisp-campanas-ami`) se cierra al ver la lista con lo que diga el CDR, aunque no haya campañas activas. Si la central no responde a la orden de marcar (14-dic), la llamada pudo salir: queda «Marcando» y se resuelve igual, en vez de darse por «Fallida»; lo mismo con la llamada de prueba del técnico (`cobranza:llamada-prueba`). «Fallida» solo cuando la orden no llegó a la central o la central dijo que no.
-- Pruebas: `tests/Unit/VoIP/CampanasFijasTemporalesTest.php`.
+- Pruebas: `tests/Unit/VoIP/CampanasFijasTemporalesTest.php`, `tests/Unit/VoIP/MotivoLlamadaTest.php` y `tests/Feature/CobranzaBlaster/SandboxRegistroTest.php`.
 
 ## 7. Conmutador y a qué número se le llama (desde el 6-dic-2026)
 - **Conmutador** (opcional, sección «Conmutador» al crear o editar una campaña, también ya activa):

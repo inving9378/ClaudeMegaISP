@@ -38,6 +38,8 @@ class LineaCampanasEncenderTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        // 21-dic: el Sandbox graba el historial SIP por la consola: aquí es de mentira.
+        $this->app->instance(\App\Modules\Core\Voice\AmiClient::class, new Apoyo\ConsolaFalsa());
         $this->withoutMiddleware(\App\Http\Middleware\VerifyCsrfToken::class);
 
         config(['database.connections.asterisk_rt' => ['driver' => 'sqlite', 'database' => '/nada/no-existe.sqlite', 'prefix' => '']]);

@@ -9,6 +9,7 @@ use App\Modules\Addons\CobranzaBlaster\Models\VoipConfiguracion;
 use App\Modules\Addons\CobranzaBlaster\Services\AmiConnectionService;
 use App\Modules\Addons\CobranzaBlaster\Services\CobranzaTtsService;
 use App\Modules\Addons\CobranzaBlaster\Services\ConmutadorCampana;
+use App\Modules\Core\Voice\HistorialSip;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -116,6 +117,17 @@ class ProbarCampanaJob implements ShouldQueue
             $this->fallan($llamadas->merge($quedan), 'No se pudo conectar con la central (AMI).');
             return;
         }
+
+        // 21-dic: la conversación con el proveedor se graba sola en cada prueba (GuardarRegistroPruebaJob la guarda
+        // al terminar): es donde se ve por qué rechazó una llamada. Si la central no deja, se llama igual.
+        // El que guarda se pone en la fila antes de marcar: si esto se corta a medio lote, igual guarda y apaga.
+        $quien = 'sandbox-' . $llamadas->first()->id;
+        $grabo = rescue(function () use ($quien) {
+            app(HistorialSip::class)->usar($quien, GuardarRegistroPruebaJob::SEGUNDOS_MAXIMO + 60);
+
+            return true;
+        }, false, false);
+        GuardarRegistroPruebaJob::dispatch($llamadas->pluck('id')->all(), $quien, time(), $grabo);
 
         foreach ($llamadas as $llamada) {
             $contacto = $llamada->sandboxContacto;

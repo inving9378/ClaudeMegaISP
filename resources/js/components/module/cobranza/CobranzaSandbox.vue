@@ -127,7 +127,7 @@
                     <li v-for="l in llamadas" :key="l.id" class="sb-llamada">
                         <div class="sb-ll-quien">
                             <span class="sb-ll-nombre">{{ l.contacto || 'Cliente de prueba borrado' }}</span>
-                            <span class="cp-tenue cp-num">{{ telefono(l.telefono) }} · {{ fechaHora(l.marcada || l.creada) }}</span>
+                            <span class="cp-tenue"><span class="cp-num">{{ telefono(l.telefono) }} ·</span> <span class="cp-num">{{ fechaHora(l.marcada || l.creada) }}</span></span>
                         </div>
                         <div class="sb-ll-campana">
                             <span class="sb-punto" :style="{ background: colorDe(l.color) }" aria-hidden="true"></span>
@@ -147,6 +147,9 @@
                                 <i class="fa" :class="sonando === l.id ? 'fa-stop' : 'fa-play'" aria-hidden="true"></i>{{ sonando === l.id ? 'Detener' : 'Escuchar' }}
                             </button>
                             <span v-else-if="l.tiene_grabacion" class="cp-tenue" title="No tienes permiso para escuchar grabaciones">Grabada</span>
+                            <button type="button" class="sb-boton sb-boton--chico" :aria-label="`Ver el registro de la llamada a ${l.contacto || 'la prueba'}`" @click="verRegistro = l">
+                                <i class="fa fa-file-alt" aria-hidden="true"></i>Registro
+                            </button>
                         </div>
                     </li>
                 </ul>
@@ -158,15 +161,18 @@
             </section>
         </div>
         <audio ref="audio" preload="none" @ended="sonando = null" @pause="sonando = null" @error="alFallarAudio"></audio>
+        <sandbox-registro :llamada="verRegistro" :base-url="baseUrl" @cerrar="verRegistro = null" />
     </div>
 </template>
 
 <script>
+import './campanas.css';
 import Swal from 'sweetalert2';
 import { darkMode } from '../../../hook/appConfig.js';
 import { currentSearch } from '../../../hook/comunValues.js';
 import { message } from '../../../helpers/toastMsg.js';
 import { colorCampana } from './colores.js';
+import SandboxRegistro from './SandboxRegistro.vue';
 
 const MAX = 10;
 const ESTADOS_CAMPANA = { activa: 'activa', pausada: 'en pausa', borrador: 'borrador', completada: 'terminada' };
@@ -182,6 +188,7 @@ const formVacio = () => ({ abierto: false, id: null, nombre: '', telefono: '', n
 
 export default {
     name: 'CobranzaSandbox',
+    components: { SandboxRegistro },
     props: {
         baseUrl:        { type: String, required: true },
         csrfToken:      { type: String, required: true },
@@ -201,6 +208,7 @@ export default {
             llamadas: [], central: true, cargandoLlamadas: false, errorLlamadas: '',
             llamando: false, errorProbar: '',
             sonando: null, errorAudio: '', temporizador: null,
+            verRegistro: null,
         };
     },
     computed: {
@@ -396,7 +404,8 @@ export default {
             const hace5min = Date.now() - 5 * 60 * 1000;
             const reciente = this.llamadas.some(l => l.estado === 'contestada' && l.segundos == null
                 && new Date(String(l.marcada || l.creada).replace(' ', 'T')).getTime() > hace5min);
-            const espera = this.enCurso ? 4000 : (reciente && this.central ? 10000 : 0);
+            // Y el motivo de una que falló, en cuanto se guarda su registro.
+            const espera = this.enCurso || this.llamadas.some(l => l.registro_pendiente) ? 4000 : (reciente && this.central ? 10000 : 0);
             if (espera) {
                 this.temporizador = setTimeout(() => {
                     if (document.visibilityState === 'visible') this.cargarLlamadas();
@@ -518,7 +527,7 @@ export default {
 .sb-llamada {
     display: grid; align-items: center; gap: 6px 16px; padding: 12px 20px; border-bottom: 1px solid var(--cp-borde);
     /* La última columna con ancho fijo: cada llamada es su propia rejilla y así se alinean. */
-    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1.3fr) 104px;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1.3fr) 108px;
 }
 .sb-llamada:last-child { border-bottom: 0; }
 .sb-ll-quien { display: grid; min-width: 0; }
@@ -528,7 +537,7 @@ export default {
 .sb-punto { width: 10px; height: 10px; border-radius: 50%; flex: none; }
 .sb-ll-resultado { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; min-width: 0; }
 .sb-ll-error { flex: 1 1 100%; font-size: 12.5px; line-height: 1.4; color: var(--cp-alerta); }
-.sb-ll-oir { justify-self: end; }
+.sb-ll-oir { justify-self: end; display: flex; flex-direction: column; align-items: stretch; gap: 6px; text-align: center; }
 .sb-marco { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 600; color: var(--cp-tinta); }
 .sb-marco i { font-size: 11px; color: var(--cp-acento); }
 
@@ -555,7 +564,7 @@ export default {
     .sb-ll-quien { grid-area: quien; }
     .sb-ll-campana { grid-area: campana; }
     .sb-ll-resultado { grid-area: resultado; }
-    .sb-ll-oir { grid-area: oir; }
+    .sb-ll-oir { grid-area: oir; flex-direction: row; align-items: center; }
     .sb-panel-cabeza, .sb-panel-cuerpo, .sb-panel-pie { padding-left: 14px; padding-right: 14px; }
     .sb-form-campos { grid-template-columns: 1fr; }
 }

@@ -1,0 +1,66 @@
+/*
+ * Colores, campos y ayudas que comparten las pantallas de Campañas/Blaster (y la IA de VoIP, que usa su diálogo).
+ * Sin scope: también las toma el diálogo, que va en <body>.
+ *
+ * Cada PÁGINA lo importa primero, antes que sus componentes. Vivía dentro de CobranzaCampanas.vue, y desde que cada
+ * página baja solo lo suyo (21-dic) las demás se quedaban sin colores.
+ */
+.cp-raiz {
+    --cp-tinta: #1f2937; --cp-tenue: #5f6774; --cp-borde: #e6e8ec; --cp-borde-campo: #8a919e; --cp-cabecera: #f8f9fb;
+    --cp-superficie: #ffffff; --cp-hover: #f5f7fa; --cp-acento: #246bc0; --cp-acento-texto: #ffffff; --cp-acento-suave: #e8f1fc;
+    --cp-alerta: #b42318; --cp-sombra: 0 1px 2px rgba(16, 24, 40, .05); --cp-barra: #e3e7ee;
+    color: var(--cp-tinta);
+}
+.cp-raiz.cd-dark {
+    --cp-tinta: #e5e7eb; --cp-tenue: #aab1bc; --cp-borde: rgba(255, 255, 255, .1); --cp-borde-campo: rgba(255, 255, 255, .34);
+    --cp-cabecera: rgba(255, 255, 255, .04); --cp-superficie: #2a3042; --cp-hover: rgba(255, 255, 255, .05);
+    --cp-acento: #6ea8f0; --cp-acento-texto: #0f1729; --cp-acento-suave: rgba(57, 135, 229, .18);
+    --cp-alerta: #fda29b; --cp-sombra: none; --cp-barra: rgba(255, 255, 255, .12);
+}
+.cp-raiz ::selection { background: var(--cp-acento-suave); color: var(--cp-tinta); }
+body.cp-sin-scroll { overflow: hidden !important; }
+
+/* Lo que también usa CampanasAudiencia (otro componente: el scope de esta página no le llega). */
+.cp-raiz :is(button, a, input, select, textarea, summary):focus-visible {
+    /* El tema quita el outline con !important: el anillo va con box-shadow. */
+    outline: none; box-shadow: 0 0 0 2px var(--cp-superficie), 0 0 0 4px var(--cp-acento) !important;
+}
+.cp-raiz .cp-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cp-raiz .cp-tenue { color: var(--cp-tenue); font-size: 12.5px; }
+
+/* Campos (propios: los del tema quedan casi invisibles en oscuro) */
+.cp-raiz .cp-campo {
+    display: block; width: 100%; min-height: 36px; padding: 7px 11px; font-size: 13.5px; line-height: 1.4;
+    color: var(--cp-tinta); background: var(--cp-superficie); border: 1px solid var(--cp-borde-campo); border-radius: 8px;
+    transition: border-color .15s, box-shadow .15s;
+}
+.cp-raiz.cd-dark .cp-campo { background-color: rgba(255, 255, 255, .04); color-scheme: dark; }
+.cp-raiz .cp-campo::placeholder { color: var(--cp-tenue); opacity: 1; }
+.cp-raiz .cp-campo:hover:not(:disabled) { border-color: var(--cp-tinta); }
+.cp-raiz .cp-campo:disabled { opacity: .55; }
+.cp-raiz .cp-campo[aria-invalid="true"] { border-color: var(--cp-alerta); }
+/* Flecha propia: con la nativa el texto largo («Nova (mujer, recomendada)») se metía debajo. */
+.cp-raiz select.cp-campo {
+    appearance: none; padding-right: 30px; text-overflow: ellipsis; white-space: nowrap; overflow: hidden;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='%235b6472' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat; background-position: right 10px center; background-size: 12px;
+}
+.cp-raiz.cd-dark select.cp-campo {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='%23aab1bc' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+.cp-raiz textarea.cp-campo { resize: vertical; min-height: 96px; }
+.cp-raiz .cp-campo-grupo { min-width: 0; margin-bottom: 14px; }
+.cp-raiz .cp-campo-grupo:last-child { margin-bottom: 0; }
+.cp-raiz .cp-etiqueta { display: block; margin-bottom: 6px; font-size: 13px; font-weight: 600; color: var(--cp-tinta); }
+.cp-raiz .cp-etiqueta--sin-margen { margin: 0; }
+.cp-raiz .cp-etiqueta i { color: var(--cp-acento); margin-right: 4px; }
+.cp-raiz .cp-opcional { font-weight: 400; color: var(--cp-tenue); }
+.cp-raiz .cp-ayuda { margin: 6px 0 0; font-size: 12.5px; color: var(--cp-tenue); line-height: 1.45; }
+.cp-raiz .cp-ayuda code { font-size: 12.5px; padding: 1px 5px; border-radius: 4px; background: var(--cp-acento-suave); color: var(--cp-acento); }
+.cp-raiz .cp-error { margin: 6px 0 0; font-size: 12.5px; font-weight: 500; color: var(--cp-alerta); }
+.cp-raiz .cp-par { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
+.cp-raiz .cp-par > .cp-campo-grupo:last-child { margin-bottom: 14px; }
+@media (max-width: 767px) {
+    .cp-raiz .cp-campo { min-height: 44px; }
+    .cp-raiz .cp-par { grid-template-columns: 1fr; }
+}

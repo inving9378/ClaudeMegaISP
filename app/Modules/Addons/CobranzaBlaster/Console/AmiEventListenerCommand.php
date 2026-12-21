@@ -129,6 +129,21 @@ class AmiEventListenerCommand extends Command
         }
 
         ProcessCallResultJob::dispatch($abstracto, $uniqueid, $evento);
+        if (self::colgoOcupado($evento)) {
+            ProcessCallResultJob::dispatch('BUSY', $uniqueid, $evento);
+        }
+    }
+
+    /**
+     * ¿Colgó porque el teléfono estaba ocupado? Con Asterisk 22 el OriginateResponse de un ocupado llega con
+     * Reason 0, como cualquier rechazo (comprobado el 21-dic con un proveedor que contesta 486): lo único que lo
+     * dice es la causa 17 del Hangup. Antes salía como «Falló».
+     */
+    public static function colgoOcupado(array $evento): bool
+    {
+        return ($evento['Event'] ?? null) === 'Hangup'
+            && (int) ($evento['Cause'] ?? 0) === 17
+            && ($evento['ChannelStateDesc'] ?? '') !== 'Up';
     }
 
     /**
@@ -138,7 +153,8 @@ class AmiEventListenerCommand extends Command
      * manda siempre al terminar un Originate asíncrono, con su Reason (25-nov). Antes se
      * leía también la causa del Hangup y las dos cosas se pisaban: ocupado y rechazada
      * terminaban como «fallida» sin reintento, y «sin contestar» dependía de cuál llegaba
-     * primero. El Hangup ahora solo queda en la bitácora de la llamada.
+     * primero. El Hangup ahora solo queda en la bitácora de la llamada, salvo el de un ocupado
+     * (colgoOcupado): ese además manda «BUSY».
      *
      * Reason (Asterisk): 0 no se pudo crear el canal, 1 colgaron antes de contestar,
      * 3 timbró y nadie contestó, 4 contestó, 5 ocupado, 8 congestión.

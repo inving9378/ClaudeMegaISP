@@ -106,6 +106,9 @@ Route::middleware(['web', 'auth'])->prefix('cobranza')->group(function () {
         ->name('cobranza.sandbox.probar');
     Route::get('/sandbox/llamadas',            [SandboxController::class, 'llamadas'])
         ->name('cobranza.sandbox.llamadas');
+    Route::get('/sandbox/llamadas/{id}/registro', [SandboxController::class, 'registro'])
+        ->whereNumber('id')
+        ->name('cobranza.sandbox.registro');
 
     // ── Configuración VoIP ────────────────────────────────────────────────────
     Route::get('/voip',                [VoipConfiguracionController::class, 'index'])

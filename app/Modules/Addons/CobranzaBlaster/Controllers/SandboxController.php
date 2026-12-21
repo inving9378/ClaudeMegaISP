@@ -12,6 +12,7 @@ use App\Modules\Addons\CobranzaBlaster\Models\CobranzaSandboxContacto;
 use App\Modules\Addons\CobranzaBlaster\Models\VoipConfiguracion;
 use App\Modules\Addons\CobranzaBlaster\Services\CobranzaTtsService;
 use App\Modules\Addons\CobranzaBlaster\Services\EstadisticasCampanas;
+use App\Modules\Addons\CobranzaBlaster\Services\RegistroLlamada;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -179,7 +180,7 @@ class SandboxController extends Controller
             ->where('l.prueba', true)
             ->orderByDesc('l.id')
             ->limit(min(100, max(10, (int) $request->get('cuantas', 30))))
-            ->get(['l.id', 'l.campana_id', 'l.telefono', 'l.estado', 'l.ami_uniqueid', 'l.monto_vencido', 'l.created_at', 'l.ultimo_intento_at',
+            ->get(['l.id', 'l.campana_id', 'l.telefono', 'l.estado', 'l.ami_uniqueid', 'l.monto_vencido', 'l.created_at', 'l.updated_at', 'l.ultimo_intento_at',
                    'c.nombre as campana', 'c.color', 'c.deleted_at as campana_eliminada', 's.nombre as contacto']);
 
         $ids = $filas->pluck('id')->all();
@@ -187,10 +188,12 @@ class SandboxController extends Controller
             ->orderBy('id')->get(['llamada_id', 'evento', 'payload'])->groupBy('llamada_id') : collect();
         $cdr = $estadisticas->cdrDe($filas->where('estado', 'contestada')->pluck('ami_uniqueid')->filter()->all());
         $puedeEscuchar = $this->puedeEscuchar();
+        // 21-dic: por qué falló, aunque la central sí haya aceptado la orden (el rechazo es del proveedor).
+        $registros = RegistroLlamada::paraLista($filas);
 
         return response()->json([
             'central'  => $estadisticas->centralDisponible(),
-            'llamadas' => $filas->map(function ($f) use ($bitacora, $cdr, $puedeEscuchar) {
+            'llamadas' => $filas->map(function ($f) use ($bitacora, $cdr, $puedeEscuchar, $registros) {
                 $eventos = $bitacora[$f->id] ?? collect();
                 $originate = $eventos->where('evento', 'Originate')->last();
                 $grabacion = $cdr[$f->ami_uniqueid]['grabacion'] ?? null;
@@ -208,7 +211,8 @@ class SandboxController extends Controller
                     'marcada'         => $f->ultimo_intento_at,
                     // 14-dic: solo si la central dijo que no (success false). Sin respuesta (success null) la llamada
                     // pudo salir y se resuelve después: el aviso rojo se quedaba aunque terminara «Contestó».
-                    'error'           => $originate && ($originate->payload['success'] ?? null) === false ? ($originate->payload['error'] ?? 'La central no aceptó la llamada.') : null,
+                    'error'           => $originate && ($originate->payload['success'] ?? null) === false ? ($originate->payload['error'] ?? 'La central no aceptó la llamada.') : ($registros[$f->id]['motivo'] ?? null),
+                    'registro_pendiente' => $registros[$f->id]['pendiente'] ?? false,
                     'marco_1'         => $eventos->contains('evento', 'DTMF'),
                     'segundos'        => $cdr[$f->ami_uniqueid]['segundos'] ?? null,
                     'tiene_grabacion' => $grabacion !== null,
@@ -216,6 +220,16 @@ class SandboxController extends Controller
                 ];
             })->values(),
         ]);
+    }
+
+    /** «Ver registro» (21-dic): el motivo, la conversación con el proveedor y los logs de una llamada de prueba. */
+    public function registro(int $id, RegistroLlamada $registro): JsonResponse
+    {
+        $this->permiso();
+        // Solo las de prueba: las de las campañas son de clientes.
+        $llamada = CobranzaLlamada::where('prueba', true)->findOrFail($id);
+
+        return response()->json(['registro' => $registro->ver($llamada)]);
     }
 
     // ── Apoyo ───────────────────────────────────────────────────────────────
