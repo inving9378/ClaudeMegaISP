@@ -28,7 +28,7 @@
 
             <div v-if="!promociones.length" class="pcp-vacio text-grey-7">
                 <q-icon name="campaign" size="40px" color="grey-5" />
-                <div class="q-mt-sm">Todavía no hay promociones. Los clientes ven la app sin aviso ni carrusel.</div>
+                <div class="q-mt-sm">Todavía no hay promociones. Los clientes ven la app sin aviso ni banner.</div>
             </div>
 
             <div v-else class="pcp-grid">
@@ -46,6 +46,9 @@
                         <div class="text-subtitle1 text-weight-bold q-mt-xs">{{ p.titulo }}</div>
                         <div v-if="p.texto" class="text-body2 text-grey-8">{{ p.texto }}</div>
                         <div class="text-caption text-grey-7 q-mt-xs">{{ vigencia(p) }}</div>
+                        <div class="text-caption q-mt-xs pcp-audiencia" :class="p.general ? 'text-grey-7' : 'text-primary'">
+                            <q-icon :name="p.general ? 'groups' : 'filter_alt'" size="14px" /> {{ audiencia(p) }}
+                        </div>
                         <div v-if="p.enlace" class="text-caption text-grey-7 pcp-enlace">
                             <q-icon name="link" size="14px" /> {{ p.enlace }}
                         </div>
@@ -89,6 +92,17 @@
                         <q-input v-model.number="form.orden" type="number" label="Orden" outlined dense min="0" max="999"
                                  hint="Menor sale primero" />
                     </div>
+                    <div class="text-subtitle2 q-mt-sm">¿A quién le sale?</div>
+                    <div class="text-caption text-grey-7">Deja una lista vacía para que sea para todos. Si llenas varias, el cliente tiene que cumplir todas.</div>
+                    <q-select v-model="form.segmentos" :options="opciones('segmentos')" label="Segmento" outlined dense multiple
+                              emit-value map-options use-chips clearable hint="Vacío = todos los segmentos" />
+                    <q-select v-model="form.estados_pago" :options="opciones('estados_pago')" label="Estado de pago" outlined dense multiple
+                              emit-value map-options use-chips clearable hint="Vacío = al corriente, con adeudo y bloqueados" />
+                    <q-select v-model="form.servicios" :options="opciones('servicios')" label="Tipo de servicio" outlined dense multiple
+                              emit-value map-options use-chips clearable hint="Vacío = tenga lo que tenga contratado" />
+                    <div class="text-caption" :class="esGeneral(form) ? 'text-grey-7' : 'text-primary'">
+                        <q-icon :name="esGeneral(form) ? 'groups' : 'filter_alt'" size="14px" /> {{ audiencia(form) }}
+                    </div>
                     <q-toggle v-model="form.al_abrir" label="Mostrarla como aviso al abrir la app" />
                     <q-toggle v-model="form.activa" label="Activa" />
                 </q-card-section>
@@ -116,7 +130,13 @@
 <script>
 const BASE = '/configuracion/portal-cliente/promociones';
 
-const vacio = () => ({ id: null, titulo: '', texto: '', enlace: '', desde: '', hasta: '', orden: 0, al_abrir: false, activa: true });
+const vacio = () => ({
+    id: null, titulo: '', texto: '', enlace: '', desde: '', hasta: '', orden: 0, al_abrir: false, activa: true,
+    segmentos: [], estados_pago: [], servicios: [],
+});
+
+// Listas de audiencia (19-dic-2026): vacía = para todos.
+const AUDIENCIAS = ['segmentos', 'estados_pago', 'servicios'];
 
 export default {
     name: 'PortalClientePromociones',
@@ -127,6 +147,7 @@ export default {
             promociones: [],
             puedeEditar: false,
             minimo: [900, 300],
+            audiencias: { segmentos: [], estados_pago: [], servicios: [] },
             dialogo: false,
             form: vacio(),
             archivo: null,
@@ -147,6 +168,7 @@ export default {
                 this.promociones = data.promociones;
                 this.puedeEditar = data.puede_editar;
                 this.minimo = data.imagen.minimo;
+                if (data.audiencias) this.audiencias = data.audiencias;
             } catch (e) {
                 this.errorCarga = (e.response && e.response.status === 403)
                     ? 'No tienes permiso para ver las promociones de la app.'
@@ -169,9 +191,25 @@ export default {
             if (p.hasta) return `Hasta el ${f(p.hasta)}`;
             return 'Sin fechas: se ve mientras esté activa';
         },
+        opciones(lista) {
+            return (this.audiencias[lista] || []).map((o) => ({ label: o.nombre, value: o.codigo }));
+        },
+        esGeneral(p) {
+            return AUDIENCIAS.every((lista) => !(p[lista] || []).length);
+        },
+        audiencia(p) {
+            if (this.esGeneral(p)) return 'Para todos los clientes';
+            const nombres = (lista) => (p[lista] || [])
+                .map((c) => ((this.audiencias[lista] || []).find((o) => o.codigo === c) || { nombre: c }).nombre)
+                .join(' o ');
+            return 'Solo para: ' + AUDIENCIAS.filter((l) => (p[l] || []).length).map(nombres).join(' · ');
+        },
         abrir(p) {
             this.form = p
-                ? { id: p.id, titulo: p.titulo, texto: p.texto || '', enlace: p.enlace || '', desde: p.desde || '', hasta: p.hasta || '', orden: p.orden, al_abrir: p.al_abrir, activa: p.activa }
+                ? {
+                    id: p.id, titulo: p.titulo, texto: p.texto || '', enlace: p.enlace || '', desde: p.desde || '', hasta: p.hasta || '', orden: p.orden, al_abrir: p.al_abrir, activa: p.activa,
+                    segmentos: [...(p.segmentos || [])], estados_pago: [...(p.estados_pago || [])], servicios: [...(p.servicios || [])],
+                }
                 : vacio();
             this.archivo = null;
             this.vistaPrevia = p ? p.imagen_url : null;
@@ -191,6 +229,8 @@ export default {
             datos.append('orden', Number.isFinite(campos.orden) ? campos.orden : 0);
             datos.append('al_abrir', campos.al_abrir ? 1 : 0);
             datos.append('activa', campos.activa ? 1 : 0);
+            // Se mandan siempre: si no, al prender o apagar una promoción se perdería a quién va.
+            AUDIENCIAS.forEach((lista) => (campos[lista] || []).forEach((v) => datos.append(`${lista}[]`, v)));
             if (archivo) datos.append('archivo', archivo);
             return datos;
         },

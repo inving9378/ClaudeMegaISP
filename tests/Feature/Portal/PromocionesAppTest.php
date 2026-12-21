@@ -113,6 +113,25 @@ class PromocionesAppTest extends PortalTestCase
         $this->get("/portal/app/promociones/imagen/{$logo}")->assertNotFound();
     }
 
+    public function test_guarda_a_quien_va_y_cada_lista_vacia_es_para_todos(): void
+    {
+        $u = $this->usuario(['ver', 'editar']);
+
+        $this->alta($u, ['titulo' => 'Mala', 'segmentos' => ['NO-EXISTE']])->assertStatus(422)->assertJsonValidationErrors('segmentos.0');
+        $id = $this->alta($u, ['titulo' => 'Para PyME', 'segmentos' => ['PYME'], 'estados_pago' => ['con_adeudo']])
+            ->assertOk()
+            ->assertJsonPath('promocion.segmentos', ['PYME'])
+            ->assertJsonPath('promocion.estados_pago', ['con_adeudo'])
+            ->assertJsonPath('promocion.general', false)
+            ->json('promocion.id');
+        // Lista vacía se guarda NULL: así la buscan las pantallas sin sesión (solo generales).
+        $this->assertNull(DB::table('portal_app_promociones')->where('id', $id)->value('servicios'));
+        $this->alta($u, ['titulo' => 'General'])->assertOk()->assertJsonPath('promocion.general', true);
+
+        $this->actingAs($u)->getJson(self::BASE . '/lista')->assertOk()
+            ->assertJsonStructure(['audiencias' => ['segmentos', 'estados_pago', 'servicios']]);
+    }
+
     public function test_cambiar_la_imagen_borra_la_anterior_y_borrar_quita_todo(): void
     {
         $u = $this->usuario(['ver', 'editar']);

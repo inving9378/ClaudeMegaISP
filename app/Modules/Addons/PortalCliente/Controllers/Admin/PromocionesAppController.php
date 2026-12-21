@@ -6,10 +6,12 @@ use App\Http\Controllers\Controller;
 use App\Modules\Addons\PortalCliente\Models\AparienciaImagen;
 use App\Modules\Addons\PortalCliente\Models\AppPromocion;
 use App\Modules\Addons\PortalCliente\Services\AparienciaImagenService;
+use App\Modules\Addons\PortalCliente\Services\AudienciaCliente;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 
 /**
  * Configuración → Portal Cliente → Promociones de la app (25-nov-2026, plática Irving–David). Lo que se guarda aquí
@@ -37,6 +39,8 @@ class PromocionesAppController extends Controller
             'promociones' => AppPromocion::with('imagen')->orderBy('orden')->orderByDesc('id')->get()
                 ->map(fn (AppPromocion $p) => $this->fila($p)),
             'puede_editar' => (bool) $request->user()->can('portal-cliente.promociones.editar'),
+            // A quién puede ir cada promoción (19-dic-2026); sin elegir nada en una lista, va para todos.
+            'audiencias'   => app(AudienciaCliente::class)->catalogo(),
             'imagen' => [
                 'minimo' => [900, 300],
                 'peso_maximo_kb' => (int) config('portalcliente.apariencia.peso_maximo_kb', 10240),
@@ -60,11 +64,20 @@ class PromocionesAppController extends Controller
             'al_abrir' => ['boolean'],
             'activa'   => ['boolean'],
             'orden'    => ['nullable', 'integer', 'min:0', 'max:999'],
+            'segmentos'      => ['nullable', 'array'],
+            'segmentos.*'    => ['string', Rule::in(array_keys(app(AudienciaCliente::class)->segmentos()))],
+            'estados_pago'   => ['nullable', 'array'],
+            'estados_pago.*' => ['string', Rule::in(array_keys(AudienciaCliente::ESTADOS_PAGO))],
+            'servicios'      => ['nullable', 'array'],
+            'servicios.*'    => ['string', Rule::in(array_keys(AudienciaCliente::SERVICIOS))],
             'archivo'  => [$promocion ? 'nullable' : 'required', 'file', 'max:' . (int) config('portalcliente.apariencia.peso_maximo_kb', 10240)],
         ], [
             'archivo.required'     => 'Sube la imagen de la promoción.',
             'archivo.max'          => 'La imagen pesa demasiado: el máximo es :max KB.',
             'hasta.after_or_equal' => 'La fecha de fin no puede ser antes de la de inicio.',
+            'segmentos.*.in'       => 'Ese segmento no existe.',
+            'estados_pago.*.in'    => 'Ese estado de pago no existe.',
+            'servicios.*.in'       => 'Ese tipo de servicio no existe.',
         ]);
 
         $usuario = $request->user()->id;
@@ -78,6 +91,10 @@ class PromocionesAppController extends Controller
                 'al_abrir' => (bool) ($datos['al_abrir'] ?? false),
                 'activa'   => (bool) ($datos['activa'] ?? true),
                 'orden'    => (int) ($datos['orden'] ?? 0),
+                // Lista vacía = para todos, y se guarda NULL: así las generales se buscan con whereNull.
+                'segmentos'    => self::soloElegidos($datos['segmentos'] ?? null),
+                'estados_pago' => self::soloElegidos($datos['estados_pago'] ?? null),
+                'servicios'    => self::soloElegidos($datos['servicios'] ?? null),
             ];
             $anterior = null;
             if ($request->hasFile('archivo')) {
@@ -147,8 +164,20 @@ class PromocionesAppController extends Controller
             'activa'     => $p->activa,
             'orden'      => $p->orden,
             'vigente'    => $p->vigente(),
+            'segmentos'    => $p->segmentos ?? [],
+            'estados_pago' => $p->estados_pago ?? [],
+            'servicios'    => $p->servicios ?? [],
+            'general'      => $p->esGeneral(),
             'imagen_url' => $p->imagen ? route('admin.portal-cliente.promociones.imagen', $p->imagen->uuid) : null,
         ];
+    }
+
+    /** @return array<int, string>|null */
+    private static function soloElegidos(?array $valores): ?array
+    {
+        $limpia = array_values(array_unique(array_filter(array_map('strval', $valores ?? []))));
+
+        return $limpia === [] ? null : $limpia;
     }
 
     private function exigir(string $accion): void

@@ -3,6 +3,7 @@
 use App\Modules\Addons\PortalCliente\Controllers\Admin\AparienciaController;
 use App\Modules\Addons\PortalCliente\Controllers\Admin\PromocionesAppController;
 use App\Modules\Addons\PortalCliente\Controllers\AparienciaImagenController;
+use App\Modules\Addons\PortalCliente\Controllers\AppClienteController;
 use App\Modules\Addons\PortalCliente\Controllers\AppPromocionesController;
 use App\Modules\Addons\PortalCliente\Controllers\AuthController;
 use App\Modules\Addons\PortalCliente\Controllers\PasswordOtpController;
@@ -95,6 +96,10 @@ $portalRoutes = function () {
         ->middleware('throttle:60,1,portal-app-promociones')->name('app.promociones');
     Route::get('/app/promociones/imagen/{uuid}', [AppPromocionesController::class, 'imagen'])
         ->name('app.promociones.imagen');
+
+    // App 2.0 (19-dic-2026): enlace de un solo uso que abre el portal ya con sesión (pagar, documentos, soporte).
+    Route::get('/app/entrar/{codigo}', [AppClienteController::class, 'entrarConEnlace'])
+        ->middleware('throttle:30,1,portal-app-enlace')->name('app.entrar');
 
     // ── Rutas protegidas (guard cliente) ──────────────────────────────────
     Route::middleware(['auth.portal'])->group(function () {
@@ -376,6 +381,23 @@ Route::middleware(['web', 'auth'])
                 ->whereNumber('promocion')->name('eliminar');
         });
     });
+
+// ── App de clientes «Mi Meganet» 2.0 (19-dic-2026): pantallas propias ──────────────────────────────────────────────
+// API con llave propia (portal_app_llaves, middleware auth.portal.app), sin sesión web ni CSRF. Contrato en
+// docs/portal-cliente/app-clientes-api.md. El límite general del grupo `api` (60 por minuto) aplica a todas.
+Route::prefix('portal/api/app')->name('portal.app.api.')->middleware(['api'])->group(function () {
+    Route::post('/entrar', [AppClienteController::class, 'entrar'])->middleware('throttle:20,1,portal-app-entrar')->name('entrar');
+
+    Route::middleware('auth.portal.app')->group(function () {
+        Route::post('/salir', [AppClienteController::class, 'salir'])->name('salir');
+        Route::get('/inicio', [AppClienteController::class, 'inicio'])->name('inicio');
+        Route::get('/promociones', [AppClienteController::class, 'promociones'])->name('promociones');
+        Route::get('/plan', [AppClienteController::class, 'plan'])->name('plan');
+        Route::get('/facturas', [AppClienteController::class, 'facturas'])->name('facturas');
+        Route::get('/facturas/{id}', [AppClienteController::class, 'facturaDetalle'])->whereNumber('id')->name('facturas.ver');
+        Route::post('/portal', [AppClienteController::class, 'enlacePortal'])->middleware('throttle:20,1,portal-app-portal')->name('portal');
+    });
+});
 
 // Aviso de privacidad para clientes (25-nov-2026): lo pide Google Play para la app «Mi Meganet», con la sección para
 // pedir que se borre la cuenta (#eliminar-cuenta). Público, sin sesión, como /legal/privacidad-talento.

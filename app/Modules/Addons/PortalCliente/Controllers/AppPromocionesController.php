@@ -10,27 +10,21 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 
 /**
- * Lo que lee la app de clientes al abrir (25-nov-2026): las promociones vigentes y sus imágenes. Público, sin sesión:
- * son promociones para cualquiera y no llevan datos de clientes. Una imagen solo se sirve mientras su promoción esté
+ * Lo que lee la app de clientes al abrir (25-nov-2026): las promociones vigentes y generales, y sus imágenes. Público,
+ * sin sesión: son promociones para cualquiera y no llevan datos de clientes. Una imagen solo se sirve mientras su promoción esté
  * vigente.
  */
 class AppPromocionesController extends Controller
 {
     public function lista(Request $request): JsonResponse
     {
-        $base = rtrim($request->url(), '/');
-
+        // Sin sesión solo salen las generales (19-dic-2026): las de un segmento, estado de pago o servicio las recibe
+        // la app 2.0 por /portal/api/app con la sesión del cliente.
         return response()->json([
             'promociones' => AppPromocion::vigentes()->with('imagen')->get()
-                ->filter(fn (AppPromocion $p) => $p->imagen !== null)
-                ->map(fn (AppPromocion $p) => [
-                    'id'         => $p->id,
-                    'titulo'     => $p->titulo,
-                    'texto'      => $p->texto,
-                    'enlace'     => $p->enlace,
-                    'al_abrir'   => $p->al_abrir,
-                    'imagen_url' => "{$base}/imagen/{$p->imagen->uuid}",
-                ])->values(),
+                ->filter(fn (AppPromocion $p) => $p->imagen !== null && $p->esGeneral())
+                ->map(fn (AppPromocion $p) => collect($p->paraApp())->except('general')->all())
+                ->values(),
         ])->header('Cache-Control', 'public, max-age=300');
     }
 

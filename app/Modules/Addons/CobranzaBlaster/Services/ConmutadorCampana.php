@@ -393,8 +393,14 @@ class ConmutadorCampana
             }
             $hoy = now()->toDateString();
 
-            return DB::table('portal_app_promociones')
-                ->where('activa', true)
+            $q = DB::table('portal_app_promociones')->where('activa', true);
+            // Quien llama no está identificado: solo las promociones generales, no las de un segmento,
+            // estado de pago o servicio (audiencia de la app de clientes 2.0, 19-dic-2026).
+            if (Schema::hasColumn('portal_app_promociones', 'segmentos')) {
+                $q->whereNull('segmentos')->whereNull('estados_pago')->whereNull('servicios');
+            }
+
+            return $q
                 ->where(fn ($q) => $q->whereNull('desde')->orWhere('desde', '<=', $hoy))
                 ->where(fn ($q) => $q->whereNull('hasta')->orWhere('hasta', '>=', $hoy))
                 ->orderBy('orden')->orderByDesc('id')

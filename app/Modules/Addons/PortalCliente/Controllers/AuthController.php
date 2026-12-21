@@ -5,6 +5,7 @@ namespace App\Modules\Addons\PortalCliente\Controllers;
 use App\Http\Controllers\Controller;
 use App\Modules\Addons\PortalCliente\Controllers\Concerns\PortalAccountRateLimiting;
 use App\Modules\Addons\PortalCliente\Models\PortalClient;
+use App\Modules\Addons\PortalCliente\Services\CredencialesPortal;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
@@ -40,7 +41,7 @@ class AuthController extends Controller
         return view('addon-portal-cliente::auth.login');
     }
 
-    public function login(Request $request)
+    public function login(Request $request, CredencialesPortal $credenciales)
     {
         $data = $request->validate([
             'identificador' => 'required|string',
@@ -57,18 +58,8 @@ class AuthController extends Controller
 
         $input = trim($data['identificador']);
 
-        // Identificador: email, o Usuario WEB (columna `user`) / número de cliente (`client_id`).
-        // Tolera el padding inconsistente de la ficha ("004981" vs "4981").
-        $cmi = null;
-        if (str_contains($input, '@')) {
-            $cmi = PortalClient::where('email', $input)->first();
-        } else {
-            $norm = ltrim($input, '0');                 // "004981" -> "4981"
-            $cmi = PortalClient::where('user', $input)
-                ->orWhere('user', $norm)
-                ->orWhere('client_id', (int) $norm)
-                ->first();
-        }
+        // Identificador: email, Usuario WEB o número de cliente; la misma regla que la app (CredencialesPortal).
+        $cmi = $credenciales->cuenta($input);
 
         // #256: limitador POR CUENTA además del de IP — frena brute force distribuido (IPs
         // rotativas) contra un mismo identificador. Keyed por el id resuelto de la cuenta
@@ -82,23 +73,8 @@ class AuthController extends Controller
             ]);
         }
 
-        // Credencial = "Contraseña WEB" (columna `password`, texto plano).
-        // hash_equals evita timing attacks aunque la comparación sea en claro.
-        // #1155: login híbrido. La columna legacy manda mientras exista: la ficha del admin y el perfil
-        // del portal la cambian sin tocar el hash, y una contraseña anterior no debe seguir entrando.
-        // El hash solo decide si no hay legacy; si la legacy coincide, se (re)hashea tras el login.
-        $passwordOk = false;
-        $needsRehash = false;
-        if ($cmi) {
-            $contrasena = (string) $data['contrasena'];
-            if (filled($cmi->password)) {
-                $passwordOk = hash_equals((string) $cmi->password, $contrasena);
-                $needsRehash = $passwordOk
-                    && ! (filled($cmi->web_password_hash) && Hash::check($contrasena, $cmi->web_password_hash));
-            } elseif (filled($cmi->web_password_hash)) {
-                $passwordOk = Hash::check($contrasena, $cmi->web_password_hash);
-            }
-        }
+        // Credencial = "Contraseña WEB" (texto plano) con el hash de #1155: CredencialesPortal::verificar.
+        [$passwordOk, $needsRehash] = $credenciales->verificar($cmi, (string) $data['contrasena']);
 
         if (! $passwordOk) {
             RateLimiter::hit($key, 60);
@@ -112,17 +88,7 @@ class AuthController extends Controller
         RateLimiter::clear($accountKey);
         Auth::guard('cliente')->login($cmi);
 
-        $cmi->update(['portal_last_login_at' => now()]);
-        if ($needsRehash) {
-            // El deploy no entra en mantenimiento: mientras corre la migración la columna aún no existe,
-            // y eso no debe tumbar un login que ya fue correcto.
-            try {
-                $cmi->web_password_hash = Hash::make((string) $data['contrasena']);
-                $cmi->save();
-            } catch (\Throwable $e) {
-                Log::warning('Portal: no se pudo guardar web_password_hash', ['client_id' => $cmi->client_id, 'error' => $e->getMessage()]);
-            }
-        }
+        $credenciales->alEntrar($cmi, (string) $data['contrasena'], $needsRehash);
 
         return redirect()->route('portal.dashboard');
     }
