@@ -9,6 +9,7 @@ use App\Modules\Addons\CobranzaBlaster\Models\VoipConfiguracion;
 use App\Modules\Addons\CobranzaBlaster\Services\AmiConnectionService;
 use App\Modules\Addons\CobranzaBlaster\Services\CobranzaTtsService;
 use App\Modules\Addons\CobranzaBlaster\Services\ConmutadorCampana;
+use App\Modules\Addons\CobranzaBlaster\Services\RegistroLlamada;
 use App\Modules\Core\Voice\HistorialSip;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -118,16 +119,21 @@ class ProbarCampanaJob implements ShouldQueue
             return;
         }
 
-        // 21-dic: la conversación con el proveedor se graba sola en cada prueba (GuardarRegistroPruebaJob la guarda
-        // al terminar): es donde se ve por qué rechazó una llamada. Si la central no deja, se llama igual.
-        // El que guarda se pone en la fila antes de marcar: si esto se corta a medio lote, igual guarda y apaga.
+        // 21-dic: la conversación con el proveedor se graba sola en cada prueba y se guarda al terminar cada llamada
+        // (RegistroLlamada::guardarPendientes): es donde se ve por qué rechazó una llamada. Si la central no deja,
+        // se llama igual. La prueba se anota antes de marcar: si esto se corta a medio lote, igual guarda y apaga.
         $quien = 'sandbox-' . $llamadas->first()->id;
         $grabo = rescue(function () use ($quien) {
-            app(HistorialSip::class)->usar($quien, GuardarRegistroPruebaJob::SEGUNDOS_MAXIMO + 60);
+            app(HistorialSip::class)->usar($quien, RegistroLlamada::SEGUNDOS_GRABANDO);
 
             return true;
         }, false, false);
-        GuardarRegistroPruebaJob::dispatch($llamadas->pluck('id')->all(), $quien, time(), $grabo);
+        rescue(fn () => RegistroLlamada::esperar($llamadas->pluck('id')->all(), $quien, time(), $grabo));
+        // Con worker, guarda en cuanto terminen aunque nadie vea la pantalla. Con la cola «sync» correría aquí, antes de
+        // marcar: no guardaría nada de esta prueba y un error de una anterior detendría esta. Ahí guardan la pantalla y el cron.
+        if (! app('queue')->connection() instanceof \Illuminate\Queue\SyncQueue) {
+            rescue(fn () => GuardarRegistroPruebaJob::dispatch(time()));
+        }
 
         foreach ($llamadas as $llamada) {
             $contacto = $llamada->sandboxContacto;

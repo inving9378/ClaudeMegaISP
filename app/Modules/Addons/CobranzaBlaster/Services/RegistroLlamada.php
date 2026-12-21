@@ -7,6 +7,7 @@ use App\Modules\Addons\CobranzaBlaster\Models\CobranzaLlamadaRegistro;
 use App\Modules\Addons\CobranzaBlaster\Models\VoipConfiguracion;
 use App\Modules\Addons\VoIP\Services\LogAsterisk;
 use App\Modules\Core\Voice\HistorialSip;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -18,7 +19,7 @@ use Illuminate\Support\Facades\DB;
  *  - lo que anotó el sistema (log de Laravel) de Campañas en ese rato;
  *  - los eventos de la llamada (su bitácora).
  *
- * Se guarda al terminar la llamada (GuardarRegistroPruebaJob). De una que no lo tiene guardado (las de antes,
+ * Se guarda al terminar la llamada (guardarPendientes). De una que no lo tiene guardado (las de antes,
  * o una en curso) se arma en el momento con lo que todavía esté en los logs, sin la conversación.
  *
  * Los teléfonos que no son el de la prueba salen tapados: en ese rato puede haber llamadas de clientes.
@@ -37,6 +38,21 @@ class RegistroLlamada
 
     /** Cuánto se espera a que el registro de una que acaba de terminar se guarde (la cola puede ir atrasada). */
     private const SEGUNDOS_PARA_GUARDAR = 90;
+
+    /** Hasta cuándo se espera a que termine una llamada de la prueba: una contestada puede durar mucho. */
+    public const SEGUNDOS_MAXIMO = 240;
+
+    /**
+     * Cuánto se graba para una prueba (HistorialSip::usar). Más que SEGUNDOS_MAXIMO, con margen para el cron: si se le
+     * vence antes de guardarse, la siguiente prueba vacía el historial y su conversación se pierde.
+     */
+    public const SEGUNDOS_GRABANDO = self::SEGUNDOS_MAXIMO + 300;
+
+    /** Tope de cada comando a la central cuando guarda la pantalla: si no contesta, se reintenta después. */
+    private const ESPERA_PANTALLA = 2.0;
+
+    /** Las pruebas cuyo registro falta guardar: [quien => ['ids' => [...], 'desde' => hora unix, 'grabo' => bool]]. */
+    private const PENDIENTES = 'cobranza.sandbox.registros_pendientes';
 
     public function __construct(private HistorialSip $historial, private ?string $carpetaLogs = null, private ?string $logAsterisk = null)
     {
@@ -62,22 +78,147 @@ class RegistroLlamada
      * @param  int  $desde  hora unix de la primera llamada de la prueba
      * @param  int  $posicion  cuál de las llamadas de la prueba a ese mismo número (HistorialSip::conversacion)
      */
-    public function guardar(CobranzaLlamada $l, bool $grabo, int $desde, int $posicion = 0): void
+    /**
+     * ProbarCampanaJob, antes de marcar: el registro de estas llamadas se guarda cuando terminen.
+     *
+     * 21-dic: antes lo esperaba un trabajo en la cola. En producción la cola es «sync» (docs/config-critica-produccion.md):
+     * el trabajo corría en el acto, antes de marcar, no encontraba nada terminado y no volvía, así que ninguna llamada
+     * guardaba su conversación. Ahora la prueba se anota aquí y guarda quien llegue primero: la pantalla del Sandbox
+     * (pregunta cada 4 s mientras falta alguno), el cron de cada minuto o, con un worker, GuardarRegistroPruebaJob.
+     *
+     * @param  int[]  $ids  las de la prueba, en el orden en que se marcan
+     * @param  string  $quien  con qué nombre se apuntó en el historial SIP
+     * @param  bool  $grabo  la central confirmó que está grabando
+     */
+    public static function esperar(array $ids, string $quien, int $desde, bool $grabo): void
     {
+        Cache::lock(self::PENDIENTES . '.candado', 10)->block(5, function () use ($ids, $quien, $desde, $grabo) {
+            Cache::put(self::PENDIENTES, [$quien => ['ids' => array_values($ids), 'desde' => $desde, 'grabo' => $grabo]] + self::pendientes(), now()->addDay());
+        });
+    }
+
+    /**
+     * Guarda el registro de las llamadas de prueba que ya terminaron y, cuando una prueba ya no tiene ninguna por
+     * guardar, deja de grabar para ella. Si otro lo está haciendo en ese momento, no espera.
+     *
+     * @param  float|null  $segundos  tope para la pantalla, que pregunta cada 4 s y no se queda esperando a la central
+     *                                (12-dic): pasado el tope no empieza otra llamada y lo demás queda para la siguiente
+     * @return bool si quedó alguna por guardar
+     */
+    public function guardarPendientes(?float $segundos = null): bool
+    {
+        $hasta = $segundos === null ? null : microtime(true) + $segundos;
+        if (self::pendientes() === []) {
+            return false;
+        }
+        $candado = Cache::lock(self::PENDIENTES . '.guardando', 120);
+        if (! $candado->get()) {
+            return true;
+        }
+        try {
+            // De la más vieja a la más nueva: al terminar una, se vacía el historial si nadie más lo usa.
+            $pendientes = self::pendientes();
+            uasort($pendientes, fn ($a, $b) => ($a['desde'] ?? 0) <=> ($b['desde'] ?? 0));
+            foreach ($pendientes as $quien => $prueba) {
+                try {
+                    $falta = $this->guardarPrueba($prueba, $hasta);
+                } catch (\Throwable $e) {
+                    // Una que falla no detiene a las demás; si sigue fallando, se deja de intentar.
+                    report($e);
+                    $falta = now()->timestamp < (int) ($prueba['desde'] ?? 0) + self::SEGUNDOS_GRABANDO;
+                }
+                if ($falta) {
+                    continue;
+                }
+                Cache::lock(self::PENDIENTES . '.candado', 10)->block(5, function () use ($quien) {
+                    $quedan = self::pendientes();
+                    unset($quedan[$quien]);
+                    $quedan === [] ? Cache::forget(self::PENDIENTES) : Cache::put(self::PENDIENTES, $quedan, now()->addDay());
+                });
+                // Ya está guardado: se vacía de la memoria de Asterisk. Si no se puede, lo apaga el cron.
+                rescue(fn () => $this->historial->soltar((string) $quien, vaciar: true), report: false);
+            }
+        } finally {
+            $candado->release();
+        }
+
+        return self::pendientes() !== [];
+    }
+
+    /** @return bool si falta alguna de la prueba por terminar o por guardar */
+    private function guardarPrueba(array $prueba, ?float $hasta): bool
+    {
+        $ids = (array) ($prueba['ids'] ?? []);
+        $desde = (int) ($prueba['desde'] ?? 0);
+        $todas = CobranzaLlamada::whereIn('id', $ids)->where('prueba', true)->orderBy('id')->get();
+        $listas = CobranzaLlamadaRegistro::whereIn('llamada_id', $ids)->pluck('llamada_id')->flip();
+        $seAcabo = now()->timestamp >= $desde + self::SEGUNDOS_MAXIMO;
+
+        $alMismo = [];   // cuántas de la prueba van ya a ese número: su lugar en el historial, terminen cuando terminen
+        $esperan = false;
+        foreach ($todas as $llamada) {
+            $lugar = $alMismo[$llamada->telefono] ?? 0;
+            if ($llamada->ami_uniqueid !== null) {
+                $alMismo[$llamada->telefono] = $lugar + 1;
+            }
+            if ($listas->has($llamada->id)) {
+                continue;
+            }
+            if ($hasta !== null && microtime(true) > $hasta) {
+                $esperan = true;
+            } elseif ($seAcabo || self::termino($llamada)) {
+                // Si la central no enseñó la conversación, se vuelve a pedir; al plazo se guarda lo que haya.
+                $esperan = ! $this->guardar($llamada, (bool) ($prueba['grabo'] ?? false), $desde, $lugar, definitivo: $seAcabo,
+                    espera: $hasta === null ? null : self::ESPERA_PANTALLA) || $esperan;
+            } else {
+                $esperan = true;
+            }
+        }
+
+        return $esperan;
+    }
+
+    /** @return array<string, array{ids: int[], desde: int, grabo: bool}> */
+    private static function pendientes(): array
+    {
+        return (array) Cache::get(self::PENDIENTES, []);
+    }
+
+    /**
+     * @param  bool  $definitivo  sin él, si la central no enseña la conversación no se guarda nada (para reintentar)
+     * @param  float|null  $espera  tope de cada comando a la central
+     * @return bool si quedó guardado (o ya lo estaba: el primero que se guarda no se pisa)
+     */
+    public function guardar(CobranzaLlamada $l, bool $grabo, int $desde, int $posicion = 0, bool $definitivo = true, ?float $espera = null): bool
+    {
+        if (CobranzaLlamadaRegistro::where('llamada_id', $l->id)->exists()) {
+            return true;
+        }
         $sip = null;   // null: no se sabe; []: no salió nada
         if ($l->ami_uniqueid === null) {
             $sip = [];   // no se llegó a marcar
         } elseif ($grabo) {
             // Sin central se guarda lo demás, y la pantalla dice que no se pudo leer.
-            $sip = rescue(fn () => $this->historial->conversacion((string) $l->telefono, $desde, $posicion), null, false);
+            $leer = fn () => $this->historial->conversacion((string) $l->telefono, $desde, $posicion);
+            $sip = rescue(fn () => $espera === null ? $leer() : $this->historial->conEspera($espera, $leer), null, false);
+            if ($sip === null && ! $definitivo) {
+                return false;
+            }
         }
         $motivo = $this->motivo($l, $sip);
 
-        CobranzaLlamadaRegistro::updateOrCreate(['llamada_id' => $l->id], [
-            'motivo' => $motivo !== null ? mb_substr($motivo, 0, 500) : null,
-            'datos'  => self::limpio(['linea' => self::linea(), 'sip' => $sip] + $this->logs($l)),
-        ]);
+        try {
+            CobranzaLlamadaRegistro::create([
+                'llamada_id' => $l->id,
+                'motivo'     => $motivo !== null ? mb_substr($motivo, 0, 500) : null,
+                'datos'      => self::limpio(['linea' => self::linea(), 'sip' => $sip] + $this->logs($l)),
+            ]);
+        } catch (\Illuminate\Database\UniqueConstraintViolationException) {
+            // Otro lo guardó mientras: se queda el suyo, que pudo leer el historial antes de que se vaciara.
+        }
         CobranzaLlamadaRegistro::where('created_at', '<', now()->subDays(self::DIAS_GUARDADOS))->delete();
+
+        return true;
     }
 
     /** Lo que enseña «Ver registro», guardado o armado en el momento. */

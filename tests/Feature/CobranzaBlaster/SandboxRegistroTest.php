@@ -31,6 +31,8 @@ class SandboxRegistroTest extends TestCase
 
     private const TEL = '0000000201';
 
+    private const PENDIENTES = 'cobranza.sandbox.registros_pendientes';
+
     private string $carpeta;
 
     protected function setUp(): void
@@ -39,6 +41,7 @@ class SandboxRegistroTest extends TestCase
         $this->prepararCampanas();
         Cache::forget('asterisk.historial_sip.usos');
         Cache::forget('voip.diagnostico.sip_desde');
+        Cache::forget(self::PENDIENTES);
         Permission::findOrCreate('cobranza.manage', 'web');
         $this->app->make(PermissionRegistrar::class)->forgetCachedPermissions();
         $this->carpeta = sys_get_temp_dir() . '/registro-' . bin2hex(random_bytes(4));
@@ -59,24 +62,31 @@ class SandboxRegistroTest extends TestCase
         return $this->llamada($this->campana(), null, $tel, $cambios + ['prueba' => 1]);
     }
 
-    /** Lanza la prueba con la cola en espera y regresa el trabajo que guarda el registro. */
-    private function lanzar(array $ids): GuardarRegistroPruebaJob
+    /** Lanza la prueba con la cola en espera (como dev, con un worker): el trabajo que guarda queda en la fila. */
+    private function lanzar(array $ids): void
     {
         Queue::fake();
-        (new ProbarCampanaJob((int) DB::table('cobranza_llamadas')->where('id', $ids[0])->value('campana_id'), $ids))->handle(new AmiFalso(), new VozFalsa());
-        $trabajo = null;
-        Queue::assertPushed(GuardarRegistroPruebaJob::class, function ($j) use (&$trabajo) {
-            $trabajo = $j;
-
-            return true;
-        });
-
-        return $trabajo;
+        $this->probar($ids);
+        Queue::assertPushed(GuardarRegistroPruebaJob::class);
     }
 
-    private function correr(GuardarRegistroPruebaJob $trabajo): void
+    private function probar(array $ids): void
     {
-        $this->app->call([$trabajo, 'handle']);
+        (new ProbarCampanaJob((int) DB::table('cobranza_llamadas')->where('id', $ids[0])->value('campana_id'), $ids))->handle(new AmiFalso(), new VozFalsa());
+    }
+
+    /** El que guarda: el trabajo de la cola, la pantalla o el cron llaman a lo mismo. */
+    private function correr(): void
+    {
+        $this->app->call([new GuardarRegistroPruebaJob(time()), 'handle']);
+    }
+
+    private function rechazada(int $id): void
+    {
+        $this->consola->llamadaRechazada(self::TEL, time(), '500 Service Unavailable', 'aaa@x');
+        $uid = DB::table('cobranza_llamadas')->where('id', $id)->value('ami_uniqueid');
+        (new ProcessCallResultJob('FAILED', $uid, ['Reason' => '8', 'Uniqueid' => $uid]))->handle();
+        (new ProcessCallResultJob('HANGUP', $uid, ['Cause' => '38', 'Cause-txt' => 'Network out of order', 'TechCause' => '500']))->handle();
     }
 
     private function registro(int $id): array
@@ -87,21 +97,18 @@ class SandboxRegistroTest extends TestCase
     public function test_la_llamada_rechazada_dice_por_que_y_guarda_la_conversacion(): void
     {
         $id = $this->prueba();
-        $trabajo = $this->lanzar([$id]);
+        $this->lanzar([$id]);
         $this->assertSame(['pjsip set history clear', 'pjsip set history on'], $this->consola->comandos, 'graba solo, antes de marcar');
-        $this->assertSame([$id], $trabajo->llamadaIds);
+        $this->assertSame([$id], Cache::get(self::PENDIENTES)["sandbox-{$id}"]['ids']);
 
         // Todavía marcando: no guarda nada y sigue grabando.
-        $this->correr($trabajo);
+        $this->correr();
         $this->assertDatabaseMissing('cobranza_llamada_registros', ['llamada_id' => $id]);
         $this->assertTrue($this->registro($id)['en_curso']);
         $this->assertNotContains('pjsip set history off', $this->consola->comandos);
 
-        $this->consola->llamadaRechazada(self::TEL, time(), '500 Service Unavailable', 'aaa@x');
-        $uid = DB::table('cobranza_llamadas')->where('id', $id)->value('ami_uniqueid');
-        (new ProcessCallResultJob('FAILED', $uid, ['Reason' => '8', 'Uniqueid' => $uid]))->handle();
-        (new ProcessCallResultJob('HANGUP', $uid, ['Cause' => '38', 'Cause-txt' => 'Network out of order', 'TechCause' => '500']))->handle();
-        $this->correr($trabajo);
+        $this->rechazada($id);
+        $this->correr();
 
         $this->assertSame(['pjsip set history off', 'pjsip set history clear'], array_slice($this->consola->comandos, -2), 'terminó la última: se apaga y se vacía');
         $r = $this->registro($id);
@@ -117,6 +124,156 @@ class SandboxRegistroTest extends TestCase
         // Y en la lista, sin abrir nada.
         $lista = $this->getJson('/cobranza/sandbox/llamadas')->assertOk()->json('llamadas');
         $this->assertStringContainsString('«500 Service Unavailable»', collect($lista)->firstWhere('id', $id)['error']);
+        $this->assertNull(Cache::get(self::PENDIENTES), 'ya no queda nada por guardar');
+    }
+
+    /**
+     * 21-dic, en producción: «De esta llamada no se guardó la conversación». Allá la cola es «sync»: el trabajo que
+     * guardaba corría antes de marcar, no encontraba nada terminado y no volvía. Ahora guarda la pantalla.
+     */
+    public function test_con_la_cola_sync_de_produccion_la_pantalla_guarda_la_conversacion(): void
+    {
+        config(['queue.default' => 'sync']);
+        $id = $this->prueba();
+        $this->probar([$id]);
+        $this->assertDatabaseMissing('cobranza_llamada_registros', ['llamada_id' => $id]);
+        $this->assertTrue($this->consola->grabando, 'el trabajo corrió antes de marcar y no apagó nada');
+
+        $this->rechazada($id);
+        $fila = collect($this->actingAs($this->usuario(['cobranza.manage']))->getJson('/cobranza/sandbox/llamadas')->assertOk()->json('llamadas'))->firstWhere('id', $id);
+        $this->assertFalse($fila['registro_pendiente']);
+        $this->assertStringContainsString('«500 Service Unavailable»', $fila['error']);
+        $r = $this->registro($id);
+        $this->assertCount(6, $r['sip']);
+        $this->assertNull($r['sip_nota']);
+        $this->assertSame(['pjsip set history off', 'pjsip set history clear'], array_slice($this->consola->comandos, -2));
+    }
+
+    /** Si nadie tiene abierta la pantalla, lo guarda el cron de cada minuto (y deja de grabar). */
+    public function test_si_nadie_ve_la_pantalla_lo_guarda_el_cron(): void
+    {
+        $id = $this->prueba();
+        $this->lanzar([$id]);
+        $this->rechazada($id);
+
+        $cron = collect($this->app->make(\Illuminate\Console\Scheduling\Schedule::class)->events())
+            ->first(fn ($e) => $e->description === 'cobranza:sandbox-registros');
+        $this->assertNotNull($cron);
+        $this->assertSame('* * * * *', $cron->expression);
+        $cron->run($this->app);
+
+        $this->assertCount(6, $this->registro($id)['sip']);
+        $this->assertFalse($this->consola->grabando);
+    }
+
+    /** Dos a la vez (la pantalla y el cron): uno guarda y el otro no espera ni guarda dos veces. */
+    public function test_si_otro_esta_guardando_no_espera(): void
+    {
+        $id = $this->prueba();
+        $this->lanzar([$id]);
+        $this->rechazada($id);
+        $otro = Cache::lock(self::PENDIENTES . '.guardando', 120);
+        $this->assertTrue($otro->get());
+
+        $this->assertTrue($this->app->make(RegistroLlamada::class)->guardarPendientes(), 'sigue pendiente');
+        $this->assertDatabaseMissing('cobranza_llamada_registros', ['llamada_id' => $id]);
+        $this->assertTrue($this->registro($id)['por_guardar'], 'la pantalla sigue preguntando');
+
+        $otro->release();
+        $this->assertFalse($this->app->make(RegistroLlamada::class)->guardarPendientes());
+        $this->assertSame(1, DB::table('cobranza_llamada_registros')->where('llamada_id', $id)->count());
+        $this->assertFalse($this->registro($id)['por_guardar']);
+    }
+
+    /** La central no enseñó la conversación cuando la pantalla la pidió: se vuelve a pedir, no se da por perdida. */
+    public function test_si_la_central_no_contesta_a_tiempo_se_vuelve_a_pedir(): void
+    {
+        $id = $this->prueba();
+        $this->lanzar([$id]);
+        $this->rechazada($id);
+        $this->consola->muda = ['pjsip show history'];
+        $registro = $this->app->make(RegistroLlamada::class);
+
+        $this->assertTrue($registro->guardarPendientes(segundos: 4));
+        $this->assertDatabaseMissing('cobranza_llamada_registros', ['llamada_id' => $id]);
+        $this->assertTrue($this->consola->grabando, 'sigue grabando: la conversación sigue en la central');
+
+        $this->consola->muda = [];
+        $this->assertFalse($registro->guardarPendientes(segundos: 4));
+        $this->assertCount(6, $this->registro($id)['sip']);
+    }
+
+    /**
+     * Al terminar una prueba se vacía el historial si nadie más lo usa. Una vieja a la que se le venció la grabación
+     * se guarda antes que la nueva: si no, la nueva lo vaciaba y la vieja decía que «no salió».
+     */
+    public function test_la_prueba_mas_vieja_se_guarda_primero(): void
+    {
+        $vieja = $this->prueba();
+        $this->lanzar([$vieja]);
+        $nueva = $this->prueba('0000000202');
+        $this->lanzar([$nueva]);
+        $this->consola->llamadaRechazada(self::TEL, time(), '500 Service Unavailable', 'vieja@x');
+        $this->consola->llamadaRechazada('0000000202', time(), '403 Forbidden', 'nueva@x');
+        DB::table('cobranza_llamadas')->whereIn('id', [$vieja, $nueva])->update(['estado' => 'fallida']);
+        $p = Cache::get(self::PENDIENTES);
+        $p["sandbox-{$vieja}"]['desde'] = time() - 60;
+        Cache::put(self::PENDIENTES, $p, 600);
+        Cache::put('asterisk.historial_sip.usos', ["sandbox-{$vieja}" => time() - 5, "sandbox-{$nueva}" => time() + 300], 600);
+
+        $this->correr();
+        $this->assertStringContainsString('500', $this->registro($vieja)['motivo']);
+        $this->assertCount(6, $this->registro($vieja)['sip']);
+        $this->assertStringContainsString('403', $this->registro($nueva)['motivo']);
+    }
+
+    /** El primero que se guarda no se pisa: otro que llegó tarde ya no encuentra el historial. */
+    public function test_un_registro_guardado_no_se_pisa(): void
+    {
+        $id = $this->prueba();
+        $this->lanzar([$id]);
+        $this->rechazada($id);
+        $this->correr();
+        $this->assertSame([], $this->consola->mensajes, 'se vació el historial');
+
+        $llamada = \App\Modules\Addons\CobranzaBlaster\Models\CobranzaLlamada::find($id);
+        $this->assertTrue($this->app->make(RegistroLlamada::class)->guardar($llamada, true, time() - 10));
+        $this->assertCount(6, $this->registro($id)['sip']);
+    }
+
+    /** Con la cola «sync», la prueba nueva no guarda las anteriores antes de marcar: un error de una vieja no la detiene. */
+    public function test_con_la_cola_sync_probar_no_guarda_las_anteriores(): void
+    {
+        $vieja = $this->prueba();
+        $this->lanzar([$vieja]);
+        $this->rechazada($vieja);
+
+        config(['queue.default' => 'sync']);
+        $this->app->forgetInstance('queue');
+        \Illuminate\Support\Facades\Queue::clearResolvedInstances();
+        $nueva = $this->prueba('0000000202');
+        $this->probar([$nueva]);
+        $this->assertSame('marcando', $this->estados([$nueva])[0]);
+        $this->assertDatabaseMissing('cobranza_llamada_registros', ['llamada_id' => $vieja]);
+        $this->correr();
+        $this->assertCount(6, $this->registro($vieja)['sip']);
+    }
+
+    /** La pantalla no se queda esperando a la central (12-dic): pasado su tope, lo demás queda para la siguiente vez. */
+    public function test_la_pantalla_guarda_con_tope_y_sigue_en_la_siguiente(): void
+    {
+        $campana = $this->campana();
+        $ids = [$this->llamada($campana, null, self::TEL, ['prueba' => 1]), $this->llamada($campana, null, '0000000202', ['prueba' => 1])];
+        $this->lanzar($ids);
+        DB::table('cobranza_llamadas')->whereIn('id', $ids)->update(['estado' => 'fallida']);
+        $registro = $this->app->make(RegistroLlamada::class);
+
+        $this->assertTrue($registro->guardarPendientes(segundos: 0), 'sin tiempo no empieza ninguna');
+        $this->assertSame(0, DB::table('cobranza_llamada_registros')->whereIn('llamada_id', $ids)->count());
+        $this->assertTrue($this->consola->grabando);
+        $this->assertFalse($registro->guardarPendientes(segundos: 4));
+        $this->assertSame(2, DB::table('cobranza_llamada_registros')->whereIn('llamada_id', $ids)->count());
+        $this->assertFalse($this->consola->grabando);
     }
 
     public static function ordenes(): array
@@ -129,12 +286,12 @@ class SandboxRegistroTest extends TestCase
     {
         $campana = $this->campana();
         $ids = [$this->llamada($campana, null, self::TEL, ['prueba' => 1]), $this->llamada($campana, null, self::TEL, ['prueba' => 1])];
-        $trabajo = $this->lanzar($ids);
+        $this->lanzar($ids);
         $this->consola->llamadaRechazada(self::TEL, time(), '500 Service Unavailable', 'uno@x');
         $this->consola->llamadaRechazada(self::TEL, time(), '403 Forbidden', 'dos@x');
         foreach ($orden as $k => $cual) {
             DB::table('cobranza_llamadas')->where('id', $ids[$cual])->update(['estado' => 'fallida']);
-            $this->correr($trabajo);
+            $this->correr();
             $this->assertSame($k === 0, $this->consola->grabando, 'se apaga hasta que termina la última');
         }
 
@@ -145,10 +302,10 @@ class SandboxRegistroTest extends TestCase
     public function test_a_su_plazo_guarda_lo_que_haya_y_deja_de_grabar(): void
     {
         $id = $this->prueba();
-        $trabajo = $this->lanzar([$id]);
+        $this->lanzar([$id]);
         $this->assertTrue($this->consola->grabando);
-        $trabajo->desde = time() - GuardarRegistroPruebaJob::SEGUNDOS_MAXIMO;
-        $this->correr($trabajo);
+        $this->travel(RegistroLlamada::SEGUNDOS_MAXIMO)->seconds();
+        $this->correr();
 
         $this->assertDatabaseHas('cobranza_llamada_registros', ['llamada_id' => $id]);
         $this->assertFalse($this->consola->grabando);
@@ -161,10 +318,17 @@ class SandboxRegistroTest extends TestCase
             $this->consola->responde = $muda !== null;
             $this->consola->muda = array_filter([$muda]);
             $id = $this->prueba();
-            $trabajo = $this->lanzar([$id]);
+            $this->lanzar([$id]);
             $this->assertSame('marcando', $this->estados([$id])[0], "{$caso}: grabar no puede impedir la llamada");
             DB::table('cobranza_llamadas')->where('id', $id)->update(['estado' => 'fallida']);
-            $this->correr($trabajo);
+            $this->correr();
+            if ($muda === 'pjsip show history') {
+                // Grabó pero no la enseña: se vuelve a pedir, y al plazo se guarda sin ella.
+                $this->assertDatabaseMissing('cobranza_llamada_registros', ['llamada_id' => $id]);
+                $this->travel(RegistroLlamada::SEGUNDOS_MAXIMO)->seconds();
+                $this->correr();
+                $this->travelBack();
+            }
 
             $r = $this->registro($id);
             $this->assertSame([], $r['sip'], $caso);
@@ -176,25 +340,30 @@ class SandboxRegistroTest extends TestCase
     public function test_la_pantalla_sigue_preguntando_hasta_tener_el_registro(): void
     {
         $id = $this->prueba();
-        $trabajo = $this->lanzar([$id]);
-        // Contestó hace rato y acaba de colgar: el registro está por llegar.
+        $this->lanzar([$id]);
+        // Contestó hace rato y sigue en la llamada: no hay nada que guardar.
         DB::table('cobranza_llamadas')->where('id', $id)->update(['estado' => 'contestada', 'ultimo_intento_at' => now()->subMinutes(3), 'updated_at' => now()->subMinutes(3)]);
         $this->assertTrue($this->registro($id)['en_curso']);
+        $this->assertDatabaseMissing('cobranza_llamada_registros', ['llamada_id' => $id]);
+
+        // Acaba de colgar y otro lo está guardando: el registro está por llegar, en la lista y al abrirlo.
         $this->evento($id, 'HANGUP', ['Cause' => '16'], now());
+        $otro = Cache::lock(self::PENDIENTES . '.guardando', 120);
+        $otro->get();
         $r = $this->registro($id);
         $this->assertFalse($r['en_curso']);
         $this->assertTrue($r['por_guardar']);
-        $this->correr($trabajo);
-        $this->assertFalse($this->registro($id)['por_guardar']);
-
-        // En la lista, la que falló y aún no tiene su registro.
         $fila = fn (int $id) => collect($this->getJson('/cobranza/sandbox/llamadas')->json('llamadas'))->firstWhere('id', $id);
         $otra = $this->prueba();
-        $trabajo = $this->lanzar([$otra]);
+        $this->lanzar([$otra]);
         DB::table('cobranza_llamadas')->where('id', $otra)->update(['estado' => 'no_contesto', 'updated_at' => now()]);
         $this->assertTrue($fila($otra)['registro_pendiente']);
-        $this->correr($trabajo);
+
+        // La siguiente vez que pregunta, ya está.
+        $otro->release();
         $this->assertFalse($fila($otra)['registro_pendiente']);
+        $this->assertFalse($this->registro($id)['por_guardar']);
+        $this->assertDatabaseHas('cobranza_llamada_registros', ['llamada_id' => $id]);
         // Una contestada a la que se le perdió el «colgó» no se queda «en curso» para siempre.
         $perdida = $this->prueba(self::TEL, ['estado' => 'contestada', 'ami_uniqueid' => 'cob-1-1', 'ultimo_intento_at' => now()->subHours(2)]);
         $this->assertFalse($this->registro($perdida)['por_guardar']);
@@ -203,7 +372,7 @@ class SandboxRegistroTest extends TestCase
     public function test_separa_lo_de_la_llamada_de_lo_demas_y_tapa_otros_telefonos(): void
     {
         $id = $this->prueba();
-        $trabajo = $this->lanzar([$id]);
+        $this->lanzar([$id]);
         $h = date('M j H:i:s');
         file_put_contents("{$this->carpeta}/messages.log", implode("\n", [
             '[' . date('M j H:i:s', time() - 3600) . "] ERROR[1] a.c: de hace una hora 'servnet'",
@@ -215,7 +384,7 @@ class SandboxRegistroTest extends TestCase
         $hoy = date('Y-m-d');
         file_put_contents("{$this->carpeta}/laravel-{$hoy}.log", "[{$hoy} " . date('H:i:s') . "] local.WARNING: Sandbox: algo pasó\n#0 pila\n[{$hoy} " . date('H:i:s') . "] local.ERROR: otra cosa de facturas\n");
         DB::table('cobranza_llamadas')->where('id', $id)->update(['estado' => 'fallida']);
-        $this->correr($trabajo);
+        $this->correr();
 
         $r = $this->registro($id);
         $this->assertCount(1, $r['asterisk']['lineas']);
@@ -230,10 +399,10 @@ class SandboxRegistroTest extends TestCase
     public function test_si_la_central_no_encuentra_el_servidor_no_se_culpa_al_proveedor(): void
     {
         $id = $this->prueba();
-        $trabajo = $this->lanzar([$id]);
+        $this->lanzar([$id]);
         DB::table('cobranza_llamadas')->where('id', $id)->update(['estado' => 'fallida']);
         $this->evento($id, 'HANGUP', ['Cause' => '34', 'TechCause' => '503'], now());
-        $this->correr($trabajo);
+        $this->correr();
         $this->assertStringContainsString('no encontró el servidor', $this->registro($id)['motivo']);
     }
 

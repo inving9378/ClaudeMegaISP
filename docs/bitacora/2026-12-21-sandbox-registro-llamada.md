@@ -47,3 +47,32 @@ Con Asterisk 22 el aviso de fin de marcado (`OriginateResponse`) de un ocupado t
 rechazo. Solo la causa 17 al colgar dice que estaba ocupado. Las campañas y el Sandbox lo contaban como «Falló»; los
 reintentos eran los mismos. Ahora cuenta como «Ocupado», llegue primero el aviso que llegue. Las llamadas de antes no se
 cambian. Comprobado con el Asterisk aparte y `tests/Feature/CobranzaBlaster/OcupadoTest.php`.
+
+## En producción no se guardaba la conversación (rama `fix/sandbox-registro-cola-sync`)
+Con la V1.145 aplicada, la primera llamada del Sandbox en producción dijo «De esta llamada no se guardó la conversación
+con el proveedor». En producción la cola es `sync` (`docs/config-critica-produccion.md`): el trabajo que guardaba el
+registro se despachaba antes de marcar y ahí corría en el acto, no encontraba ninguna llamada terminada, y su «vuelve en
+4 s» (`release`) no hace nada con `sync`. En dev hay worker y la cola sí esperaba; las pruebas tenían la cola falsa
+(`Queue::fake`), así que tampoco lo vieron.
+
+Ahora la prueba se anota en caché antes de marcar (`RegistroLlamada::esperar`) y `guardarPendientes()` guarda lo que
+ya terminó. Lo llaman la pantalla del Sandbox (pregunta cada 4 s mientras falta alguno), un cron de cada minuto
+(`cobranza:sandbox-registros`, que también apaga la grabación vencida; antes eso iba en el cron de cada 5 min) y el
+trabajo en cola cuando hay worker. Si dos llegan a la vez, uno guarda y el otro no espera.
+
+Pruebas nuevas en `SandboxRegistroTest`: la cola `sync` de producción, el cron y dos a la vez; las tres fallan sin el
+arreglo.
+
+Lo que encontró la revisión independiente del arreglo, corregido con su prueba:
+- Si la central no enseñaba la conversación a tiempo, se guardaba «no se pudo leer» y no se volvía a pedir. Ahora se
+  vuelve a pedir hasta el plazo (4 min); la pantalla espera a lo más 2 s por comando y 4 s por consulta (12-dic).
+- Con la cola `sync`, despachar el trabajo dentro de la prueba guardaba las pruebas anteriores antes de marcar, y un
+  error de una de ellas detenía la nueva. Con `sync` ya no se despacha: guardan la pantalla y el cron.
+- Una prueba vieja a la que se le vencía la grabación (5 min) podía perder su conversación si otra la vaciaba antes.
+  Ahora se graba 9 min (`SEGUNDOS_GRABANDO`) y se guarda de la más vieja a la más nueva.
+- Un registro bueno se podía pisar con uno vacío si dos guardaban a la vez: el primero que se guarda se queda.
+- Una prueba con error ya no detiene a las demás. En dev, si el trabajo falla, apaga la grabación vencida.
+
+Queda sin arreglar, ya estaba antes y es raro: en una prueba con dos llamadas al mismo número, si la primera no llega a
+mandar nada al proveedor, se queda con la conversación de la segunda (el lugar se cuenta por llamadas marcadas).
+

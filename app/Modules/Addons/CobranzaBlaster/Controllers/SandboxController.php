@@ -166,13 +166,16 @@ class SandboxController extends Controller
     }
 
     /** Las últimas llamadas de prueba con cómo les fue (y su grabación, si se contestó). */
-    public function llamadas(Request $request, EstadisticasCampanas $estadisticas): JsonResponse
+    public function llamadas(Request $request, EstadisticasCampanas $estadisticas, RegistroLlamada $registro): JsonResponse
     {
         $this->permiso();
         $this->sinCanalATiempo();
         // Las que se quedaron «marcando» sin noticias de Asterisk: con lo que diga el CDR. Sin AMI (12-dic): esta
         // pantalla consulta cada 4 s y no se queda esperando a la central; las que lo necesitan, el blaster o el cron.
         BlastCampanaJob::recuperarSinNoticias(soloPruebas: true);
+        // 21-dic: el registro de las que ya terminaron se guarda aquí (la pantalla pregunta cada 4 s mientras falta
+        // alguno). En producción la cola es «sync» y no hay quien lo espere; si nadie la ve, lo guarda el cron.
+        rescue(fn () => $registro->guardarPendientes(segundos: 4), report: false);
 
         $filas = DB::table('cobranza_llamadas as l')
             ->leftJoin('cobranza_campanas as c', 'c.id', '=', 'l.campana_id')
@@ -228,6 +231,7 @@ class SandboxController extends Controller
         $this->permiso();
         // Solo las de prueba: las de las campañas son de clientes.
         $llamada = CobranzaLlamada::where('prueba', true)->findOrFail($id);
+        rescue(fn () => $registro->guardarPendientes(segundos: 4), report: false);
 
         return response()->json(['registro' => $registro->ver($llamada)]);
     }

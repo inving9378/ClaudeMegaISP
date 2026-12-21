@@ -120,6 +120,12 @@ class HistorialSip
         return $mensajes;
     }
 
+    /** Corre $que con un tope de $segundos para cada comando: quien no puede quedarse esperando a la central. */
+    public function conEspera(float $segundos, callable $que): mixed
+    {
+        return $this->ami->conEspera($segundos, fn () => $que($this));
+    }
+
     /** @return array<int, array{hora: int, sale: bool, con: string, linea: string}> */
     private function lista(string $filtro): array
     {

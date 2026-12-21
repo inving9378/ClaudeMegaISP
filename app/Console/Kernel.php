@@ -320,10 +320,15 @@ class Kernel extends ConsoleKernel
         // CobranzaBlaster (Fase 6) — dispara el blast cada 5 minutos en campañas activas.
         // 11-dic (auditoría de llamadas): con el add-on apagado no se marca; sin campañas activas
         // igual se resuelven las llamadas que se quedaron «marcando».
+        // 21-dic: el registro de las llamadas de prueba del Sandbox se guarda al terminar cada una. En producción la cola
+        // es «sync» y nadie lo espera: si no tiene abierta la pantalla, lo guarda esto. Y si una prueba se cayó a medias,
+        // que Asterisk no se quede grabando el tráfico SIP. Sin pruebas pendientes no le habla a la central.
         $schedule->call(function () {
-            // 21-dic: si una prueba del Sandbox se cayó a medias, que Asterisk no se quede grabando el tráfico SIP.
+            rescue(fn () => app(\App\Modules\Addons\CobranzaBlaster\Services\RegistroLlamada::class)->guardarPendientes(), report: false);
             rescue(fn () => app(\App\Modules\Core\Voice\HistorialSip::class)->apagarSiVencio(), report: false);
+        })->everyMinute()->name('cobranza:sandbox-registros')->withoutOverlapping(5);
 
+        $schedule->call(function () {
             $blast = \App\Modules\Addons\CobranzaBlaster\Jobs\BlastCampanaJob::class;
             if (! $blast::addonEncendido()) {
                 return;
