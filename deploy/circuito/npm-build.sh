@@ -73,7 +73,7 @@ if [ "$RC" -eq 0 ] && [ -f "$STAGE_DIR/js/app.js" ]; then
   # #2215: lo mismo dentro del JS. Webpack resuelve los fragmentos asíncronos (los import() diferidos
   # de las dependencias, p. ej. canvg y dompurify de jsPDF) con la ruta del staging, que se borra al
   # terminar: sin esto esas cargas piden /build-staging-…/js/N.js y reciben 404.
-  grep -lF "${STAGE}/js/" "$STAGE_DIR"/js/*.js 2>/dev/null | xargs -r sed -i "s#${STAGE}/js/#js/#g"
+  grep -lF "${STAGE}/js/" "$STAGE_DIR"/js/*.js "$STAGE_DIR"/js/modulos/*.js 2>/dev/null | xargs -r sed -i "s#${STAGE}/js/#js/#g"
   # #9990570: swap ARCHIVO POR ARCHIVO (no reemplazo del directorio completo). public/js/ también
   # contiene vendor estáticos trackeados en git y NO producidos por webpack (driver.min.js,
   # maps.js, qrcode.min.js — ver comentario de .gitignore), que master.blade.php y MegaFamilia
@@ -83,6 +83,13 @@ if [ "$RC" -eq 0 ] && [ -f "$STAGE_DIR/js/app.js" ]; then
   # a una carga en curso es que CADA archivo individual nunca se sirva a medio escribir, no que el
   # directorio cambie en un solo syscall.
   mkdir -p public/js
+  # Primero los archivos de cada módulo (llevan huella en el nombre: no pisan los que usa una página
+  # abierta) y después app.js, que es el que los pide. Así un app.js nuevo nunca pide uno que aún no está.
+  if [ -d "$STAGE_DIR/js/modulos" ]; then
+    mkdir -p public/js/modulos
+    find "$STAGE_DIR/js/modulos" -mindepth 1 -maxdepth 1 -exec mv -f -t public/js/modulos {} +
+    rmdir "$STAGE_DIR/js/modulos"
+  fi
   find "$STAGE_DIR/js" -mindepth 1 -maxdepth 1 -exec mv -f -t public/js {} +
 elif [ "$RC" -eq 0 ]; then
   # RC=0 pero el artefacto no está — build incompleto (raro, pero es justo el caso que el guard

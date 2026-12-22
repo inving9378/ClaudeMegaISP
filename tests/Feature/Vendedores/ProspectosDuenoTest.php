@@ -114,4 +114,22 @@ class ProspectosDuenoTest extends TestCase
             $this->assertSame(3, $this->totalPorEstatus(), $rol);
         }
     }
+
+    /** 22-dic: el menú Vendedores → Prospectos abría esta ruta en el navegador y mostraba el JSON crudo. */
+    public function test_desde_el_menu_el_vendedor_va_a_la_pestana_prospectos_de_su_panel(): void
+    {
+        DB::table('sellers')->insert(['user_id' => $this->vendedor->id, 'created_at' => now(), 'updated_at' => now()]);
+        $this->actingAs($this->vendedor);
+
+        $this->get('/vendedores/prospectos')->assertRedirect(route('vendedores.showPanel') . '?tab=prospectos');
+    }
+
+    public function test_desde_el_menu_quien_no_tiene_ficha_de_vendedor_va_al_crm(): void
+    {
+        $this->actingAs($this->otro);
+        $this->get('/vendedores/prospectos')->assertRedirect('/crm/listar');
+
+        $this->actingAs($this->persona('DESARROLLADOR'));
+        $this->get('/vendedores/prospectos')->assertRedirect('/crm/listar');
+    }
 }

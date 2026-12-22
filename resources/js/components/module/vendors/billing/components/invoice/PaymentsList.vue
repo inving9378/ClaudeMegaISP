@@ -180,6 +180,7 @@ import {
     getAllUsers,
 } from "../../helper/helper";
 import VueDatePicker from "@vuepic/vue-datepicker";
+import "@vuepic/vue-datepicker/dist/main.css";
 import { darkMode } from "../../../../../../hook/appConfig";
 import { useDatePicker } from "../../../../../../composables/useDatePicker";
 

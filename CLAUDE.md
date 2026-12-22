@@ -245,12 +245,29 @@ en migración `2026_07_08_210000`). Manual de criterios servido en el GET = `doc
 - Frontend: Vuex store carga permisos via `GET /permissions-auth` en boot, directiva `v-hasPermission`
 
 ### Frontend
-- **Un solo app Vue**, componentes registrados globalmente en `resources/js/app.js`
+- **Un solo app Vue**. Desde el 2026-12-21 `resources/js/app.js` solo trae el núcleo (barra superior,
+  Datatable, Message, Breadcrumb); las pantallas de cada módulo se registran en su archivo de
+  `resources/js/registro/<modulo>.js` y se descargan bajo demanda (`public/js/modulos/<modulo>.<huella>.js`),
+  solo en las páginas que las usan. Antes todo iba en un `app.js` de 20.9 MB que cada pantalla bajaba completo.
 - Blade en `resources/views/meganet/` usa tags kebab-case dentro de `<div id="init-vue">`
 - Quasar cargado desde `public/plugins/quasar/js/quasar.umd.prod` (no npm)
 - Iconos: FontAwesome v5
 - Mix compila `resources/js/app.js` → `public/js/app.js`
-- Al agregar componente Vue: crear `.vue` + importar y registrar en `app.js`
+- Al agregar componente Vue: crear `.vue` + una línea en `resources/js/registro/<modulo>.js` (`raiz` si la
+  página Blade lo usa como etiqueta; `globales` si lo usa otro componente por dentro, como las pestañas
+  de la ficha). **No importarlo en `app.js`**: lo metería otra vez en el archivo que bajan todas las páginas.
+  Marketing registra lo suyo en `resources/js/components/module/marketing/registrar.js`.
+- Estilos que usan varias páginas: en un `.css` que **importa cada página** (`cobranza/campanas.css`,
+  `ia/conocimiento/ia-kit.css`). Un `<style>` sin scope de otra página no le llega: cada una baja solo lo suyo.
+- Librerías viejas de jQuery y globales (select2, bootstrap-multiselect, CKEditor 5, ApexCharts global,
+  daterangepicker): desde el 2026-12-21 no salen en cada pantalla. El componente que las usa las pide con
+  `await cargarLibreria("select2")` (`resources/js/helpers/librerias.js`), que trae también su CSS. Desde el 22-dic
+  la tabla `packages` ya no da esos CSS (Choices: `cargarEstilos("choices")`; toastr va en `bootstrap.js`); lo que el
+  layout ya no imprime está en `config/librerias.php` (DataTables de jQuery, pdfmake y jszip
+  globales no los usa nada). Antes ~97 módulos bajaban 3.5 MB de JS en cada visita, los usaran o no.
+- Una librería de npm con CSS propio (p. ej. `@vuepic/vue-datepicker`): cada componente que la importa importa
+  también su CSS; antes llegaba de rebote desde otro módulo. Las reglas que impiden que Bootstrap (`.row > *`) estire
+  los botones, barras y pestañas de Quasar están en `resources/sass/base/_quasar_bootstrap.scss` (todas las páginas).
 
 #### Iconos Font Awesome — cuál se sirve REALMENTE (convención)
 La librería FA realmente servida es **Font Awesome 5 Free**, vía `public/assets/css/icons.min.css` (importado en `head.blade.php:15`). **NO** es el `node_modules/font-awesome` 4.7 (ese paquete existe pero no se sirve), ni `app.css` (que no contiene glifos `fa-*`).

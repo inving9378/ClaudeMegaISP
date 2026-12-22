@@ -51,6 +51,7 @@ import { onMounted, reactive, ref, watch } from "vue";
 import ModalCentrado from "../../../../../shared/ModalCentrado.vue";
 import { showLoading, hideLoading } from "../../../../../helpers/loading";
 import VueDatePicker from "@vuepic/vue-datepicker";
+import "@vuepic/vue-datepicker/dist/main.css";
 
 export default {
     name: "UpdateDatePayment",

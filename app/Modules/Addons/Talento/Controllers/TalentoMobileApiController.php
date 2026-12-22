@@ -1608,6 +1608,10 @@ class TalentoMobileApiController extends Controller
             'tiene_equipo' => $actor->tieneEquipo(),
             // 28-nov-2026: en el mapa de la app ve dónde va su gente que ya inició su día.
             've_gente'     => TalentoMobileUbicacionController::alcance($user) !== [],
+            // 22-dic-2026 (app 1.63): administración ve a todos los que iniciaron su día con otro nombre; el supervisor, a
+            // su gente. La app pone el título arriba y la etiqueta corta en la pestaña.
+            'gente_titulo'   => TalentoMobileUbicacionController::veATodos($user) ? 'Trabajadores activos' : 'Mi gente',
+            'gente_etiqueta' => TalentoMobileUbicacionController::veATodos($user) ? 'Activos' : 'Mi gente',
             // 7-dic-2026: «Tiempos de mi gente» (horas en órdenes y traslados, eficiencia y calidad por día o semana).
             've_tiempos'   => TalentoTrayectosController::veTiempos($user),
             // 13-nov-2026: revisa las órdenes terminadas de su equipo (validar o devolver con nota).

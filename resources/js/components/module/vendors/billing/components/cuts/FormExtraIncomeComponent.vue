@@ -152,6 +152,7 @@
 <script setup>
 import { ref, watch } from "vue";
 import VueDatePicker from "@vuepic/vue-datepicker";
+import "@vuepic/vue-datepicker/dist/main.css";
 import { useDatePicker } from "../../../../../../composables/useDatePicker";
 import Modal from "../../../../../../shared/ModalSimple.vue";
 import { darkMode } from "../../../../../../hook/appConfig";

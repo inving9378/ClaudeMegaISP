@@ -168,6 +168,7 @@ import InventoryIncrementDecrementStock from "../../component/InventoryIncrement
 import { idItem } from "../../comun_variables";
 import StoreZoneCrud from "../../store_zone/StoreZoneCrud.vue";
 import Swal from "sweetalert2";
+import { cargarLibreria } from "../../../../../helpers/librerias";
 import MediaItem from "../../inventory_item_media/MediaItem.vue";
 
 export default {
@@ -385,6 +386,7 @@ export default {
                     const confirmBtn = Swal.getConfirmButton();
                     confirmBtn.disabled = true;
 
+                    await cargarLibreria("select2");
                     const $select = $('#swal-zone');
 
                     $select.select2({

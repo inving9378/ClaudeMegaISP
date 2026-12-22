@@ -9,13 +9,16 @@ use Illuminate\Foundation\Testing\TestCase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
+use Spatie\Permission\Models\Permission;
+use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
 use Tests\CreatesApplication;
 
 /**
  * 28-nov-2026 (David): desde «Iniciar mi día» el teléfono manda su ubicación y el encargado ve en el mapa de la app
  * dónde va su gente. Sin el día abierto no se guarda nada y el teléfono deja de mandar; el encargado solo ve a su
- * gente; quien ve todo el personal en Talento ve a todos. Datos sintéticos en una transacción.
+ * gente. 22-dic-2026 (David): administración ve a todos («Trabajadores activos»); quien no es administración y no
+ * tiene a nadie a cargo no ve a nadie, aunque tenga permisos de Talento. Datos sintéticos en una transacción.
  */
 class JornadaUbicacionAppTest extends TestCase
 {
@@ -104,6 +107,7 @@ class JornadaUbicacionAppTest extends TestCase
         // Manuel todavía no manda puntos: sale donde marcó su entrada.
         $this->assertSame([19.65, -99.05, 'entrada'], [$gente[$manuel->id]['lat'], $gente[$manuel->id]['lng'], $gente[$manuel->id]['fuente']]);
         $this->assertTrue($this->getJson('/talento/api/me')->assertOk()->json('ve_gente'));
+        $this->assertSame('Mi gente', $this->getJson('/talento/api/me')->json('gente_titulo'));
 
         // Un técnico sin gente a su cargo no ve a nadie.
         $this->como($otro);
@@ -111,10 +115,10 @@ class JornadaUbicacionAppTest extends TestCase
         $this->assertFalse($this->getJson('/talento/api/me')->assertOk()->json('ve_gente'));
     }
 
-    public function test_quien_ve_todo_el_personal_ve_a_todos_y_no_sale_una_entrada_vieja_sin_salida(): void
+    public function test_administracion_ve_a_todos_los_activos_y_no_sale_una_entrada_vieja_sin_salida(): void
     {
         $admin = $this->colaborador('Admin');
-        User::find($admin->user_id)->givePermissionTo('talento.employees.view');
+        User::find($admin->user_id)->assignRole(Role::firstOrCreate(['name' => 'Administrador', 'guard_name' => 'web']));
         app(PermissionRegistrar::class)->forgetCachedPermissions();
         $a = $this->colaborador('Ana');
         $b = $this->colaborador('Beto');
@@ -126,5 +130,30 @@ class JornadaUbicacionAppTest extends TestCase
         $this->assertContains($a->id, $ids);
         $this->assertNotContains($b->id, $ids);
         $this->assertNotContains($admin->id, $ids);
+        $yo = $this->getJson('/talento/api/me')->assertOk();
+        $this->assertTrue($yo->json('ve_gente'));
+        $this->assertSame(['Trabajadores activos', 'Activos'], [$yo->json('gente_titulo'), $yo->json('gente_etiqueta')]);
+    }
+
+    /** 22-dic-2026: los permisos de Talento ya no dan la vista de todos; sin nadie a cargo no hay «Mi gente». */
+    public function test_con_permisos_de_talento_pero_sin_ser_administracion_solo_ve_a_su_gente(): void
+    {
+        $rh = $this->colaborador('Recursos');
+        foreach (['talento.employees.view', 'talento.attendance.manage'] as $permiso) {
+            User::find($rh->user_id)->givePermissionTo(Permission::findOrCreate($permiso, 'web'));
+        }
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
+        $ajeno = $this->colaborador('Ajeno');
+        $this->iniciaSuDia($ajeno);
+
+        $this->como($rh);
+        $this->assertSame([], $this->getJson('/talento/api/equipo/ubicaciones')->assertOk()->json('gente'));
+        $this->assertFalse($this->getJson('/talento/api/me')->assertOk()->json('ve_gente'));
+
+        $suyo = $this->colaborador('Suyo', $rh);
+        $this->iniciaSuDia($suyo);
+        $ids = collect($this->getJson('/talento/api/equipo/ubicaciones')->assertOk()->json('gente'))->pluck('colaborador_id')->all();
+        $this->assertSame([$suyo->id], $ids);
+        $this->assertTrue($this->getJson('/talento/api/me')->assertOk()->json('ve_gente'));
     }
 }

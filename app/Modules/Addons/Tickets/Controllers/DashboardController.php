@@ -3,7 +3,6 @@
 namespace App\Modules\Addons\Tickets\Controllers;
 
 use App\Http\Controllers\Controller;
-use App\Http\Repository\TicketRepository;
 use Illuminate\Http\Request;
 use App\Models\Ticket;
 use Illuminate\Support\Facades\DB;
@@ -148,37 +147,29 @@ class DashboardController extends Controller
     {
         $startDate = date('Y-m-d 00:00:00', strtotime($startDate));
         $endDate = date('Y-m-d 23:59:59', strtotime($endDate));
-        $array = [];
-        if ($estado != 'Todo') {
-            $ticketRepository = new TicketRepository();
-            $totalTickets = $ticketRepository->getNewTicketsByDateRangeAndStatus($startDate, $endDate, $estado);
-            $ticketAsigneds = Ticket::select(DB::raw('count(*) as count, assigned_to, created_at'))
-                ->with('assign')
-                ->where('estado', $estado)
-                ->whereBetween('created_at', [$startDate, $endDate])
-                ->groupBy('assigned_to', 'created_at')
-                ->get();
 
-            foreach ($ticketAsigneds as $key => $ticketAsigned) {
-                $array[$key]['asignado'] = $ticketAsigned['assign']['name'];
-                $array[$key]['cantidad'] = $ticketAsigned['count'];
-                $array[$key]['porcentaje'] = $ticketAsigned['count'] * 100 / $totalTickets;
-            }
-            return $array;
-        }
-
-        $ticketRepository = new TicketRepository();
-        $totalTickets = $ticketRepository->count();
-        $ticketAsigneds = Ticket::select(DB::raw('count(*) as count, assigned_to, created_at'))
-            ->with('assign')
+        // Tickets del rango por responsable, para la gráfica del panel. Se agrupa SOLO por responsable:
+        // antes también por created_at y cada ticket salía como su propia rebanada. Un ticket sin
+        // responsable, o cuyo usuario ya no existe, cuenta como «Sin asignar» (antes tiraba un 500 al
+        // leer el nombre de nadie). El porcentaje es sobre los tickets del mismo rango, con un decimal.
+        $filas = Ticket::query()
+            ->select('assigned_to', DB::raw('count(*) as count'))
+            ->with('assign:id,name')
+            ->when($estado != 'Todo', fn ($q) => $q->where('estado', $estado))
             ->whereBetween('created_at', [$startDate, $endDate])
-            ->groupBy('assigned_to', 'created_at')
+            ->groupBy('assigned_to')
             ->get();
-        foreach ($ticketAsigneds as $key => $ticketAsigned) {
-            $array[$key]['asignado'] = $ticketAsigned['assign']['name'];
-            $array[$key]['cantidad'] = $ticketAsigned['count'];
-            $array[$key]['porcentaje'] = $ticketAsigned['count'] * 100 / $totalTickets;
+
+        $total = (int) $filas->sum('count');
+        $porResponsable = [];
+        foreach ($filas as $fila) {
+            $clave = $fila->assign ? 'u' . $fila->assign->id : 'sin';
+            $porResponsable[$clave] ??= ['asignado' => $fila->assign->name ?? 'Sin asignar', 'cantidad' => 0];
+            $porResponsable[$clave]['cantidad'] += (int) $fila->count;
         }
-        return $array;
+
+        return array_values(array_map(fn ($r) => $r + [
+            'porcentaje' => $total ? round($r['cantidad'] * 100 / $total, 1) : 0,
+        ], $porResponsable));
     }
 }

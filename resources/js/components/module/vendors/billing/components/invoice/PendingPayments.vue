@@ -92,6 +92,7 @@ import {
 import { darkMode } from "../../../../../../hook/appConfig";
 import { date } from "../../helper/helper";
 import VueDatePicker from "@vuepic/vue-datepicker";
+import "@vuepic/vue-datepicker/dist/main.css";
 import { useDatePicker } from "../../../../../../composables/useDatePicker";
 
 import CommissionsPayment from "./CommissionsPayment.vue";

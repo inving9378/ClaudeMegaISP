@@ -3,6 +3,7 @@
 namespace App\Modules\Addons\Vendedores\Controllers\Vendors\Prospects;
 
 use App\Http\Controllers\Controller;
+use App\Models\Seller;
 use Illuminate\Http\Request;
 use App\Modules\Core\CRM\Models\CrmLeadInformation;
 use Illuminate\Support\Facades\DB;
@@ -21,8 +22,30 @@ class ProspectController extends Controller
         return $actor->isAdmin() || $actor->isDevelopment() || $actor->isSuperAdmin() ? null : (int) $actor->id;
     }
 
-    public function index()
+    /**
+     * Un vendedor ve los suyos en su panel (pestaña Prospectos, como «seguimiento-me»); los demás, la lista del CRM,
+     * que todos los roles con este menú ya pueden abrir (crm_view_crm).
+     */
+    private function pantallaDeProspectos(): string
     {
+        $usuario = auth()->user();
+        abort_if(! $usuario, 401);
+
+        if ($usuario->hasRole('Vendedor') && Seller::where('user_id', $usuario->id)->exists()) {
+            return route('vendedores.showPanel') . '?tab=prospectos';
+        }
+
+        return '/crm/listar';
+    }
+
+    public function index(Request $request)
+    {
+        // El menú Vendedores → Prospectos abre esta ruta en el navegador y mostraba el JSON crudo. Quien pide
+        // JSON (axios, JARVIS) lo sigue recibiendo; el navegador va a la pantalla de prospectos.
+        if (! $request->wantsJson()) {
+            return redirect()->to($this->pantallaDeProspectos());
+        }
+
         $dueno = $this->soloDuenoId();
         $prospects = CrmLeadInformation::query()
             ->when($dueno !== null, fn ($query) => $query->where('owner_id', $dueno))

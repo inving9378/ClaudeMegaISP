@@ -2,6 +2,7 @@ import _, { isEmpty } from "lodash";
 import { updateThisField } from "../hook/crudHook";
 import MyUploadAdapter from "./UploadAdapter";
 import Choices from "choices.js";
+import { cargarEstilos, cargarLibreria } from "./librerias";
 export const selectTransform = (val, orderByAlfabetic) => {
     let opts = [];
     if (_.size(val) > 0) {
@@ -31,7 +32,9 @@ export const getOptions = async (
     orderByAlfabetic = false
 ) => {
     let opts = [];
-    if (val)
+    // Sin modelo no hay a quién preguntar: el servidor lo rechaza siempre con 422 «Modelo no permitido».
+    // Pasaba con selects de field_modules sin fuente de datos (p. ej. «Categoría» del alta de proyecto).
+    if (val?.model)
         await axios
             .post("/get-options-select", { ...val, idModel: idModel })
             .then(
@@ -49,6 +52,7 @@ export const getOptionsWithoutId = async (val, id) => {
 };
 
 export const convertToBoostrapSelect = async (id, selected, allOptions) => {
+    await cargarLibreria("multiselect");
     // Inicializa el multiselect
     await $(`#${id}`).multiselect({
         includeSelectAllOption: true,
@@ -90,6 +94,7 @@ export const convertToBoostrapSelect = async (id, selected, allOptions) => {
 
 export const convertToBoostrapSelectTeam = async (id, selected, allOptions) => {
     if (id) {
+        await cargarLibreria("multiselect");
         $(`#${id}`).multiselect({
             includeSelectAllOption: true,
             enableFiltering: true,
@@ -227,6 +232,7 @@ export const convertToSelect2 = async (
             ? [{ value: "null", label: placeholder }]
             : [];
 
+        cargarEstilos("choices"); // su CSS ya no sale en cada página
         let choice = new Choices(element, {
             shouldSort: false,
             choices: defaultOpt,
@@ -270,6 +276,7 @@ export const convertToSelect2WithSearch = async (
         console.log("3", error);
     }
     // Initialize Choices without options initially
+    cargarEstilos("choices"); // su CSS ya no sale en cada página
     let choice = new Choices(`select#${id}`, {
         shouldSort: false,
         renderChoiceLimit: 5, // Limit displayed elements to 5
@@ -344,6 +351,7 @@ function MyCustomUploadAdapterPlugin(editor) {
 
 // TODO ver para hacer el date range picker
 export const convertToCkeditor = async (id, editor) => {
+    await cargarLibreria("ckeditor");
     return await ClassicEditor.create(document.querySelector(`#${id}`), {
         extraPlugins: [MyCustomUploadAdapterPlugin],
     })
@@ -382,6 +390,7 @@ export const convertToCkeditor = async (id, editor) => {
 };
 
 export const convertToDateRangePicker = async (id) => {
+    await cargarLibreria("daterangepicker");
     return await $(`#${id}-range`).daterangepicker();
 };
 

@@ -43,12 +43,6 @@
     @endforeach
 @endisset
 
-<!-- CDN externos (considera alojarlos localmente) -->
-<link rel="preload" href="https://cdn.datatables.net/1.13.2/css/dataTables.bootstrap5.min.css" as="style"
-    onload="this.onload=null;this.rel='stylesheet'">
-<noscript>
-    <link href="https://cdn.datatables.net/1.13.2/css/dataTables.bootstrap5.min.css" rel="stylesheet">
-</noscript>
 
 <!-- CSRF Token -->
 <meta name="csrf-token" content="{{ csrf_token() }}">
@@ -153,5 +147,31 @@
 #page-topbar .header-item > i.fas,
 #page-topbar .header-item > i.far {
     font-size: clamp(14px, 1.6vw, 16px);
+}
+/* «Cargando…» mientras arranca Vue (21-dic): las pantallas hechas en Vue salen en blanco hasta que el navegador
+   procesa app.js. Vue 3 marca el contenedor con data-v-app al montarse; hasta entonces se ve este aviso. Aparece
+   con 0.4 s de retraso para que no parpadee cuando la carga es rápida. El mismo aviso (.megaisp-cargando) sale
+   mientras baja el archivo del módulo de la pantalla (resources/js/registro/diferido.js). */
+#init-vue:not([data-v-app])::after,
+.megaisp-cargando::after {
+    content: "Cargando…";
+    display: block;
+    margin: 2.5rem auto;
+    padding-top: 2.75rem;
+    text-align: center;
+    font-size: 0.95rem;
+    color: #6c757d;
+    background: no-repeat center top / 2rem 2rem
+        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 50 50'%3E%3Ccircle cx='25' cy='25' r='20' fill='none' stroke='%231E88E5' stroke-width='5' stroke-linecap='round' stroke-dasharray='90 150'%3E%3CanimateTransform attributeName='transform' type='rotate' from='0 25 25' to='360 25 25' dur='0.9s' repeatCount='indefinite'/%3E%3C/circle%3E%3C/svg%3E");
+    opacity: 0;
+    animation: megaisp-cargando-aparece 0.2s ease-out 0.4s forwards;
+}
+@keyframes megaisp-cargando-aparece {
+    to { opacity: 1; }
+}
+.megaisp-no-cargo {
+    margin: 2.5rem auto;
+    text-align: center;
+    color: #6c757d;
 }
 </style>

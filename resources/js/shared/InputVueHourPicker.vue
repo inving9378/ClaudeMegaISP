@@ -34,6 +34,7 @@
 import { onMounted, ref, watch } from "vue";
 import { getAjaxDefaultValue } from "../helpers/Request";
 import VueDatePicker from "@vuepic/vue-datepicker";
+import "@vuepic/vue-datepicker/dist/main.css";
 
 export default {
     name: "InputVueHourPicker",

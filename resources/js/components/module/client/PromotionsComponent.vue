@@ -240,6 +240,7 @@ import {
 } from "./helpers/helper";
 import SelectFormComponent from "../olts/components/form/SelectFormComponent.vue";
 import VueDatePicker from "@vuepic/vue-datepicker";
+import "@vuepic/vue-datepicker/dist/main.css";
 import { errorValidation, message } from "../../../helpers/toastMsg";
 import { useDatePicker } from "../../../composables/useDatePicker";
 import Permission from "../../../helpers/Permission";

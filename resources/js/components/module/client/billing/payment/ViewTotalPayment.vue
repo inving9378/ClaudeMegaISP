@@ -47,6 +47,7 @@
 <script>
 import {onMounted, onBeforeUnmount, ref, watch} from "vue";
 import {apexchartInit} from "../helpers/apexchart.init";
+import { cargarLibreria } from "../../../../../helpers/librerias";
 
 export default {
     name: "ViewTotalPayment",
@@ -67,7 +68,7 @@ export default {
             }
         );
 
-        const initComponent = (payments) => {
+        const initComponent = async (payments) => {
             if (desmontado) return;
             if (_.values(payments).length) {
                 let series = [];
@@ -80,9 +81,11 @@ export default {
                     labels.push(v.type);
                     groups.value[v.type] = v.value;
                 });
+                totals.value = total;
+                await cargarLibreria("apexcharts");
+                if (desmontado) return;
                 if (char.value) char.value.destroy();
                 char.value = apexchartInit('payment-total',series, labels)
-                totals.value = total;
             }
         }
 

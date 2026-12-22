@@ -29,6 +29,8 @@ class CorreccionEvidenciasTest extends TestCase
 
     private int $tecnicoId;
 
+    private int $supervisorId;
+
     private int $tipoFoto;
 
     private int $tipoFuera;
@@ -58,9 +60,15 @@ class CorreccionEvidenciasTest extends TestCase
             'ot_type_id' => $tipoOrden, 'evidence_type_id' => $this->tipoFoto, 'created_at' => now(), 'updated_at' => now(),
         ]);
 
+        // 21-dic-2026 (#2994): desde #1915 el supervisor solo ve y valida las órdenes de su equipo; el técnico es de su equipo.
+        $this->supervisorId = $this->usuario(self::SUPERVISOR);
+        $colabSupervisor = DB::table('talento_colaboradores')->insertGetId([
+            'user_id' => $this->supervisorId, 'type' => 'interno', 'status' => 'active', 'created_at' => now(), 'updated_at' => now(),
+        ]);
         $this->tecnicoId = $this->usuario();
         DB::table('talento_colaboradores')->insert([
-            'user_id' => $this->tecnicoId, 'type' => 'interno', 'status' => 'active', 'created_at' => now(), 'updated_at' => now(),
+            'user_id' => $this->tecnicoId, 'type' => 'interno', 'status' => 'active', 'supervisor_id' => $colabSupervisor,
+            'created_at' => now(), 'updated_at' => now(),
         ]);
         // Terminada ayer y validada al terminarse, como hoy con la validación separada apagada.
         $this->tareaId = DB::table('tasks')->insertGetId([
@@ -97,7 +105,7 @@ class CorreccionEvidenciasTest extends TestCase
 
     private function comoSupervisor(): static
     {
-        return $this->actingAs(User::find($this->usuario(self::SUPERVISOR)));
+        return $this->actingAs(User::find($this->supervisorId));
     }
 
     private function comoTecnico(): static
@@ -194,6 +202,19 @@ class CorreccionEvidenciasTest extends TestCase
             ->postJson("/talento/api/ordenes/{$this->tareaId}/correccion", ['motivo' => 'La foto salió mal'])
             ->assertForbidden();
         $this->assertDatabaseMissing('talento_orden_correcciones', ['tarea_id' => $this->tareaId]);
+    }
+
+    public function test_el_supervisor_de_otro_equipo_no_la_pide(): void
+    {
+        $otro = $this->usuario(self::SUPERVISOR);
+        DB::table('talento_colaboradores')->insert([
+            'user_id' => $otro, 'type' => 'interno', 'status' => 'active', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $this->actingAs(User::find($otro))
+            ->postJson("/talento/api/ordenes/{$this->tareaId}/correccion", ['motivo' => 'La foto del equipo salió borrosa'])
+            ->assertForbidden();
+        $this->assertNull($this->enMiDia()['correccion'] ?? null);
     }
 
     public function test_solo_sobre_una_orden_terminada_y_una_a_la_vez(): void

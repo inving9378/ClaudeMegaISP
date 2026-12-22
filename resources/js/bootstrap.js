@@ -1,4 +1,6 @@
 const toastr = require("toastr");
+// Su CSS va con él: antes salía de la tabla `packages` y las páginas sin ella (el Dashboard) no lo tenían.
+require("toastr/build/toastr.min.css");
 window._ = require('lodash');
 try {
     window.$ = window.jQuery = require('jquery');

@@ -49,6 +49,17 @@ class QueSigueUnicoTest extends TestCase
             'torre() volvió a contar la cola con autoEjecutable(), que no es el cálculo del despachador.');
     }
 
+    /** 22-dic: el supervisor recalculaba el estado del watchdog que la misma respuesta ya traía. */
+    public function test_la_torre_calcula_el_watchdog_una_vez_y_se_lo_pasa_al_supervisor(): void
+    {
+        foreach (['torre', 'estadoBase'] as $metodo) {
+            $cuerpo = $this->cuerpoDeMetodo('app/Modules/Addons/Roadmap/Controllers/RoadmapController.php', $metodo);
+            $this->assertSame(1, substr_count($cuerpo, 'watchdog->estado('), "{$metodo}() debe pedir el estado del watchdog una sola vez.");
+            $this->assertStringContainsString('supervisor->estado(18, $watchdog)', $cuerpo,
+                "{$metodo}() dejó de pasarle al supervisor el estado del watchdog que ya calculó.");
+        }
+    }
+
     // ── helpers ──────────────────────────────────────────────────────────────────────────────
 
     /** Cuerpo fuente de un método sin comentarios, balanceando llaves desde su `{` de apertura. */

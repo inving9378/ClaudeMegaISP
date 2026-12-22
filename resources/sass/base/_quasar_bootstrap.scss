@@ -1,0 +1,38 @@
+// Quasar usa la clase .row dentro de sus piezas (q-toolbar, q-tabs, q-btn, q-item, q-field) y Bootstrap 5,
+// que el layout también carga, le pone a todo hijo de una .row `width: 100%` y relleno de gutter. Sin esto, un
+// botón dentro de una barra o de una fila ocupa todo el ancho y su ícono queda encima del texto.
+//
+// Estas reglas vivían sin `scoped` en la facturación de vendedores y, mientras todo iba en un solo app.js,
+// aplicaban en todo el sistema. Desde que app.js se dividió por módulo (21-dic) solo llegaban a Vendedores y
+// Configuración: Pagos, Documentación corporativa y Catálogos de Mapa de red mostraron botones a todo lo ancho,
+// y el «+» de la ventana de caja (#3253). Aquí vuelven a aplicar en todas las páginas, igual que antes.
+.q-toolbar.row,
+.q-item.row,
+.q-tabs.row {
+    --bs-gutter-x: 0px !important;
+}
+
+.q-field__after.row,
+.q-field__prefix.row,
+.q-btn__content.row,
+.q-btn,
+.q-item__section,
+.q-checkbox__inner,
+.q-checkbox__label,
+.q-icon,
+.q-tabs__content.row {
+    width: auto !important;
+}
+
+.row.no-wrap {
+    flex-wrap: nowrap !important;
+}
+
+.q-field__control-container.row,
+.q-field__control-container.row .q-field__native {
+    padding-right: 0px !important;
+}
+
+.q-field__append.row > button.q-icon {
+    padding: 0px;
+}

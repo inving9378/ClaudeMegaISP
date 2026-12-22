@@ -19,6 +19,9 @@ const SPA_BLACKLIST = [
     // Interruptores de conciliación: usa @push('scripts') propio (fuera de #init-vue)
     // que spa-nav no re-ejecuta al intercambiar → full-load para que los toggles monten.
     '/finanzas/conciliacion-config',
+    // Vendedores → Prospectos: el servidor redirige a la pantalla de cada quien (?tab=prospectos o el CRM);
+    // con carga completa la barra muestra la dirección final y el panel lee su pestaña.
+    '/vendedores/prospectos',
 ];
 
 // ─── helpers ─────────────────────────────────────────────────────────────────

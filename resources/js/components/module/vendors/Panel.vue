@@ -103,6 +103,7 @@ import CutsComponent from "./billing/components/cuts/CutsComponent.vue";
 import Permission from "../../../helpers/Permission";
 import { allViewHasPermission } from "../../../helpers/Request";
 import { activeTab, setActiveTab, setUserId } from "../sellers/comun_variables";
+import { currentSearch } from "../../../hook/comunValues";
 import { onMounted, reactive } from "vue";
 import { darkMode } from "../../../hook/appConfig";
 
@@ -124,7 +125,10 @@ const hasPermission = reactive({
 onMounted(async () => {
     hasPermission.data = new Permission(await allViewHasPermission());
     const savedTab = localStorage.getItem("activeTab");
-    if (savedTab) {
+    // Vendedores → Prospectos del menú llega con ?tab=prospectos.
+    if (new URLSearchParams(currentSearch()).get("tab") === "prospectos") {
+        setActiveTab("#navs-pills-justified-prospects");
+    } else if (savedTab) {
         activeTab.value = savedTab;
     } else {
         setActiveTab("#navs-pills-justified-information");

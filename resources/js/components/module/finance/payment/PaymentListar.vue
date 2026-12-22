@@ -54,6 +54,7 @@ import Datatable from "../../../base/shared/Datatable";
 import { onMounted, reactive, ref, watch } from "vue";
 import DatatableHelper from "../../../../helpers/datatableHelper";
 import VueDatePicker from "@vuepic/vue-datepicker";
+import "@vuepic/vue-datepicker/dist/main.css";
 import SelectComponentWithCheckbox from "../../../../shared/SelectComponentWithCheckbox";
 import Form from "../../../../helpers/Form";
 

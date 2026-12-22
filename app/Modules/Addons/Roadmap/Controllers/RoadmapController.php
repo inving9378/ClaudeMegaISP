@@ -1347,14 +1347,15 @@ class RoadmapController extends Controller
             // «Esperan tu merge» EN VIVO (antes la tarjeta leía la foto diaria del digest).
             'merges_pendientes'    => $this->bloque('merges_pendientes', fn () => app(MergesPendientesService::class)->listar(15), null),
             // Watchdog del equipo (#334): salud por slot + alertas escaladas + bitácora de recuperación.
-            'watchdog'             => $this->watchdog->estado(),
+            // Se calcula una vez: el supervisor la reusa (antes la pedía otra vez por su cuenta).
+            'watchdog'             => $watchdog = $this->watchdog->estado(),
             'watchdog_bitacora'    => $this->watchdog->bitacora(15),
             // #880: reemplaza el antiguo 'estancados' (solo tiempo, nunca consumido por el front) —
             // ahora trae TODAS las señales de estancamiento + la frase legible de cada una.
             'no_avanza'            => $noAvanza,
             'no_avanza_count'      => RoadmapItem::noAvanza(10)->count(),
             'worker_nombres'       => $this->svc->nombresWorkers(),   // roster editable (#334)
-            'supervisor'           => $this->supervisor->estado(),    // Jarvis T: jefe + su feed (#334)
+            'supervisor'           => $this->supervisor->estado(18, $watchdog),    // Jarvis T: jefe + su feed (#334)
             'can_disparar'         => (bool) auth()->user()?->can('circuito.disparar'),
             'voz_tts'              => $this->svc->getVozTts(),   // #424: voz guardada para 🔊 Escuchar (bandeja + Integración usan la misma)
             'rate_tts'             => $this->svc->getRateTts(),  // #424: velocidad guardada
@@ -1406,8 +1407,8 @@ class RoadmapController extends Controller
             // contra el límite (no un número inventado en el frontend).
             'vuelta_limite_segundos' => (int) config('circuito.vuelta_timeout_seg', 600),
             // Watchdog del equipo (#334): salud por slot + alertas para el polling en vivo.
-            'watchdog'          => $this->watchdog->estado(),
-            'supervisor'        => $this->supervisor->estado(),   // Jarvis T + su feed (#334)
+            'watchdog'          => $watchdog = $this->watchdog->estado(),
+            'supervisor'        => $this->supervisor->estado(18, $watchdog),   // Jarvis T + su feed (#334)
         ];
     }
 

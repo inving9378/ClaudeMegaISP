@@ -466,6 +466,7 @@ import {
     fieldsRules,
 } from "../../helper/helper";
 import VueDatePicker from "@vuepic/vue-datepicker";
+import "@vuepic/vue-datepicker/dist/main.css";
 import { darkMode } from "../../../../../../hook/appConfig";
 import moment from "moment";
 import { message } from "../../../../../../helpers/toastMsg";

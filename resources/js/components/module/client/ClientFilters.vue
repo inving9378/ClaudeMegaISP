@@ -254,6 +254,7 @@ import {
 
 import SelectFormComponent from "../olts/components/form/SelectFormComponent.vue";
 import VueDatePicker from "@vuepic/vue-datepicker";
+import "@vuepic/vue-datepicker/dist/main.css";
 import { useDatePicker } from "../../../composables/useDatePicker";
 
 import { getOptions } from "../../../helpers/Transform";

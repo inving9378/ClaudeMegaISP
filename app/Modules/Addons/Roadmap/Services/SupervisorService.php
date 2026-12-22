@@ -35,11 +35,15 @@ class SupervisorService
     ) {
     }
 
-    /** Estado del supervisor para la Torre: nombre, si está activo, su latido y su feed de actividad. */
-    public function estado(int $limite = 18): array
+    /**
+     * Estado del supervisor para la Torre: nombre, si está activo, su latido y su feed de actividad.
+     * `$watchdog`: el estado del watchdog si quien llama ya lo tiene (la Torre lo manda en la misma respuesta);
+     * sin él se calcula aquí.
+     */
+    public function estado(int $limite = 18, ?array $watchdog = null): array
     {
         $sched = $this->circuito->schedulerBeatSecs();
-        $wd    = $this->watchdog->estado();
+        $wd    = $watchdog ?? $this->watchdog->estado();
         $wdSecs = $wd['watchdog_secs'] ?? null;
 
         // "Activo" si su maquinaria late (scheduler o watchdog) y el circuito no está pausado.

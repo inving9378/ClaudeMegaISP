@@ -40,8 +40,9 @@
 </template>
 
 <script>
-import {onMounted, ref, watch} from "vue";
+import {onBeforeUnmount, onMounted, ref, watch} from "vue";
 import {apexchartInit} from "../helpers/apexchart.init";
+import { cargarLibreria } from "../../../../../helpers/librerias";
 
 export default {
     name: "ViewTotalTransaction",
@@ -51,6 +52,7 @@ export default {
     },
     setup(props){
         const char = ref(null);
+        let desmontado = false;
 
         watch(
             () => props.transactions,
@@ -59,8 +61,11 @@ export default {
             }
         );
 
-        const initComponent = (transactions) => {
+        const initComponent = async (transactions) => {
+            if (desmontado) return;
             if (_.values(transactions).length) {
+                await cargarLibreria("apexcharts");
+                if (desmontado) return;
                 let series = [transactions.debit, transactions.credit];
                 let labels = ['debit','credit'];
 
@@ -71,6 +76,10 @@ export default {
 
         onMounted(() => {
             initComponent(props.transactions);
+        })
+        onBeforeUnmount(() => {
+            desmontado = true;
+            if (char.value) { try { char.value.destroy(); } catch (e) {} char.value = null; }
         })
         return {}
     }

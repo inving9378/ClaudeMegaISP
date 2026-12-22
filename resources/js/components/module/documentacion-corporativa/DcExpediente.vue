@@ -209,7 +209,7 @@
         </q-dialog>
 
         <!-- Filtros por estado + toggle Tarjetas/Lista (Fase B, item #9990531) -->
-        <div class="row items-center q-gutter-sm q-mb-md">
+        <div class="dc-filtros q-mb-md">
             <q-chip
                 v-for="f in filtrosEstado"
                 :key="f.valor"
@@ -1369,6 +1369,19 @@ export default {
 }
 .dc-card__pie {
     padding-top: 8px;
+}
+/* Filtros: flex propio y no `.row`. Bootstrap 5 (`.row > *`) le pone width:100% a cada hijo de una
+   `.row`, y cada chip salía a todo el ancho, uno debajo de otro. */
+.dc-filtros {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+}
+/* La q-chip trae la clase .row: con el gutter de Bootstrap se encimaba con la de al lado. */
+.dc-filtros > .q-chip {
+    --bs-gutter-x: 0;
+    --bs-gutter-y: 0;
 }
 .dc-card:hover {
     box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);

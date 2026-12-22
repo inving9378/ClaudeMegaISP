@@ -168,6 +168,7 @@ import { useDataTable } from "../../../../composables/useDataTable.js";
 import { useDatePicker } from "../../../../composables/useDatePicker.js";
 import Modal from "../../../../shared/ModalSimple.vue";
 import VueDatePicker from "@vuepic/vue-datepicker";
+import "@vuepic/vue-datepicker/dist/main.css";
 import { darkMode } from "../../../../hook/appConfig.js";
 import { debounce } from "lodash";
 import { tituloSiCorta } from "../../../../helpers/tablaListado.js";

@@ -120,6 +120,7 @@
 import { watch, ref, onMounted, computed } from "vue";
 import { darkMode } from "../../../../../../hook/appConfig";
 import VueDatePicker from "@vuepic/vue-datepicker";
+import "@vuepic/vue-datepicker/dist/main.css";
 import CommissionsPayment from "./CommissionsPayment.vue";
 import {
     date,

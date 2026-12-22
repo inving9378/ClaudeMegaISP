@@ -184,7 +184,8 @@ Cada coincidencia se revisa y se justifica o se corrige:
   ```
   Para el rediseño de Marketing, solo se permite: `app/Modules/Addons/Marketing/**`,
   `resources/js/components/module/marketing/**`, `tests/Feature/Marketing/**`, y las líneas de registro
-  de componentes de marketing en `resources/js/app.js` (si Henry lo aprobó). Cualquier otro archivo
+  de componentes de marketing en `resources/js/registro/marketing.js` (antes en `resources/js/app.js`;
+  si Henry lo aprobó). Cualquier otro archivo
   (layout, menú, CSS global, otros módulos) = **alto** y se pregunta a Henry.
 - Pruebas que ya existen para piezas compartidas que se usaron (WhatsApp, IA, Publicación, Video MVM):
   correrlas por archivo y que sigan verdes.

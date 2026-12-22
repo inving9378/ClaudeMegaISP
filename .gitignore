@@ -28,6 +28,7 @@ public/mix-manifest.json
 /public/js/[0-9]*.js
 /public/js/node_modules_*.js
 /public/js/resources_js_*.js
+/public/js/modulos/
 /public/css/app.css
 # #9990491: staging transitorio del swap atómico del bundle (deploy/circuito/npm-build.sh)
 /public/build-staging-*

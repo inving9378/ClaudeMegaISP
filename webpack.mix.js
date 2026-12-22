@@ -51,6 +51,33 @@ if (mix.inProduction()) {
 const jsStage = process.env.MIX_JS_STAGE_DIR;
 const jsOut = jsStage ? `public/${jsStage}/js` : "public/js";
 
+// Archivos de cada módulo (resources/js/registro/): van a public/js/modulos/ con una huella del contenido
+// en el nombre. Una sesión abierta con el app.js anterior sigue pidiendo los suyos, que siguen en el disco;
+// así nunca se mezcla un app.js viejo con el archivo nuevo de un módulo. Los que ningún build ha vuelto
+// a producir en 7 días se borran al terminar el build (LimpiarModulosViejos).
+const jsModulos = `${jsStage ? `${jsStage}/js` : "js"}/modulos`;
+mix.webpackConfig({ output: { chunkFilename: `${jsModulos}/[name].[contenthash:8].js` } });
+
+class LimpiarModulosViejos {
+    apply(compiler) {
+        compiler.hooks.done.tap("LimpiarModulosViejos", (stats) => {
+            if (stats.hasErrors()) return;
+            const fs = require("fs");
+            const dir = path.resolve(__dirname, "public/js/modulos");
+            if (!fs.existsSync(dir)) return;
+            const actuales = new Set(stats.compilation.getAssets().map((a) => path.basename(a.name.split("?")[0])));
+            const limite = Date.now() - 7 * 24 * 3600 * 1000;
+            for (const nombre of fs.readdirSync(dir)) {
+                const archivo = path.join(dir, nombre);
+                try {
+                    if (!actuales.has(nombre) && fs.statSync(archivo).mtimeMs < limite) fs.unlinkSync(archivo);
+                } catch (e) { /* otro build lo borró primero */ }
+            }
+        });
+    }
+}
+mix.webpackConfig({ plugins: [new LimpiarModulosViejos()] });
+
 mix.js("resources/js/app.js", jsOut)
     .js("resources/js/portal-flotas.js", jsOut) // #652: paquete ligero del portal (Mis vehículos), sin app.js
     .vue()

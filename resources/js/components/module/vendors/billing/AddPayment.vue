@@ -702,6 +702,7 @@ import {
 } from "./helper/helper.js";
 import Modal from "../../../../shared/ModalSimple.vue";
 import VueDatePicker from "@vuepic/vue-datepicker";
+import "@vuepic/vue-datepicker/dist/main.css";
 import moment from "moment";
 import { showLoading, hideLoading } from "../../../../helpers/loading.js";
 import PaymentView from "./PaymentView.vue";

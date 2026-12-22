@@ -269,6 +269,7 @@ import {
 import SelectFormComponent from "../olts/components/form/SelectFormComponent.vue";
 import ClientFilters from "./ClientFilters.vue";
 import VueDatePicker from "@vuepic/vue-datepicker";
+import "@vuepic/vue-datepicker/dist/main.css";
 import { useDatePicker } from "../../../composables/useDatePicker";
 import { errorValidation, message } from "../../../helpers/toastMsg";
 

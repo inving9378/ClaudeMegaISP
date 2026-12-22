@@ -39,6 +39,7 @@ import { onMounted, ref, watch } from "vue";
 import { getAjaxDefaultValue } from "../helpers/Request";
 import { darkMode } from "../hook/appConfig";
 import VueDatePicker from "@vuepic/vue-datepicker";
+import "@vuepic/vue-datepicker/dist/main.css";
 
 defineOptions({
     name: "InputVuePickerMultiple",

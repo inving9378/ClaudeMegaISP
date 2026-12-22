@@ -376,6 +376,7 @@ import { exportTable, dataToFindExport } from "../../../helpers/ExportTablaExcel
 import { showLoading, hideLoading } from "../../../helpers/loading";
 import EditId from "./helpers/EditId.vue";
 import VueDatePicker from "@vuepic/vue-datepicker";
+import "@vuepic/vue-datepicker/dist/main.css";
 import { darkMode, rowStatusStyle, setRowStatusStyle } from "../../../hook/appConfig";
 import { useOlts } from "../../../composables/useOlts";
 import { useTableUrlState } from "../../../hook/useTableUrlState";

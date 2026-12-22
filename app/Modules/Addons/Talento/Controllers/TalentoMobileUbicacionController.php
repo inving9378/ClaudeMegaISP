@@ -131,12 +131,25 @@ class TalentoMobileUbicacionController extends Controller
      * null = todo el personal; si no, los ids de colaborador de su gente (vacío: no ve a nadie). Mismo criterio que
      * la lista de asistencia de la web (TalentoAttendanceController::colaboradoresVisibles).
      */
+    /** 22-dic-2026 (David): administración ve a todos los trabajadores que iniciaron su día. */
+    public const ROLES_VEN_A_TODOS = ['super-administrator', 'Super Administrador', 'Administrador', 'ADMINISTRADOR_COMPLETO', 'DESARROLLADOR'];
+
+    public static function veATodos(?User $user): bool
+    {
+        return $user !== null && $user->hasAnyRole(self::ROLES_VEN_A_TODOS);
+    }
+
+    /**
+     * A quién ve en el mapa de la app: `null` = a todos los que iniciaron su día (administración, «Trabajadores
+     * activos»); si no, solo a quien tiene a su cargo («Mi gente»). Sin nadie a cargo: `[]`, y no le sale la pestaña
+     * por eso. Hasta el 22-dic también veía a todos quien tenía talento.employees.view o talento.attendance.manage.
+     */
     public static function alcance(?User $user): ?array
     {
         if (! $user) {
             return [];
         }
-        if ($user->can('talento.employees.view') || $user->can('talento.attendance.manage') || Actor::for($user)->esSuperAdminTalento()) {
+        if (self::veATodos($user)) {
             return null;
         }
         $yo = Actor::for($user)->talento();

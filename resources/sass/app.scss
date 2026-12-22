@@ -16,6 +16,7 @@
 @use "base/choice/choice";
 @use "base/drif_image/drif_image";
 @use "./base/dark_mode/dark_mode.scss";
+@use "base/quasar_bootstrap"; // botones, barras y pestañas de Quasar dentro de filas de Bootstrap (21-dic)
 
 // Module
 @use "module/ticket/ticket";

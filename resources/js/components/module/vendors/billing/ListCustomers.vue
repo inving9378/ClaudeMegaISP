@@ -159,6 +159,7 @@
 import { ref, onMounted, computed, watch, nextTick } from "vue";
 
 import VueDatePicker from "@vuepic/vue-datepicker";
+import "@vuepic/vue-datepicker/dist/main.css";
 
 import Modal from "../../../../shared/ModalSimple.vue";
 import FirstPayments from "./components/FirstPayments.vue";
