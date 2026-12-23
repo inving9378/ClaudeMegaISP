@@ -24,7 +24,7 @@ use Tests\CreatesApplication;
  */
 class PinesEncargadoAppTest extends TestCase
 {
-    use CreatesApplication, DatabaseTransactions;
+    use CatalogoDeCarpetasDePrueba, CreatesApplication, DatabaseTransactions;
 
     private TalentoWorkOrderType $tipo;
 
@@ -274,6 +274,7 @@ class PinesEncargadoAppTest extends TestCase
 
     public function test_al_enviar_la_carpeta_le_llega_el_aviso_al_supervisor_del_area(): void
     {
+        $this->sembrarCatalogoDeCarpetas(); // el pin toma una categoría activa del catálogo real
         $supervisor = $this->encargado();
         $otroAdmin = $this->encargado();
         $fichaSupervisor = TalentoColaborador::where('user_id', $supervisor->id)->value('id');

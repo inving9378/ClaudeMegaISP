@@ -76,7 +76,11 @@
                   <span :class="p.eficiencia.real_min <= p.eficiencia.estimado_min ? 'text-success' : 'text-danger'" class="fw-bold">{{ eficiencia(p.eficiencia) }}</span>
                   <div class="text-muted">{{ p.eficiencia.ordenes }} {{ p.eficiencia.ordenes === 1 ? 'cerrada' : 'cerradas' }}: estimado {{ horas(p.eficiencia.estimado_min) }}, real {{ horas(p.eficiencia.real_min) }}</div>
                 </template>
-                <span v-else class="text-muted">Sin órdenes cerradas con estimado</span>
+                <span v-else-if="!p.eficiencia.reloj_dudoso" class="text-muted">Sin órdenes cerradas con estimado</span>
+                <div v-if="p.eficiencia.reloj_dudoso" class="small text-warning text-nowrap"
+                     title="El tiempo real es menor a la cuarta parte de lo estimado: casi siempre la orden se inició al final. No cuenta para la eficiencia.">
+                  {{ p.eficiencia.reloj_dudoso }} sin contar: reloj dudoso
+                </div>
               </td>
               <td class="small">
                 <template v-if="p.calidad.calificadas">
@@ -109,7 +113,8 @@
       </table>
       <div class="small text-muted">
         <span class="leyenda r-ordenes"></span> en órdenes <span class="leyenda r-trayectos ms-2"></span> traslados <span class="leyenda r-otros ms-2"></span> otros ·
-        Eficiencia: tiempo estimado contra el real de las órdenes que cerró. Calidad: estrellas que se le pusieron al validar.
+        Eficiencia: tiempo estimado contra el real de las órdenes que cerró, sin las de reloj dudoso (el tiempo real es menor
+        a la cuarta parte de lo estimado: la orden se inició al final). Calidad: estrellas que se le pusieron al validar.
       </div>
     </div>
 

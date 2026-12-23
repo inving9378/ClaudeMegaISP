@@ -18,6 +18,7 @@ use Illuminate\Support\Str;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\PermissionRegistrar;
 use Tests\CreatesApplication;
+use Tests\Feature\Talento\CatalogoDeCarpetasDePrueba;
 use Tests\Unit\Talento\RecorridoFixtures as F;
 
 /**
@@ -27,7 +28,7 @@ use Tests\Unit\Talento\RecorridoFixtures as F;
  */
 class RecorridosImportarTest extends TestCase
 {
-    use CreatesApplication, DatabaseTransactions;
+    use CatalogoDeCarpetasDePrueba, CreatesApplication, DatabaseTransactions;
 
     private const PERMISOS = ['talento.recorridos.view', 'talento.recorridos.manage', 'talento.recorridos.categorias.manage'];
 
@@ -44,6 +45,8 @@ class RecorridosImportarTest extends TestCase
             Permission::firstOrCreate(['name' => $p, 'guard_name' => 'web']);
         }
         app(PermissionRegistrar::class)->forgetCachedPermissions();
+        // Las pruebas buscan «Corte de FO», «Patrullaje» y «Otro» y la carpeta «Obra civil» del catálogo real.
+        $this->sembrarCatalogoDeCarpetas();
 
         $this->gestor = $this->usuario(self::PERMISOS);
         $this->col = TalentoColaborador::create(['user_id' => $this->usuario()->id, 'type' => 'interno', 'status' => 'active']);

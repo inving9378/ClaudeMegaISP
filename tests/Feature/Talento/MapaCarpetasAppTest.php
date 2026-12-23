@@ -21,7 +21,7 @@ use Tests\CreatesApplication;
  */
 class MapaCarpetasAppTest extends TestCase
 {
-    use CreatesApplication, DatabaseTransactions, FotoDePinDePrueba;
+    use CatalogoDeCarpetasDePrueba, CreatesApplication, DatabaseTransactions, FotoDePinDePrueba;
 
     private int $tecnicoId;
 
@@ -287,6 +287,7 @@ class MapaCarpetasAppTest extends TestCase
     /** 25-nov-2026, pedido del jefe de planta externa: «¿Qué encontraste?» son cuatro carpetas con sus actividades. */
     public function test_las_actividades_del_pin_salen_en_sus_cuatro_carpetas(): void
     {
+        $this->sembrarCatalogoDeCarpetas();
         $this->como($this->tecnicoId);
         $categorias = collect($this->getJson('/talento/api/carpetas/categorias')->assertOk()->json('categorias'));
 

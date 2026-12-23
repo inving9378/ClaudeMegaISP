@@ -231,8 +231,36 @@ class PlantaExternaJefeAppTest extends TestCase
             ->assertOk()->json('personas');
         $p = collect($personas)->firstWhere('colaborador_id', $this->tecnico->id);
         $this->assertSame([75, 40], [$p['ordenes_min'], $p['trayectos_min']]);
-        $this->assertSame(['ordenes' => 1, 'estimado_min' => 90, 'real_min' => 75], $p['eficiencia']);
+        $this->assertSame(['ordenes' => 1, 'estimado_min' => 90, 'real_min' => 75, 'reloj_dudoso' => 0], $p['eficiencia']);
         $this->assertEquals(4.0, $p['calidad']['promedio']);
         $this->getJson('/talento/api/tiempos/equipo?desde=2026-01-01&hasta=2026-03-01')->assertStatus(422);
+    }
+
+    /** 23-dic-2026: la eficiencia de la semana no cuenta las órdenes con reloj dudoso, con la misma regla que «Puntos». */
+    public function test_la_eficiencia_de_la_semana_no_cuenta_el_reloj_dudoso(): void
+    {
+        Carbon::setTestNow(today()->setTime(18, 0));
+        $tec = (int) $this->tecnico->user_id;
+        $hoy = today()->setTime(9, 0);
+        $bien = $this->orden('Done');
+        $dudosa = $this->orden('Done');
+        DB::table('tasks')->where('id', $bien)->update(['minutos_reales' => 75, 'validated_at' => now()]);
+        // 8 h estimadas y el reloj iniciado 2 min antes de cerrar, como en la copia de prod del 17-dic.
+        DB::table('tasks')->where('id', $dudosa)->update(['estimado_minutos' => 480, 'minutos_reales' => 2, 'validated_at' => now()]);
+        DB::table('talento_orden_tiempos')->insert([
+            ['tarea_id' => $bien, 'user_id' => $tec, 'inicio_at' => $hoy->copy()->addMinutes(30), 'fin_at' => $hoy->copy()->addMinutes(105),
+                'created_at' => now(), 'updated_at' => now()],
+            ['tarea_id' => $dudosa, 'user_id' => $tec, 'inicio_at' => $hoy->copy()->addMinutes(200), 'fin_at' => $hoy->copy()->addMinutes(202),
+                'created_at' => now(), 'updated_at' => now()],
+        ]);
+
+        $this->como($this->jefe, ['talento.recorridos.manage']);
+        $personas = $this->getJson('/talento/api/tiempos/equipo?desde=' . today()->startOfWeek()->toDateString() . '&hasta=' . today()->toDateString())
+            ->assertOk()->json('personas');
+        $p = collect($personas)->firstWhere('colaborador_id', $this->tecnico->id);
+        // Sin el filtro serían 2 órdenes, 570 min estimados contra 77 reales: «86 % más rápido».
+        $this->assertSame(['ordenes' => 1, 'estimado_min' => 90, 'real_min' => 75, 'reloj_dudoso' => 1], $p['eficiencia']);
+        // El tiempo en órdenes sí suma los dos minutos: la persona los trabajó.
+        $this->assertSame(77, $p['ordenes_min']);
     }
 }

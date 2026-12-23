@@ -109,7 +109,8 @@ class TrayectosService
      * 7-dic-2026 (jefe de planta externa): la suma de varios días por persona («al fin de semana ver cuánto fue el tiempo
      * productivo y cuánto el de traslados»). Mide tres cosas, sin calcular ningún bono:
      * - productividad: horas en órdenes contra horas de traslado (y lo demás de la jornada);
-     * - eficiencia: de las órdenes que cerró, el tiempo estimado contra el real;
+     * - eficiencia: de las órdenes que cerró, el tiempo estimado contra el real, sin las de reloj dudoso (se cuentan
+     *   aparte, como en «Puntos»);
      * - calidad: el promedio de las estrellas que le puso el jefe al validar sus órdenes en esos días.
      *
      * @return array<int, array>
@@ -129,6 +130,11 @@ class TrayectosService
             $suyos = collect($dias)->map(fn (Collection $p) => $p->get($id))->filter();
             $cerradas = $suyos->flatMap(fn ($d) => $d['ordenes'])->unique('id')
                 ->filter(fn ($o) => $o['estado'] === 'Done' && $o['estimado_min'] !== null && $o['real_min'] !== null);
+            // 23-dic-2026: la misma regla que «Puntos». Si el reloj se inició al final (real menor a la cuarta parte de
+            // lo estimado), la orden no entra a la eficiencia: una de 8 h con 2 min reales la inflaba. Se cuenta aparte.
+            $dudosa = fn ($o) => PuntosHorasService::relojDudoso((int) $o['estimado_min'], (int) $o['real_min']);
+            $dudosas = $cerradas->filter($dudosa);
+            $cerradas = $cerradas->reject($dudosa);
 
             return [
                 'colaborador_id' => $id,
@@ -149,6 +155,7 @@ class TrayectosService
                     'ordenes'      => $cerradas->count(),
                     'estimado_min' => (int) $cerradas->sum('estimado_min'),
                     'real_min'     => (int) $cerradas->sum('real_min'),
+                    'reloj_dudoso' => $dudosas->count(),
                 ],
                 'calidad'        => $calidad[$id] ?? ['promedio' => null, 'calificadas' => 0],
             ];
