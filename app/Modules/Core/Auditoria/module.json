@@ -25,7 +25,7 @@
         {
             "title": "Matriz de permisos por rol",
             "description": "Permisos asignados por rol vs. cuáles realmente surten efecto (huérfanos vs. efectivos).",
-            "icon": "rule",
+            "icon": "tasks",
             "url": "/administracion/auditoria-permisos-matriz",
             "permission": "auditoria.permisos.ver"
         }

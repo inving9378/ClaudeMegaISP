@@ -30,7 +30,7 @@
         </div>
 
         <div v-else-if="notASeller" class="alert alert-warning small">
-          <i class="fa fa-triangle-exclamation me-1"></i>{{ notASellerMessage }}
+          <i class="fa fa-exclamation-triangle me-1"></i>{{ notASellerMessage }}
         </div>
 
         <template v-else>
@@ -76,7 +76,7 @@
           <ul class="nav nav-tabs mb-3">
             <li class="nav-item">
               <a class="nav-link" :class="{ active: tab === 'reglas' }" href="#" @click.prevent="tab='reglas'">
-                <i class="fa fa-list-check me-1"></i>Reglas asignadas
+                <i class="fa fa-tasks me-1"></i>Reglas asignadas
                 <span v-if="rules.length" class="tc-status is-slate ms-1">{{ rules.length }}</span>
               </a>
             </li>
@@ -88,7 +88,7 @@
             </li>
             <li class="nav-item">
               <a class="nav-link" :class="{ active: tab === 'pagos' }" href="#" @click.prevent="tab='pagos'">
-                <i class="fa fa-money-check-dollar me-1"></i>Historial de pagos
+                <i class="fa fa-money-check-alt me-1"></i>Historial de pagos
               </a>
             </li>
             <li class="nav-item">
@@ -192,7 +192,7 @@
                       <td>{{ fmt2(s.current_debt) }}</td>
                       <td>
                         <button @click="openDebtModal(s)" class="tc-btn tc-btn-warn-solid btn-xs">
-                          <i class="fa fa-hand-holding-dollar me-1"></i>Cobrar
+                          <i class="fa fa-hand-holding-usd me-1"></i>Cobrar
                         </button>
                       </td>
                     </tr>

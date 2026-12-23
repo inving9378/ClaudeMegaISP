@@ -1,4 +1,4 @@
-@if(auth()->user()->canAny(['talento.view','talento.work_orders.view','talento.compensation.view','talento.liquidation.view','talento.attendance.view','talento.location.view','talento.work_sites.view','talento.custody.view','talento.devices.view','talento.caja.view','talento.routes.view','talento.projects.view','talento.quality.view','talento.penalties.view','talento.credentials.view','talento.loans.view','talento.academy.view','talento.dashboard.view','talento.escalafon.view','talento.embajadores.view','talento.recorridos.view']))
+@if(auth()->user()->canAny(['talento.view','talento.work_orders.view','talento.compensation.view','talento.liquidation.view','talento.attendance.view','talento.location.view','talento.work_sites.view','talento.custody.view','talento.devices.view','talento.caja.view','talento.routes.view','talento.projects.view','talento.quality.view','talento.penalties.view','talento.credentials.view','talento.loans.view','talento.academy.view','talento.dashboard.view','talento.escalafon.view','talento.embajadores.view','talento.recorridos.view','talento.mostrador.view']))
 <li>
     <a href="javascript: void(0);" class="has-arrow">
         <i data-feather="users"></i>
@@ -34,6 +34,10 @@
         @if(auth()->user()->can('talento.work_orders.manage')
             || (auth()->user()->can('talento.work_orders.validate') && auth()->user()->can('talento.work_orders.view')))
             <li><a href="{{ url('/talento/ordenes') }}"><span><small><i class="fa fa-fw fa-clipboard-list"></i></small> Órdenes de trabajo</span></a></li>
+        @endif
+        {{-- 2026-12-21: llamadas, pagos, tickets y calificación de cada persona de Mostrador. --}}
+        @if(auth()->user()->can('talento.mostrador.view'))
+            <li><a href="{{ url('/talento/mostrador') }}"><span><small><i class="fa fa-fw fa-headset"></i></small> Rendimiento de Mostrador</span></a></li>
         @endif
         {{-- Item #1311: recorridos de planta externa (Geo Tracker, hallazgos con foto y pin). --}}
         @if(auth()->user()->can('talento.recorridos.view'))

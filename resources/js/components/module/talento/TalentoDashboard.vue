@@ -78,7 +78,7 @@
             <div class="card-header bg-white fw-semibold small">Cuota semanal</div>
             <div class="card-body">
               <div class="d-flex justify-content-between mb-1 small">
-                <span>{{ tecnicoData.internal_units + tecnicoData.external_points }} unidades</span>
+                <span>{{ tecnicoData.total_units }} unidades</span>
                 <span class="text-muted">Meta: {{ tecnicoData.weekly_quota }}</span>
               </div>
               <div class="progress mb-2" style="height:12px">
@@ -246,7 +246,8 @@ export default {
     },
     quotaPct() {
       if (!this.tecnicoData || !this.tecnicoData.weekly_quota) return 0;
-      const units = (this.tecnicoData.internal_units ?? 0) + (this.tecnicoData.external_points ?? 0);
+      // El total del pago: órdenes, proyectos y llamadas (antes faltaban las llamadas y no cuadraba con el pago).
+      const units = this.tecnicoData.total_units ?? 0;
       return Math.round((units / this.tecnicoData.weekly_quota) * 100 * 10) / 10;
     },
   },

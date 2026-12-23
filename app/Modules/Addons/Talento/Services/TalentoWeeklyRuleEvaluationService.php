@@ -394,10 +394,10 @@ class TalentoWeeklyRuleEvaluationService
      * por fecha de creación y la cuota del pago son puntos validados: con 36 de
      * piso en las dos, un técnico podía quedar penalizado por producir poco y a la
      * vez cobrar sobreproducción (2026-10-20, se decidió alinear la regla al pago).
-     * 'mostrador' reusa igual el criterio de DashboardService::
-     * progresoMostrador() (pagos con add_by = este usuario, por created_at).
+     * 'mostrador' cuenta los pagos que capturó (add_by = este usuario) dentro de
+     * la misma ventana PayWeek (21-dic-2026; antes por días completos, ver abajo).
      *
-     * ⚠️ (Para 'mostrador' y 'ventas'.) $week['period_start']/['period_end'] son strings de FECHA sola
+     * ⚠️ (Para 'ventas'.) $week['period_start']/['period_end'] son strings de FECHA sola
      * ('Y-m-d', para las columnas week_start/week_end), NO los instantes
      * precisos del corte de PayWeek (start_instant/end_instant, Sáb 18:00).
      * whereBetween() con esas fechas desnudas interpretaría el límite
@@ -405,8 +405,8 @@ class TalentoWeeklyRuleEvaluationService
      * 18:00 del sábado de cierre. Se usa whereDate() (día calendario
      * completo) en su lugar — EXACTO el mismo criterio que ya usa
      * CalculateBalanceSellerService::getProspects()/getSales() para
-     * 'ventas' (ver más abajo): ninguna métrica de esta función respeta
-     * todavía el corte fino de las 18:00, consistente entre las tres.
+     * 'ventas' (ver más abajo). 'mostrador' también lo usaba hasta el 21-dic-2026, y así el pago capturado
+     * un sábado contaba en las dos semanas que tocan ese sábado; ahora usa los instantes del corte.
      */
     /** La semana con los instantes del corte de pago (Sáb 18:00), aunque llegue solo con fechas. */
     private function ventanaDePago(array $week): array
@@ -431,9 +431,11 @@ class TalentoWeeklyRuleEvaluationService
         }
 
         if ($metricType === 'mostrador') {
+            // Con el corte del pago (Sáb 18:00), como 'tecnico' y 'llamadas' (21-dic-2026). Por días completos de
+            // sábado a sábado, el pago capturado un sábado contaba en dos semanas seguidas.
+            $w = $this->ventanaDePago($week);
             $pagos = (int) Payment::where('add_by', $user->id)
-                ->whereDate('created_at', '>=', $week['period_start'])
-                ->whereDate('created_at', '<=', $week['period_end'])
+                ->whereBetween('created_at', [$w['start_instant'], $w['end_instant']])
                 ->count();
             return [0, $pagos];
         }

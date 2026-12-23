@@ -21,6 +21,7 @@ export const raiz = {
     'talento-rutas': diferido(() => import(/* webpackChunkName: "talento" */ "../components/module/talento/TalentoRutas.vue")),
     'talento-recorridos': diferido(() => import(/* webpackChunkName: "talento" */ "../components/module/talento/TalentoRecorridos.vue")),
     'talento-encuestas-atencion': diferido(() => import(/* webpackChunkName: "talento" */ "../components/module/talento/TalentoEncuestasAtencion.vue")),
+    'talento-mostrador': diferido(() => import(/* webpackChunkName: "talento" */ "../components/module/talento/TalentoMostrador.vue")),
     'talento-proyectos': diferido(() => import(/* webpackChunkName: "talento" */ "../components/module/talento/TalentoProyectos.vue")),
     'talento-calidad': diferido(() => import(/* webpackChunkName: "talento" */ "../components/module/talento/TalentoCalidad.vue")),
     'talento-penalizaciones': diferido(() => import(/* webpackChunkName: "talento" */ "../components/module/talento/TalentoPenalizaciones.vue")),

@@ -3148,6 +3148,12 @@ return [
         '/talento/api/encuestas',
         '/talento/api/encuestas/**',
     ],
+    // 21-dic-2026: rendimiento de Mostrador.
+    'talento.mostrador.view' => [
+        '/talento/mostrador',
+        '/talento/api/mostrador',
+        '/talento/api/mostrador/{userId}',
+    ],
     'talento.recorridos.categorias.manage' => [
         '/talento/recorridos',
         '/talento/api/hallazgo-categorias',

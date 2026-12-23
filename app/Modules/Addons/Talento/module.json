@@ -72,6 +72,7 @@
         { "name": "talento.app.prospectos",       "description": "App de campo: dar de alta y ver sus prospectos del CRM (además necesita crm_add_crm)" },
         { "name": "talento.app.galeria",          "description": "App de campo: subir evidencias desde la galería del teléfono (la foto queda marcada «De galería»; el jefe de un área ya lo tiene)" },
         { "name": "talento.encuestas.manage",     "description": "Encuestas de atención de Mostrador: ver resultados y capturar las que se hacen por llamada" },
+        { "name": "talento.mostrador.view",       "description": "Ver el rendimiento de Mostrador: llamadas, pagos cobrados, tickets y calificación de cada persona" },
         { "name": "talento.teams.manage",         "description": "Administrar los equipos fijos de un área (planta externa) y su supervisor" },
         { "name": "talento.work_orders.assign_team", "description": "Asignar una orden de trabajo a un equipo fijo (solo los equipos del área que supervisa)" }
     ],
@@ -100,6 +101,7 @@
                 { "label": "Calidad de caja",  "url": "/talento/calidad",            "permission": "talento.quality.view" },
                 { "label": "Potencia de cajas", "url": "/talento/cajas",            "permission": "talento.caja.view" },
                 { "label": "Recorridos",       "url": "/talento/recorridos",         "permission": "talento.recorridos.view" },
+                { "label": "Rendimiento de Mostrador", "url": "/talento/mostrador",  "permission": "talento.mostrador.view" },
                 { "label": "Encuestas de atención", "url": "/talento/encuestas",     "permission": "talento.encuestas.manage" },
                 { "label": "Penalizaciones",   "url": "/talento/penalizaciones",     "permission": "talento.penalties.view" },
                 { "label": "Credenciales",     "url": "/talento/credenciales",       "permission": "talento.credentials.view" },

@@ -16,6 +16,7 @@ use App\Modules\Addons\Talento\Controllers\TalentoRouteController;
 use App\Modules\Addons\Talento\Controllers\TalentoRecorridoController;
 use App\Modules\Addons\Talento\Controllers\TalentoEncuestaAtencionController;
 use App\Modules\Addons\Talento\Controllers\EncuestaAtencionPublicaController;
+use App\Modules\Addons\Talento\Controllers\TalentoMostradorController;
 use App\Modules\Addons\Talento\Controllers\TalentoProjectController;
 use App\Modules\Addons\Talento\Controllers\TalentoQualityController;
 use App\Modules\Addons\Talento\Controllers\TalentoPenaltyController;
@@ -91,6 +92,8 @@ Route::middleware(['web', 'auth', 'check_route_permission'])
         Route::get('/recorridos',     [TalentoRecorridoController::class,   'index']);
         // 23-nov-2026: encuestas de atención de Mostrador (por llamar, contestadas y promedio de la semana).
         Route::get('/encuestas',      [TalentoEncuestaAtencionController::class, 'index']);
+        // 21-dic-2026: rendimiento de Mostrador (llamadas, pagos, tickets y calificación de cada quien).
+        Route::get('/mostrador',      [TalentoMostradorController::class, 'index']);
         Route::get('/proyectos',      [TalentoProjectController::class,     'index']);
         Route::get('/calidad',        fn() => view('addon-talento::talento.calidad'));
         Route::get('/penalizaciones', [TalentoPenaltyController::class, 'index']);
@@ -329,6 +332,10 @@ Route::middleware(['web', 'auth', 'check_route_permission'])
             Route::get('/encuestas',                    [TalentoEncuestaAtencionController::class, 'data']);
             Route::post('/encuestas/{id}/responder',    [TalentoEncuestaAtencionController::class, 'responder'])->whereNumber('id');
             Route::post('/encuestas/{id}/no-contesto',  [TalentoEncuestaAtencionController::class, 'noContesto'])->whereNumber('id');
+
+            // ── Rendimiento de Mostrador (21-dic-2026) ───────────────────────
+            Route::get('/mostrador',                    [TalentoMostradorController::class, 'data']);
+            Route::get('/mostrador/{userId}',           [TalentoMostradorController::class, 'persona'])->where('userId', '[0-9]{1,18}');
 
             // ── Recorridos de planta externa (item #1311, fase a) ─────────────
             Route::get('/hallazgo-categorias',          [TalentoRecorridoController::class, 'categorias']);

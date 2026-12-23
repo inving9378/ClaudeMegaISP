@@ -481,6 +481,7 @@ export const ETIQUETAS_PERMISOS = {
     "talento.media.upload": "Subir fotos y archivos",
     "talento.media.view": "Ver fotos y archivos",
     "talento.media.view_sensitive": "Ver fotos y archivos sensibles",
+    "talento.mostrador.view": "Ver el rendimiento de Mostrador",
     "talento.ordenes.cierre_excepcion": "Cerrar órdenes por excepción",
     "talento.ordenes.corregir_validada": "Corregir órdenes ya validadas",
     "talento.ordenes.editar": "Editar órdenes",
