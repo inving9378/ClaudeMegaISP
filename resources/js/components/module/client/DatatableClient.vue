@@ -25,7 +25,7 @@
               numberOfRows > 1 ? 'elementos seleccionados' : 'elemento seleccionado'
             }`
         "
-        class="q-pa-sm tabla-listado"
+        class="q-pa-sm tabla-listado tabla-listado-llena"
         @mouseover="tituloSiCorta"
       >
         <template v-slot:top="props">

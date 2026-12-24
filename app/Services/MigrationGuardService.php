@@ -90,6 +90,40 @@ class MigrationGuardService
     {
     }
 
+    /**
+     * Item #2553 — comandos que escriben el esquema y que NO pueden correr con `--env=testing` contra
+     * una base que no sea de pruebas.
+     */
+    public const COMANDOS_ESQUEMA = ['migrate', 'migrate:rollback', 'migrate:refresh', 'migrate:reset', 'migrate:fresh'];
+
+    /**
+     * Item #2553 — ¿hay que negar este comando? Devuelve el motivo, o null si puede correr.
+     *
+     * Por qué existe: en los slots del circuito la terminal hereda del scheduler las variables del
+     * `.env` del checkout principal (`DB_DATABASE=megaisp`). Dotenv es inmutable, así que con
+     * `--env=testing` se lee `.env.testing` pero su `DB_DATABASE=megaisp_test` se ignora y el
+     * comando cae en la base de dev: un `migrate:rollback --env=testing` deshacía el último lote de
+     * dev, que podía ser de otro item. Misma regla que `Tests\GuardBaseDePruebas`: en el entorno
+     * `testing` la base tiene que terminar en `_test` (o ser SQLite en memoria). Sin dato → se niega.
+     */
+    public static function bloqueoEntornoDePruebas(string $comando, string $entorno, ?string $driver, ?string $base): ?string
+    {
+        if ($entorno !== 'testing' || ! in_array($comando, self::COMANDOS_ESQUEMA, true)) {
+            return null;
+        }
+
+        $base = trim((string) $base);
+        if ($base === ':memory:' || ($base !== '' && str_ends_with($base, '_test'))) {
+            return null;
+        }
+
+        return "#2553: «{$comando}» corre en el entorno testing pero la base resuelta es "
+            . ($base === '' ? '(desconocida)' : "«{$base}»") . ' (' . ($driver ?: 'sin driver')
+            . '), que no termina en _test. Se niega para no tocar la base de dev. Si de verdad querías la base de pruebas, '
+            . 'usa `DB_DATABASE=megaisp_test php artisan ' . $comando . ' …` en lugar de --env=testing '
+            . '(en los slots del circuito las DB_* del .env principal vienen exportadas y ganan sobre .env.testing).';
+    }
+
     public function shouldEnforce(): bool
     {
         return app()->environment('local') && ! app()->runningUnitTests();

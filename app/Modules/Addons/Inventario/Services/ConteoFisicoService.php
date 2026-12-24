@@ -176,9 +176,11 @@ class ConteoFisicoService
 
     public function resumen(InventoryCount $c): array
     {
-        $l = $c->lines()->whereNotNull('counted_qty')->get();
+        // #2962: usa las líneas ya cargadas (eager loading) para no consultar por conteo.
+        $todas = $c->relationLoaded('lines') ? $c->lines : $c->lines()->get();
+        $l = $todas->whereNotNull('counted_qty');
 
-        return ['articulos' => $c->lines()->count(), 'contados' => $l->count(),
+        return ['articulos' => $todas->count(), 'contados' => $l->count(),
             'con_diferencia' => $l->filter(fn ($x) => $x->counted_qty !== $x->system_qty)->count(),
             'sobrante' => (int) $l->filter(fn ($x) => $x->counted_qty > $x->system_qty)->sum(fn ($x) => $x->counted_qty - $x->system_qty),
             'faltante' => (int) $l->filter(fn ($x) => $x->counted_qty < $x->system_qty)->sum(fn ($x) => $x->system_qty - $x->counted_qty)];
@@ -187,16 +189,26 @@ class ConteoFisicoService
     /** Historial + reporte de diferencias por periodo (solo conteos cerrados en adelante; los ciegos abiertos no filtran cifras). */
     public function historial(?string $desde, ?string $hasta): array
     {
-        return InventoryCount::query()
+        $conteos = InventoryCount::query()->with('lines')
             ->when($desde, fn ($q) => $q->where('created_at', '>=', $desde . ' 00:00:00'))
             ->when($hasta, fn ($q) => $q->where('created_at', '<=', $hasta . ' 23:59:59'))
-            ->orderByDesc('id')->limit(200)->get()->map(function ($c) {
-                $abiertoCiego = $c->ciego && $c->status === 'abierto';
+            ->orderByDesc('id')->limit(200)->get();
 
-                return ['id' => $c->id, 'fecha' => $c->created_at->toDateString(), 'status' => $c->status, 'ciego' => $c->ciego,
-                    'tipo' => $c->modelable_type === User::class ? 'tecnico' : 'almacen', 'entidad' => $c->modelable?->name ?? ('#' . $c->modelable_id),
-                    'resumen' => $abiertoCiego ? null : $this->resumen($c)];
-            })->all();
+        // #2962: nombres de almacenes y técnicos en 2 consultas fijas (no una por conteo, ni según los tipos presentes).
+        $porTipo = fn (string $clase) => $conteos->where('modelable_type', $clase)->pluck('modelable_id')->unique()->values()->all();
+        $nombres = [
+            User::class => User::whereIn('id', $porTipo(User::class))->pluck('name', 'id'),
+            InventoryStore::class => InventoryStore::whereIn('id', $porTipo(InventoryStore::class))->pluck('name', 'id'),
+        ];
+
+        return $conteos->map(function ($c) use ($nombres) {
+            $abiertoCiego = $c->ciego && $c->status === 'abierto';
+
+            return ['id' => $c->id, 'fecha' => $c->created_at->toDateString(), 'status' => $c->status, 'ciego' => $c->ciego,
+                'tipo' => $c->modelable_type === User::class ? 'tecnico' : 'almacen',
+                'entidad' => ($nombres[$c->modelable_type] ?? collect())[$c->modelable_id] ?? ('#' . $c->modelable_id),
+                'resumen' => $abiertoCiego ? null : $this->resumen($c)];
+        })->all();
     }
 
     /** Sugerencias: artículos de la entidad vencidos para contar (semanal los de más movimiento, mensual el resto). */

@@ -133,7 +133,8 @@ class DerivacionCajaTest extends TestCase
         $puerto = $this->de($c, 'client')[1]['ports'][0];
 
         // #2320: la caja también entrega el plan del cliente (solo su nombre); la ficha completa sigue sin viajar.
-        $this->assertSame(['id', 'client_id', 'client_name_with_fathers_names', 'estado', 'css_state', 'address', 'plan'], array_keys($puerto['client']));
+        // 16-dic (pedido de Irving, bff182345): y la velocidad del plan en Mbps, de la misma consulta.
+        $this->assertSame(['id', 'client_id', 'client_name_with_fathers_names', 'estado', 'css_state', 'address', 'plan', 'velocidad'], array_keys($puerto['client']));
         $this->assertSame(900002, $puerto['client']['client_id']);
         $this->assertSame('Persona Prueba 2', $puerto['client']['client_name_with_fathers_names']);
         $this->assertSame('client-block', $puerto['client']['css_state']);

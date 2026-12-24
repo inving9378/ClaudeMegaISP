@@ -2,9 +2,9 @@
 // PotenciaCajaCalculoService (GET /mapa-red/api/service-box/{id}/potencia-calculo); no calcula ninguna pérdida.
 const NOMBRES = { olt: "OLT y latiguillo", fibra: "Fibra", empalmes: "Empalmes", conectores: "Conectores", splitters: "Splitters", acometida: "Acometida" };
 const ESTADOS = {
-    verde: { texto: "En rango", color: "positive" },
-    ambar: { texto: "Atención", color: "warning" },
-    rojo: { texto: "Fuera de rango", color: "negative" },
+    verde: { texto: "En rango", color: "positive", nivel: "verde", icono: "check_circle" },
+    ambar: { texto: "Atención", color: "warning", nivel: "ambar", icono: "warning" },
+    rojo: { texto: "Fuera de rango", color: "negative", nivel: "rojo", icono: "report" },
 };
 const ORIGEN_OLT = { olt: "leída de la OLT", captura: "capturada en Presupuesto", catalogo: "del catálogo" };
 
@@ -107,9 +107,35 @@ export const tablaPotencia = (d) => {
     return { filas, comparaciones: [cmp("Real contra teórico", difReal, false), cmp("Técnicos contra teórico", difTec, tec.estimado)] };
 };
 
+// #3338 — declarado (manual) contra real (ONT) y teórico, con la suma renglón por renglón. Solo formatea.
+const INSIGNIAS = { dentro: { texto: "Dentro de margen", color: "positive" }, revisar: { texto: "Revisar", color: "warning" } };
+export const resumenDeclarado = (d) => {
+    const x = d?.declarado;
+    if (!x) return null;
+    const faltan = x.sin_dato ? `${x.sin_dato} sin dato` : null;
+    return {
+        cifras: [
+            { clave: "real", titulo: "Real · ONT", valor: dbm(x.ont_dbm) },
+            { clave: "teorico", titulo: "Teórico", valor: dbm(d.desglose?.teorico?.total_dbm) },
+            { clave: "declarado", titulo: "Declarado · suma", valor: dbm(x.total_dbm), destacada: true },
+        ],
+        diferencia: x.diferencia_db == null ? "Sin dato" : `${x.diferencia_db > 0 ? "+" : ""}${Number(x.diferencia_db).toFixed(2)} dB`,
+        insignia: INSIGNIAS[x.estado] ?? null,
+        renglones: (x.renglones ?? []).map((r, i) => ({
+            clave: `${r.clave}${i}`,
+            concepto: r.concepto,
+            sinDato: r.valor == null,
+            valor: r.valor == null ? "sin dato" : r.unidad === "dBm" ? `${Number(r.valor).toFixed(2)} dBm` : db(r.valor),
+            fuente: r.valor == null ? "No suma" : r.fuente,
+        })),
+        total: x.total_dbm == null ? "sin dato" : `${Number(x.total_dbm).toFixed(2)} dBm`,
+        faltan,
+    };
+};
+
 export const resumenFicha = (d) => {
     if (!d) return null;
-    const estado = ESTADOS[d.semaforo] ?? { texto: "Sin datos suficientes", color: "grey" };
+    const estado = ESTADOS[d.semaforo] ?? { texto: "Sin datos suficientes", color: "grey", nivel: "gris", icono: "info" };
     const filas = filasEsperada(d);
     const peor = d.peor_cliente;
     const m = d.mejor_cliente;

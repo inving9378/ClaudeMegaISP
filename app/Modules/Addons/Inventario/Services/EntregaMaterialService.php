@@ -239,23 +239,46 @@ class EntregaMaterialService
 
     public function detalle(int $id): ?array
     {
-        $e = DB::table('inventario_entregas')->where('id', $id)->first();
-        if (! $e) {
-            return null;
-        }
-        $nombre = fn ($uid) => ($u = $uid ? User::find($uid) : null) ? trim($u->name . ' ' . $u->father_last_name) : '';
+        return $this->detalles([$id])[0] ?? null;
+    }
 
-        return [
-            'id' => $e->id, 'folio' => $e->folio, 'tipo' => $e->tipo, 'estado' => $e->estado, 'fecha' => $e->created_at,
-            'almacen' => InventoryStore::find($e->inventory_store_id)->name ?? '',
-            'tecnico_id' => $e->tecnico_user_id, 'tecnico' => $nombre($e->tecnico_user_id),
-            'entrega' => $nombre($e->entregado_por_user_id), 'nota' => $e->nota, 'nota_diferencia' => $e->nota_diferencia,
-            'resuelta_at' => $e->resuelta_at,
-            // #2607: solo la entrega aceptada tiene comprobante; una cancelada nunca se concretó.
-            'tiene_comprobante' => self::tieneComprobante($e->estado),
-            'lineas' => DB::table('inventario_entrega_lineas as l')->join('inventory_items as i', 'i.id', '=', 'l.inventory_item_id')
-                ->where('l.entrega_id', $id)->get(['i.id as inventory_item_id', 'i.name as articulo', 'l.cantidad'])->map(fn ($x) => (array) $x)->all(),
-        ];
+    /** #2959: detalle de varias entregas con consultas fijas (entregas, usuarios, almacenes, líneas), sin consultas por fila. Conserva el orden de $ids. */
+    public function detalles(array $ids): array
+    {
+        if ($ids === []) {
+            return [];
+        }
+        $entregas = DB::table('inventario_entregas')->whereIn('id', $ids)->get()->keyBy('id');
+        $uids = $entregas->pluck('tecnico_user_id')->merge($entregas->pluck('entregado_por_user_id'))->filter()->unique()->values();
+        $usuarios = User::whereIn('id', $uids)->get()->keyBy('id');
+        $almacenes = InventoryStore::whereIn('id', $entregas->pluck('inventory_store_id')->filter()->unique()->values())->get()->keyBy('id');
+        $lineas = DB::table('inventario_entrega_lineas as l')->join('inventory_items as i', 'i.id', '=', 'l.inventory_item_id')
+            ->whereIn('l.entrega_id', $ids)->orderBy('l.id')
+            ->get(['l.entrega_id', 'i.id as inventory_item_id', 'i.name as articulo', 'l.cantidad'])
+            ->groupBy('entrega_id');
+        $nombre = fn ($uid) => ($u = $uid ? ($usuarios[$uid] ?? null) : null) ? trim($u->name . ' ' . $u->father_last_name) : '';
+
+        $out = [];
+        foreach ($ids as $id) {
+            $e = $entregas[$id] ?? null;
+            if (! $e) {
+                continue;
+            }
+            $out[] = [
+                'id' => $e->id, 'folio' => $e->folio, 'tipo' => $e->tipo, 'estado' => $e->estado, 'fecha' => $e->created_at,
+                'almacen' => $almacenes[$e->inventory_store_id]->name ?? '',
+                'tecnico_id' => $e->tecnico_user_id, 'tecnico' => $nombre($e->tecnico_user_id),
+                'entrega' => $nombre($e->entregado_por_user_id), 'nota' => $e->nota, 'nota_diferencia' => $e->nota_diferencia,
+                'resuelta_at' => $e->resuelta_at,
+                // #2607: solo la entrega aceptada tiene comprobante; una cancelada nunca se concretó.
+                'tiene_comprobante' => self::tieneComprobante($e->estado),
+                'lineas' => ($lineas[$id] ?? collect())->map(fn ($x) => [
+                    'inventory_item_id' => $x->inventory_item_id, 'articulo' => $x->articulo, 'cantidad' => $x->cantidad,
+                ])->all(),
+            ];
+        }
+
+        return $out;
     }
 
     /** Custodia: lo que trae cada técnico (saldo real = stock del usuario) con sus entregas/devoluciones como historial. */
@@ -285,6 +308,6 @@ class EntregaMaterialService
         return DB::table('inventario_entregas')
             ->when($tecnicoId, fn ($q) => $q->where('tecnico_user_id', $tecnicoId))
             ->when($estado, fn ($q) => $q->where('estado', $estado), fn ($q) => $q->where('estado', '!=', 'cancelada'))
-            ->orderByDesc('id')->limit(200)->pluck('id')->map(fn ($i) => $this->detalle($i))->all();
+            ->orderByDesc('id')->limit(200)->pluck('id')->pipe(fn ($ids) => $this->detalles($ids->all()));
     }
 }

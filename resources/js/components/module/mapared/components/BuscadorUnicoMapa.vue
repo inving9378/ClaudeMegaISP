@@ -1,5 +1,5 @@
 <template>
-    <div class="bu-raiz" :class="{ 'bu-oscuro': dark, 'bu-angosto': angosto, 'bu-enbarra': enBarra, 'bu-con-texto': !!texto }" @keydown.esc.stop="cerrarLista">
+    <div class="bu-raiz" :class="{ 'bu-oscuro': dark, 'bu-angosto': angosto, 'bu-enbarra': enBarra, 'bu-con-texto': !!texto }" @keydown.esc.stop="alEscape">
         <button v-if="angosto && !abierto" type="button" class="bu-lupa" aria-label="Buscar caja, cliente o dirección" @click="abrir">
             <q-icon name="search" size="20px" />
         </button>
@@ -20,7 +20,7 @@
                     @keydown="alTecla"
                 />
                 <q-spinner v-if="cargando" size="16px" color="primary" />
-                <button v-else-if="texto" type="button" class="bu-x" aria-label="Borrar búsqueda" @click="limpiar">
+                <button v-if="texto" type="button" class="bu-x" aria-label="Borrar búsqueda" @click="limpiar">
                     <q-icon name="close" size="16px" />
                 </button>
             </div>
@@ -37,15 +37,18 @@
                 >{{ a.nombre }}</button>
             </div>
             <div v-if="mostrar" ref="lista" class="bu-lista" role="listbox">
-                <div v-if="error" class="bu-aviso">{{ error }}</div>
-                <div v-else-if="!filas.length" class="bu-aviso">
+                <div v-if="error || sinDirecciones" class="bu-aviso" role="status">
+                    {{ error || "La búsqueda de direcciones no respondió." }}
+                    <button type="button" class="bu-reintentar" @click="reintentar">Reintentar</button>
+                </div>
+                <div v-if="!error && !filas.length && !sinDirecciones" class="bu-aviso">
                     <template v-if="cargando">Buscando…</template>
                     <template v-else>
                         <strong>Sin resultados</strong>
                         <div>{{ ayudaSinResultados }}</div>
                     </template>
                 </div>
-                <template v-else>
+                <template v-if="filas.length">
                     <template v-for="g in grupos" :key="g.clave">
                         <div class="bu-grupo">{{ g.titulo }}</div>
                         <button
@@ -92,6 +95,7 @@ import {
     elegirExacta,
     indiceAlEnter,
 } from "../helper/buscadorUnico";
+import { conTope, ESPERA_MAXIMA_DIRECCION_MS } from "../helper/estadoBusqueda";
 
 defineOptions({ name: "BuscadorUnicoMapa" });
 
@@ -102,7 +106,7 @@ const props = defineProps({
     // (texto) => Promise<[{ name, center, bbox }]> — el geocodificador que el mapa ya tenía.
     geocodificar: { type: Function, default: null },
 });
-const emit = defineEmits(["elegir-red", "elegir-direccion"]);
+const emit = defineEmits(["elegir-red", "elegir-direccion", "limpiar-marca"]);
 
 const campo = ref(null);
 const lista = ref(null);
@@ -111,6 +115,7 @@ const alcance = ref("todo");
 const cargando = ref(false);
 const listaAbierta = ref(false);
 const error = ref("");
+const sinDirecciones = ref(false);
 const buscado = ref("");
 const red = ref([]);
 const direcciones = ref([]);
@@ -157,6 +162,7 @@ const vaciar = () => {
     resaltado.value = -1;
     movido.value = false;
     error.value = "";
+    sinDirecciones.value = false;
 };
 
 const fijarResaltado = () => {
@@ -174,7 +180,7 @@ const ejecutar = async (q) => {
     vaciar();
     const tareaRed = (async () => {
         if (!pideRed(a, q) && !pideClientes(a, q)) return;
-        const resp = await buscarEnMapa(q, a === "clientes" ? { grupo: "cliente" } : {});
+        const resp = await buscarEnMapa(q, { canal: "barra", ...(a === "clientes" ? { grupo: "cliente" } : {}) });
         if (resp.cancelado || !vigente()) return;
         if (resp.ok) {
             const todos = resp.data?.resultados ?? [];
@@ -188,13 +194,9 @@ const ejecutar = async (q) => {
     })();
     const tareaDireccion = (async () => {
         if (!pideDireccion(a, q) || !props.geocodificar) return;
-        let dirs = [];
-        try {
-            dirs = await props.geocodificar(q);
-        } catch (e) {
-            dirs = [];
-        }
+        const dirs = await conTope(props.geocodificar(q), ESPERA_MAXIMA_DIRECCION_MS);
         if (!vigente()) return;
+        sinDirecciones.value = dirs === null;
         direcciones.value = (dirs || []).slice(0, TOPE_DIRECCIONES);
         buscado.value = q;
         fijarResaltado();
@@ -216,7 +218,7 @@ const lanzar = () => {
     resaltado.value = -1;
     if (q.length < MIN_RED) {
         buscarConEspera.cancel();
-        cancelarBusquedaEnMapa();
+        cancelarBusquedaEnMapa("barra");
         secuencia++;
         cargando.value = false;
         buscado.value = "";
@@ -239,10 +241,20 @@ const cambiarAlcance = (clave) => {
     lanzar();
     campo.value?.focus();
 };
+// #3210: la x y Escape borran el texto Y quitan del mapa lo que la búsqueda marcó.
 const limpiar = () => {
     texto.value = "";
     lanzar();
+    emit("limpiar-marca");
     campo.value?.focus();
+};
+const reintentar = () => {
+    lanzar();
+    campo.value?.focus();
+};
+const alEscape = () => {
+    limpiar();
+    cerrarLista();
 };
 
 const elegir = (f) => {
@@ -317,7 +329,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
     quitarEscucha();
     buscarConEspera.cancel();
-    cancelarBusquedaEnMapa();
+    cancelarBusquedaEnMapa("barra");
     consulta?.removeEventListener?.("change", medir);
 });
 </script>
@@ -337,6 +349,7 @@ onBeforeUnmount(() => {
 .bu-chip:focus-visible, .bu-fila:focus-visible, .bu-x:focus-visible, .bu-lupa:focus-visible, .bu-input:focus-visible { outline: 2px solid var(--bu-on); outline-offset: 1px; }
 .bu-lista { max-height: 55vh; overflow-y: auto; border-top: 1px solid var(--bu-borde); margin-top: 2px; }
 .bu-aviso { padding: 10px 12px; font-size: 12px; opacity: .85; }
+.bu-reintentar { border: 0; background: transparent; color: var(--bu-on); font: inherit; font-weight: 600; cursor: pointer; padding: 0 4px; }
 .bu-grupo { padding: 6px 10px 2px; font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--bu-on); }
 .bu-fila { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 2px 10px; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .bu-fila.bu-fila-on { background: rgba(30,136,229,.14); box-shadow: inset 3px 0 0 var(--bu-on); }

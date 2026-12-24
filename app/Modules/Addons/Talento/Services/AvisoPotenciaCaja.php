@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Modules\Addons\Hub\Services\Servicios;
 use App\Modules\Addons\Talento\Controllers\TalentoMobileApiController;
 use App\Modules\Addons\Talento\Models\TalentoColaborador;
+use App\Modules\Addons\Talento\Support\AreaColaborador;
 use App\Modules\Addons\Talento\Support\OrdenEquipo;
 use App\Modules\Addons\WhatsAppAgent\Services\WhatsAppGateway;
 use Illuminate\Support\Collection;
@@ -19,8 +20,10 @@ use Illuminate\Support\Facades\Schema;
  * de Red. Se aceptan 0.2 a 0.3 dB, lo que se pierde en la fusión de la fibra; más que eso se le reporta DIRECTO al
  * supervisor, por la app y por WhatsApp:
  *  - al jefe directo del técnico y al supervisor de su área en Talento (Planta externa: su jefe);
- *  - y siempre a las personas elegidas en Configuración de evidencias (ahí se pone a Irving; planta interna no
- *    tiene área, así que hoy le llega solo a él).
+ *  - 16-dic-2026 (David): a quien no tiene un área con supervisor (planta interna), al supervisor de Mostrador, por
+ *    rol: quien tenga SUPERVISOR_MOSTRADOR (crea y asigna las órdenes de instalación). Si cambia la persona, le llega a
+ *    la nueva; si algún día planta interna tiene su área con supervisor, le llega a ese supervisor;
+ *  - y siempre a las personas elegidas en Configuración de evidencias (ahí se elige a la dirección).
  * También se reporta cuando la IA lee en la foto del medidor un número distinto al que escribió el técnico.
  * Un aviso por orden y por motivo; queda en el historial de la orden.
  */
@@ -31,6 +34,9 @@ class AvisoPotenciaCaja
     public const CLAVE_AVISAR_A = 'talento_potencia_avisar_a';
     /** Línea de WhatsApp del aviso (Hub → Servicios; sin línea asignada sale por la de siempre). */
     public const SERVICIO_WHATSAPP = 'talento.aviso_potencia_caja';
+
+    /** Supervisor de planta interna (sin área con supervisor): el rol que crea y asigna las órdenes de instalación. */
+    public const ROL_SUPERVISOR_INTERNA = 'SUPERVISOR_MOSTRADOR';
 
     public const MOTIVO_CAJA = 'caja';
     public const MOTIVO_MEDIDOR = 'medidor';
@@ -95,23 +101,41 @@ class AvisoPotenciaCaja
         return $colaborador ? (TalentoColaborador::whereKey($colaborador)->value('user_id') ?: null) : null;
     }
 
-    /** Jefe directo del técnico, supervisor de su área y la lista fija; nunca el técnico mismo. @return Collection<int, User> */
+    /**
+     * Jefe directo del técnico, supervisor de su área (asignada o por su departamento) o, sin área con supervisor, el
+     * supervisor de Mostrador; más la lista fija. Nunca el técnico mismo. @return Collection<int, User>
+     */
     public function destinatarios(?int $tecnicoId): Collection
     {
         $ids = $this->avisarA();
-        $colaborador = $tecnicoId ? TalentoColaborador::where('user_id', $tecnicoId)->first(['supervisor_id', 'talento_area_id']) : null;
+        $colaborador = $tecnicoId ? TalentoColaborador::where('user_id', $tecnicoId)->first() : null;
         $jefes = [$colaborador?->supervisor_id];
         // 14-dic-2026: «al que esté de supervisor de eso»: el supervisor del área (Planta externa), no solo el jefe directo.
-        if ($colaborador?->talento_area_id && Schema::hasTable('talento_areas')) {
-            $jefes[] = DB::table('talento_areas')->where('id', $colaborador->talento_area_id)->where('active', true)->value('supervisor_colaborador_id');
-        }
+        $area = $colaborador && Schema::hasTable('talento_areas') ? AreaColaborador::de($colaborador) : null;
+        $supervisorArea = $area && $area->active ? $area->supervisor_colaborador_id : null;
+        $jefes[] = $supervisorArea;
         foreach (array_filter($jefes) as $jefe) {
             $jefeUser = TalentoColaborador::whereKey($jefe)->value('user_id');
             $jefeUser && $ids[] = (int) $jefeUser;
         }
+        if (! $supervisorArea) {
+            $ids = array_merge($ids, $this->supervisoresInterna());
+        }
         $ids = array_values(array_diff(array_unique($ids), [(int) $tecnicoId]));
 
         return $ids ? User::whereIn('id', $ids)->get() : collect();
+    }
+
+    /** @return int[] usuarios activos con el rol de supervisor de planta interna (SUPERVISOR_MOSTRADOR). */
+    private function supervisoresInterna(): array
+    {
+        return DB::table('model_has_roles as mr')
+            ->join('roles as r', 'r.id', '=', 'mr.role_id')
+            ->join('users as u', 'u.id', '=', 'mr.model_id')
+            ->where('r.name', self::ROL_SUPERVISOR_INTERNA)
+            ->where('mr.model_type', User::class)
+            ->where('u.estado', 'activo')
+            ->pluck('u.id')->map(fn ($id) => (int) $id)->all();
     }
 
     /**

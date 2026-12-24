@@ -140,6 +140,49 @@ class ConexionDualService
         });
     }
 
+    /**
+     * #3292 — PUT que mueve una línea dual. El extremo del ODF se mueve solo (los lados son independientes, #3057);
+     * el del SFP arrastra al otro lado del par, para no dejar media conexión en el puerto anterior. Va dentro de
+     * la transacción de quien llama.
+     *
+     * @return array `from_element`/`to_element` que debe llevar la línea movida
+     *
+     * @throws ValidationException
+     */
+    public function moverPar(MapaRedDevicePortConnection $conexion, array $fila): array
+    {
+        $esSfpDual = fn (?MapaRedDevicePort $p) => $p?->transceiver_modo === 'dual' && $p->device?->type !== 'organizer';
+        $puerto = fn ($tipo, $id) => $tipo === MapaRedDevicePort::class ? MapaRedDevicePort::with('device')->find($id) : null;
+        $elementos = [];
+        foreach (['from', 'to'] as $extremo) {
+            $anterior = $puerto($conexion->{"{$extremo}_type"}, $conexion->{"{$extremo}_id"});
+            $nuevo = $puerto($fila["{$extremo}_type"] ?? null, $fila["{$extremo}_id"] ?? null);
+            if ($anterior && $nuevo && $anterior->id === $nuevo->id) {
+                continue;
+            }
+            if (! $esSfpDual($anterior)) {
+                if ($esSfpDual($nuevo)) {
+                    $this->falla('Un SFP dual solo se conecta a dos puertos de un ODF (A y B).');
+                }
+                continue;
+            }
+            if (! $esSfpDual($nuevo)) {
+                $this->falla('Una conexión dual solo se puede mover a otro puerto SFP dual.');
+            }
+            if (MapaRedDevicePortConnection::where(fn ($q) => $q->where('from_type', MapaRedDevicePort::class)->where('from_id', $nuevo->id))
+                ->orWhere(fn ($q) => $q->where('to_type', MapaRedDevicePort::class)->where('to_id', $nuevo->id))->exists()) {
+                $this->falla('El puerto ya tiene una conexión.');
+            }
+            $elementos["{$extremo}_element"] = $nuevo->element_id;
+            MapaRedDevicePortConnection::where('id', '!=', $conexion->id)
+                ->where('data->dual->par', data_get($conexion->data, 'dual.par'))
+                ->where("{$extremo}_type", MapaRedDevicePort::class)->where("{$extremo}_id", $anterior->id)
+                ->get()->each->update(["{$extremo}_id" => $nuevo->id, "{$extremo}_element" => $nuevo->element_id]);
+        }
+
+        return $elementos;
+    }
+
     private function falla(string $mensaje): never
     {
         throw ValidationException::withMessages(['puerto' => $mensaje]);

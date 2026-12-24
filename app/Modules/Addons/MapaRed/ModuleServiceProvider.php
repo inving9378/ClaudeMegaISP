@@ -17,7 +17,9 @@ use App\Modules\Addons\MapaRed\Console\ReacomodarURackCommand;
 use App\Modules\Addons\MapaRed\Console\DisposicionInventarioCommand;
 use App\Modules\Addons\MapaRed\Console\DiagnosticoRacksCommand;
 use App\Modules\Addons\MapaRed\Console\EntradasCablesBackfillCommand;
+use App\Modules\Addons\MapaRed\Console\EntradasRenumerarCommand;
 use App\Modules\Addons\MapaRed\Console\EntradasUnirCommand;
+use App\Modules\Addons\MapaRed\Console\EntradasFueraDelTrazoCommand;
 use App\Modules\Addons\MapaRed\Console\LigarNomenclaturaCajasCommand;
 use App\Modules\Addons\MapaRed\Console\LigarClientesLotesCommand;
 use App\Modules\Addons\MapaRed\Console\RespaldarTablasCommand;
@@ -30,6 +32,7 @@ use App\Modules\Addons\MapaRed\Console\LuzEsperadaVsRealCommand;
 use App\Modules\Addons\MapaRed\Console\ValidarPresupuestoOpticoCommand;
 use App\Modules\Addons\MapaRed\Console\UnionesSinDatoCommand;
 use App\Modules\Addons\MapaRed\Console\CompletarCortesR3Command;
+use App\Modules\Addons\MapaRed\Console\EstimarFusionesPilotoCommand;
 use App\Modules\Addons\MapaRed\Models\MapaRedEmpalme;
 use App\Modules\Addons\MapaRed\Models\MapaRedHistorial;
 use App\Modules\Addons\MapaRed\Models\MapaRedLayer;
@@ -96,17 +99,34 @@ class ModuleServiceProvider extends BaseModuleServiceProvider
             MapaRedHistorial::registrarEliminacion(MapaRedLayer::class, $layer->getKey());
         });
 
+        // #3094 — el estado de obra de una fusión deja historial como sus demás campos (CajaEmpalmesService::EMP).
+        \App\Modules\Addons\MapaRed\Models\MapaRedCajaEmpalme::updated(function ($empalme) {
+            if ($empalme->wasChanged('estado_obra')) {
+                MapaRedHistorial::registrarEdicion(
+                    \App\Modules\Addons\MapaRed\Services\CajaEmpalmesService::EMP,
+                    $empalme->getKey(),
+                    'estado_obra',
+                    $empalme->getOriginal('estado_obra'),
+                    $empalme->estado_obra
+                );
+            }
+        });
+
         if ($this->app->runningInConsole()) {
             $this->commands([
                 BackfillCommand::class,
+                \App\Modules\Addons\MapaRed\Console\ImportarLimitesMunicipioCommand::class, // #3196
+                \App\Modules\Addons\MapaRed\Console\DropsSinClienteCommand::class, // #3106
                 \App\Modules\Addons\MapaRed\Console\DeshacerLigadosAutomaticosCommand::class, // #2345
                 CapturarPotenciaCommand::class,
                 \App\Modules\Addons\MapaRed\Console\PotenciaHistorialCapturarCommand::class, // #2874
+                \App\Modules\Addons\MapaRed\Console\PotenciaAutoCapturarCommand::class, // #3072
                 LigarNomenclaturaCommand::class,
                 ClientesFicticiosCommand::class,
                 CajaPruebaCadenaCommand::class,
                 ImportarLegacyCommand::class,
                 NomenclaturaAuditarCommand::class,
+                \App\Modules\Addons\MapaRed\Console\DescuadresNomenclaturaCommand::class, // #3102
                 CajasAuditarCommand::class,
                 ConciliarNomenclaturaCommand::class, // #1932
                 \App\Modules\Addons\MapaRed\Console\AnotarDuenoNomenclaturaCommand::class, // #2402
@@ -127,11 +147,16 @@ class ModuleServiceProvider extends BaseModuleServiceProvider
                 DiagnosticoRacksCommand::class, // #1714
                 EntradasCablesBackfillCommand::class, // #1976
                 EntradasUnirCommand::class, // #1991
+                EntradasRenumerarCommand::class, // #3276
+                EntradasFueraDelTrazoCommand::class, // #2499
+                \App\Modules\Addons\MapaRed\Console\EtiquetasCajasAnomaliasCommand::class, // #3366
                 ValidarPresupuestoOpticoCommand::class,
                 LuzEsperadaVsRealCommand::class,
                 UnionesSinDatoCommand::class, // #2056
                 CompletarCortesR3Command::class, // #2089
+                EstimarFusionesPilotoCommand::class, // #3049
                 CadenaLuzAuditarCommand::class,
+                \App\Modules\Addons\MapaRed\Console\ImportarPostesCommand::class, // #3174
             ]);
         }
     }

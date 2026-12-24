@@ -89,6 +89,7 @@ import {
     agrupar,
     enOrden,
     moverResaltado,
+    accionEscape,
     sumarPagina,
     caminoTexto,
 } from "../helper/buscadorArbol";
@@ -133,7 +134,7 @@ const vaciar = () => {
 
 const ejecutar = async (q) => {
     cargando.value = true;
-    const respuesta = await buscarEnMapa(q);
+    const respuesta = await buscarEnMapa(q, { canal: "arbol" });
     if (respuesta.cancelado) return; // reemplazada por una búsqueda más nueva
     vaciar();
     if (respuesta.ok) {
@@ -157,7 +158,7 @@ const onInput = (valor) => {
     resaltado.value = -1;
     if (!consultaValida(q)) {
         buscarConEspera.cancel();
-        cancelarBusquedaEnMapa();
+        cancelarBusquedaEnMapa("arbol");
         cargando.value = false;
         buscado.value = "";
         vaciar();
@@ -170,7 +171,7 @@ const onInput = (valor) => {
 const verMas = async (grupo) => {
     const pagina = (paginas[grupo] ?? 1) + 1;
     cargando.value = true;
-    const respuesta = await buscarEnMapa(buscado.value, { grupo, page: pagina });
+    const respuesta = await buscarEnMapa(buscado.value, { grupo, page: pagina, canal: "arbol" });
     if (respuesta.cancelado) return;
     cargando.value = false;
     if (!respuesta.ok) return;
@@ -195,8 +196,11 @@ const onLupa = () => {
 
 const onTecla = (e) => {
     if (e.key === "Escape") {
-        if (mostrar.value) abierto.value = false;
-        else emit("cerrar");
+        if (accionEscape(texto.value) === "cerrar") return emit("cerrar");
+        e.preventDefault();
+        e.stopPropagation(); // que Escape no cierre además la herramienta o ficha del mapa
+        texto.value = "";
+        onInput(""); // mismo camino que la X: cancela las esperas y restaura el árbol
         return;
     }
     if (!["ArrowDown", "ArrowUp", "Enter"].includes(e.key)) return;
@@ -219,7 +223,7 @@ const onTecla = (e) => {
 
 onBeforeUnmount(() => {
     buscarConEspera.cancel();
-    cancelarBusquedaEnMapa();
+    cancelarBusquedaEnMapa("arbol");
 });
 
 defineExpose({ enfocar: () => campo.value?.focus() });

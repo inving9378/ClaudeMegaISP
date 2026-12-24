@@ -34,8 +34,9 @@ class NomenclaturaEnlaceFichaClienteTest extends TestCase
         $u = (int) (DB::table('users')->value('id') ?: User::factory()->create()->id);
         $cid = DB::table('clients')->insertGetId(['created_by' => $u, 'updated_by' => $u, 'created_at' => now(), 'updated_at' => now()]);
         Nomenclature::forceCreate(['name' => $nombre, 'mapared_layer_id' => $caja, 'client_id' => $cid]);
+        $ficha = DB::table('client_main_information')->insertGetId(['client_id' => $cid, 'name' => 'Prueba', 'created_at' => now(), 'updated_at' => now()]);
 
-        return [$cid];
+        return [$cid, $ficha];
     }
 
     private function usuario(bool $conPermiso): User
@@ -54,13 +55,13 @@ class NomenclaturaEnlaceFichaClienteTest extends TestCase
         return app(CajaDeNomenclaturaClienteService::class);
     }
 
-    public function test_con_permiso_y_caja_en_red_devuelve_enlace_por_nodo(): void
+    public function test_con_permiso_y_caja_en_red_devuelve_enlace_a_la_ruta_del_cliente(): void
     {
         $caja = $this->caja();
-        [$cid] = $this->clienteConFila($caja);
+        [$cid, $ficha] = $this->clienteConFila($caja);
         $r = $this->svc()->deCliente($cid, $this->usuario(true));
         $this->assertTrue($r['ligada']);
-        $this->assertSame("/mapa-red?nodo=caja:{$caja}", $r['enlace']);
+        $this->assertSame("/mapa-red?nodo=cliente:{$ficha}", $r['enlace']);
         $this->assertSame('DX9Z9C9:1', $r['nomenclatura']);
     }
 

@@ -15,9 +15,16 @@ use Illuminate\Support\Facades\Log;
  * - Sin coordenadas del domicilio: se liga igual, revision = sin_domicilio, sin punto final.
  * - Distancia caja→domicilio > umbral: revision = revisar (no se dibuja como válido hasta confirmar).
  * - Cambio de caja: el mismo drop se mueve (origen nuevo) y conserva las coordenadas del domicilio.
+ * - Un drop «dejado» o «retirado» no se reutiliza: se crea uno nuevo y el dejado se queda como estaba (#3107).
  */
 class DropAutomaticoService
 {
+    /**
+     * #3107 — drops que NO se reutilizan al volver a ligar al cliente. «dejado» (#2429) es un cable que se quedó
+     * instalado en un domicilio anterior: sigue siendo de ese domicilio, no se mueve a la caja nueva.
+     */
+    public const ESTADOS_NO_REUSABLES = ['retirado', 'dejado'];
+
     public static function activo(): bool
     {
         return (bool) config('mapared.drop_automatico');
@@ -38,7 +45,7 @@ class DropAutomaticoService
             $origen = self::punto(is_string($caja->coords) ? json_decode($caja->coords, true) : $caja->coords);
             $fin = self::puntoDeTexto((string) DB::table('client_main_information')->where('client_id', $clientId)->orderBy('id')->value('geo_data'));
 
-            $drop = MapaRedDrop::where('client_id', $clientId)->whereNotIn('estado', ['retirado'])->orderByDesc('id')->first() ?? new MapaRedDrop(['client_id' => $clientId, 'estado' => 'activo']);
+            $drop = MapaRedDrop::where('client_id', $clientId)->whereNotIn('estado', self::ESTADOS_NO_REUSABLES)->orderByDesc('id')->first() ?? new MapaRedDrop(['client_id' => $clientId, 'estado' => 'activo']);
             // Conserva el domicilio ya guardado (puede haberlo corregido el técnico); solo lo toma de la ficha si falta.
             if ($drop->lat_fin === null || $drop->lng_fin === null) {
                 [$drop->lat_fin, $drop->lng_fin] = $fin ?? [null, null];
@@ -60,6 +67,20 @@ class DropAutomaticoService
 
             return null;
         }
+    }
+
+    /** #3105 — ¿la ficha tiene un punto usable? Cuenta geo_data y también geodata (la que usa el mapa). */
+    public static function clienteTieneCoordenadas(int $clientId): bool
+    {
+        return self::coordenadasDeCliente($clientId) !== null;
+    }
+
+    /** @return ?array{0:float,1:float} lat y lng de la ficha del cliente. */
+    public static function coordenadasDeCliente(int $clientId): ?array
+    {
+        $f = DB::table('client_main_information')->where('client_id', $clientId)->orderBy('id')->first(['geo_data', 'geodata']);
+
+        return $f === null ? null : (self::puntoDeTexto((string) $f->geo_data) ?? self::puntoDeTexto((string) $f->geodata));
     }
 
     /** ok | sin_domicilio | revisar según el punto final y la distancia. */

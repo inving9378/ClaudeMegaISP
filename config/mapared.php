@@ -3,6 +3,12 @@
 return [
 
     /*
+    | #3088 — cinta de herramientas con pestañas y barras acomodables. Encendida igual en dev y producción;
+    | MAPARED_CINTA_HABILITADA=false regresa la barra anterior.
+    */
+    'cinta_habilitada' => filter_var(env('MAPARED_CINTA_HABILITADA', true), FILTER_VALIDATE_BOOLEAN),
+
+    /*
     | #2397 — bandera de visibilidad (no es permiso): oculta el botón de la persona («Administrar clientes»)
     | de las cajas del mapa. Por defecto visible. MAPARED_OCULTAR_ADMINISTRAR_CLIENTES=true lo oculta.
     */
@@ -169,16 +175,41 @@ return [
     ],
 
     /*
+    | #3104 — carga estimada de la OLT: ONU activas por puerto PON contra esta capacidad nominal (128 = GPON).
+    */
+    'carga_olt' => [
+        'onus_por_puerto' => (int) env('MAPARED_CARGA_OLT_ONUS_POR_PUERTO', 128),
+    ],
+
+    /*
     | #2810 (F1a de #2806) — respaldos típicos del servicio PotenciaCajaCalculoService. Solo se usan si el
     | CatalogoOptico no trae el dato; nunca pisan al catálogo ni a un dato capturado.
     */
     'potencia_caja' => [
+        // #3338 — margen (±dB) de «Real contra declarado» en la ficha de la caja. Informativo.
+        'margen_declarado_db' => (float) env('MAPARED_POTENCIA_CAJA_MARGEN_DECLARADO_DB', 1.5),
         'respaldos' => [
             'drop_db' => (float) env('MAPARED_POTENCIA_CAJA_RESPALDO_DROP_DB', 0.6),
             'conectores_acometida' => (int) env('MAPARED_POTENCIA_CAJA_RESPALDO_CONECTORES', 2),
             'fibra_db_km' => (float) env('MAPARED_POTENCIA_CAJA_RESPALDO_FIBRA_DB_KM', 0.28),
             'conector_db' => (float) env('MAPARED_POTENCIA_CAJA_RESPALDO_CONECTOR_DB', 0.30),
         ],
+    ],
+
+    /*
+    | #3072 — lectura automática de potencia de cada caja de servicio (guardada como captura 'automatica').
+    | Apagada por defecto hasta que se vea la prueba en dev. Todo configurable; nada fijo en código.
+    */
+    'potencia_auto' => [
+        'habilitado' => filter_var(env('MAPARED_POTENCIA_AUTO_HABILITADO', false), FILTER_VALIDATE_BOOLEAN),
+        'intervalo_dias' => (int) env('MAPARED_POTENCIA_AUTO_INTERVALO_DIAS', 30), // 7–180
+        'hora_inicio' => env('MAPARED_POTENCIA_AUTO_HORA_INICIO', '01:00'),
+        'hora_fin' => env('MAPARED_POTENCIA_AUTO_HORA_FIN', '05:00'),
+        'lote' => (int) env('MAPARED_POTENCIA_AUTO_LOTE', 5),
+        'pausa_lote_seg' => (int) env('MAPARED_POTENCIA_AUTO_PAUSA_LOTE_SEG', 60),
+        'tope_cajas_por_minuto' => (int) env('MAPARED_POTENCIA_AUTO_TOPE_CAJAS_MIN', 5),
+        'reintentos' => (int) env('MAPARED_POTENCIA_AUTO_REINTENTOS', 3),
+        'espera_inicial_seg' => (int) env('MAPARED_POTENCIA_AUTO_ESPERA_SEG', 5), // se duplica en cada reintento
     ],
 
     /*
@@ -277,6 +308,12 @@ return [
     // V1.126 (orden de Irving, 9-dic): por defecto, el mismo valor que el .env de dev, para que producción arranque igual que dev.
     'franja_drops_enabled' => filter_var(env('MAPARED_FRANJA_DROPS_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
 
+    /*
+    | #3106 — al liberar una salida de caja el cable sigue en el domicilio: el drop queda «dejado» (instalado sin
+    | cliente) en vez de retirarse. MAPARED_LIBERAR_DEJA_DROP=false vuelve al comportamiento anterior.
+    */
+    'liberar_deja_drop' => filter_var(env('MAPARED_LIBERAR_DEJA_DROP', true), FILTER_VALIDATE_BOOLEAN),
+
     // #2391 — carpeta (fuera del repo) del respaldo previo al ligado por lotes de nomenclatura.
     'nomenclatura_respaldo_dir' => env('MAPARED_NOMENCLATURA_RESPALDO_DIR', '/var/backups/megaisp-nomenclatura'),
 
@@ -286,6 +323,9 @@ return [
     | respaldo verificado (mapared:respaldar-tablas) con menos de `respaldo_minutos`. No se cambia APP_ENV de producción.
     | Al cerrar la ventana se quita MAPARED_PERMITIR_APLICAR_PRODUCCION del .env y los comandos vuelven a negarse.
     */
+    // #3115: herramienta «Orden de capas» del panel «Capas» (MAPARED_ORDEN_CAPAS=false la oculta).
+    'orden_capas' => filter_var(env('MAPARED_ORDEN_CAPAS', true), FILTER_VALIDATE_BOOLEAN),
+
     'aplicar_produccion' => [
         'permitir' => filter_var(env('MAPARED_PERMITIR_APLICAR_PRODUCCION', false), FILTER_VALIDATE_BOOLEAN),
         'respaldo_minutos' => (int) env('MAPARED_APLICAR_RESPALDO_MINUTOS', 60),
@@ -293,4 +333,16 @@ return [
         'bitacora' => storage_path('logs/mapared-aplicar-produccion.log'),
     ],
 
+    /*
+    | #3274 — trazo estimado caja→cliente por postes: salto máximo entre dos puntos seguidos (metros) y cuánto puede
+    | apartarse un poste de la recta caja→cliente (fracción del largo de la recta; 0.30 = 30 %).
+    */
+    'drop_postes' => [
+        'tramo_max_m' => 100,
+        'desvio_max_fraccion' => 0.30,
+    ],
+
+
+    // #3276 — carpeta de csv y respaldos de `mapared:entradas-renumerar` (fuera del repo).
+    'renumerar_dir' => storage_path('app/mapared/renumerar'),
 ];

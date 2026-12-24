@@ -36,6 +36,9 @@ export const agrupar = (resultados = [], mas = []) => {
 
 export const enOrden = (grupos) => grupos.flatMap((g) => g.items);
 
+/** #3249: Escape con algo escrito limpia el campo; vacío, cierra. */
+export const accionEscape = (texto) => (texto ? "limpiar" : "cerrar");
+
 /** Flechas: da la vuelta en los extremos. Sin resultados no hay nada resaltado. */
 export const moverResaltado = (actual, tecla, total) => {
     if (!total) return -1;

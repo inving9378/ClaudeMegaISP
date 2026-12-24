@@ -6,7 +6,7 @@
         class="mr-placa-equipo"
         :id="`${device.type}-${device.id}`"
         :style="{ height: plegado ? 'auto' : `${alto}px` }"
-        :class="{ 'mr-placa-equipo--plegado': plegado, 'mr-placa-equipo--activo': ['switch', 'router', 'olt'].includes(device.type) }"
+        :class="{ 'mr-placa-equipo--plegado': plegado, 'mr-placa-equipo--activo': ['switch', 'router', 'olt'].includes(device.type), 'mr-placa-equipo--pasivo': ['odf', 'organizer'].includes(device.type) }"
     >
         <div class="mr-placa-equipo__barra draggable">
             <q-icon v-if="hasEdit" name="drag_indicator" size="14px" class="mr-placa-equipo__asa" />
@@ -59,6 +59,11 @@
                     <title>{{ c.texto }}</title>
                     <!-- #2158: punto del color del hilo conectado -->
                     <circle v-if="c.hilos.length" class="mr-puerto__hilo-svg" :cx="c.x + c.w / 2" :cy="c.y + 6" r="2.8" :fill="c.hilos[0].hex" />
+                    <!-- #3152: lado A/B del par dual -->
+                    <g v-if="c.dual" class="mr-puerto__dual-svg">
+                        <rect :x="c.x + c.w - 5" :y="c.y + 6" width="6" height="7" rx="1" :fill="c.dual.color" />
+                        <text :x="c.x + c.w - 2" :y="c.y + 11.6">{{ c.dual.lado }}</text>
+                    </g>
                 </g>
             </svg>
             <!-- #1607: la OLT se ve como chasis (un bloque por tarjeta, con su encabezado; uplink y consola aparte). -->
@@ -98,7 +103,7 @@
                 <div
                     class="mr-bahia"
                     :class="{ 'mr-bahia--servicio': b.secundaria, 'mr-bahia--fisica': disposicion.fisico && !esOlt }"
-                    :style="{ width: esOlt ? '100%' : `${b.ancho}px`, gridTemplateColumns: b.rotulos ? `${disposicion.anchoRotulo}px repeat(${b.cols}, 1fr)` : `repeat(${b.cols}, 1fr)`, gridAutoRows: `${altoPuertoVista}px`, gap: `${esOlt ? GAP_TARJETA : GAP}px` }"
+                    :style="{ width: esOlt ? '100%' : `${b.ancho}px`, gridTemplateColumns: b.rotulos ? `${disposicion.anchoRotulo}px repeat(${b.cols}, 1fr)` : `repeat(${b.cols}, 1fr)`, gridAutoRows: `${altoPuertoVista}px`, gap: `${esOlt ? GAP_TARJETA : (disposicion.gap ?? GAP)}px` }"
                 >
                     <template v-for="c in b.celdas" :key="c.rotulo ? `buffer-${c.n}` : c.p.id">
                     <!-- #1657: rótulo del buffer (la fila), con su color si el preset lo tiene -->
@@ -132,6 +137,8 @@
                                 'mr-puerto--entrada-atenuado': tinteEntrada(c)?.atenuado,
                                 'mr-puerto--cruce': cruce && c.hilo && (c.hilo.fila === cruce.fila || c.hilo.columna === cruce.columna),
                                 'mr-puerto--hilo-sel': hiloSel && c.hilo && c.hilo.columna === hiloSel,
+                                'mr-puerto--dual': ladosPuerto.has(c.p.id),
+                                'mr-puerto--dual-costados': ladosPuerto.has(c.p.id) && ladosAlCostado,
                             },
                         ]"
                     >
@@ -139,6 +146,20 @@
                         <span class="mr-puerto__num" :style="estiloNumero.get(c.p.element_id)">{{ c.etiqueta }}</span>
                         <!-- #2158: punto del color del hilo conectado (cable, buffer e hilo en el recuadro del puerto) -->
                         <span v-if="c.hilos.length" class="mr-puerto__hilo" :style="{ background: c.hilos[0].hex }" aria-hidden="true" />
+                        <!-- #3152: lado A/B del par dual, con el color de su fibra (esquina inferior derecha) -->
+                        <span v-if="c.dual" class="mr-puerto__dual" :style="{ background: c.dual.color }" aria-hidden="true">{{ c.dual.lado }}</span>
+                        <!-- #3144: SFP dual → un cuadrito por lado; no atienden clics (el puerto se selecciona y enciende igual) -->
+                        <span v-if="ladosPuerto.has(c.p.id)" class="mr-puerto__lados" :style="{ '--mr-lado': `${TAMANO_MIN_CUADRITO}px` }" aria-hidden="true">
+                            <span
+                                v-for="l in LADOS_DUAL"
+                                :key="l"
+                                class="mr-puerto__lado"
+                                :class="{ 'mr-puerto__lado--ocupado': ladosPuerto.get(c.p.id)[l].ocupado }"
+                                :style="{ backgroundColor: ladosPuerto.get(c.p.id)[l].color }"
+                                :data-lado="l"
+                                >{{ l }}</span
+                            >
+                        </span>
                         <!-- #1663: el puerto 1 de un equipo con disposición lleva la marca ámbar «1º» -->
                         <span v-if="c.numero === 1" class="mr-puerto__primero">1º</span>
                         <!-- #1615: zona del puerto PON (código del site + zona guardada) -->
@@ -170,7 +191,7 @@ const cargarCatalogo = () => (promesaCatalogo ??= axios.get("/mapa-red/api/equip
 <script setup>
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from "vue";
 import { anchoPlaca } from "../../helper/lienzoSite";
-import { devices, getConnectionByPort, routes } from "../../../../../composables/useMapConnections";
+import { connections, devices, getConnectionByPort, routes } from "../../../../../composables/useMapConnections";
 import { changeCardOLTDirection, destroyDevice } from "../../helper/devices-request";
 import { hideLoading, showLoading } from "../../../../../helpers/loading";
 import { message } from "../../../../../helpers/toastMsg";
@@ -198,6 +219,7 @@ import {
     conectorDe,
     disposicionPuertos,
     etiquetaPuerto,
+    lugarEnvuelto,
     separarPuertos,
     textoDetalle,
     ANCHO_BUFFER_CORTO,
@@ -213,10 +235,12 @@ import {
 import { coloresFibra } from "../../../../../helpers/coloresFibra";
 import { etiquetaRegla, normalizarDisposicion } from "../../helper/disposicionRack";
 import CabeceraEquipo from "./CabeceraEquipo.vue";
-import { puertosDeCara } from "../../helper/caraPuerto";
+import { esOrganizador, puertosDeCara } from "../../helper/caraPuerto";
+import { marcaDualEnCara, marcasDualOdf } from "../../helper/conexionDual";
+import { LADOS_DUAL, TAMANO_MIN_CUADRITO, esPuertoDual, estadoLadosDual } from "../../helper/puertoDual";
 import DialogConfirm from "./DialogConfirm.vue";
 import { numeroDeCelda, tinteDePuerto } from "../../helper/entradasOdf.js";
-import { numeroEnPuerto } from "../../helper/numeroPuerto";
+import { numeroEnPuerto, LETRA_MINIMA } from "../../helper/numeroPuerto";
 
 const COLOR_FUSION = { buena: "#2e7d32", regular: "#f9a825", mala: "#c62828" };
 
@@ -292,6 +316,30 @@ const destinoDe = (p) => {
 // #2218: la lámpara encendida toma el color del conector (verde APC, azul UPC, neutro sin dato).
 // #3042: letrero breve la primera vez que alguien enciende un puerto con doble clic.
 const avisarDobleClic = () => { if (tocaAvisar(window.localStorage)) message(AVISO_DOBLE_CLIC, "info"); };
+// #3152 — marcas A/B del par dual en los puertos del ODF: un solo Map (id de puerto) por render, no por puerto.
+const marcasPuerto = computed(() => {
+    const mapa = new Map();
+    if (!esOrganizador(props.device.type)) return mapa;
+    const marcas = marcasDualOdf(connections.value);
+    if (!(props.device.ports ?? []).some((p) => marcas.has(Number(p.id)))) return mapa;
+    const delEquipo = new Map(devices.value.flatMap((d) => d.ports ?? []).map((p) => [Number(p.id), p]));
+    puertos.value.forEach((p) => {
+        const m = marcaDualEnCara(props.device, p, marcas);
+        if (!m) return;
+        const sfp = delEquipo.get(m.puertoEquipoId);
+        const numero = sfp ? (sfp.card ? etiquetaTarjetaPuerto(sfp.card, sfp.name) : etiquetaPuerto(sfp.name, 0, 2)) : null;
+        const texto = `SFP dual · lado ${m.lado}${numero ? ` · puerto ${numero} del equipo` : ""}`;
+        mapa.set(p.id, { lado: m.lado, color: m.color, texto });
+    });
+    return mapa;
+});
+// #3144 — estado A/B de los puertos SFP dual: un solo Map (id de puerto) por render, no por cuadrito.
+const ladosPuerto = computed(() => {
+    const duales = puertos.value.filter((p) => esPuertoDual(props.device.type, p));
+    if (!duales.length) return new Map();
+    const conLado = connections.value.filter((c) => c.data?.dual?.lado);
+    return new Map(duales.map((p) => [p.id, estadoLadosDual(p, conLado)]));
+});
 const celda = (p, i, total, extra = {}, etiquetaFija = null) => {
     const usado = getConnectionByPort(p) !== null;
     const conector = conectorDe(props.device.type, p.conector_tipo, p);
@@ -303,8 +351,10 @@ const celda = (p, i, total, extra = {}, etiquetaFija = null) => {
     const hilos = hilosDePuerto(p.id);
     const ocupado = usado || hilos.length > 0;
     const origenHilos = hilos.map(textoHiloPuerto).join(" / ");
+    const dual = marcasPuerto.value.get(p.id) ?? null;
     return {
         p,
+        dual,
         usado,
         hilos,
         etiqueta,
@@ -312,7 +362,8 @@ const celda = (p, i, total, extra = {}, etiquetaFija = null) => {
         forma: conector.forma,
         color: COLOR_CONECTOR[conector.clase],
         get texto() {
-            return textoDetalle({ etiqueta, conector: conector.texto, ocupado, destino: origenHilos || (usado ? destinoDe(p) : null), hilo: extra.hilo ?? null });
+            const detalle = textoDetalle({ etiqueta, conector: conector.texto, ocupado, destino: origenHilos || (usado ? destinoDe(p) : null), hilo: extra.hilo ?? null });
+            return dual ? `${detalle} · ${dual.texto}` : detalle;
         },
         /** Tooltip: con la zona delante en los puertos PON de una OLT (#1615). */
         get titulo() {
@@ -406,7 +457,7 @@ const bahias = computed(() => {
             // #1663: número del camino (25, 26… para los grupos extra) y lugar del motor; el puerto no cambia.
             const digitos = Math.max(2, String(motor.principales.length).length);
             const celdas = motor.principales.map((x, i) =>
-                celda(x.p, i, total, { pos: { fila: x.fila, columna: x.columna }, numero: x.numero, tipoGrupo: x.tipo }, x.etiqueta || String(x.numero).padStart(digitos, "0"))
+                celda(x.p, i, total, { pos: lugarEnvuelto(x.fila, x.columna, disposicion.value.envuelta), numero: x.numero, tipoGrupo: x.tipo }, x.etiqueta || String(x.numero).padStart(digitos, "0"))
             );
             return { ...b, rotulos: false, fibras: null, celdas };
         }
@@ -472,6 +523,8 @@ const bloquesVista = computed(() =>
         : bahias.value
 );
 const altoPuertoVista = computed(() => (esOlt.value ? dispTarjetas.value.altoPuerto : disposicion.value.altoPuerto));
+// #3144: si el puerto no tiene alto para «número arriba, cuadritos abajo», van uno a cada lado del número.
+const ladosAlCostado = computed(() => altoPuertoVista.value < TAMANO_MIN_CUADRITO * 2);
 /** #1615: letra de la zona según el ancho real de la celda (en racks angostos baja para no encimarse). */
 const estiloFuentes = computed(() => {
     const f = fuentesCelda(esOlt.value ? dispTarjetas.value.anchoLibre : disposicion.value.anchoLibre);
@@ -488,8 +541,12 @@ const estiloNumero = computed(() => {
         for (const c of b.celdas) {
             if (!c.p) continue;
             const conZona = esOlt.value && c.p.type === "out" && c.p.zone;
-            const n = numeroEnPuerto({ ancho: c.forma === "lc" ? ancho * 0.7 : ancho, alto: altoPuertoVista.value, texto: c.etiqueta, zona: conZona ? zonaLetra : 0 });
-            m.set(c.p.element_id, { fontSize: `${n.fuente}px`, left: `calc(50% + ${n.dx.toFixed(2)}px)`, top: `calc(50% + ${n.dy.toFixed(2)}px)` });
+            // #3144: un puerto dual usa la celda entera y deja libre el sitio de sus cuadritos (abajo o a los lados).
+            const dual = ladosPuerto.value.has(c.p.id);
+            const arriba = dual && !ladosAlCostado.value ? TAMANO_MIN_CUADRITO : 0;
+            const aLosLados = dual && ladosAlCostado.value ? 2 * TAMANO_MIN_CUADRITO : 0;
+            const n = numeroEnPuerto({ ancho: (c.forma === "lc" && !dual ? ancho * 0.7 : ancho) - aLosLados, alto: altoPuertoVista.value - arriba, texto: c.etiqueta, lampara: false, zona: conZona ? zonaLetra : 0, piso: LETRA_MINIMA });
+            m.set(c.p.element_id, { fontSize: `${n.fuente}px`, left: `calc(50% + ${n.dx.toFixed(2)}px)`, top: `calc(50% + ${(n.dy - arriba / 2).toFixed(2)}px)` });
         }
     return m;
 });
@@ -628,7 +685,7 @@ onBeforeUnmount(() => observador?.disconnect());
     padding: 0 4px;
     background: #11141b;
     color: #cdd3e6;
-    font-size: 11px;
+    font-size: 12px; /* #3147: nombre del equipo legible */
     line-height: 20px;
 }
 .mr-placa-equipo__asa {
@@ -797,8 +854,8 @@ onBeforeUnmount(() => observador?.disconnect());
 }
 /* #2992: puerto de equipo activo a tamaño físico (22 px a escala 1), centrado en su celda repartida a lo ancho. */
 .mr-bahia--fisica .mr-puerto {
-    width: 22px;
-    justify-self: center;
+    /* #3067: el puerto ocupa toda su celda (lo más grande posible), sin ancho fijo */
+    justify-self: stretch;
 }
 .mr-puerto--lc {
     width: 70%;
@@ -811,6 +868,13 @@ onBeforeUnmount(() => observador?.disconnect());
 /* #2979: equipos activos (switch, router, OLT): en uso azul, libre gris claro. */
 .mr-placa-equipo--activo .mr-puerto { --c: #1e88e5; background: #e3e6ec; border-color: #b8bfcc; }
 .mr-placa-equipo--activo .mr-puerto--ocupado { background: #1e88e5; border-color: #1e88e5; color: #fff; }
+/* #3041: el número del puerto libre de un equipo activo va en negro. */
+.mr-placa-equipo--activo .mr-puerto:not(.mr-puerto--ocupado) { color: #000; }
+/* #3041: ODF con conector APC (verde): libre = tapón negro con número blanco; ocupado = verde con número negro. UPC conserva el azul. */
+.mr-placa-equipo--pasivo .mr-puerto--apc:not(.mr-puerto--ocupado) { background: #111; color: #fff; }
+.mr-placa-equipo--pasivo .mr-puerto--apc.mr-puerto--ocupado { background: #639922; color: #000; }
+/* #3041: sin conector definido: gris (el letrero sale al pasar el cursor). */
+.mr-puerto--sindato { background: #b4b2a9; color: #000; }
 /* #2178: borde según la calidad de la fusión del hilo colocado (mismos colores que la bandeja de llegada). */
 .mr-puerto.mr-puerto--fusion-buena { border-color: #2e7d32; }
 .mr-puerto.mr-puerto--fusion-regular { border-color: #f9a825; }
@@ -868,6 +932,16 @@ onBeforeUnmount(() => observador?.disconnect());
     pointer-events: none;
     white-space: nowrap;
 }
+/* #3144: cuadritos A/B del SFP dual. Libre = solo contorno (color del texto del puerto, claro u oscuro);
+   ocupado = relleno con el color de su fibra, aro blanco y sombra para verse sobre el azul. */
+.mr-puerto.mr-puerto--dual { width: 100%; justify-self: stretch; }
+.mr-puerto__lados { position: absolute; inset: 0; display: flex; justify-content: center; align-items: flex-end; gap: 2px; pointer-events: none; }
+.mr-puerto--dual-costados .mr-puerto__lados { justify-content: space-between; align-items: center; }
+.mr-puerto__lado { box-sizing: border-box; flex: none; width: var(--mr-lado); height: var(--mr-lado); display: flex; align-items: center; justify-content: center; border: 1.5px solid currentColor; border-radius: 2px; font: 800 9px / 1 system-ui, sans-serif; }
+.mr-puerto__lado--ocupado { border-color: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5) inset; color: #fff; text-shadow: 0 0 2px #000, 0 0 2px #000; }
+.mr-puerto--encendido .mr-puerto__lado { border: 2px solid #ff9800; }
+.mr-puerto--dual-costados .mr-puerto__hilo { top: 0; left: 15px; width: 6px; height: 6px; }
+.mr-puerto--dual-costados .mr-puerto__primero { left: 15px; top: auto; bottom: 0; }
 /* #3042: puerto encendido = contorno naranja fijo + aureola suave (sin botoncito; doble clic en el puerto).
    El mismo naranja del contorno que sale al pasar el cursor. Solo lo encendido lleva aureola. */
 .mr-puerto { touch-action: manipulation; -webkit-user-select: none; user-select: none; }
@@ -879,6 +953,12 @@ onBeforeUnmount(() => observador?.disconnect());
 }
 [data-puerto] { touch-action: manipulation; }
 .mr-puerto__on-svg { filter: drop-shadow(0 0 3px rgba(255, 152, 0, 0.85)); }
+/* #3065: al pasar el mouse, todo el puerto se rodea con halo naranja (el fijo del encendido queda más intenso). */
+@media (hover: hover) {
+    .mr-puerto:hover { outline: 2px solid #ff9800; outline-offset: -1px; box-shadow: 0 0 6px 2px rgba(255, 152, 0, 0.45); z-index: 1; }
+    .mr-puerto--encendido:hover { box-shadow: 0 0 8px 3px rgba(255, 152, 0, 0.55); }
+    [data-puerto]:hover > rect { filter: drop-shadow(0 0 3px rgba(255, 152, 0, 0.7)); stroke: #ff9800; }
+}
 /* #1657: franja del color del hilo (TIA-598) en la orilla de abajo de la celda, con contorno para que el
    blanco y el negro se distingan sobre puerto libre u ocupado. */
 /* #1663: encabezado de colores de fibra (arriba y abajo del equipo en modo buffer): franja + dos letras. */
@@ -973,6 +1053,23 @@ onBeforeUnmount(() => observador?.disconnect());
     color: #3e2a00;
     pointer-events: none;
 }
+/* #3152: aro blanco y sombra para verse sobre cualquier relleno, en claro y oscuro; no tapa el número (centrado). */
+.mr-puerto__dual {
+    position: absolute;
+    right: -1px;
+    bottom: -1px;
+    padding: 1px 2px;
+    border-radius: 2px;
+    border: 1px solid #fff;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6);
+    font: 800 8px / 1 system-ui, sans-serif;
+    color: #fff;
+    text-shadow: 0 0 2px #000, 0 0 1px #000;
+    pointer-events: none;
+}
+.mr-puerto__dual-svg { pointer-events: none; }
+.mr-puerto__dual-svg rect { stroke: #fff; stroke-width: 0.6px; }
+.mr-puerto__dual-svg text { fill: #fff; stroke: #000; stroke-width: 1px; paint-order: stroke; font: 800 5.5px system-ui, sans-serif; text-anchor: middle; }
 .mr-placa-equipo__regla {
     flex: 0 0 auto;
     margin-left: 4px;

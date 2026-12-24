@@ -127,6 +127,20 @@ class ConexionesBajoDemandaTest extends TestCase
         $this->assertSame([(string) $this->entrada => 1], $ligera['conteo_conexiones']['entradas']);
     }
 
+    /** #3152 — el ODF marca el lado A/B con `data.dual`; la carga ligera solo suma eso y solo en esas filas. */
+    public function test_la_carga_ligera_trae_el_par_dual_y_nada_mas_de_data(): void
+    {
+        $this->actingAs($this->usuario(['mapa_red_view']));
+        $id = $this->completa()['connections'][0]['id'];
+        \Illuminate\Support\Facades\DB::table('mapared_devices_ports_connections')->where('id', $id)
+            ->update(['data' => json_encode(['dual' => ['par' => 'p1', 'lado' => 'A'], 'otro' => 1])]);
+
+        $ligeras = collect($this->postJson("/mapa-red/api/layers/configuration/{$this->site}", ['ligero' => 1])->assertOk()->json('conexiones_ligeras'));
+
+        $this->assertSame(['dual' => ['par' => 'p1', 'lado' => 'A']], $ligeras->firstWhere('id', $id)['data']);
+        $this->assertArrayNotHasKey('data', $ligeras->firstWhere('id', '!=', $id));
+    }
+
     public function test_cada_conexion_por_equipo_es_identica_a_la_de_la_carga_completa(): void
     {
         $this->actingAs($this->usuario(['mapa_red_view']));

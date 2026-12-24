@@ -20,7 +20,7 @@
                         {{ object.name }}</q-toolbar-title
                     >
                     <q-btn
-                        v-if="!vistaNueva && mostrarBotonEmpalmes"
+                        v-if="vistaVieja && mostrarBotonEmpalmes"
                         no-caps
                         flat
                         dense
@@ -47,7 +47,7 @@
                         icon="menu"
                         color="primary"
                         @click="drawerLeft = !drawerLeft"
-                        v-if="!esPestanaFicha && !vistaNueva"
+                        v-if="!esPestanaFicha && vistaVieja"
                         ><q-tooltip>{{
                             drawerLeft
                                 ? "Ocultar entradas de la izquierda"
@@ -60,7 +60,7 @@
                         icon="mdi-sync"
                         round
                         style="font-size: 11px"
-                        v-if="!esPestanaFicha && !vistaNueva"
+                        v-if="!esPestanaFicha && vistaVieja"
                         ><q-tooltip>Actualizar</q-tooltip></q-btn
                     >
 
@@ -90,7 +90,7 @@
                                     !enableMultiConnections;
                             }
                         "
-                        v-if="hasEdit && !esPestanaFicha && !vistaNueva"
+                        v-if="hasEdit && !esPestanaFicha && vistaVieja"
                         ><q-tooltip
                             >{{
                                 enableMultiConnections
@@ -110,7 +110,7 @@
                         <!-- #2807 — solo Esperada y Salida del splitter (línea vertical fina entre ambas). -->
                         <span class="mr-potencia-etq">Esperada</span>
                         <b v-if="barraEsperada != null" class="mr-potencia-valor">{{ barraEsperada.toFixed(1) }} dBm</b>
-                        <span v-else class="mr-potencia-valor">Sin datos suficientes</span>
+                        <span v-else class="mr-potencia-valor">{{ barraEsperadaTexto }}</span>
                         <span class="mr-potencia-sep"></span>
                         <span class="mr-potencia-etq">Salida del splitter</span>
                         <b v-if="barraSalida != null" class="mr-potencia-valor">{{ barraSalida.toFixed(1) }} dBm</b>
@@ -120,14 +120,19 @@
                         </q-btn>
                         <!-- #3025 — capturas antes/después de la potencia: lectura en cola, con permiso propio. -->
                         <q-btn v-hasPermission="'mapa_red.caja.potencia.capturar'" flat dense no-caps size="xs" icon="save"
-                               label="Guardar antes" :loading="capturando === 'antes'" :disable="!!capturando"
+                               :loading="capturando === 'antes'" :disable="!!capturando"
                                @click.stop="guardarCaptura('antes')">
+                            <span class="q-ml-xs"><span class="mr-guardar-palabra">Guardar </span>antes</span>
                             <q-tooltip>Lee la caja y guarda la foto de «antes» de la reparación</q-tooltip>
                         </q-btn>
                         <q-btn v-hasPermission="'mapa_red.caja.potencia.capturar'" flat dense no-caps size="xs" icon="save"
-                               label="Guardar después" :loading="capturando === 'despues'" :disable="!!capturando"
+                               :loading="capturando === 'despues'" :disable="!!capturando"
                                @click.stop="guardarCaptura('despues')">
+                            <span class="q-ml-xs"><span class="mr-guardar-palabra">Guardar </span>después</span>
                             <q-tooltip>Lee la caja y guarda la foto de «después» de la reparación</q-tooltip>
+                        </q-btn>
+                        <q-btn flat round dense size="xs" icon="compare_arrows" @click.stop="abrirComparativa">
+                            <q-tooltip>Comparativa antes/después</q-tooltip>
                         </q-btn>
                         <q-btn flat round dense size="xs" icon="show_chart" @click.stop="abrirHistorial">
                             <q-tooltip>Historial de potencia</q-tooltip>
@@ -146,7 +151,10 @@
                         v-model="tabCharoles"
                         dense
                         shrink
-                        stretch
+                        inline-label
+                        class="mr-carpetas mr-pestanas-caja"
+                        active-color="blue-6"
+                        indicator-color="transparent"
                         @update:model-value="onTabChange"
                     >
                         <q-tab
@@ -171,17 +179,21 @@
                             style="width: auto"
                             @click="currentCharole = charole"
                         />
-                        <q-btn
-                            no-caps
-                            icon="add"
-                            flat
-                            class="q-mx-md"
-                            @click="createCharole"
-                            v-if="hasEdit"
-                        >
-                            <q-tooltip>Adicionar charola</q-tooltip>
+                        <!-- #3277: el mismo «+» agrega una entrada de la caja o una charola. -->
+                        <q-btn no-caps icon="add" flat dense size="sm" class="q-mx-xs self-center" aria-label="Agregar entrada o charola" v-if="hasEdit">
+                            <q-tooltip>Agregar entrada o charola</q-tooltip>
+                            <q-menu>
+                                <q-list dense style="min-width: 180px">
+                                    <q-item v-close-popup clickable @click="agregarEntrada">
+                                        <q-item-section>Agregar entrada</q-item-section>
+                                    </q-item>
+                                    <q-item v-close-popup clickable @click="createCharole">
+                                        <q-item-section>Agregar charola</q-item-section>
+                                    </q-item>
+                                </q-list>
+                            </q-menu>
                         </q-btn>
-                        <q-tab no-caps name="potencia" label="Potencia" style="width: auto" />
+                        <q-tab no-caps name="potencia" label="Historial" style="width: auto" />
                         <q-tab no-caps name="evidencias" icon="photo_camera" :label="contadorEvidencias ? `Evidencias · ${contadorEvidencias}` : 'Evidencias'" style="width: auto" />
                     </q-tabs>
                     <q-btn
@@ -190,7 +202,7 @@
                         icon="menu"
                         color="primary"
                         @click="drawerRight = !drawerRight"
-                        v-if="!esPestanaFicha && !vistaNueva"
+                        v-if="!esPestanaFicha && vistaVieja"
                     >
                         <q-tooltip>{{
                             drawerRight
@@ -205,7 +217,7 @@
                 v-model="drawerLeft"
                 :width="200"
                 class="bg-grey-3"
-                v-show="!esPestanaFicha && !nuevaEnCharola"
+                v-show="!esPestanaFicha && !nuevaEnCharola && !esperandoVista"
             >
                 <q-scroll-area class="fit">
                     <div class="q-pa-sm">
@@ -224,7 +236,7 @@
                 side="right"
                 :width="200"
                 class="bg-grey-3"
-                v-show="!esPestanaFicha && !nuevaEnCharola"
+                v-show="!esPestanaFicha && !nuevaEnCharola && !esperandoVista"
             >
                 <q-scroll-area class="fit">
                     <div class="q-pa-sm">
@@ -247,9 +259,10 @@
                     >
                         <caja-informacion-form :object="object" :has-edit="hasEdit" @cerrar="dialog = false" />
                     </div>
-                    <potencia-historial-tab v-if="tabCharoles === 'potencia'" :layer-id="object.id" />
+                    <historial-caja-tab v-if="tabCharoles === 'potencia'" :layer-id="object.id" />
                     <evidencias-tab
                         v-if="tabCharoles === 'evidencias'"
+                        :key="evidenciasKey"
                         tipo="caja_servicio"
                         :objeto-id="object.id"
                         :puede-editar="hasEdit"
@@ -263,6 +276,39 @@
                     </div>
                     <!-- #2432 — el chip de potencia queda fuera del lienzo viejo para servir a las dos vistas. -->
                     <div class="mr-potencia-wrap" v-show="!esPestanaFicha && !(tabCharoles === 'derivacion' && vacia)">
+                        <!-- #3026 — comparativa antes/después por cliente (última captura de cada tipo). -->
+                        <q-dialog v-model="comparativaAbierta">
+                            <q-card style="min-width: 520px">
+                                <q-card-section class="text-subtitle1">Comparativa antes / después</q-card-section>
+                                <q-card-section>
+                                    <div v-if="!comparativa?.antes || !comparativa?.despues" class="text-grey">
+                                        Faltan capturas: guarda un «antes» y un «después» de la caja para compararlos.
+                                    </div>
+                                    <q-markup-table v-else flat dense>
+                                        <thead>
+                                            <tr>
+                                                <th class="text-left">Cliente</th>
+                                                <th class="text-right">Antes (dBm)</th>
+                                                <th class="text-right">Después (dBm)</th>
+                                                <th class="text-right">Diferencia (dB)</th>
+                                                <th class="text-left">ONU</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            <tr v-for="f in comparativa.clientes" :key="f.client_id ?? f.puerto_id">
+                                                <td class="text-left">{{ f.numero ?? f.client_id ?? "—" }}</td>
+                                                <td class="text-right">{{ f.antes_dbm ?? "—" }}</td>
+                                                <td class="text-right">{{ f.despues_dbm ?? "—" }}</td>
+                                                <td class="text-right" :class="f.diferencia_db > 0 ? 'text-positive' : f.diferencia_db < 0 ? 'text-negative' : ''">
+                                                    {{ f.diferencia_db == null ? "—" : (f.diferencia_db > 0 ? "+" : "") + f.diferencia_db }}
+                                                </td>
+                                                <td class="text-left">{{ f.estado_antes ?? "—" }} → {{ f.estado_despues ?? "—" }}</td>
+                                            </tr>
+                                        </tbody>
+                                    </q-markup-table>
+                                </q-card-section>
+                            </q-card>
+                        </q-dialog>
                         <q-dialog v-model="historialAbierto">
                             <q-card style="min-width: 360px">
                                 <q-card-section class="text-subtitle1">
@@ -316,7 +362,7 @@
                             </q-card>
                         </q-dialog>
                     </div>
-                                        <div v-if="nuevaEnCharola" class="mr-banderas-servicio" style="padding-top: 8px">
+                                        <div v-if="nuevaEnCharola && !esperandoVista" class="mr-banderas-servicio" style="padding-top: 8px">
                         <charola-banderas
                             v-model:abiertas="desplegado"
                             :layer="object"
@@ -327,12 +373,18 @@
                             @update="update"
                         />
                     </div>
+                    <!-- #3206 — si falla o tarda demasiado: error claro con «Reintentar», nunca un cargando sin fin. -->
+                    <div v-if="estadoVista === 'error'" class="q-pa-md" role="alert">
+                        <div class="text-negative q-mb-sm">No se pudo cargar la caja: el servidor no respondió o devolvió un error.</div>
+                        <q-btn no-caps unelevated color="primary" icon="refresh" label="Reintentar" @click="reintentar" />
+                    </div>
+                    <div v-else-if="estadoVista === 'cargando'" class="text-grey-7 q-pa-md">Cargando caja…</div>
                     <div
                         class="map-workspace-container"
                         ref="workspace"
                         :class="{ 'mr-moviendo': !!arrastrando }"
                         :style="altoLienzo ? { height: `${altoLienzo}px` } : null"
-                        v-show="!esPestanaFicha && !nuevaEnCharola && !(tabCharoles === 'derivacion' && vacia)"
+                        v-show="!esPestanaFicha && !nuevaEnCharola && !esperandoVista && !(tabCharoles === 'derivacion' && vacia)"
                     >
                         <template
                             v-for="device in routes"
@@ -438,6 +490,7 @@
                 elevated
                 class="bg-grey-3 text-black"
                 v-if="
+                    datosListos &&
                     dropOut &&
                     !esPestanaFicha &&
                     !nuevaEnCharola &&
@@ -481,12 +534,13 @@ import SvgConnections from "../others/SvgConnections.vue";
 import FormJunction from "../devices/FormJunction.vue";
 import CajaInformacionForm from "./CajaInformacionForm.vue";
 import EvidenciasTab from "../others/EvidenciasTab.vue";
-import PotenciaHistorialTab from "../others/PotenciaHistorialTab.vue";
+import HistorialCajaTab from "../others/HistorialCajaTab.vue";
 import TroncalInput from "../others/TroncalInput.vue";
 import DropOut from "../devices/DropOut.vue";
 import EmpalmeConfigDialog from "./EmpalmeConfigDialog.vue";
 import CajaDerivacion from "./CajaDerivacion.vue";
 import CharolaBanderas from "./CharolaBanderas.vue";
+import { ESPERA_MAXIMA_CAJA_MS, datosCajaListos, estadoCharola, sinVistaNueva } from "../../helper/cargaCharola";
 import RutaCajas from "../others/RutaCajas.vue";
 import { claveAbiertas, guardarAbiertas, leerAbiertas } from "../../helper/banderasCaja";
 import HilosEntrada from "../devices/HilosEntrada.vue";
@@ -505,7 +559,7 @@ import {
     saveConnection,
     saveConnectionMultiple,
 } from "../../helper/connections-request";
-import { getLayerConfig, saveDisposicion } from "../../helper/layers-request";
+import { getLayerConfig, guardarColocacionEntradas, saveDisposicion } from "../../helper/layers-request";
 import { contenedorConScroll, useArrastre } from "../../helper/useArrastre";
 import { ajustar, primerHueco, resolverPosicion } from "../../helper/lienzoSite";
 import { saveDevice } from "../../helper/devices-request";
@@ -538,7 +592,7 @@ import {
     setToLocalStorage,
 } from "../../../../../composables/useLocalStorage";
 import { currentNode } from "../../../../../composables/useNodeMap";
-import { valorChip, leyendaChip, peorCliente, colorPotencia, esperadaBarra, salidaSplitterBarra } from "../../helper/potenciaCaja";
+import { valorChip, leyendaChip, peorCliente, colorPotencia, esperadaBarra, esperadaBarraTexto, salidaSplitterBarra } from "../../helper/potenciaCaja";
 
 defineOptions({
     name: "ServiceBoxConfiguration",
@@ -604,16 +658,59 @@ const charoles = computed(() => {
 // #2058 — la Derivación pinta el modelo existente (todos los splitters y clientes de la caja) y suma lo nuevo.
 const completa = ref(null);
 const configCargada = ref(false);
+// #3008 — mientras /completa no responde, en una charola no se pinta la vista vieja (evita el destello).
+// #3206 — solo «sin permiso / no existe» cae a la vista vieja; cualquier otra falla muestra el error con «Reintentar».
+const completaLista = ref(false);
+const errorCompleta = ref(false);
+const errorConfig = ref(false);
 const cargarCompleta = async () => {
+    const caja = props.object.id;
     try {
-        completa.value = (await axios.get(`/mapa-red/api/cajas/${props.object.id}/completa`)).data;
+        const { data } = await axios.get(`/mapa-red/api/cajas/${caja}/completa`, { timeout: ESPERA_MAXIMA_CAJA_MS });
+        if (caja !== props.object?.id) return; // respuesta tardía de otra caja
+        completa.value = data;
+        errorCompleta.value = false;
     } catch (e) {
-        completa.value = null; // sin permiso o sin datos: queda lo del modelo existente
+        if (caja !== props.object?.id) return;
+        if (sinVistaNueva(e)) completa.value = null; // queda lo del modelo existente
+        else errorCompleta.value = !completa.value; // al recargar se conserva lo que ya se veía
     }
+    completaLista.value = true;
+};
+const estadoVista = computed(() =>
+    estadoCharola({
+        esCharola: String(tabCharoles.value).startsWith("charole-"),
+        completaLista: completaLista.value,
+        configCargada: configCargada.value,
+        error: errorCompleta.value || errorConfig.value,
+    })
+);
+const esperandoVista = computed(() => estadoVista.value !== "lista");
+// #3227 — también fuera de las charolas: nada de la vista vieja (tira de drops, botones) antes de tener los datos.
+const datosListos = computed(() =>
+    datosCajaListos({
+        completaLista: completaLista.value,
+        configCargada: configCargada.value,
+        error: errorCompleta.value || errorConfig.value,
+    })
+);
+// Lo oculto no se puede medir: al aparecer la charola se vuelven a trazar las líneas.
+watch(esperandoVista, async (v) => {
+    if (v) return;
+    await nextTick();
+    redrawConnections(workspace);
+});
+const reintentar = async () => {
+    errorCompleta.value = false;
+    completaLista.value = false;
+    const lectura = cargarCompleta();
+    if (!configCargada.value) await loadConfig();
+    await lectura;
 };
 // #2432 — con la clave `mapared.caja_servicio.vista_banderas` encendida, las charolas usan la vista «Banderas» de la caja
 // de empalme (sin paneles laterales ni botones de la vista vieja). Sin el dato del servidor queda la vista de siempre.
 const vistaNueva = computed(() => !!completa.value?.caja_servicio_vista_banderas);
+const vistaVieja = computed(() => datosListos.value && !vistaNueva.value);
 const nuevaEnCharola = computed(() => vistaNueva.value && tabCharoles.value.startsWith("charole-"));
 // #2454 — la pestaña «Derivación» solo se ve con la clave `mapared.caja_servicio.mostrar_derivacion` (apagada por defecto).
 const mostrarDerivacion = computed(() => !!completa.value?.caja_servicio_mostrar_derivacion);
@@ -652,7 +749,10 @@ const onShowDialog = async () => {
     setToLocalStorage("layer-config", JSON.stringify(props.object));
     currentNode.value = props.object;
     completa.value = null;
+    completaLista.value = false;
     configCargada.value = false;
+    errorCompleta.value = false;
+    errorConfig.value = false;
     desplegado.value = leerAbiertas(almacen(), claveDesplegado());
     const lectura = cargarCompleta();
     await loadConfig();
@@ -748,6 +848,11 @@ const acomodarDerivacion = async () => {
     redrawConnections(workspace);
 };
 
+const agregarEntrada = async () => {
+    const data = await guardarColocacionEntradas(props.object.id, { agregar_entrada: true });
+    if (data) update(data);
+    else message("No se pudo agregar la entrada. Actualiza la caja e inténtalo de nuevo.", "error");
+};
 const createCharole = async () => {
     showLoading();
     const result = await saveDevice({
@@ -800,6 +905,7 @@ const cargarPotencia = async (enVivo = true) => {
 
 // #3025 — «Guardar antes/después»: se encola la lectura y se consulta su estado hasta que termine.
 const capturando = ref(null);
+const evidenciasKey = ref(0);
 
 const guardarCaptura = async (tipo) => {
     capturando.value = tipo;
@@ -812,10 +918,20 @@ const guardarCaptura = async (tipo) => {
             estado = (await axios.get(`${base}/estado/${data.token}`)).data;
         }
         if (estado.estado === "listo") {
+            // #3073 — dice dónde quedó y, si es «después», cuánto cambió contra el «antes» más reciente.
+            let extra = "";
+            try {
+                const ultima = (await axios.get(`/mapa-red/api/evidencias/caja_servicio/${props.object.id}/lecturas`)).data?.[0];
+                const d = ultima?.cambio_vs_antes_db;
+                if (tipo === "despues" && d != null) {
+                    extra = d >= 0 ? ` Mejoró ${d.toFixed(1)} dB.` : ` Empeoró ${Math.abs(d).toFixed(1)} dB.`;
+                }
+            } catch (e) { /* el guardado ya quedó; solo falta el comparativo */ }
             Quasar.Notify.create({
                 type: "positive",
-                message: `Captura «${tipo === "antes" ? "antes" : "después"}» guardada (${estado.lecturas} lecturas${estado.en_vivo ? "" : ", con datos guardados: la lectura en vivo estaba en enfriamiento"}).`,
+                message: `Guardado en Evidencias («${tipo === "antes" ? "antes" : "después"}», ${estado.lecturas} lecturas${estado.en_vivo ? "" : ", con datos guardados: la lectura en vivo estaba en enfriamiento"}).${extra}`,
             });
+            evidenciasKey.value++;
             cargarPotencia(false);
         } else {
             Quasar.Notify.create({ type: "negative", message: estado.mensaje || "La captura no terminó, intenta de nuevo." });
@@ -824,6 +940,18 @@ const guardarCaptura = async (tipo) => {
         Quasar.Notify.create({ type: "negative", message: e.response?.data?.message || "No se pudo guardar la captura" });
     } finally {
         capturando.value = null;
+    }
+};
+
+const comparativaAbierta = ref(false);
+const comparativa = ref(null);
+
+const abrirComparativa = async () => {
+    comparativaAbierta.value = true;
+    try {
+        comparativa.value = (await axios.get(`/mapa-red/api/service-box/${props.object.id}/potencia-comparativa`)).data;
+    } catch (e) {
+        comparativa.value = null;
     }
 };
 
@@ -882,6 +1010,7 @@ const leyendaPotencia = computed(() => {
 });
 
 const barraEsperada = computed(() => esperadaBarra(calculoCaja.value));
+const barraEsperadaTexto = computed(() => esperadaBarraTexto(calculoCaja.value));
 const barraSalida = computed(() => salidaSplitterBarra(calculoCaja.value));
 
 const peorClienteChip = computed(() => peorCliente(potencia.value));
@@ -889,9 +1018,11 @@ const peorClienteChip = computed(() => peorCliente(potencia.value));
 const cajaColor = computed(() => colorPotencia(potenciaChip.value));
 
 const loadConfig = async () => {
+    errorConfig.value = false;
     showLoading();
-    const result = await getLayerConfig(props.object.id);
+    const result = await getLayerConfig(props.object.id, { timeout: ESPERA_MAXIMA_CAJA_MS });
     hideLoading();
+    errorConfig.value = !result;
     if (result) {
         await update(result);
         configCargada.value = true;
@@ -1345,6 +1476,35 @@ const alCrearSplitter = async (d) => {
 </script>
 
 <style>
+/* #3070 — pestañas con formato de carpeta de archivero (plano, claro y oscuro, con scroll horizontal). */
+.mr-carpetas { --mr-carpeta-borde: rgba(128, 128, 128, 0.45); --mr-carpeta-fondo: #e9ecef; --mr-carpeta-panel: #fff; align-self: flex-end; max-width: 100%; }
+/* #3332 — la app marca el oscuro con body[data-layout-mode]; `.body--dark` (Quasar) no se activa. */
+.body--dark .mr-carpetas, [data-layout-mode="dark"] .mr-carpetas { --mr-carpeta-fondo: #2b2b2b; --mr-carpeta-panel: #1d1d1d; }
+.mr-carpetas .q-tabs__content { flex-wrap: nowrap; overflow-x: auto; }
+.mr-carpetas .q-tab { border: 1px solid var(--mr-carpeta-borde); border-bottom: 0; border-radius: 8px 8px 0 0; background: var(--mr-carpeta-fondo); white-space: nowrap; }
+.mr-carpetas .q-tab--active { background: var(--mr-carpeta-panel); border-top: 3px solid #1E88E5; color: #1E88E5; margin-bottom: -1px; position: relative; z-index: 1; }
+/* #3207 — pestañas de la caja (servicio y empalme) ajustadas a la letra. Los `> *` anulan el `.row > *` de Bootstrap. */
+@media (min-width: 1200px) { .mr-pestanas-caja.q-tabs { flex: 0 0 auto; } }
+.mr-pestanas-caja .q-tabs__content { margin: 0; padding: 0; }
+.mr-pestanas-caja .q-tab { min-height: 32px; padding: 0 10px; margin: 0 2px 0 0; width: auto; flex: 0 0 auto; }
+.mr-pestanas-caja .q-tab__content { margin: 0; padding: 6px 0; }
+.mr-pestanas-caja .q-tab__content > * { width: auto; margin-top: 0; padding-left: 0; padding-right: 0; }
+.mr-pestanas-caja .q-tab__label { line-height: 1.2; }
+.mr-pestanas-caja .q-tab__icon { width: 18px; height: 18px; font-size: 18px; }
+.mr-pestanas-caja .q-tab__icon + .q-tab__label { padding-left: 4px; }
+.mr-carpetas-chicas .q-tab { min-height: 28px; font-size: 12px; padding: 0 10px; }
+/* #3253 — ancho propio de la barra de la caja: Bootstrap da `width: 100%` a todo hijo de `.row` (el «+» llenaba la barra
+   y salía la flecha). Antes lo tapaba un estilo global de otra pantalla, que ya no se carga aquí (app.js por módulo). */
+/* `.mr-barra-caja` es la barra de pestañas de la caja de empalme (su ventana no usa `.mr-caja-layout`). */
+.mr-caja-layout .q-toolbar.row, .q-toolbar.row.mr-barra-caja, .mr-pestanas-caja.q-tabs.row { --bs-gutter-x: 0px; }
+.mr-caja-layout .q-toolbar.row.no-wrap, .q-toolbar.row.no-wrap.mr-barra-caja { flex-wrap: nowrap; }
+.mr-caja-layout .q-toolbar > *, .mr-barra-caja > * { width: auto; }
+.mr-caja-layout .q-toolbar > .q-btn, .mr-barra-caja > .q-btn, .mr-pestanas-caja .q-tabs__content > .q-btn { width: auto; flex: 0 0 auto; }
+@media (max-width: 1365px) {
+    .mr-pestanas-caja.q-tabs .q-tab { padding: 0 6px; }
+    .mr-pestanas-caja.q-tabs .q-tab__label { font-size: 13px; }
+}
+.mr-carpeta-panel { border-top: 1px solid var(--mr-carpeta-borde, rgba(128,128,128,.45)); }
 /* #2064 — potencia legible sobre el color de estado de la tarjeta (claro y oscuro). */
 .mr-caja-layout .potencia-cliente {
     background: #fff;
@@ -1369,6 +1529,8 @@ const alCrearSplitter = async (d) => {
 .mr-caja-layout .mr-potencia-chip .mr-potencia-origen { font-weight: 400; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 1100px) { .mr-caja-layout .mr-potencia-chip .mr-potencia-origen { display: none; } }
 @media (max-width: 600px) { .mr-caja-layout .mr-potencia-chip .mr-potencia-etq { display: none; } }
+/* #3322 — bajo 1600 px los botones de captura quedan en «antes»/«después» para no tapar comparativa e historial. */
+@media (max-width: 1599px) { .mr-caja-layout .mr-potencia-chip .mr-guardar-palabra { display: none; } }
 [data-layout-mode="dark"] .mr-caja-layout .potencia-caja-badge {
     background: var(--bg-surface) !important;
     color: var(--text-primary) !important;

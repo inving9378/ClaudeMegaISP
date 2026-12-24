@@ -24,13 +24,15 @@ class CostoMaterialInstalacionService
         $plantilla = 0.0;
         $excedente = 0.0;
         $sinCosto = 0;
-        foreach ($filas as $f) {
+        $vigentes = $this->costos->costosVigentesA(
+            $filas->map(fn ($f) => [(int) $f->inventory_item_id, $f->custodia_at ?? $f->checked_at ?? null])->all()
+        );
+        foreach ($filas as $i => $f) {
             $usada = (float) $f->cantidad_usada;
             $sug = $f->consumo_sugerido !== null ? (float) $f->consumo_sugerido : $usada;
             $cPlantilla = min($usada, $sug);
             $cExced = max(0.0, $usada - $sug);
-            $fecha = $f->custodia_at ?? $f->checked_at ?? null;
-            $c = $this->costos->costoVigenteA((int) $f->inventory_item_id, $fecha);
+            $c = $vigentes[$i] ?? null;
             $linea = [
                 'inventory_item_id' => (int) $f->inventory_item_id, 'articulo' => $f->label, 'unidad' => $f->unidad,
                 'cantidad_plantilla' => $cPlantilla, 'cantidad_excedente' => $cExced,

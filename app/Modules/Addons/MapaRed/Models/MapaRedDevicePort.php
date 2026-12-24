@@ -32,6 +32,8 @@ class MapaRedDevicePort extends Model
         'data',
         // #1399 — puerto desde el catálogo de equipos.
         'conector_tipo',
+        // #3055 — conector asumido (no capturado) por mapared:conector-asumir.
+        'conector_asumido',
         'transceiver',
         'estado',
         'vista',
@@ -89,6 +91,7 @@ class MapaRedDevicePort extends Model
     protected $casts = [
         'connected' => 'boolean',
         'encendido' => 'boolean',
+        'conector_asumido' => 'boolean',
         'data' => 'json',
     ];
 

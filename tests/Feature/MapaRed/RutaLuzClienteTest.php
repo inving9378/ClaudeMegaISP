@@ -126,6 +126,52 @@ class RutaLuzClienteTest extends TestCase
         $this->assertNotEmpty($byId);
     }
 
+    private function cliente(int $id, ?string $geodata): void
+    {
+        DB::table('client_main_information')->where('id', $id)->delete();
+        DB::statement('SET FOREIGN_KEY_CHECKS=0');
+        DB::table('client_main_information')->insert(['id' => $id, 'client_id' => $id, 'name' => 'Prueba', 'geodata' => $geodata]);
+        DB::statement('SET FOREIGN_KEY_CHECKS=1');
+    }
+
+    private function tramoFinal(): array
+    {
+        return $this->getJson('/mapa-red/api/ruta-luz/cliente/777001?fresco=1')->assertOk()->json('puertos.0.tramo_final');
+    }
+
+    public function test_tramo_final_sin_traza_es_recta_aproximada(): void
+    {
+        $this->cadena(); // la NAP está en (0, 8)
+        $this->cliente(777001, '0.001,8');
+        $t = $this->tramoFinal();
+        $this->assertTrue($t['aproximado']);
+        $this->assertEquals([[0, 8], [0.001, 8]], $t['coords']);
+        $this->assertGreaterThan(100, $t['longitud_m']);
+        $this->assertNotEmpty($t['aviso']);
+    }
+
+    public function test_tramo_final_por_postes(): void
+    {
+        $this->cadena();
+        $this->cliente(777001, '0.0006,8');
+        config(['mapared.drop_postes.tramo_max_m' => 50, 'mapared.drop_postes.desvio_max_fraccion' => 0.5]);
+        $this->caja('pole', 0.0003, 8.0001);
+        $t = $this->tramoFinal();
+        $this->assertFalse($t['aproximado']);
+        $this->assertNull($t['aviso']);
+        $this->assertCount(3, $t['coords']);
+        $this->assertEquals([0.0003, 8.0001], $t['coords'][1]);
+    }
+
+    public function test_tramo_final_sin_ubicacion_dice_que_falta(): void
+    {
+        $this->cadena();
+        $this->cliente(777001, '');
+        $t = $this->tramoFinal();
+        $this->assertNull($t['coords']);
+        $this->assertStringContainsString('cliente', $t['aviso']);
+    }
+
     public function test_cliente_sin_liga_da_motivo(): void
     {
         $this->cadena();

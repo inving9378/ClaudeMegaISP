@@ -93,12 +93,13 @@ class CajaServicioService
             }
         }
 
-        $camino = function (object $spl) use (&$camino, $padre, $porSplitter): array {
+        $camino = function (object $spl) use (&$camino, $padre, $devs): array {
             $p = $padre[$spl->id] ?? null;
             if (! $p) {
                 return [];
             }
-            $pa = DB::table('mapared_devices')->where('id', $p->splitter_id)->first();
+            // #3178 — el splitter padre ya viene en $devs; solo se consulta si no fuera de esta caja
+            $pa = $devs->firstWhere('id', $p->splitter_id) ?? DB::table('mapared_devices')->where('id', $p->splitter_id)->first();
 
             return [...($pa ? $camino($pa) : []), (int) $p->salida];
         };
@@ -107,8 +108,12 @@ class CajaServicioService
         $clientes = [];
         $lecturas = [];
         if ($clienteIds->isNotEmpty()) {
-            foreach (DB::table('client_main_information')->whereIn('id', $clienteIds)->get(['id', 'client_id', 'name', 'father_last_name', 'estado']) as $c) {
-                $onu = DB::table('olt_onus')->where('client_id', $c->client_id)->orderByDesc('last_synced_at')->first(['status', 'signal_1490', 'last_synced_at']);
+            $filas = DB::table('client_main_information')->whereIn('id', $clienteIds)->get(['id', 'client_id', 'name', 'father_last_name', 'estado']);
+            // #3178 — las ONU de la copia local en una consulta; la primera de cada cliente es la más reciente
+            $onus = DB::table('olt_onus')->whereIn('client_id', $filas->pluck('client_id')->filter()->unique()->values())
+                ->orderByDesc('last_synced_at')->get(['client_id', 'status', 'signal_1490', 'last_synced_at'])->groupBy('client_id');
+            foreach ($filas as $c) {
+                $onu = $c->client_id === null ? null : $onus->get($c->client_id)?->first();
                 $rx = $onu && is_numeric($onu->signal_1490) ? round((float) $onu->signal_1490, 2) : null;
                 $estOnu = $onu ? strtolower((string) $onu->status) : null;
                 $clientes[] = ['id' => $c->id, 'nombre' => trim($c->name.' '.$c->father_last_name), 'servicio' => strtolower((string) $c->estado),
@@ -134,6 +139,9 @@ class CajaServicioService
         $alertas = $this->alertas($outSalidas, $clientes);
         $cat = new CatalogoOptico(config('mapared.optica', []));
 
+        $rutaIds = $entradas->pluck('ruta_id')->filter()->unique();
+        $rutas = $rutaIds->isEmpty() ? collect() : DB::table('mapared_layers')->whereIn('id', $rutaIds)->pluck('text', 'id');
+
         return [
             'caja' => ['id' => $layerId, 'tipo' => $d['tipo_caja'] ?? ($caja->dialog === 'junction_box' ? 'empalme' : 'primer_nivel'),
                 'distrito' => $d['distrito'] ?? null, 'zona' => $d['zona'] ?? null, 'caja' => $d['caja'] ?? null,
@@ -141,7 +149,7 @@ class CajaServicioService
                 'codigo' => $codigo, 'nomenclatura' => $this->nomenclaturaCatalogo($layerId, $caja),
                 'potencia_entrada_dbm' => $pot['entrada_dbm'], 'potencia_entrada' => $pot['entrada'], 'cables_ocultos' => $d['cables_ocultos'] ?? []],
             'entradas' => $entradas->map(fn ($e) => ['id' => $e->id, 'lado' => $e->lado, 'posicion' => (int) $e->posicion, 'ruta_id' => $e->ruta_id,
-                'ruta' => $e->ruta_id ? DB::table('mapared_layers')->where('id', $e->ruta_id)->value('text') : null,
+                'ruta' => $e->ruta_id ? ($rutas[$e->ruta_id] ?? null) : null,
                 'buffers' => collect($buffers)->where('entrada_id', $e->id)->pluck('numero')->sort()->values()->all(),
                 'pasa_por_dentro' => $e->ruta_id && $entradas->where('ruta_id', $e->ruta_id)->count() > 1])->all(),
             'buffers' => array_values($buffers),
@@ -707,7 +715,10 @@ class CajaServicioService
         if ($s->estado === 'libre') {
             return;
         }
-        if ($s->drop_id) {
+        // #3106 — el cable sigue en el domicilio: el drop queda «dejado» y no se borra su equipo.
+        if (DropDomicilioService::liberarDejaDrop() && ($s->estado === 'drop' || $s->drop_id)) {
+            app(DropDomicilioService::class)->alLiberarSalida($s);
+        } elseif ($s->drop_id) {
             DB::table('mapared_devices')->where('id', $s->drop_id)->where('type', 'drop')->delete();
         }
         $this->cambiarSalida($s, ['cliente_id' => null, 'drop_id' => null, 'destino_fiber_id' => null, 'nota' => null], 'libre');

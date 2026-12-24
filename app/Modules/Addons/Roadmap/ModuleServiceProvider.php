@@ -53,6 +53,7 @@ class ModuleServiceProvider extends BaseModuleServiceProvider
                 \App\Modules\Addons\Roadmap\Console\IntegrarItemCommand::class,
                 \App\Modules\Addons\Roadmap\Console\FlagsCommand::class,
                 \App\Modules\Addons\Roadmap\Console\CuotaRenovarCommand::class, // #1887
+                \App\Modules\Addons\Roadmap\Console\TopeCuotaCommand::class, // #3077 tope del freno de cuota
                 // #170 — el freno de mano fuera de la base. Van juntos y al lado de FlagsCommand
                 // porque son el mismo mecanismo visto desde consola: `flags` lo lee, éstos lo mueven.
                 \App\Modules\Addons\Roadmap\Console\PausarCommand::class,

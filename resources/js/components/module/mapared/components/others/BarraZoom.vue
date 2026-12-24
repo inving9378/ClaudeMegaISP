@@ -17,7 +17,7 @@ const emit = defineEmits(["cambiar", "cien", "ajustar"]);
 <style>
 .mr-barra-zoom { position: absolute; top: 6px; right: 8px; z-index: 6; display: flex; align-items: center; gap: 2px; padding: 2px 4px; border-radius: 16px; background: rgba(255, 255, 255, 0.94); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18); }
 .mr-barra-zoom__pct { min-width: 46px; font-variant-numeric: tabular-nums; }
-.body--dark .mr-barra-zoom { background: rgba(38, 50, 56, 0.94); }
+.body--dark .mr-barra-zoom, [data-layout-mode="dark"] .mr-barra-zoom { background: rgba(38, 50, 56, 0.94); }
 .mr-barra-zoom.mr-barra-zoom--en-fila { position: static; margin-left: auto; box-shadow: none; background: transparent; border: 1px solid rgba(0, 0, 0, 0.12); }
-.body--dark .mr-barra-zoom.mr-barra-zoom--en-fila { background: transparent; border-color: rgba(255, 255, 255, 0.16); }
+.body--dark .mr-barra-zoom.mr-barra-zoom--en-fila, [data-layout-mode="dark"] .mr-barra-zoom.mr-barra-zoom--en-fila { background: transparent; border-color: rgba(255, 255, 255, 0.16); }
 </style>

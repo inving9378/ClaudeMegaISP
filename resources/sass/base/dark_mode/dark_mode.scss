@@ -185,7 +185,10 @@ table.dataTable.table-striped>tbody>tr.even>* {
  * radius, solo línea inferior) pisando ese pill — "el pill no aparece en modo
  * oscuro" era justo este choque de especificidad entre dos hojas globales.
  * ========================================================================== */
-[data-layout-mode="dark"] .badge:not(.hdr-badge):not(.badge-Interno):not(.badge-Externo):not(.badge-Distribuidor):not(.badge-Activo):not(.badge-Inactivo):not(.badge-Bloqueado) {
+/* Las exclusiones van dentro de :where() para NO subir la especificidad: con los 7 :not() la regla
+ * quedaba en (0,9,0) y le ganaba a las tres de color de abajo (0,3,0); desde el 17-sep todas las
+ * etiquetas salían con la línea gris en vez de verde/ámbar/rojo. Mismo patrón que #2092. */
+[data-layout-mode="dark"] .badge:where(:not(.hdr-badge):not(.badge-Interno):not(.badge-Externo):not(.badge-Distribuidor):not(.badge-Activo):not(.badge-Inactivo):not(.badge-Bloqueado)) {
     background-color: transparent !important;
     background-image: none !important;
     color: #FFFFFF !important;

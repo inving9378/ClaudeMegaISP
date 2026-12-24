@@ -153,7 +153,7 @@ const props = defineProps({
     sinBoton: Boolean,
 });
 
-const emits = defineEmits(["created", "updated", "cancel", "hide"]);
+const emits = defineEmits(["created", "updated", "update", "cancel", "hide"]);
 
 const dialog = ref(false);
 const currentObject = ref(null);

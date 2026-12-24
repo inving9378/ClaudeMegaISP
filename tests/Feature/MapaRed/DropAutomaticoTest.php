@@ -73,6 +73,27 @@ class DropAutomaticoTest extends TestCase
         $this->assertSame(1, MapaRedDrop::where('client_id', 910004)->count());
     }
 
+    /** #3107 — tras un cambio de domicilio con el cable dejado, ligar la caja nueva no mueve el drop dejado. */
+    public function test_un_drop_dejado_no_se_reutiliza_al_ligar_otra_caja(): void
+    {
+        $a = $this->caja(19.4, -99.1);
+        $b = $this->caja(19.5, -99.2);
+        $this->cliente(910006, '19.4010,-99.1000');
+        $svc = app(DropAutomaticoService::class);
+        $viejo = $svc->alLigar(910006, $a);
+        $viejo->update(['estado' => 'dejado']);
+        DB::table('client_main_information')->where('client_id', 910006)->update(['geo_data' => '19.5010,-99.2000']);
+        $nuevo = $svc->alLigar(910006, $b);
+        $this->assertNotSame($viejo->id, $nuevo->id);
+        $this->assertSame($b, (int) $nuevo->caja_layer_id);
+        $this->assertEqualsWithDelta(19.5010, (float) $nuevo->lat_fin, 0.00001);
+        $quedo = $viejo->fresh();
+        $this->assertSame('dejado', $quedo->estado);
+        $this->assertSame($a, (int) $quedo->caja_layer_id);
+        $this->assertEqualsWithDelta(19.4010, (float) $quedo->lat_fin, 0.00001);
+        $this->assertSame(2, MapaRedDrop::where('client_id', 910006)->count());
+    }
+
     public function test_caja_en_proyectos_no_genera_drop(): void
     {
         $caja = $this->caja(19.4, -99.1, 'project');

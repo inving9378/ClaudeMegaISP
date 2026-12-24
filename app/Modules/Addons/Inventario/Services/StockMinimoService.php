@@ -66,17 +66,40 @@ class StockMinimoService
         if ($storeIds !== null) {
             $q->whereIn('l.inventory_store_id', $storeIds);
         }
+        $niveles = $q->orderBy('s.name')->orderBy('i.name')->get();
+        // #2957: existencia y consumo en consultas agrupadas (antes 2 por renglón → N+1).
+        $existencias = $consumos = [];
+        if ($niveles->isNotEmpty()) {
+            $itemIds = $niveles->pluck('inventory_item_id')->unique()->all();
+            $stIds = $niveles->pluck('inventory_store_id')->unique()->all();
+            foreach (DB::table('inventory_item_stocks')->whereNull('deleted_at')
+                ->whereIn('inventory_item_id', $itemIds)
+                ->where('modelable_type', InventoryStore::class)->whereIn('modelable_id', $stIds)
+                ->groupBy('inventory_item_id', 'modelable_id')
+                ->selectRaw('inventory_item_id, modelable_id, SUM(current_stock) as t')->get() as $r) {
+                $existencias[$r->inventory_item_id . '|' . $r->modelable_id] = (float) $r->t;
+            }
+            $semanas = max(1, (int) config('inventario.alertas_minimo.semanas_consumo', 4));
+            foreach (DB::table('inventory_movements')
+                ->whereNull('deleted_at')->where('is_initial', 0)
+                ->whereIn('inventory_item_id', $itemIds)
+                ->where('movementable_from_type', InventoryStore::class)->whereIn('movementable_from_id', $stIds)
+                ->where('movementable_to_type', User::class)
+                ->where('created_at', '>=', now()->subWeeks($semanas))
+                ->groupBy('inventory_item_id', 'movementable_from_id')
+                ->selectRaw('inventory_item_id, movementable_from_id, SUM(quantity) as t')->get() as $r) {
+                $consumos[$r->inventory_item_id . '|' . $r->movementable_from_id] = round((float) $r->t / $semanas, 2);
+            }
+        }
         $filas = [];
-        foreach ($q->orderBy('s.name')->orderBy('i.name')->get() as $l) {
-            $ex = (float) DB::table('inventory_item_stocks')->whereNull('deleted_at')
-                ->where('inventory_item_id', $l->inventory_item_id)
-                ->where('modelable_type', InventoryStore::class)->where('modelable_id', $l->inventory_store_id)
-                ->sum('current_stock');
+        foreach ($niveles as $l) {
+            $k = $l->inventory_item_id . '|' . $l->inventory_store_id;
+            $ex = $existencias[$k] ?? 0.0;
             $estado = self::estado($ex, (float) $l->minimo);
             if ($soloBajos && $estado === 'normal') {
                 continue;
             }
-            $cons = $this->consumoSemanal($l->inventory_item_id, $l->inventory_store_id);
+            $cons = $consumos[$k] ?? 0.0;
             $filas[] = [
                 'inventory_item_id' => (int) $l->inventory_item_id,
                 'inventory_store_id' => (int) $l->inventory_store_id,

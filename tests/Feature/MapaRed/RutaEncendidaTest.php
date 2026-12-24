@@ -170,6 +170,7 @@ class RutaEncendidaTest extends TestCase
         $this->assertNull($r['motivo']);
         $this->assertSame('olt', $r['origen']['olt']);
         $this->assertGreaterThanOrEqual(4, count($r['tramos'])); // troncal (arriba) + 3 tramos hacia abajo
+        $this->assertSame([1], array_values(array_unique(array_column($r['tramos'], 'numero_hilos')))); // #3069: tamaño = hilos dibujados del cable
         $porId = array_column($r['cajas'], null, 'id');
         $this->assertTrue($porId[$c['nap']]['ultima']);
         $this->assertSame(1, $porId[$c['nap']]['clientes']);
@@ -270,12 +271,18 @@ class RutaEncendidaTest extends TestCase
         $this->assertSame($lista['total_clientes'], $lista['con_ubicacion'] + $lista['sin_ubicacion'] + $lista['sin_identificar']);
         $this->assertSame(1, $lista['sin_ubicacion']);
         $etiqueta = array_column($panel['cajas'], null, 'id')[$c['nap']]['etiqueta'];
-        $this->assertSame([['numero' => 777901, 'nombre' => '=Inventado De Prueba', 'caja' => $etiqueta]], $lista['clientes']);
+        $pon = $lista['clientes'][0]['pon']; // #3033 — «OLT · PON n · zona» de la ruta
+        // #3031: cada cliente sin ubicación trae el motivo (y el CSV su columna «Motivo»).
+        $this->assertSame([['numero' => 777901, 'nombre' => '=Inventado De Prueba', 'caja' => $etiqueta, 'pon' => $pon, 'motivo' => 'Su ficha no tiene coordenadas']], $lista['clientes']);
+        $this->assertStringContainsString('PON', $pon);
 
         $csv = $this->get('/mapa-red/api/rutas-sin-ubicacion/caja/'.$c['nap'].'?formato=csv')->assertOk();
         $this->assertStringContainsString('attachment', $csv->headers->get('content-disposition'));
         $texto = $csv->streamedContent();
         $this->assertStringContainsString('Nombre', $texto);
+        $this->assertStringContainsString('Motivo', $texto);
+        $this->assertStringContainsString('OLT · PON · zona', $texto);
+        $this->assertStringContainsString('Su ficha no tiene coordenadas', $texto);
         $this->assertStringContainsString("777901,\"'=Inventado De Prueba\",", $texto); // la fórmula sale neutralizada
     }
 

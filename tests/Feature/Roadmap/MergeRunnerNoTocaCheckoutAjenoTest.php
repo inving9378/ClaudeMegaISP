@@ -29,6 +29,13 @@ use Tests\CreatesApplication;
 class MergeRunnerNoTocaCheckoutAjenoTest extends TestCase
 {
     use CreatesApplication, DatabaseTransactions;
+    use CandadosMergeTemporales;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->usarCandadosMergeTemporales(); // #2562: nunca el merge.lock real
+    }
 
     private array $tmpDirs = [];
 
@@ -59,7 +66,7 @@ class MergeRunnerNoTocaCheckoutAjenoTest extends TestCase
         ]);
 
         $runner = $this->runner($workDir, $principal);
-        $res = $runner->performMerge($item);
+        $res = $runner->performMerge($item, $this->solicitudDePersona());
 
         $this->assertTrue($res['ok'] ?? false, 'El merge debía aterrizar limpio: '.($res['salida'] ?? 'sin detalle'));
         $this->assertNotNull($res['merge_commit']);

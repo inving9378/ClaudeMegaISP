@@ -1,7 +1,8 @@
 // Correr: node --test resources/js/components/module/mapared/helper/potenciaHistorialTab.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
-import { resumenHistorial } from "./potenciaHistorialTab.js";
+import fs from "node:fs";
+import { AYUDA_MEDICIONES, resumenHistorial } from "./potenciaHistorialTab.js";
 
 const p = (fecha, tipo, v) => ({ fecha, tipo, rx_mejor_dbm: v });
 const tol = { verde: 1, ambar: 2 };
@@ -32,4 +33,10 @@ test("bandas respetan los umbrales recibidos", () => {
     const r = resumenHistorial({ tolerancias_db: { verde: 0.5, ambar: 3 }, puntos: [p("a", "primera", -20)] });
     assert.equal(r.bandas[0].desde, -20.5);
     assert.equal(r.bandas[1].desde, -23);
+});
+
+test("el texto de ayuda coincide con la programación real de la captura", () => {
+    const kernel = fs.readFileSync(new URL("../../../../../../app/Console/Kernel.php", import.meta.url), "utf8");
+    assert.match(kernel, /mapared:potencia-historial-capturar --aplicar'\)->cron\('30 5 1 1,4,7,10 \*'\)/);
+    assert.match(AYUDA_MEDICIONES, /1 de enero, abril, julio y octubre/);
 });

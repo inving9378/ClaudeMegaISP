@@ -17,6 +17,7 @@ registerHooks({
 });
 const raiz = new URL('../../', import.meta.url).pathname;
 const { hormigasDeLinea, parDeHilo, necesitaBorde, mitadesDeCurva } = await import('../../resources/js/components/module/mapared/helper/hormigasCaja.js');
+const { colorDeRayas } = await import('../../resources/js/components/module/mapared/helper/rutasEncendidasMapa.js');
 
 // Mismo catálogo que helpers/coloresFibra (se inyecta igual que en el componente).
 const colores = JSON.parse(readFileSync(raiz + 'resources/data/colores-fibra.json', 'utf8')).colores;
@@ -76,4 +77,11 @@ test('las mitades siguen el sentido de la luz', () => {
     const vuelta = mitadesDeCurva(pts, -1);
     assert.match(vuelta.b, /^M20 20C/);
     assert.match(vuelta.a, /0 0$/);
+});
+
+test('#3265: buffer e hilo del mismo color llevan rayas de contraste; los demás pares no cambian', () => {
+    const rayas = (buffer, hilo) => colorDeRayas({ buffer: hex(buffer), hilo: hex(hilo) });
+    for (const c of ['Azul', 'Naranja', 'Negro', 'Rojo']) assert.equal(rayas(c, c), '#ffffff', c);
+    for (const c of ['Blanco', 'Amarillo', 'Gris']) assert.equal(rayas(c, c), '#212121', c);
+    assert.equal(rayas('Azul', 'Naranja'), hex('Azul'));
 });

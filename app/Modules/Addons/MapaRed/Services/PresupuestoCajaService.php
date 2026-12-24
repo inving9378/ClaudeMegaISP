@@ -382,6 +382,7 @@ class PresupuestoCajaService
             $n = $porId[$p['nodo']] ?? [];
             $p['puerto_id'] = $n['puerto_id'] ?? null;
             $p['cable_id'] = $n['cable_id'] ?? null;
+            $p['fibra_id'] = $n['fibra_id'] ?? null; // #3338
             $p['dispositivo_id'] = ! empty($n['puerto_id']) && isset($devices[$n['puerto_id']]) ? (int) $devices[$n['puerto_id']] : null;
         }
         unset($p);

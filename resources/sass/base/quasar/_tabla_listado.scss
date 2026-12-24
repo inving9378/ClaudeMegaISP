@@ -33,6 +33,21 @@
     box-shadow: -6px 0 6px -6px rgba(0, 0, 0, 0.25);
 }
 
+/* Modificador para listados que deben llenar el ancho de la tarjeta (Listado de Clientes).
+ * Sin él, en pantallas de más de 1080p las columnas visibles caben y la tabla se queda a la mitad
+ * de la tarjeta: las filas y sus líneas terminan antes del borde y la tabla se ve cortada.
+ * Las columnas de datos conservan su ancho (no se estiran, #1342): la última se queda con el
+ * espacio que sobra, así las filas, sus líneas y el estilo de estado (Subrayado y Relleno) llegan
+ * al borde. Con desplazamiento horizontal no cambia nada: la última columna sigue angosta y fija.
+ * `!important` le gana al ancho en línea que pone v-table-resizable a la columna vecina al arrastrar. */
+.tabla-listado.tabla-listado-llena .q-table {
+    width: 100%;
+}
+
+.tabla-listado.tabla-listado-llena .q-table thead th:last-child {
+    width: 100% !important;
+}
+
 /* Modificador para listados cuya última columna NO es Acciones: no se fija a la derecha (#1343). */
 .tabla-listado.tabla-listado-sin-fijar .q-table thead th:last-child,
 .tabla-listado.tabla-listado-sin-fijar .q-table tbody td:last-child {

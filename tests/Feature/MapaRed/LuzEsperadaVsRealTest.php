@@ -59,6 +59,16 @@ class LuzEsperadaVsRealTest extends TestCase
         return $pon;
     }
 
+    /** #3296: ficha (cmi.id) cuyo clients.id es otro. */
+    private function ficha(int $cmiId): int
+    {
+        $u = (int) (DB::table('users')->value('id') ?: \App\Models\User::factory()->create()->id);
+        $clientId = DB::table('clients')->insertGetId(['id' => $cmiId + 50000, 'created_by' => $u, 'updated_by' => $u, 'created_at' => now(), 'updated_at' => now()]);
+        DB::table('client_main_information')->insert(['id' => $cmiId, 'client_id' => $clientId, 'name' => 'FICTICIO']);
+
+        return $clientId;
+    }
+
     public function test_estados_ok_desvio_y_sin_dato(): void
     {
         $this->assertStringEndsWith('_test', DB::connection()->getDatabaseName(), 'Solo sobre una BD de pruebas');
@@ -74,9 +84,13 @@ class LuzEsperadaVsRealTest extends TestCase
         $this->assertNotNull($esp);
 
         $onu = fn ($sn, $c, $rx) => DB::table('olt_onus')->insert(['olt_id' => $olt, 'sn' => $sn, 'board' => 1, 'port' => 0, 'onu' => '1', 'status' => 'Online', 'client_id' => $c, 'signal_1490' => $rx, 'created_at' => $now, 'updated_at' => $now]);
-        $onu('PRUEBA01', 9101, $esp + 1.0);
-        $onu('PRUEBA02', 9102, $esp - 6.0);
-        $onu('PRUEBA03', 9103, null);
+        [$c1, $c2, $c3] = [$this->ficha(9101), $this->ficha(9102), $this->ficha(9103)];
+        $this->ficha(9104);
+        $onu('PRUEBA01', $c1, $esp + 1.0);
+        $onu('PRUEBA02', $c2, $esp - 6.0);
+        $onu('PRUEBA03', $c3, null);
+        // ONU de OTRO cliente cuyo clients.id coincide con la ficha 9104: no es la suya.
+        $onu('PRUEBA04', 9104, $esp);
 
         $r = $svc->evaluar([9101, 9102, 9103, 9104, 9999]);
         $this->assertSame('ok', $r[9101]['estado']);

@@ -12,6 +12,7 @@ use App\Modules\Addons\Talento\Models\TalentoWorkOrderChecklistItem;
 use App\Modules\Addons\Talento\Models\TalentoWorkOrderData;
 use App\Modules\Addons\Talento\Models\TalentoWorkOrderTemplate;
 use App\Modules\Addons\Talento\Models\TalentoWorkOrderType;
+use App\Modules\Addons\Talento\Services\CajaTrabajadaService;
 use App\Modules\Addons\Talento\Services\AgendaOrdenesService;
 use App\Modules\Addons\Talento\Services\AlcanceOrdenesService;
 use App\Modules\Addons\Talento\Services\AvisoOrdenColaborador;
@@ -387,6 +388,8 @@ class TalentoWorkOrderController extends Controller
             'hallazgo_ids.*'  => 'integer',
             // 2-dic-2026 (jefe de planta externa): cuánto estima que tardan, en minutos (hasta 60 días de trabajo).
             'estimado_minutos' => 'nullable|integer|min:5|max:86400',
+            // #3255: caja del mapa que se va a trabajar (planta externa).
+            'caja_id'          => 'nullable|integer',
             // 2-dic-2026: la orden sale de la ruta dibujada de esta carpeta (un tendido o tramo de fibra).
             'ruta_carpeta_id'  => 'nullable|integer',
             'ruta_id'          => 'nullable|integer',
@@ -509,6 +512,11 @@ class TalentoWorkOrderController extends Controller
             }
         }
 
+        $cajaId = ! empty($data['caja_id']) ? (int) $data['caja_id'] : null;
+        if ($cajaId && (! $type->esPlantaExterna() || ! app(CajaTrabajadaService::class)->esCaja($cajaId))) {
+            return $this->rechazo(['caja_id' => 'La caja no es una caja del mapa o la orden no es de planta externa.']);
+        }
+
         $conPlantilla = $this->resolverPlantilla($type, $data);
         if ($conPlantilla instanceof JsonResponse) {
             return $conPlantilla;
@@ -603,7 +611,7 @@ class TalentoWorkOrderController extends Controller
         }
 
         // Tarea, asignación, datos y checklist en una sola transacción: o queda todo o nada.
-        $task = DB::transaction(function () use ($tipo, $data, $type, $projectId, $clientInfoId, $ticketId, $scheduled, $titulo, $descripcion, $prioridad, $conPlantilla, $colaborador, $auxiliares, $asignacion, $garantia, $pines, $geo, $estimado, $rutaCarpeta) {
+        $task = DB::transaction(function () use ($tipo, $data, $type, $projectId, $clientInfoId, $ticketId, $scheduled, $titulo, $descripcion, $prioridad, $conPlantilla, $colaborador, $auxiliares, $asignacion, $garantia, $pines, $geo, $estimado, $rutaCarpeta, $cajaId) {
             $task = Task::create(array_filter([
                 'garantia_de_tarea_id' => $garantia['campos']['garantia_de_tarea_id'], 'geo_data' => $geo,
                 // Sin la columna (antes de migrar) no se manda.
@@ -629,6 +637,10 @@ class TalentoWorkOrderController extends Controller
 
             if ($rutaCarpeta) {
                 $rutaCarpeta->update(['tarea_id' => $task->id]);
+            }
+
+            if ($cajaId) {
+                app(CajaTrabajadaService::class)->guardar($task, $cajaId, auth()->user());
             }
 
             // Asignar al técnico y, con órdenes en equipo (#1325), a sus auxiliares (task_user + participantes).
@@ -822,6 +834,35 @@ class TalentoWorkOrderController extends Controller
 
         return $task ? ['puede_editar_nota' => $ordenes->puedeEditarNota($task, auth()->user()), 'nota_orden' => $ordenes->notaDe($task)]
             : ['puede_editar_nota' => false];
+    }
+
+    /** GET /talento/api/ordenes/cajas?q= — cajas del mapa para «Caja trabajada» (#3255). */
+    public function cajas(Request $request, CajaTrabajadaService $cajas)
+    {
+        $this->authorize('talento.work_orders.view');
+
+        return response()->json($cajas->buscar((string) $request->query('q', '')));
+    }
+
+    /** PUT /talento/api/ordenes/{id}/caja — ligar o quitar la caja trabajada (#3255). */
+    public function caja(Request $request, $id, CajaTrabajadaService $cajas)
+    {
+        $this->authorize('talento.work_orders.view');
+        $data = $request->validate(['caja_id' => 'present|nullable|integer']);
+        $this->abortarSiOrdenAjena($id);
+        [$ordenId, $origen] = $this->ref($id);
+
+        $task = $origen === OrdenReferencia::ORIGEN_ANTIGUA ? null : Task::whereKey($ordenId)->whereNotNull('talento_type_id')->first();
+        abort_unless($task, 404);
+        abort_unless($cajas->puedeEditar($task, auth()->user()), 403, 'No puedes cambiar la caja de esta orden.');
+        $cajaId = $data['caja_id'] !== null ? (int) $data['caja_id'] : null;
+        if ($cajaId && ! $cajas->esCaja($cajaId)) {
+            return $this->rechazo(['caja_id' => 'Eso no es una caja del mapa.']);
+        }
+        $cajas->guardar($task, $cajaId, auth()->user());
+        $orden = $this->unified->showForAdmin($ordenId, OrdenReferencia::ORIGEN_TAREA) ?? [];
+
+        return response()->json($orden + $this->notaEditable($orden));
     }
 
     /**

@@ -5,6 +5,7 @@ namespace App\Modules\Addons\MapaRed\Controllers;
 use App\Http\Controllers\Controller;
 use App\Modules\Addons\MapaRed\Services\LigaClienteRedService;
 use App\Modules\Addons\MapaRed\Services\PotenciaRutaService;
+use App\Modules\Addons\MapaRed\Services\RutaDropService;
 use App\Modules\Addons\MapaRed\Services\RutaLuzService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -15,7 +16,7 @@ class RutaLuzController extends Controller
 {
     private const TTL = 60;
 
-    public function __construct(private RutaLuzService $ruta, private PotenciaRutaService $potencia, private LigaClienteRedService $liga)
+    public function __construct(private RutaLuzService $ruta, private PotenciaRutaService $potencia, private LigaClienteRedService $liga, private RutaDropService $drop)
     {
     }
 
@@ -70,6 +71,7 @@ class RutaLuzController extends Controller
                 return $r;
             }
             $motivo = 'Hay puerto del cliente, pero no se encontró camino hasta una NAP o la OLT.';
+            $arboles = $potencias = $finales = [];
             foreach ($puertos as $pid) {
                 $liga = $this->liga->desdePuerto($pid);
                 if (! $liga) {
@@ -81,7 +83,8 @@ class RutaLuzController extends Controller
                     $r['liga'] ??= $liga;
                     continue;
                 }
-                $arbol = $this->ruta->desdePuertoPon((int) $ponId);
+                // #3351 — un solo recorrido por PON aunque el cliente tenga varios puertos en él.
+                $arbol = $arboles[$ponId] ??= $this->ruta->sinPrecargaCompleta()->desdePuertoPon((int) $ponId);
                 $porId = array_column($arbol['nodos'], null, 'id');
                 $rama = [];
                 foreach ($arbol['nodos'] as $nd) {
@@ -97,9 +100,12 @@ class RutaLuzController extends Controller
                 $item = ['puerto_cliente_id' => $pid, 'pon_puerto_id' => (int) $ponId, 'origen' => $arbol['origen'],
                     'camino' => array_values(array_filter($arbol['nodos'], fn ($nd) => isset($rama[$nd['id']])))];
                 if ($conPotencia) {
-                    $calc = $this->potencia->desdePuertoPon((int) $ponId);
+                    $calc = $potencias[$ponId] ??= $this->potencia->calcular($arbol); // sobre el mismo árbol
                     $item['potencia'] = array_values(array_filter($calc['nodos'], fn ($n) => isset($rama[$n['id']])));
                 }
+                // #3352 — tramo de la caja de servicio al domicilio (aditivo, `tramo_final` por puerto).
+                $cajaId = $liga['caja_layer_id'] ?? collect($item['camino'])->firstWhere('tipo', 'puerto_cliente')['caja_id'] ?? null;
+                $item['tramo_final'] = $finales[(int) $cajaId] ??= $this->drop->tramoFinal($cajaId, $clientId);
                 $r['puertos'][] = $item;
                 $r['liga'] = $liga;
             }

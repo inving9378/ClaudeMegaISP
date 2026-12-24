@@ -425,6 +425,13 @@ class AuditorService
         $excluir    = array_map('mb_strtolower', (array) config('circuito.auditor.excluir_modulos', []));
         $ordenado   = array_merge((array) ($c['paralelo'] ?? []), (array) ($c['serializado'] ?? []));
 
+        // Foco (4-dic, Irving): con `solo_modulos` definido, el auditor y el barrido recorren SOLO
+        // esos módulos en lugar de los carriles. Vacío = los carriles, como siempre.
+        $solo = array_values(array_filter(array_map('trim', (array) config('circuito.auditor.solo_modulos', []))));
+        if ($solo !== []) {
+            $ordenado = $solo;
+        }
+
         $modulos = array_values(array_filter(
             array_unique($ordenado),
             fn ($m) => ! in_array(mb_strtolower($m), $excluir, true)

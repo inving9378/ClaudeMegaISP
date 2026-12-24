@@ -71,6 +71,27 @@ class ClientesFicticiosCommand extends Command
             ->all();
     }
 
+    /**
+     * Puertos ligados a ficticios (#3325): formato nuevo (client_id = cmi.id) más formato viejo
+     * (client_id = clients.id), este último solo si ningún cmi real tiene ese valor como id.
+     */
+    private function puertosFicticios(array $ids): array
+    {
+        $cmiIds = DB::table('client_main_information')
+            ->where('name', 'like', self::PREFIJO.'%')
+            ->where('email', 'like', '%'.self::DOMINIO)
+            ->pluck('id')
+            ->all();
+
+        $reales = [];
+        foreach (array_chunk($ids, 500) as $lote) {
+            array_push($reales, ...DB::table('client_main_information')
+                ->whereIn('id', $lote)->whereNotIn('id', $cmiIds)->pluck('id')->all());
+        }
+
+        return array_values(array_unique(array_merge($cmiIds, array_diff($ids, $reales))));
+    }
+
     private function lineaBase(): array
     {
         $r = [
@@ -145,7 +166,7 @@ class ClientesFicticiosCommand extends Command
                     'created_by' => $admin, 'updated_by' => $admin, 'is_test_data' => 1,
                     'created_at' => $ahora, 'updated_at' => $ahora,
                 ]);
-                DB::table('client_main_information')->insert([
+                $cmiId = DB::table('client_main_information')->insertGetId([
                     'client_id' => $clientId,
                     'user' => 'fic_'.$n,
                     'estado' => $estados[$i % count($estados)],
@@ -157,7 +178,7 @@ class ClientesFicticiosCommand extends Command
                 ]);
                 if ($puerto) {
                     DB::table('mapared_devices_ports')->where('id', $puerto->port_id)->whereNull('client_id')
-                        ->update(['client_id' => $clientId, 'updated_at' => $ahora]);
+                        ->update(['client_id' => $cmiId, 'updated_at' => $ahora]);
                 }
             }
         });
@@ -176,7 +197,11 @@ class ClientesFicticiosCommand extends Command
     private function borrar(bool $dry): int
     {
         $ids = $this->ids();
-        $puertos = $ids ? DB::table('mapared_devices_ports')->whereIn('client_id', $ids)->count() : 0;
+        $enPuertos = $this->puertosFicticios($ids);
+        $puertos = 0;
+        foreach (array_chunk($enPuertos, 500) as $lote) {
+            $puertos += DB::table('mapared_devices_ports')->whereIn('client_id', $lote)->count();
+        }
         $this->line('Ficticios a borrar: '.count($ids)." (puertos a desligar: {$puertos}).");
         if ($dry || ! $ids) {
             return self::SUCCESS;
@@ -184,9 +209,11 @@ class ClientesFicticiosCommand extends Command
         if (! $this->option('sin-respaldo')) {
             $this->respaldar();
         }
-        DB::transaction(function () use ($ids) {
-            foreach (array_chunk($ids, 500) as $lote) {
+        DB::transaction(function () use ($ids, $enPuertos) {
+            foreach (array_chunk($enPuertos, 500) as $lote) {
                 DB::table('mapared_devices_ports')->whereIn('client_id', $lote)->update(['client_id' => null, 'updated_at' => now()]);
+            }
+            foreach (array_chunk($ids, 500) as $lote) {
                 DB::table('client_main_information')->whereIn('client_id', $lote)->delete();
                 DB::table('clients')->whereIn('id', $lote)->where('is_test_data', 1)->delete();
             }

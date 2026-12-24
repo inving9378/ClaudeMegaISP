@@ -6,7 +6,7 @@ import { desarmarEstructura } from "./estructuraSite";
 export const getLayerConfig = async (id, opciones = {}) => {
     let data = null;
     await axios
-        .post(`/mapa-red/api/layers/configuration/${id}`, opciones.ligero ? { ligero: 1, ...(opciones.estructura ? { estructura: 1 } : {}) } : {})
+        .post(`/mapa-red/api/layers/configuration/${id}`, opciones.ligero ? { ligero: 1, ...(opciones.estructura ? { estructura: 1 } : {}) } : {}, opciones.timeout ? { timeout: opciones.timeout } : {})
         .then((response) => {
             data = desarmarEstructura(response.data);
         })

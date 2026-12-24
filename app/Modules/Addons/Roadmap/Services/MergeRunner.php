@@ -72,6 +72,22 @@ class MergeRunner
     }
 
     /**
+     * #2562 — ruta del candado de mezcla. En vivo es siempre `LOCK`; solo las pruebas fijan
+     * `config(['circuito.merge_lock' => <tmp>])` para no chocar con una mezcla real en curso
+     * (antes las pruebas MergeRunner* fallaban cada vez que alguien tenía tomado merge.lock).
+     */
+    protected function rutaLock(): string
+    {
+        return (string) (config('circuito.merge_lock') ?: self::LOCK);
+    }
+
+    /** #2562 — igual que rutaLock(), para el candado del rebuild post-merge. */
+    protected function rutaBuildLock(): string
+    {
+        return (string) (config('circuito.rebuild_lock') ?: self::BUILD_LOCK);
+    }
+
+    /**
      * Drena la cola de merge (serializado por flock). Devuelve la lista de resultados.
      *
      * Distingue (#9990294) "cola vacía" de "no pude tomar el lock": si el lock está ocupado
@@ -86,8 +102,9 @@ class MergeRunner
      */
     public function drain(): ?array
     {
-        @mkdir(dirname(self::LOCK), 0775, true);
-        $lock = @fopen(self::LOCK, 'c');
+        $rutaLock = $this->rutaLock();
+        @mkdir(dirname($rutaLock), 0775, true);
+        $lock = @fopen($rutaLock, 'c');
         if (! $lock || ! flock($lock, LOCK_EX | LOCK_NB)) {
             return null; // no se pudo tomar el lock: ya hay un drain en curso
         }
@@ -812,7 +829,7 @@ class MergeRunner
                 . '; php artisan permission:cache-reset; php artisan view:cache'
                 . '; exit $RC';
             $cmd = 'exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- 2>/dev/null; setsid nohup flock '
-                . escapeshellarg(self::BUILD_LOCK) . ' -c ' . escapeshellarg($interno)
+                . escapeshellarg($this->rutaBuildLock()) . ' -c ' . escapeshellarg($interno)
                 . ' >> ' . escapeshellarg($log) . ' 2>&1 &';
 
             Process::fromShellCommandline($cmd, base_path())->run();

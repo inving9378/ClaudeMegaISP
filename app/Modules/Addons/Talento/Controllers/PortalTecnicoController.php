@@ -942,10 +942,11 @@ JS;
         $inv = new InventoryService();
 
         $itemView = function ($item): array {
-            if (! $item) return ['equipo' => '—', 'tipo' => null, 'categoria' => null, 'serie' => null];
+            if (! $item) return ['equipo' => '—', 'tipo' => null, 'categoria' => null, 'serie' => null, 'unidad' => 'pieza'];
 
             return [
                 'equipo'    => $item->name,
+                'unidad'    => $item->unidad ?: 'pieza',
                 'tipo'      => optional($item->inventory_item_type)->name,
                 'categoria' => optional($item->inventory_item_type)->categoria, // herramienta | material | null
                 'serie'     => $item->serial_number_enable ? $item->serial_number : null,

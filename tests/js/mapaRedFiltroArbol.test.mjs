@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-    filtrarArbol, resumenCoincidencias, memoriaDeRamas, tipoDeNodo,
+    filtrarArbol, resumenCoincidencias, memoriaDeRamas, tipoDeNodo, marcarCoincidencias, mismasRamas,
 } from '../../resources/js/components/module/mapared/helper/filtroArbol.js';
 
 const carpeta = (key, padre, name) => ({ key, parent_key: padre, name, dialog: 'folder', is_layer: false });
@@ -79,4 +79,87 @@ test('lo elegido en la lista se queda abierto al limpiar', () => {
     m.abrir(['root-node'], ['network-root']);
     m.elegir(['root-node', 'network-1']);
     assert.deepEqual(m.limpiar([]), ['root-node', 'network-1']);
+});
+
+test('las marcas del árbol solo cambian en las claves que cambian', () => {
+    const tocadas = [];
+    const claves = new (class extends Set {
+        add(k) { if (!this.has(k)) tocadas.push(`+${k}`); return super.add(k); }
+        delete(k) { tocadas.push(`-${k}`); return super.delete(k); }
+    })();
+    const porRama = {};
+    marcarCoincidencias(claves, porRama, filtrarArbol(nodos, 'alamo'));
+    assert.deepEqual([...claves], ['network-1', 'layer-1']);
+    assert.equal(porRama['network-root'], 2);
+    tocadas.length = 0;
+    marcarCoincidencias(claves, porRama, filtrarArbol(nodos, 'alam'));
+    assert.deepEqual(tocadas, []);
+    marcarCoincidencias(claves, porRama, filtrarArbol(nodos, 'troncal alamo'));
+    assert.deepEqual(tocadas, ['-network-1']);
+    assert.equal(porRama['network-root'], 1);
+    marcarCoincidencias(claves, porRama, null);
+    assert.equal(claves.size, 0);
+    assert.deepEqual(porRama, {});
+});
+
+test('las mismas ramas en otro orden no cuentan como cambio', () => {
+    assert.ok(mismasRamas(['a', 'b'], ['b', 'a']));
+    assert.ok(!mismasRamas(['a'], ['a', 'b']));
+    assert.ok(!mismasRamas(['a', 'c'], ['a', 'b']));
+});
+
+test('al renombrar un nodo se busca por el nombre nuevo', () => {
+    const lista = [carpeta('network-7', null, 'Antes')];
+    assert.equal(filtrarArbol(lista, 'antes').total, 1);
+    lista[0].name = 'Después';
+    assert.equal(filtrarArbol(lista, 'antes').total, 0);
+    assert.equal(filtrarArbol(lista, 'despues').total, 1);
+});
+
+// #3249 — Escape/X: limpiar cancela lo pendiente y una carga tardía no vuelve a filtrar.
+const { esperasDeFiltro } = await import("../../resources/js/components/module/mapared/helper/filtroArbol.js");
+const { accionEscape } = await import("../../resources/js/components/module/mapared/helper/buscadorArbol.js");
+
+test("Escape limpia si hay texto y cierra si está vacío", () => {
+    assert.equal(accionEscape("ab"), "limpiar");
+    assert.equal(accionEscape(""), "cerrar");
+    assert.equal(accionEscape(null), "cerrar");
+});
+
+test("cancelar descarta las esperas y la carga que venía en camino", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const hecho = [];
+    let resolver;
+    const esperas = esperasDeFiltro({
+        aplicar: () => hecho.push("aplicar"),
+        completar: () => new Promise((r) => (resolver = r)),
+        ocupado: (si) => hecho.push(si),
+    });
+    esperas.programar();
+    esperas.cancelar();
+    t.mock.timers.tick(5000);
+    assert.deepEqual(hecho.filter((x) => x === "aplicar"), []);
+
+    esperas.programar();
+    t.mock.timers.tick(300);
+    t.mock.timers.tick(1200);
+    esperas.cancelar();
+    hecho.length = 0;
+    resolver();
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(hecho, []);
+});
+
+test("sin nada que completar no hay indicador ni segundo filtrado", (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const hecho = [];
+    const esperas = esperasDeFiltro({
+        aplicar: () => hecho.push("aplicar"),
+        completar: () => null,
+        ocupado: (si) => hecho.push(si),
+    });
+    esperas.programar();
+    hecho.length = 0;
+    t.mock.timers.tick(5000);
+    assert.deepEqual(hecho, ["aplicar"]);
 });

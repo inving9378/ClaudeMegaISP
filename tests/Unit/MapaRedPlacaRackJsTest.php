@@ -74,11 +74,13 @@ class MapaRedPlacaRackJsTest extends TestCase
         $this->assertSame([[4, 12, 1]], $this->forma($r['odf4_1u']));
         $this->assertSame([[8, 12, 1]], $this->forma($r['odf8_1u']));
         $this->assertFalse($r['odf8_1u']['aviso']);
-        // Router 1U: cabecera dentro de la U y puertos de tamaño físico (22x18, #2992); la consola va en su propia bahía.
+        // Router 1U: cabecera dentro de la U; la consola va en su propia bahía. Puertos de 30x24 o más (#3146) y,
+        // como en #3067, lo más grandes que quepan en la U (alto con tope de 40 px).
         $this->assertSame([[10, 10, 1], [2, 2, 1]], $this->forma($r['router10_1u']));
         $this->assertTrue($r['router10_1u']['bahias'][1]['secundaria']);
-        $this->assertSame(18.0, (float) $r['router10_1u']['altoPuerto']);
-        $this->assertSame(22.0, (float) $r['router10_1u']['anchoPuerto']);
+        $this->assertGreaterThanOrEqual(24.0, (float) $r['router10_1u']['altoPuerto']);
+        $this->assertLessThanOrEqual(40.0, (float) $r['router10_1u']['altoPuerto']);
+        $this->assertGreaterThanOrEqual(30.0, (float) $r['router10_1u']['anchoPuerto']);
         $this->assertFalse($r['router10_1u']['aviso']);
         $this->assertSame([[4, 10, 1]], $this->forma($r['router4_1u']));
         // OLT 2U: 16 PON en una bahía de 8 × 2.
@@ -139,7 +141,7 @@ class MapaRedPlacaRackJsTest extends TestCase
     {
         $c = $this->r()['conectores'];
         // #2772: un puerto de fibra sin conector_tipo guardado ya no se pinta APC por defecto: sale «Sin dato».
-        $this->assertSame(['clase' => 'sindato', 'texto' => 'Sin dato', 'forma' => 'sc'], $c['vacio']);
+        $this->assertSame(['clase' => 'sindato', 'texto' => 'Sin conector definido', 'forma' => 'sc'], $c['vacio']);
         $this->assertSame(['clase' => 'upc', 'texto' => 'LC/UPC', 'forma' => 'lc'], $c['lcUpc']);
         $this->assertSame('cobre', $c['router']['clase']);
         // #2263: OLT y puertos SFP salen del punto único del conector.

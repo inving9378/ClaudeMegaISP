@@ -3,6 +3,7 @@
 namespace App\Modules\Addons\MapaRed\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Modules\Addons\MapaRed\Models\MapaRedColorTamano;
 use App\Modules\Addons\MapaRed\Models\MapaRedCable;
 use App\Modules\Addons\MapaRed\Models\MapaRedSplitter;
 use App\Modules\Addons\MapaRed\Models\MapaRedTipoCable;
@@ -10,6 +11,7 @@ use App\Modules\Addons\MapaRed\Models\MapaRedTipoCaja;
 use App\Modules\Addons\MapaRed\Models\MapaRedTipoConector;
 use App\Modules\Addons\MapaRed\Models\MapaRedTipoSplitter;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 /**
  * MR-24e Fase 1b (item roadmap #9990558) — catálogos de solo lectura para selects del mapa.
@@ -37,6 +39,55 @@ class CatalogosController extends Controller
         return response()->json(
             MapaRedTipoCable::orderBy('nombre')->get(['id', 'nombre'])
         );
+    }
+
+    public function coloresTamano()
+    {
+        return response()->json(
+            MapaRedColorTamano::orderBy('orden')->orderBy('numero_hilos')->get(['id', 'numero_hilos', 'etiqueta', 'color', 'orden'])
+        );
+    }
+
+    public function storeColorTamano(Request $request)
+    {
+        $this->authorize('mapa_red_catalogo_manage');
+
+        return response()->json(MapaRedColorTamano::create($this->datosColorTamano($request)), 201);
+    }
+
+    public function updateColorTamano(Request $request, $id)
+    {
+        $this->authorize('mapa_red_catalogo_manage');
+
+        $color = MapaRedColorTamano::findOrFail($id);
+        $color->update($this->datosColorTamano($request, $color->id));
+
+        return response()->json($color);
+    }
+
+    public function destroyColorTamano($id)
+    {
+        $this->authorize('mapa_red_catalogo_manage');
+
+        MapaRedColorTamano::findOrFail($id)->delete();
+
+        return response()->json(['deleted' => true]);
+    }
+
+    private function datosColorTamano(Request $request, ?int $id = null): array
+    {
+        $data = $request->validate([
+            'numero_hilos' => ['required', 'integer', 'min:1', 'max:10000', Rule::unique('mapared_colores_tamano')->ignore($id)],
+            'etiqueta' => 'required|string|max:40',
+            'color' => ['nullable', 'regex:/^#[0-9A-Fa-f]{6}$/'],
+            'orden' => 'nullable|integer|min:0|max:100000',
+        ], [
+            'numero_hilos.unique' => 'Ya hay un color para ese número de hilos.',
+            'color.regex' => 'El color debe tener el formato #RRGGBB.',
+        ]);
+        $data['orden'] = (int) ($data['orden'] ?? 0);
+
+        return $data;
     }
 
     public function cables()

@@ -190,6 +190,7 @@
 </template>
 
 <script>
+import './flotas-tarjetas.css';
 import { currentSearch } from "../../../hook/comunValues.js";
 import { ref, reactive, computed, onMounted } from 'vue';
 import axios from 'axios';
@@ -387,12 +388,6 @@ export default {
 .flt-banner-red { background: #fee2e2; color: #b91c1c; }
 .flt-banner-green { background: #dcfce7; color: #166534; }
 .flt-banner-gray { background: #f3f4f6; color: #374151; }
-.flt-mini-card { background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 10px; padding: 12px 14px; height: 100%; }
-.flt-mini-label { font-size: 11px; color: #6b7280; }
-.flt-mini-value { font-size: 17px; font-weight: 700; }
-.flt-mini-red { background: #fef2f2; border-color: #fecaca; }
-.flt-mini-amber { background: #fffbeb; border-color: #fde68a; }
-.flt-mini-green { background: #f0fdf4; border-color: #bbf7d0; }
 .flt-list-item { display: flex; align-items: flex-start; gap: 12px; padding: 12px 0; border-bottom: 1px solid #f3f4f6; }
 .flt-list-icon { width: 34px; height: 34px; border-radius: 8px; background: #f3f4f6; display: flex; align-items: center; justify-content: center; font-size: 16px; flex-shrink: 0; }
 .flt-doc-item { display: flex; align-items: flex-start; gap: 12px; padding: 14px; border-radius: 10px; margin-bottom: 10px; border: 1px solid #e5e7eb; background: #fff; }

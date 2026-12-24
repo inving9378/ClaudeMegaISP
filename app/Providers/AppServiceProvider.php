@@ -181,6 +181,43 @@ class AppServiceProvider extends ServiceProvider
             )
         );
 
+        // Item #2553 — `migrate:rollback`/`reset`/`refresh`/`fresh` con `--env=testing` se niegan si la
+        // base resuelta no termina en `_test` (en los slots las DB_* del .env principal vienen
+        // exportadas y ganan sobre .env.testing: el rollback caía en dev). `migrate` lo revisa
+        // GuardedMigrateCommand. Ver App\Console\Commands\Concerns\NiegaBaseDeDevEnPruebas.
+        $this->app->extend(\Illuminate\Database\Console\Migrations\RollbackCommand::class, fn ($c, $app) => new class($app['migrator']) extends \Illuminate\Database\Console\Migrations\RollbackCommand {
+            use \App\Console\Commands\Concerns\NiegaBaseDeDevEnPruebas;
+
+            public function handle()
+            {
+                return $this->negadoEnEntornoDePruebas() ?? parent::handle();
+            }
+        });
+        $this->app->extend(\Illuminate\Database\Console\Migrations\ResetCommand::class, fn ($c, $app) => new class($app['migrator']) extends \Illuminate\Database\Console\Migrations\ResetCommand {
+            use \App\Console\Commands\Concerns\NiegaBaseDeDevEnPruebas;
+
+            public function handle()
+            {
+                return $this->negadoEnEntornoDePruebas() ?? parent::handle();
+            }
+        });
+        $this->app->extend(\Illuminate\Database\Console\Migrations\RefreshCommand::class, fn () => new class extends \Illuminate\Database\Console\Migrations\RefreshCommand {
+            use \App\Console\Commands\Concerns\NiegaBaseDeDevEnPruebas;
+
+            public function handle()
+            {
+                return $this->negadoEnEntornoDePruebas() ?? parent::handle();
+            }
+        });
+        $this->app->extend(\Illuminate\Database\Console\Migrations\FreshCommand::class, fn () => new class extends \Illuminate\Database\Console\Migrations\FreshCommand {
+            use \App\Console\Commands\Concerns\NiegaBaseDeDevEnPruebas;
+
+            public function handle()
+            {
+                return $this->negadoEnEntornoDePruebas() ?? parent::handle();
+            }
+        });
+
         // Item #171 — el botón "Run migrations" de la pantalla de error de Ignition llama
         // Artisan::call('migrate') desde una ruta web (POST /_ignition/execute-solution),
         // sin terminal y sin GuardedMigrateCommand de por medio. La única traba previa era

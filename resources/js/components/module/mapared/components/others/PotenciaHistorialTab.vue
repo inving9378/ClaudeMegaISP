@@ -1,47 +1,47 @@
 <template>
     <div class="mr-ph q-pa-md">
-        <div class="text-h6">Historial de potencia</div>
-        <div class="text-caption text-grey-7 q-mb-md">Mejor cliente de la caja, en dBm</div>
-
         <q-inner-loading :showing="cargando" />
         <q-banner v-if="error" class="bg-grey-3 text-grey-9" rounded>No se pudo cargar el historial.</q-banner>
-        <q-banner v-else-if="r && r.vacio" class="bg-grey-3 text-grey-9" rounded>{{ r.aviso }}</q-banner>
 
         <template v-else-if="r">
-            <q-banner v-if="r.alerta" rounded :class="r.alerta.nivel === 'rojo' ? 'bg-red-1 text-red-9' : 'bg-amber-1 text-amber-10'" class="q-mb-md">
-                {{ r.alerta.texto }}
-            </q-banner>
+            <div class="text-caption text-grey-7 q-mb-sm">Mejor cliente de la caja, en dBm</div>
+            <template v-if="!r.vacio">
+                <q-banner v-if="r.alerta" rounded :class="r.alerta.nivel === 'rojo' ? 'bg-red-1 text-red-9' : 'bg-amber-1 text-amber-10'" class="q-mb-md">
+                    {{ r.alerta.texto }}
+                </q-banner>
 
-            <div class="row q-col-gutter-md q-mb-md">
-                <div class="col-12 col-sm-4">
-                    <q-card flat bordered><q-card-section>
-                        <div class="text-caption text-grey-7">Primera medición</div>
-                        <div class="text-h6">{{ r.tarjetas.primera.valor }}</div>
-                        <div class="text-caption">{{ r.tarjetas.primera.fecha }}</div>
-                    </q-card-section></q-card>
+                <div class="row q-col-gutter-md q-mb-md">
+                    <div class="col-12 col-sm-4">
+                        <q-card flat bordered><q-card-section>
+                            <div class="text-caption text-grey-7">Primera medición</div>
+                            <div class="text-h6">{{ r.tarjetas.primera.valor }}</div>
+                            <div class="text-caption">{{ r.tarjetas.primera.fecha }}</div>
+                        </q-card-section></q-card>
+                    </div>
+                    <div class="col-12 col-sm-4">
+                        <q-card flat bordered><q-card-section>
+                            <div class="text-caption text-grey-7">Última medición</div>
+                            <div class="text-h6">{{ r.tarjetas.ultima.valor }}</div>
+                            <div class="text-caption">{{ r.tarjetas.ultima.fecha }}</div>
+                        </q-card-section></q-card>
+                    </div>
+                    <div class="col-12 col-sm-4">
+                        <q-card flat bordered><q-card-section>
+                            <div class="text-caption text-grey-7">Cambio contra la primera</div>
+                            <div class="text-h6" :style="{ color: colores[r.tarjetas.cambio.semaforo] }">{{ r.tarjetas.cambio.valor }}</div>
+                        </q-card-section></q-card>
+                    </div>
                 </div>
-                <div class="col-12 col-sm-4">
-                    <q-card flat bordered><q-card-section>
-                        <div class="text-caption text-grey-7">Última medición</div>
-                        <div class="text-h6">{{ r.tarjetas.ultima.valor }}</div>
-                        <div class="text-caption">{{ r.tarjetas.ultima.fecha }}</div>
-                    </q-card-section></q-card>
-                </div>
-                <div class="col-12 col-sm-4">
-                    <q-card flat bordered><q-card-section>
-                        <div class="text-caption text-grey-7">Cambio contra la primera</div>
-                        <div class="text-h6" :style="{ color: colores[r.tarjetas.cambio.semaforo] }">{{ r.tarjetas.cambio.valor }}</div>
-                    </q-card-section></q-card>
-                </div>
-            </div>
 
-            <apexchart type="line" height="280" :options="opciones" :series="series" />
+                <apexchart type="line" height="280" :options="opciones" :series="series" />
+            </template>
 
             <q-markup-table flat bordered dense class="q-mt-md">
                 <thead>
                     <tr><th class="text-left">Fecha</th><th class="text-left">Tipo</th><th class="text-right">Potencia</th><th class="text-right">Contra la primera</th></tr>
                 </thead>
                 <tbody>
+                    <tr v-if="r.vacio"><td colspan="4" class="text-center text-grey-6">Sin mediciones trimestrales todavía</td></tr>
                     <tr v-for="f in r.filas" :key="f.fecha + f.tipo">
                         <td>{{ f.fecha }}</td>
                         <td>{{ f.tipo }}</td>
@@ -50,14 +50,18 @@
                     </tr>
                 </tbody>
             </q-markup-table>
+            <div v-if="r.vacio" class="text-caption text-grey-7 q-mt-sm">{{ AYUDA_MEDICIONES }}</div>
         </template>
+
+        <potencia-mensual :layer-id="layerId" :callar-vacio="!!r?.vacio" />
     </div>
 </template>
 
 <script setup>
 import { computed, onMounted, ref } from "vue";
 import axios from "axios";
-import { resumenHistorial, urlHistorialTrimestral } from "../../helper/potenciaHistorialTab";
+import { AYUDA_MEDICIONES, resumenHistorial, urlHistorialTrimestral } from "../../helper/potenciaHistorialTab";
+import PotenciaMensual from "./PotenciaMensual.vue";
 
 const props = defineProps({ layerId: { type: [Number, String], required: true } });
 

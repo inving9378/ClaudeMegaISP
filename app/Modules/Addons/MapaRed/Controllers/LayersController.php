@@ -2,6 +2,8 @@
 
 namespace App\Modules\Addons\MapaRed\Controllers;
 
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use App\Http\Controllers\Controller;
 use App\Models\ClientMainInformation;
 use App\Modules\Addons\MapaRed\Models\MapaRedDevice;
@@ -11,6 +13,7 @@ use App\Modules\Addons\MapaRed\Models\MapaRedFiber;
 use App\Modules\Addons\MapaRed\Models\MapaRedHistorial;
 use App\Modules\Addons\MapaRed\Models\MapaRedLayer;
 use App\Modules\Addons\MapaRed\Models\MapaRedLayerRoute;
+use App\Modules\Addons\MapaRed\Support\NumeroEntradas;
 use App\Modules\Addons\MapaRed\Models\MapaRedProyect;
 use App\Modules\Addons\MapaRed\Repositories\MapaRedLayerRepository;
 use App\Modules\Addons\MapaRed\Repositories\MapaRedProyectRepository;
@@ -22,6 +25,7 @@ use App\Modules\Addons\MapaRed\Support\LayerConfig;
 use App\Modules\Addons\MapaRed\Support\PermisoEscritura;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Espejo de App\Modules\Addons\Mapas\Controllers\Geo\LayersController, portado al módulo
@@ -136,7 +140,19 @@ class LayersController extends Controller
         $empalmes = $conexiones->filter(fn ($c) => !($c->from_type === $tipoPuerto && $idsSalidas->has((int) $c->from_id))
             && !($c->to_type === $tipoPuerto && $idsSalidas->has((int) $c->to_id)))->count();
 
+        // #3094 — estado de obra del elemento y cuántas fusiones de caja hay en cada estado, en UNA consulta
+        // (la ficha tiene tope de consultas en RendimientoApiTest).
+        $estadosObra = DB::table('mapared_layers')->where('id', $id)->selectRaw("'elemento' AS tipo, estado_obra, 1 AS total, modelo_caja_id")
+            ->unionAll(DB::table('mapared_caja_empalmes')->where('layer_id', $id)->whereNotNull('estado_obra')
+                ->selectRaw("'fusion' AS tipo, estado_obra, COUNT(*) AS total, NULL AS modelo_caja_id")->groupBy('estado_obra'))
+            ->get();
+        $fusionesPorEstado = $estadosObra->where('tipo', 'fusion')->pluck('total', 'estado_obra');
+
         return response()->json([
+            // #3228 — modelo elegido de la caja (la ficha lo lee aquí; las consultas del mapa no cambian).
+            'modelo_caja_id' => $estadosObra->firstWhere('tipo', 'elemento')?->modelo_caja_id,
+            'estado_obra' => $estadosObra->firstWhere('tipo', 'elemento')?->estado_obra,
+            'fusiones_por_estado' => (object) $fusionesPorEstado->all(),
             'puertos' => [
                 'total' => $puertosTotal,
                 'ocupados' => $puertosOcupados,
@@ -237,6 +253,34 @@ class LayersController extends Controller
     public function store(Request $request)
     {
         PermisoEscritura::exigirElemento($request->input('dialog'), 'add');
+
+        // #3211 — alta idempotente: el reintento de una misma captura devuelve lo ya creado.
+        $clave = $request->input('clave_alta');
+        if (! is_string($clave) || ! preg_match('/^[a-z0-9-]{8,64}$/', $clave)) {
+            return response()->json($this->projectsRepository->getDataFromObject($this->crearElemento($request)));
+        }
+        $llave = 'mapared-alta:'.auth()->id().':'.$clave;
+        try {
+            $object = Cache::lock($llave.':candado', 120)->block(10, function () use ($request, $llave) {
+                $previo = MapaRedLayer::find(Cache::get($llave));
+                if ($previo) {
+                    return $previo;
+                }
+                $nuevo = $this->crearElemento($request);
+                Cache::put($llave, $nuevo->id, now()->addDay());
+
+                return $nuevo;
+            });
+        } catch (LockTimeoutException $e) {
+            return response()->json(['message' => 'El guardado anterior sigue en curso. Reintenta en unos segundos.'], 409);
+        }
+
+        return response()->json($this->projectsRepository->getDataFromObject($object));
+    }
+
+    /** Alta completa o nada: una falla a medias no deja un elemento que el reintento repetiría. */
+    private function crearElemento(Request $request): MapaRedLayer
+    {
         $data = $request->all();
         $data['classification'] = 'project';
         $this->exigirForma($request->input('type'), $request->input('dialog'), $request->input('coords'));
@@ -245,9 +289,25 @@ class LayersController extends Controller
         }
         // #2534 — la carpeta (de cualquiera de los dos árboles) se valida; vacía = proyecto activo del usuario.
         $data['project_id'] = app(ProyectoActivoService::class)->destinoParaAlta(auth()->id(), $request->input('project_id'));
+        $object = DB::transaction(fn () => $this->guardarAlta($request, $data));
+        // Lo que se haya leído antes de confirmar la transacción no se queda en caché.
+        MapaRedProyectRepository::invalidateNodesCache();
+
+        return $object;
+    }
+
+    private function guardarAlta(Request $request, array $data): MapaRedLayer
+    {
         $object = $this->repository->create($data);
+        // #3090 — lo trazado nace «planeado» (dueño: quien traza, en el historial). La columna llega con #3094.
+        if (in_array($object->dialog, ['route', 'pole', 'service_box', 'junction_box'], true)
+            && Schema::hasColumn('mapared_layers', 'estado_obra')) {
+            DB::table('mapared_layers')->where('id', $object->id)->update(['estado_obra' => 'planeado']);
+        }
         $object->refresh();
         if (isset($request->selected_routes)) {
+            // #3275 — dentro de la transacción del alta: un número repetido la deshace completa.
+            NumeroEntradas::exigirLibres($object, array_column((array) $request->selected_routes, 'input'));
             foreach ($request->selected_routes as $r) {
                 MapaRedLayerRoute::create([
                     'route_id' => $r['route'],
@@ -262,7 +322,8 @@ class LayersController extends Controller
                 $layer->save();
             }
         }
-        return response()->json($this->projectsRepository->getDataFromObject($object));
+
+        return $object;
     }
 
     public function update(Request $request, $id)
@@ -278,6 +339,7 @@ class LayersController extends Controller
                 $request->input('coords')
             );
         }
+        $request->validate(['modelo_caja_id' => ['sometimes', 'nullable', 'integer', 'exists:mapared_modelos_caja,id']]);
         $datos = $request->all();
         // #1615: editar el elemento reemplaza su «data» completo; la configuración de zonas del site
         // (data.zonas: código y prefijo) se conserva si la petición no la trae.
@@ -529,7 +591,11 @@ class LayersController extends Controller
         $layer = $traeTrazo
             ? $this->exigirFormaDeRuta($request->route, $request->input('coords'))
             : MapaRedLayer::find($request->route);
-        MapaRedLayerRoute::create($data);
+        // #3275 — el número no se repite en la caja; comprobar y crear van juntos para que no se crucen dos altas.
+        DB::transaction(function () use ($object, $data) {
+            NumeroEntradas::exigirLibres($object, [$data['input']]);
+            MapaRedLayerRoute::create($data);
+        });
         $object->distance = $request->total_distance;
         if ($request->update_layer) {
             $object->inputs = $request->inputs;

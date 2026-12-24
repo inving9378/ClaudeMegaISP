@@ -9,6 +9,7 @@ use Illuminate\Foundation\Testing\TestCase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Spatie\Permission\Models\Permission;
+use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
 use Tests\CreatesApplication;
 
@@ -74,7 +75,12 @@ class OrdenAsignacionAsistenciaTest extends TestCase
             'day_type' => 'worked', 'status' => 'closed', 'created_at' => now(), 'updated_at' => now(),
         ]);
 
-        $res = $this->actingAs($this->usuario(['talento.work_orders.view', 'talento.work_orders.manage']))
+        // Desde #1915 (20-nov) el permiso solo no basta para ver a todos: hace falta Mostrador (o un
+        // rol alto) además de talento.work_orders.manage (AlcanceOrdenesService::veTodasPorMostrador).
+        $gestor = $this->usuario(['talento.work_orders.view', 'talento.work_orders.manage']);
+        $gestor->assignRole(Role::firstOrCreate(['name' => 'Mostrador', 'guard_name' => 'web']));
+
+        $res = $this->actingAs($gestor)
             ->getJson('/talento/api/ordenes/asignacion')
             ->assertOk();
 

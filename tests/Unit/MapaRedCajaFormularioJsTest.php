@@ -54,7 +54,9 @@ class MapaRedCajaFormularioJsTest extends TestCase
         }
         foreach (['SiteInformacion.vue', 'CajaInformacionForm.vue'] as $archivo) {
             $codigo = file_get_contents($base . $archivo);
-            foreach (['<apariencia-mapa', '<barra-guardar', '<mapa-punto', '../formulario/formulario.css'] as $pieza) {
+            // #3228: las cajas usan su propia apariencia (desplegables); el site conserva la compartida.
+            $apariencia = $archivo === 'CajaInformacionForm.vue' ? '<apariencia-caja' : '<apariencia-mapa';
+            foreach ([$apariencia, '<barra-guardar', '<mapa-punto', '../formulario/formulario.css'] as $pieza) {
                 $this->assertStringContainsString($pieza, $codigo, "{$archivo}: falta {$pieza}");
             }
         }

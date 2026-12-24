@@ -164,6 +164,111 @@ class RendimientoApiTest extends TestCase
         $this->verificar('ficha', "/mapa-red/api/layers/{$this->layerId}/resumen");
     }
 
+    /**
+     * #3178 — abrir una caja (completa, ficha y modelo) conectada a su OLT, con 8 y con 32 puertos ocupados:
+     * las consultas tienen meta y no crecen con los puertos, clientes, empalmes ni entradas.
+     */
+    public function test_abrir_caja_no_crece_con_los_puertos(): void
+    {
+        $chica = $this->sembrarCajaConectada(8, 'A');
+        $grande = $this->sembrarCajaConectada(32, 'B');
+        foreach (['completa', 'ficha', 'modelo'] as $vista) {
+            [$pocas] = $this->medir("/mapa-red/api/cajas/{$chica}/{$vista}");
+            $meta = RendimientoMetas::METAS["caja_{$vista}"];
+            $this->verificar("caja_{$vista}", "/mapa-red/api/cajas/{$grande}/{$vista}");
+            [$muchas] = $this->medir("/mapa-red/api/cajas/{$grande}/{$vista}");
+            $this->assertLessThanOrEqual($pocas + 2, $muchas, "{$vista}: {$pocas} consultas con 8 puertos vs {$muchas} con 32 (meta {$meta['consultas']})");
+        }
+        $completa = $this->getJson("/mapa-red/api/cajas/{$grande}/completa");
+        $this->assertCount(32, $completa->json('empalmes'));
+        $this->assertCount(32, $completa->json('splitters.0.salidas'));
+        $modelo = $this->getJson("/mapa-red/api/cajas/{$grande}/modelo");
+        $this->assertCount(32, $modelo->json('clientes'));
+        $this->assertSame('online', $modelo->json('clientes.0.onu'));
+        $this->assertNotNull($modelo->json('entradas.0.ruta'));
+    }
+
+    /** OLT en un site → organizador → splitter de la caja → un cliente por salida, más la captura de la caja. Sintético. */
+    private function sembrarCajaConectada(int $puertos, string $tag): int
+    {
+        $now = now()->toDateTimeString();
+        $t = ['created_at' => $now, 'updated_at' => $now];
+        $P = \App\Modules\Addons\MapaRed\Models\MapaRedDevicePort::class;
+        $capa = fn (string $type, string $dialog, string $text) => DB::table('mapared_layers')->insertGetId(['type' => $type, 'route' => '', 'dialog' => $dialog, 'icon' => '', 'label' => 'name', 'classification' => 'project', 'coords' => '[]', 'data' => '{}', 'text' => $text] + $t);
+        $site = $capa('marker', 'site', "SINT-SITE-{$tag}");
+        $caja = $capa('marker', 'service_box', "SINT-CAJA-{$tag}");
+        $dev = fn (string $tipo, int $l, array $data = []) => DB::table('mapared_devices')->insertGetId(['name' => "SINT-{$tipo}", 'type' => $tipo, 'layer_id' => $l, 'data' => json_encode($data ?: new \stdClass())]);
+        $port = fn (int $d, string $tipo, string $n, array $x = []) => DB::table('mapared_devices_ports')->insertGetId(['name' => $n, 'type' => $tipo, 'device_id' => $d] + $x);
+        $con = fn (int $a, int $b, int $l) => DB::table('mapared_devices_ports_connections')->insert(['from_id' => $a, 'from_type' => $P, 'to_id' => $b, 'to_type' => $P, 'from_element' => 'p'.$a, 'to_element' => 'p'.$b, 'layer_id' => $l]);
+        $pon = $port($dev('olt', $site), 'out', '1', ['potencia_inicial_dbm' => 5]);
+        $org = $dev('organizer', $site);
+        [$orgIn, $orgOut] = [$port($org, 'in', '1'), $port($org, 'out', '1')];
+        $con($pon, $orgIn, $site);
+        $spl = $dev('splitter', $caja, ['relacion' => $puertos]);
+        $con($orgOut, $port($spl, 'in', 'IN'), $caja);
+        DB::table('mapared_caja_splitters')->insert(['layer_id' => $caja, 'splitter_id' => $spl, 'ratio' => "1:{$puertos}"] + $t);
+
+        $olt = DB::table('olts')->insertGetId(['name' => "SINT-OLT-{$tag}", 'olt_hardware_version' => 'M'] + $t);
+        for ($i = 1; $i <= $puertos; $i++) {
+            $salida = $port($spl, 'out', sprintf('%02d', $i));
+            $numero = 9700000 + ($tag === 'A' ? 0 : 1000) + $i;
+            $cliente = DB::table('client_main_information')->insertGetId(['client_id' => $numero, 'estado' => 'Activo', 'name' => "SINT {$tag} {$i}"]);
+            $con($salida, $port($dev('client', $caja), 'in', 'P', ['client_id' => $cliente]), $caja);
+            DB::table('olt_onus')->insert(['client_id' => $numero, 'sn' => "SINT{$tag}{$i}", 'board' => 1, 'port' => 1, 'olt_id' => $olt, 'status' => 'Online', 'signal_1490' => '-20.5', 'last_synced_at' => $now] + $t);
+            DB::table('mapared_caja_salidas')->insert(['layer_id' => $caja, 'splitter_id' => $spl, 'salida' => $i, 'estado' => 'drop', 'cliente_id' => $cliente] + $t);
+            $ruta = $capa('route', 'route', "SINT-RUTA-{$tag}-{$i}");
+            $entrada = DB::table('mapared_caja_entradas')->insertGetId(['layer_id' => $caja, 'lado' => 'izq', 'posicion' => $i, 'ruta_id' => $ruta] + $t);
+            $fibra = DB::table('mapared_fibers')->insertGetId(['fiber_id' => $ruta, 'buffer' => 1, 'number' => 1, 'color' => 'azul']);
+            $hilo = DB::table('mapared_caja_hilos')->insertGetId(['layer_id' => $caja, 'entrada_id' => $entrada, 'fiber_id' => $fibra, 'estado' => 'fusion'] + $t);
+            $empalme = DB::table('mapared_caja_empalmes')->insertGetId(['layer_id' => $caja, 'union' => 'hilo_splitter', 'tipo' => 'fusion'] + $t);
+            DB::table('mapared_caja_empalme_extremos')->insert([
+                ['empalme_id' => $empalme, 'orden' => 1, 'caja_hilo_id' => $hilo, 'splitter_id' => null, 'splitter_puerto' => null] + $t,
+                ['empalme_id' => $empalme, 'orden' => 2, 'caja_hilo_id' => null, 'splitter_id' => $spl, 'splitter_puerto' => $i] + $t,
+            ]);
+        }
+
+        return $caja;
+    }
+
+    /**
+     * #3334 (compuerta de #3274) — ruta encendida con clientes ubicados: sin postes (línea recta) y con postes
+     * (trazo y escritura de longitudes). Las consultas no crecen con los clientes. Datos ficticios.
+     */
+    public function test_ruta_encendida_con_drops_por_postes(): void
+    {
+        config(['mapared.drop_postes' => ['tramo_max_m' => 100, 'desvio_max_fraccion' => 0.30]]);
+        $medidas = [];
+        foreach ([8 => ['A', 19.6], 32 => ['B', 19.7]] as $puertos => [$tag, $lat]) {
+            $caja = $this->sembrarCajaConectada($puertos, $tag);
+            DB::table('mapared_layers')->where('id', $caja)->update(['lat' => $lat, 'lng' => -99.3]);
+            $clientes = DB::table('client_main_information')->where('name', 'like', "SINT {$tag} %")->orderBy('id')->pluck('id');
+            foreach ($clientes as $i => $id) { // unos 157 m al este de la caja
+                DB::table('client_main_information')->where('id', $id)->update(['geodata' => ($lat + $i * 0.000005).',-99.2985']);
+            }
+            $pon = (int) DB::table('mapared_devices_ports as p')->join('mapared_devices as d', 'd.id', '=', 'p.device_id')
+                ->join('mapared_layers as l', 'l.id', '=', 'd.layer_id')->where('l.text', "SINT-SITE-{$tag}")->where('d.type', 'olt')->value('p.id');
+            $url = "/mapa-red/api/rutas-encendidas/zona/{$pon}?fresco=1";
+
+            $medidas["{$puertos} rectos"] = $this->medir($url);
+            $this->assertCount($puertos, $this->getJson($url)->json('clientes_mapa'));
+            $this->assertSame([], $this->getJson($url)->json('drops_ruta'));
+
+            foreach ([-99.2995, -99.299] as $lng) {
+                DB::table('mapared_layers')->insert(['type' => 'marker', 'dialog' => 'pole', 'text' => 'SINT-POSTE', 'route' => 'poles', 'icon' => '', 'label' => '',
+                    'data' => '{}', 'coords' => json_encode(['lat' => $lat, 'lng' => $lng]), 'lat' => $lat, 'lng' => $lng]);
+            }
+            $medidas["{$puertos} con postes"] = $this->medir($url);
+            $this->assertCount($puertos, $this->getJson($url)->json('drops_ruta'));
+            $this->assertSame($puertos, DB::table('mapared_drop_rutas')->where('caja_layer_id', $caja)->count());
+        }
+        foreach ($medidas as $caso => [$consultas, $kb, $ms]) {
+            fwrite(STDERR, "\n[rendimiento] ruta_encendida_drops {$caso}: {$consultas} consultas, {$kb} KB, {$ms} ms\n");
+        }
+        foreach (['rectos', 'con postes'] as $caso) {
+            $this->assertLessThanOrEqual($medidas["8 {$caso}"][0] + 2, $medidas["32 {$caso}"][0], "{$caso}: las consultas no deben crecer con los clientes");
+        }
+    }
+
     public function test_trazo(): void
     {
         $this->verificar('trazo', "/mapa-red/api/enlaces-servicio/{$this->enlaceIds[0]}/trazo");
@@ -206,9 +311,8 @@ class RendimientoApiTest extends TestCase
         fwrite(STDERR, "\n[rendimiento] ruta_encendida 2 cajas: {$qA} consultas, {$kbA} KB, {$msA} ms · pasos {$qPA} consultas\n");
         fwrite(STDERR, "[rendimiento] ruta_encendida 12 cajas: {$qB} consultas, {$kbB} KB, {$msB} ms · pasos {$qPB} consultas\n");
         Log::info("RendimientoApi ruta_encendida: 2 cajas {$qA} consultas {$msA} ms; 12 cajas {$qB} consultas {$msB} ms; pasos {$qPA}/{$qPB}");
-        // Línea base medida (#2930, 12-dic): ~3 consultas por caja (34→63 y 20→50 de 2 a 12 cajas). La meta ideal es que no crezcan
-        // (sub-item de optimización); mientras tanto el tope es lineal, 4 por caja añadida, para que no empeore.
-        $this->assertLessThanOrEqual($qA + 4 * 10, $qB, 'ruta encendida: las consultas crecen más de 4 por caja');
+        // Antes de #2946: ~3 consultas por caja (34→63). Con la CTE que precarga el componente: 29→33 de 2 a 12 cajas (casi constante).
+        $this->assertLessThanOrEqual($qA + 8, $qB, 'ruta encendida: las consultas no deben crecer con las cajas (#2946)');
         $this->assertLessThanOrEqual($qPA + 4 * 10, $qPB, 'pasos de la caja: las consultas crecen más de 4 por caja');
     }
 

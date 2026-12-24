@@ -28,7 +28,7 @@ return [
         'talento_employee_documents', 'talento_employee_document_signatures', 'talento_employee_document_reaperturas',
         'client_fiscal_data_audits', 'client_historial_cambios', 'portal_profile_change_log', 'user_role_change_audits',
         'crm_contrato_historial', 'crm_conversiones', 'colaboradores_merges', 'orphan_client_backfill_log',
-        'api_mobile_logs', 'api_integration_logs', 'cobranza_llamada_eventos', 'voip_queue_log',
+        'api_mobile_logs', 'api_integration_logs', 'import_export_logs', 'cobranza_llamada_eventos', 'voip_queue_log',
         'radius_sessions', 'parental_events', 'parental_alerts',
     ],
 
@@ -145,7 +145,7 @@ return [
         'task_closures' => ['notes' => 'texto', 'signature_path' => 'nulo', 'photo_path' => 'nulo'],
         'observation_tasks' => ['observation' => 'texto'],
         'cobranza_llamadas' => ['telefono' => 'telefono', 'ami_channel' => 'texto'],
-        'olt_onus' => ['name' => 'persona', 'address' => 'direccion', 'contact' => 'texto', 'username' => 'usuario', 'password' => 'secreto', 'voip_ports' => 'json'],
+        'olt_onus' => ['name' => 'persona', 'address' => 'direccion', 'contact' => 'texto', 'username' => 'usuario', 'password' => 'secreto', 'voip_ports' => 'json', 'wifi_ports' => 'json'],
         'network_ips' => ['user' => 'usuario', 'password' => 'secreto', 'title' => 'texto', 'comment' => 'texto', 'hostname' => 'texto'],
         'pppoe_mac_aprendidas' => ['username' => 'usuario'],
         'pppoe_csid_reaprender_pendientes' => ['username' => 'usuario', 'error' => 'texto'],
@@ -178,7 +178,7 @@ return [
         'company_information' => ['legal_representative' => 'persona', 'email' => 'correo', 'atention_client_phone' => 'telefono', 'bank_account' => 'documento'],
 
         // ── Credenciales: no son datos personales, pero en una copia sobran ──
-        'api_integrations' => ['config' => 'json'],
+        'api_integrations' => ['name' => 'texto', 'config' => 'json'],
         'email_settings' => ['mail_username' => 'correo', 'mail_password' => 'nulo', 'mail_from_address' => 'correo'],
         'config_finance_notifications' => ['email_bcc' => 'correo'],
         'mikrotiks' => ['password_api' => 'secreto', 'password_api_ro' => 'secreto'],

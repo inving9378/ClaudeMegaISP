@@ -52,7 +52,7 @@
                 </div>
             </div>
             <div class="mr-band__col mr-band__col--hilos">
-                <div class="mr-band__titulo">{{ nombreSel === "" ? "Hilos · elige un buffer" : `Hilos · Buffer ${nombreSel}` }}</div>
+                <div class="mr-band__titulo">{{ nombreSel === "" ? "Hilos · elige un buffer" : `Hilos · Buffer ${nombreSel}` }}<slot name="fin-titulo-hilos" /></div>
                 <div class="mr-band__lista">
                     <div
                         v-for="h in hilos"
@@ -71,8 +71,10 @@
                             @pointerdown.stop.prevent="tomar($event, `h:${bufferSel}:${h.n}`, h.jalable, { nivel: 'hilo', clave: bufferSel, n: h.n, color: h.color })"
                         ></span>
                         <span class="mr-band__etiqueta">{{ h.n }}</span>
+                        <slot name="dato-hilo" :hilo="h" />
                         <slot name="accion-hilo" :hilo="h" />
                         <span class="mr-band__sub mr-band__fin">{{ h.estado }}</span>
+                        <slot name="fin-hilo" :hilo="h" />
                     </div>
                 </div>
             </div>

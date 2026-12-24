@@ -96,7 +96,9 @@ const conectar = async () => {
     const nuevas = p.pares.map(({ a, b }) => getAttributesConnection(a, b, props.layer.id, data));
     const nombre = (id) => cables.value.find((c) => c.route_id === id);
     guardando.value = true;
-    const r = await saveConnectionMultiple(props.layer.id, nuevas, null, {
+    // #3292 — si el servidor rechaza (422/409) se muestra su motivo.
+    let aviso = null;
+    const r = await saveConnectionMultiple(props.layer.id, nuevas, (texto) => (aviso = texto), {
         cable_origen: nombre(origen.value)?.input,
         cable_destino: nombre(destino.value)?.input,
         buffer: p.origenBuffer,
@@ -107,7 +109,7 @@ const conectar = async () => {
         desfase: p.desfase,
     });
     guardando.value = false;
-    if (!r) return emit("conectado", { error: "No se pudo conectar. No se cambió nada." });
+    if (!r) return emit("conectado", { error: aviso ?? "No se pudo conectar. No se cambió nada." });
     emit("update", r);
     emit("conectado", { ids: (r.connections ?? []).map((c) => c.id), n: p.pares.length });
     emit("cerrar");

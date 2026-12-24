@@ -40,7 +40,7 @@
                 <!-- #2455: ruta de cajas recorridas con «Ir al otro extremo» (un clic vuelve). -->
                 <ruta-cajas :actual-id="object?.id ?? null" />
 
-                <q-toolbar class="text-primary bg-grey-3 q-gutter-xs">
+                <q-toolbar class="text-primary bg-grey-3 q-gutter-xs mr-barra-caja">
                     <q-btn
                         round
                         dense
@@ -108,9 +108,11 @@
                     <q-space style="width: auto !important" />
                     <q-tabs
                         v-model="tabCharoles"
+                        class="mr-pestanas-caja"
+                        active-color="blue-6"
                         dense
                         shrink
-                        stretch
+                        inline-label
                         @update:model-value="onTabChange"
                     >
                         <q-tab
@@ -129,17 +131,22 @@
                             style="width: auto"
                             @click="currentCharole = charole"
                         />
-                        <q-btn
-                            no-caps
-                            icon="add"
-                            flat
-                            class="q-mx-md"
-                            @click="createCharole"
-                            v-if="hasEdit"
-                        >
-                            <q-tooltip>Adicionar charola</q-tooltip>
+                        <!-- #3277: el mismo «+» agrega una entrada de la caja o una charola. -->
+                        <q-btn no-caps icon="add" flat dense size="sm" class="q-mx-xs self-center" aria-label="Agregar entrada o charola" v-if="hasEdit">
+                            <q-tooltip>Agregar entrada o charola</q-tooltip>
+                            <q-menu>
+                                <q-list dense style="min-width: 180px">
+                                    <q-item v-close-popup clickable @click="agregarEntrada">
+                                        <q-item-section>Agregar entrada</q-item-section>
+                                    </q-item>
+                                    <q-item v-close-popup clickable @click="createCharole">
+                                        <q-item-section>Agregar charola</q-item-section>
+                                    </q-item>
+                                </q-list>
+                            </q-menu>
                         </q-btn>
                         <q-tab no-caps name="evidencias" icon="photo_camera" :label="contadorEvidencias ? `Evidencias · ${contadorEvidencias}` : 'Evidencias'" style="width: auto" />
+                        <q-tab no-caps name="historial" icon="history" label="Historial" style="width: auto" />
                     </q-tabs>
                     <q-btn
                         round
@@ -206,6 +213,7 @@
                     >
                         <caja-informacion-form :object="object" :has-edit="hasEdit" @cerrar="dialog = false" />
                     </div>
+                    <historial-caja-tab v-if="tabCharoles === 'historial'" :layer-id="object.id" tipo="empalme" />
                     <evidencias-tab
                         v-if="tabCharoles === 'evidencias'"
                         tipo="caja_empalme"
@@ -220,6 +228,7 @@
                         :has-edit="hasEdit"
                         :completa="completa"
                         :charola-id="currentCharole?.id ?? null"
+                        potencia-hilos
                         @update="update"
                     />
                     <div
@@ -355,6 +364,7 @@ import FormJunction from "../devices/FormJunction.vue";
 import SplitterComponent from "../devices/SplitterComponent.vue";
 import CajaInformacionForm from "./CajaInformacionForm.vue";
 import EvidenciasTab from "../others/EvidenciasTab.vue";
+import HistorialCajaTab from "../others/HistorialCajaTab.vue";
 import FormSplitterComponent from "../devices/FormSplitterComponent.vue";
 import TroncalInput from "../others/TroncalInput.vue";
 import ClientToServiceBoxComponent from "../ClientToServiceBoxComponent.vue";
@@ -366,7 +376,7 @@ import CharolaBanderas from "./CharolaBanderas.vue";
 import RutaCajas from "../others/RutaCajas.vue";
 import { hideLoading, showLoading } from "../../../../../helpers/loading";
 import { message } from "../../../../../helpers/toastMsg";
-import { getLayerConfig, saveDisposicion } from "../../helper/layers-request";
+import { getLayerConfig, guardarColocacionEntradas, saveDisposicion } from "../../helper/layers-request";
 import { contenedorConScroll, useArrastre } from "../../helper/useArrastre";
 import { ajustar, primerHueco, resolverPosicion } from "../../helper/lienzoSite";
 import {
@@ -424,9 +434,9 @@ const workspace = ref(null);
 const showJunction = ref(false);
 const tabCharoles = ref("marker-information");
 const contadorEvidencias = ref(0);
-// #2360: «Información» y «Evidencias» son pestañas de ficha, sin la interfaz de charolas.
+// #2360/#3232: «Información», «Evidencias» e «Historial» son pestañas de ficha, sin la interfaz de charolas.
 const rutaCajas = inject("rutaCajas", null); // #2455
-const esPestanaFicha = computed(() => tabCharoles.value === "marker-information" || tabCharoles.value === "evidencias");
+const esPestanaFicha = computed(() => ["marker-information", "evidencias", "historial"].includes(tabCharoles.value));
 const currentCharole = ref(null);
 let totalSelected = 0;
 const drawerLeft = ref(true);
@@ -552,6 +562,11 @@ const onHide = () => {
     currentNode.value = null;
 };
 
+const agregarEntrada = async () => {
+    const data = await guardarColocacionEntradas(props.object.id, { agregar_entrada: true });
+    if (data) update(data);
+    else message("No se pudo agregar la entrada. Actualiza la caja e inténtalo de nuevo.", "error");
+};
 const createCharole = async () => {
     showLoading();
     const result = await saveDevice({
@@ -1032,6 +1047,10 @@ const alCrearSplitter = async (d) => {
 [data-layout-mode="dark"] .mr-empalme-layout .q-drawer,
 [data-layout-mode="dark"] .mr-empalme-layout .q-drawer__content,
 [data-layout-mode="dark"] .mr-empalme-layout .q-footer { background: var(--bg-surface) !important; color: var(--text-primary) !important; }
+/* #3332 — la barra de pestañas (bg-grey-3) quedaba clara en oscuro y las pestañas se veían lavadas. */
+[data-layout-mode="dark"] .mr-empalme-layout .mr-barra-caja { background: var(--bg-surface) !important; }
+[data-layout-mode="dark"] .mr-barra-caja .q-tab { color: var(--text-secondary); }
+[data-layout-mode="dark"] .mr-barra-caja .q-tab--active { color: var(--text-primary); background: var(--bg-hover); }
 [data-layout-mode="dark"] .mr-vistas .q-btn.bg-white *:not(#_) { color: var(--mn-principal, #1e88e5) !important; }
 [data-layout-mode="dark"] .mr-vistas .q-btn.bg-primary *:not(#_) { color: #fff !important; }
 .q-field.row,

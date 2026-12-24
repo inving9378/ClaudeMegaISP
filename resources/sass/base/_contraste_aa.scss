@@ -1,0 +1,141 @@
+/* ============================================================================
+ * Contraste mínimo WCAG AA (4.5:1) de colores del tema — item #2741.
+ *
+ * El tema (public/assets/css/bootstrap.min.css + app.min.css) viene
+ * precompilado, sin SCSS fuente; por eso la corrección vive aquí, en un solo
+ * lugar, y gana por orden de carga (css/app.css va después del tema).
+ *
+ *   rojo de botones   #fd625e → #d63a36  (blanco encima: 3.0 → 4.65:1)
+ *   gris secundario   #74788d → #6b7280  (sobre blanco:  4.4 → 4.83:1)
+ *   texto de ejemplo  #adb5bd → #6c757d  (sobre blanco:  2.1 → 4.69:1)
+ *
+ * Revertir = quitar el @use de este archivo en app.scss.
+ * ========================================================================== */
+
+$aa-rojo: #d63a36;
+$aa-rojo-hover: #b8312e;
+$aa-rojo-activo: #a92d2a;
+$aa-gris: #6b7280;
+$aa-placeholder: #6c757d;
+
+:root {
+    --bs-danger: #{$aa-rojo};
+    --bs-danger-rgb: 214, 58, 54;
+    --bs-secondary: #{$aa-gris};
+    --bs-secondary-rgb: 107, 114, 128;
+}
+
+/* ---- Botón rojo (relleno) ------------------------------------------------ */
+.btn-danger,
+.btn-danger.disabled,
+.btn-danger:disabled {
+    color: #fff;
+    background-color: $aa-rojo;
+    border-color: $aa-rojo;
+    box-shadow: 0 1px 3px 0 rgba(214, 58, 54, 0.3);
+}
+
+.btn-danger:hover,
+.btn-danger:focus,
+.btn-check:focus + .btn-danger {
+    color: #fff;
+    background-color: $aa-rojo-hover;
+    border-color: $aa-rojo-hover;
+}
+
+.btn-danger:active,
+.btn-danger.active,
+.btn-check:active + .btn-danger,
+.btn-check:checked + .btn-danger,
+.show > .btn-danger.dropdown-toggle {
+    color: #fff;
+    background-color: $aa-rojo-activo;
+    border-color: $aa-rojo-activo;
+}
+
+.btn-danger.dropdown-toggle-split {
+    background-color: $aa-rojo-hover;
+}
+
+/* ---- Botón rojo de contorno ---------------------------------------------- */
+.btn-outline-danger,
+.btn-outline-danger.disabled,
+.btn-outline-danger:disabled {
+    color: $aa-rojo;
+    border-color: $aa-rojo;
+}
+
+.btn-outline-danger:hover,
+.btn-outline-danger:active,
+.btn-outline-danger.active,
+.btn-outline-danger.dropdown-toggle.show,
+.btn-check:active + .btn-outline-danger,
+.btn-check:checked + .btn-outline-danger {
+    color: #fff;
+    background-color: $aa-rojo;
+    border-color: $aa-rojo;
+}
+
+/* ---- Botón gris de contorno ---------------------------------------------- */
+.btn-outline-secondary,
+.btn-outline-secondary.disabled,
+.btn-outline-secondary:disabled {
+    color: $aa-gris;
+    border-color: $aa-gris;
+}
+
+.btn-outline-secondary:hover,
+.btn-outline-secondary:active,
+.btn-outline-secondary.active,
+.btn-outline-secondary.dropdown-toggle.show,
+.btn-check:active + .btn-outline-secondary,
+.btn-check:checked + .btn-outline-secondary {
+    color: #fff;
+    background-color: $aa-gris;
+    border-color: $aa-gris;
+}
+
+/* ---- Texto secundario y de ejemplo (modo claro) -------------------------- */
+/* En oscuro ya los corrige base/dark_mode (selector más específico). */
+.text-muted {
+    color: $aa-gris !important;
+}
+
+.form-control::placeholder,
+.form-select::placeholder {
+    color: $aa-placeholder;
+    opacity: 1;
+}
+
+/* ---- Modo oscuro ---------------------------------------------------------- */
+/* Sobre fondo oscuro el rojo/gris oscurecidos perderían contraste: el texto de
+ * los botones de contorno usa tonos claros (5.6:1 y 7.2:1 sobre #1e1e1e). */
+[data-layout-mode="dark"] .btn-outline-danger,
+[data-layout-mode="dark"] .btn-outline-danger.disabled,
+[data-layout-mode="dark"] .btn-outline-danger:disabled {
+    color: #fd625e;
+}
+
+[data-layout-mode="dark"] .btn-outline-secondary,
+[data-layout-mode="dark"] .btn-outline-secondary.disabled,
+[data-layout-mode="dark"] .btn-outline-secondary:disabled {
+    color: #a6abb8;
+    border-color: #a6abb8;
+}
+
+[data-layout-mode="dark"] .btn-outline-danger:hover,
+[data-layout-mode="dark"] .btn-outline-danger.active,
+[data-layout-mode="dark"] .btn-outline-secondary:hover,
+[data-layout-mode="dark"] .btn-outline-secondary.active {
+    color: #fff;
+}
+
+[data-layout-mode="dark"] .btn-outline-secondary:hover,
+[data-layout-mode="dark"] .btn-outline-secondary.active {
+    background-color: $aa-gris;
+    border-color: $aa-gris;
+}
+
+[data-layout-mode="dark"] .btn-danger {
+    box-shadow: none;
+}

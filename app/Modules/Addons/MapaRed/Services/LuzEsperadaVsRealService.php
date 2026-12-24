@@ -41,7 +41,7 @@ class LuzEsperadaVsRealService
     }
 
     /**
-     * @param  array<int,int>  $clienteIds
+     * @param  array<int,int>  $clienteIds  client_main_information.id (el que guardan los puertos del mapa)
      * @return array<int,array{cliente_id:int,estado:string,motivo:?string,esperada_dbm:?float,real_dbm:?float,diferencia_db:?float,onu_sn:?string,pon_puerto_id:?int}>
      */
     public function evaluar(array $clienteIds, ?int $oltId = null): array
@@ -49,6 +49,8 @@ class LuzEsperadaVsRealService
         $arboles = [];   // pon_puerto_id => ['esperada' => [puerto_cliente_id => dBm|null], 'olt_id' => ?int]
         $onusPorOlt = []; // olt_id => [cliente_id => ['sn','rx_dbm']]
         $out = [];
+        // #3296: olt_onus.client_id es clients.id, no la ficha.
+        $clienteDeFicha = DB::table('client_main_information')->whereIn('id', $clienteIds)->whereNull('deleted_at')->pluck('client_id', 'id');
         foreach ($clienteIds as $cid) {
             $cid = (int) $cid;
             $l = $this->liga->paraCliente($cid);
@@ -77,7 +79,7 @@ class LuzEsperadaVsRealService
                 continue;
             }
             $onusPorOlt[$a['olt_id']] ??= $this->onusPorCliente($a['olt_id']);
-            $onu = $onusPorOlt[$a['olt_id']][$cid] ?? null;
+            $onu = $onusPorOlt[$a['olt_id']][(int) ($clienteDeFicha[$cid] ?? 0)] ?? null;
             if (! $onu) {
                 $out[$cid] = $this->fila($cid, 'sin_dato', 'sin_onu', (int) $pon, $esperada);
                 continue;
@@ -162,7 +164,7 @@ class LuzEsperadaVsRealService
         return ['esperada' => $esperada, 'olt_id' => $oltId ? (int) $oltId : null];
     }
 
-    /** @return array<int,array{sn:?string,rx_dbm:?float}> */
+    /** @return array<int,array{sn:?string,rx_dbm:?float}> indexado por clients.id */
     private function onusPorCliente(int $oltId): array
     {
         $m = [];

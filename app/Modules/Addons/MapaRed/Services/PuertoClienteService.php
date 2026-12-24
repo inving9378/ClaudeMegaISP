@@ -3,6 +3,7 @@
 namespace App\Modules\Addons\MapaRed\Services;
 
 use App\Models\Nomenclature;
+use App\Modules\Addons\MapaRed\Models\MapaRedDrop;
 use App\Modules\Addons\MapaRed\Models\MapaRedDevicePort;
 use App\Modules\Addons\MapaRed\Models\MapaRedDevicePortConnection;
 use App\Modules\Addons\MapaRed\Models\MapaRedFiber;
@@ -105,7 +106,7 @@ class PuertoClienteService
     }
 
     /** Desconecta a esos clientes del puerto N de la caja; no los saca de la caja. Devuelve lo liberado. */
-    public function liberarPuerto(int $layerId, int $n, array $idsMapa, bool $retirarCable = true): int
+    public function liberarPuerto(int $layerId, int $n, array $idsMapa, ?bool $retirarCable = null): int
     {
         return DB::transaction(function () use ($layerId, $n, $idsMapa, $retirarCable) {
             $salidas = DB::table('mapared_devices as d')->join('mapared_devices_ports as p', 'p.device_id', '=', 'd.id')
@@ -161,18 +162,23 @@ class PuertoClienteService
 
     /**
      * #2429 (drop A2): `$retirarCable=false` deja el cable (el drop de la salida no se borra y su fila en
-     * `mapared_drops` pasa a estado 'dejado', conservando la longitud). Por defecto se retira, como siempre.
+     * `mapared_drops` pasa a estado 'dejado', conservando la longitud). `true` lo retira. Sin decirlo (#3106) manda
+     * `mapared.liberar_deja_drop`: encendido, se deja.
      */
-    private function liberarSalidasDeCaja($salidas, bool $retirarCable = true): int
+    private function liberarSalidasDeCaja($salidas, ?bool $retirarCable = null): int
     {
+        $bandera = DropDomicilioService::liberarDejaDrop();
+        $retirarCable ??= ! $bandera;
         foreach ($salidas as $s) {
             if (! $retirarCable) {
-                $dejados = DB::table('mapared_drops')->where('salida_id', $s->id)->update(['estado' => 'dejado', 'updated_at' => now()]);
-                if (! $dejados) {
-                    DB::table('mapared_drops')->insert(['salida_id' => $s->id, 'estado' => 'dejado', 'created_at' => now(), 'updated_at' => now()]);
+                app(DropDomicilioService::class)->alLiberarSalida($s);
+            } else {
+                if ($bandera) {
+                    app(DropDomicilioService::class)->alLiberarSalida($s, MapaRedDrop::RETIRADO);
                 }
-            } elseif ($s->drop_id) {
-                DB::table('mapared_devices')->where('id', $s->drop_id)->where('type', 'drop')->delete();
+                if ($s->drop_id) {
+                    DB::table('mapared_devices')->where('id', $s->drop_id)->where('type', 'drop')->delete();
+                }
             }
             DB::table('mapared_caja_salidas')->where('id', $s->id)
                 ->update(['estado' => 'libre', 'cliente_id' => null, 'drop_id' => null, 'updated_at' => now()]);

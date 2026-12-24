@@ -33,28 +33,41 @@ export const coloresServicio = (ruta, resolverColor = () => null) => {
 /** Estado de halo a partir de `potencia.estado` (en_rango|atencion|fuera_de_rango); otro valor = sin lectura. */
 export const estadoHalo = (potencia) => (HALO[potencia?.estado] && potencia.estado !== "sin_lectura" ? potencia.estado : "sin_lectura");
 
-const gota = (relleno, borde, interior, iconoColor, haloColor, glifo) => {
+const gota = (relleno, borde, interior, iconoColor, haloColor, glifo, sinFigura = false) => {
     const iconoBorde = claro(iconoColor) ? `stroke="${CONTORNO}" stroke-width="0.6"` : "";
     return (
         `<svg xmlns="http://www.w3.org/2000/svg" width="30" height="46" viewBox="0 0 30 46">` +
         (haloColor ? `<ellipse cx="15" cy="42" rx="11" ry="3.6" fill="none" stroke="${haloColor}" stroke-width="2.4"/>` : "") +
         `<path d="M15 39C15 39 2 24 2 14.5A13 13 0 0 1 28 14.5C28 24 15 39 15 39Z" fill="${relleno}" stroke="${borde}" stroke-width="1.2"/>` +
         `<circle cx="15" cy="14.5" r="7.5" fill="${interior}"/>` +
-        `<path d="M15 9.5l5 2.6v5.2l-5 2.6-5-2.6v-5.2z" fill="${iconoColor}" ${iconoBorde}/>` +
+        (sinFigura ? "" : `<path d="M15 9.5l5 2.6v5.2l-5 2.6-5-2.6v-5.2z" fill="${iconoColor}" ${iconoBorde}/>`) +
         `</svg>`
     );
 };
 
+// #3229 — con modelo elegido, su icono (Material Design Icons) va sobre el círculo en lugar de la figura.
+const conModelo = (svg, iconoModelo, color) => {
+    const sombra = claro(color) ? `;text-shadow:0 0 1px ${CONTORNO},0 0 1px ${CONTORNO}` : "";
+    return (
+        `<span style="position:relative;display:block;width:30px;height:46px">${svg}` +
+        `<i class="mdi ${iconoModelo}" style="position:absolute;left:9px;top:8.5px;width:12px;height:12px;font-size:12px;line-height:12px;text-align:center;color:${color}${sombra}"></i></span>`
+    );
+};
+
 /** HTML del marcador de una caja. `obj` = capa (dialog, data); `ruta`/`potencia` opcionales (de data o del servidor). */
-export const htmlIconoCaja = (obj, { ruta = null, potencia = null, soloAlertas = HALO_SOLO_ALERTAS, resolverColor } = {}) => {
+export const htmlIconoCaja = (obj, { ruta = null, potencia = null, soloAlertas = HALO_SOLO_ALERTAS, resolverColor, iconoModelo = null } = {}) => {
+    // El nombre del icono entra en un atributo HTML: solo se acepta la forma mdi-xxx.
+    const modelo = /^mdi-[a-z0-9-]+$/.test(iconoModelo ?? "") ? iconoModelo : null;
     if (obj?.dialog === "junction_box") {
         // Halo blanco fino por fuera + sin semáforo de potencia.
-        return gota(ROJO_EMPALME, ROJO_BORDE, "#FFFFFF", ROJO_EMPALME, null, "").replace("<path d=\"M15 39", `<path d="M15 39C15 39 2 24 2 14.5A13 13 0 0 1 28 14.5C28 24 15 39 15 39Z" fill="none" stroke="#FFFFFF" stroke-width="3" opacity="0.9"/><path d="M15 39`);
+        const empalme = gota(ROJO_EMPALME, ROJO_BORDE, "#FFFFFF", ROJO_EMPALME, null, "", !!modelo).replace("<path d=\"M15 39", `<path d="M15 39C15 39 2 24 2 14.5A13 13 0 0 1 28 14.5C28 24 15 39 15 39Z" fill="none" stroke="#FFFFFF" stroke-width="3" opacity="0.9"/><path d="M15 39`);
+        return modelo ? conModelo(empalme, modelo, ROJO_EMPALME) : empalme;
     }
     const c = coloresServicio(ruta, resolverColor);
     const estado = estadoHalo(potencia);
     const haloVisible = !(soloAlertas && estado === "en_rango");
-    return gota(c.gota, CONTORNO, c.conRuta ? "#FFFFFF" : "#BDBDBD", c.icono, haloVisible ? HALO[estado] : null, "");
+    const svg = gota(c.gota, CONTORNO, c.conRuta ? "#FFFFFF" : "#BDBDBD", c.icono, haloVisible ? HALO[estado] : null, "", !!modelo);
+    return modelo ? conModelo(svg, modelo, c.icono) : svg;
 };
 
 export const textoRuta = (ruta, resolverColor) => (coloresServicio(ruta, resolverColor).conRuta ? null : "Sin ruta completa");

@@ -58,9 +58,9 @@ class RutaEncendidaController extends Controller
         return response()->streamDownload(function () use ($lista) {
             $f = fopen('php://output', 'w');
             fwrite($f, "\xEF\xBB\xBF"); // para que Excel lea los acentos
-            fputcsv($f, ['Número de cliente', 'Nombre', 'Caja']);
+            fputcsv($f, ['Número de cliente', 'Nombre', 'Caja', 'Motivo', 'OLT · PON · zona']);
             foreach ($lista['clientes'] as $c) {
-                fputcsv($f, array_map(self::celda(...), [$c['numero'], $c['nombre'], $c['caja']]));
+                fputcsv($f, array_map(self::celda(...), [$c['numero'], $c['nombre'], $c['caja'], $c['motivo'] ?? '', $c['pon'] ?? '']));
             }
             fclose($f);
         }, 'clientes-sin-ubicacion-'.$tipo.'-'.now()->format('Ymd-Hi').'.csv', ['Content-Type' => 'text/csv; charset=UTF-8', 'Cache-Control' => 'no-store']);

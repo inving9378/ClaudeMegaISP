@@ -73,3 +73,11 @@ onBeforeUnmount(() => {
 </script>
 
 <style src="./formulario.css"></style>
+
+<style>
+/* #3332 — en oscuro los botones de zoom quedaban en blanco con el signo claro (regla global de span). */
+[data-layout-mode="dark"] .si-mapa .leaflet-bar a { background: var(--bg-surface); border-color: var(--border-default); color: var(--text-primary); }
+[data-layout-mode="dark"] .si-mapa .leaflet-bar a span { color: var(--text-primary) !important; }
+[data-layout-mode="dark"] .si-mapa .leaflet-bar a:hover { background: var(--bg-hover); }
+[data-layout-mode="dark"] .si-mapa .leaflet-bar a.leaflet-disabled span { opacity: 0.45; }
+</style>

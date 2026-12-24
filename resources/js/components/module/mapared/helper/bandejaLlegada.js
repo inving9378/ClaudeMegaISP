@@ -172,6 +172,25 @@ export const cableDeBandeja = (cables = [], elegido = null, equipoId = null) =>
     ?? cables?.[0]
     ?? null;
 
+/**
+ * #3205: una bandeja por ODF. `equipos` = los que tienen puertos traseros; `principal` = el último tocado o el primero.
+ * @returns [{id, principal}]
+ */
+export const bandejasDeSite = (equipos = [], principal = null, esOdf = () => true) =>
+    (equipos ?? [])
+        .filter((e) => esOdf(e) || e.id === principal)
+        .map((e) => ({ id: e.id, principal: e.id === principal }));
+
+/**
+ * #3205: cable de la bandeja de UN ODF: el soltado sobre él, o el que ya tiene hilos en él. Solo el principal ofrece
+ * además un cable todavía sin ningún hilo colocado (para empezar). Sin ninguno → null («Sin cable de llegada»).
+ */
+export const cableDeOdf = (cables = [], elegido = null, equipoId = null, principal = false) =>
+    (cables ?? []).find((c) => c.cable_id === elegido)
+    ?? (cables ?? []).find((c) => (c.conexiones ?? []).some((k) => k.equipo_id === equipoId))
+    ?? (principal ? (cables ?? []).find((c) => !(c.conexiones ?? []).length) : null)
+    ?? null;
+
 /** #2218: filas de doce con los doce puertos libres (las que ofrece «Colocar buffer»). */
 export const filasLibres = (filas = [], traseros = []) => {
     const libres = new Set((traseros ?? []).filter((p) => !p.ocupado).map((p) => p.id));

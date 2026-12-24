@@ -38,6 +38,8 @@ final class PermisoEscritura
         // #1399 — alta de equipo desde el catálogo: mismo permiso que editar el contenido del site.
         'equipos' => ['maps_site_edit', 'maps_cupboard_edit', 'maps_junction_box_edit', 'maps_service_box_edit'],
         'empalmes' => ['maps_junction_box_edit', 'maps_site_edit', 'maps_cupboard_edit'],
+        // #3229 — catálogo de modelos de caja: quien edita cajas.
+        'modelos-caja' => ['maps_service_box_edit', 'maps_junction_box_edit'],
         // #2410 — ficha de la caja de empalme.
         'caja-info' => ['maps_junction_box_edit'],
         'carpeta-add' => ['maps_folder_add'],
@@ -47,6 +49,8 @@ final class PermisoEscritura
         'kmz' => ['maps_kmz_load'],
         // Clientes, potencias y enlaces de servicio de la caja.
         'caja-servicio' => ['maps_service_box_edit'],
+        // #3232 — comentarios del historial (servicio o empalme); el controlador exige el de esa caja.
+        'caja-comentarios' => ['maps_service_box_edit', 'maps_junction_box_edit'],
         'nap-alta' => ['maps_service_box_add'],
         'ruta-alta' => ['maps_route_add'],
         'ruta-edit' => ['maps_route_edit'],

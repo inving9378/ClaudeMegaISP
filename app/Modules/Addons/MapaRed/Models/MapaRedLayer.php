@@ -3,6 +3,7 @@
 namespace App\Modules\Addons\MapaRed\Models;
 
 use App\Models\ClientMainInformation;
+use App\Models\Municipality;
 use App\Modules\Addons\MapaRed\Repositories\MapaRedProyectRepository;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -20,6 +21,9 @@ class MapaRedLayer extends Model
     use HasFactory;
 
     protected $table = 'mapared_layers';
+
+    /** #3094 — estado de obra del elemento y de las fusiones de caja; nulo = sin estado. No va en $fillable. */
+    public const ESTADOS_OBRA = ['planeado', 'en_ejecucion', 'ejecutado', 'validado'];
 
     protected $fillable = [
         'project_id',
@@ -39,6 +43,8 @@ class MapaRedLayer extends Model
         'inputs',
         'level',
         'potencia_instalacion_dbm',
+        'municipality_id',
+        'modelo_caja_id',
     ];
 
     /** #2177 — solo la carga de la caja la entrega (LayerConfig); no engorda las demás respuestas. */
@@ -116,6 +122,12 @@ class MapaRedLayer extends Model
     public function fibers()
     {
         return $this->hasMany(MapaRedFiber::class, 'fiber_id');
+    }
+
+    /** #3121 — municipio de la región-zona, siempre por id. */
+    public function municipality()
+    {
+        return $this->belongsTo(Municipality::class, 'municipality_id');
     }
 
     public function layerable()

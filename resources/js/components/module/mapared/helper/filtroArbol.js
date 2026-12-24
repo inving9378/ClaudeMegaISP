@@ -4,7 +4,7 @@
 import { consultaValida } from "./buscadorArbol.js";
 
 /** Filas nuevas que se permite mostrar al abrir ramas: con más, el árbol se traba al pintarlas. */
-export const TOPE_FILAS = 1500;
+export const TOPE_FILAS = 150; // #3248: cada fila abierta cuesta milisegundos al pintar
 
 export const TIPOS = [
     ["site", "site", "sites"],
@@ -25,6 +25,15 @@ export const tipoDeNodo = (n) => {
     if (n.dialog === "route") return "troncal";
     if (n.dialog === "service_box") return "caja";
     return n.dialog === "folder" && !n.is_layer ? "carpeta" : null;
+};
+
+// #3248: el nombre normalizado se guarda por nodo (se rehace solo si lo renombran).
+const textos = new WeakMap();
+const textoDe = (n) => {
+    const nombre = n.name ?? n.text_node ?? n.text;
+    let guardado = textos.get(n);
+    if (!guardado || guardado.nombre !== nombre) textos.set(n, (guardado = { nombre, normal: normalizar(nombre) }));
+    return guardado.normal;
 };
 
 /** Claves de los padres de un nodo, de la raíz hacia abajo. */
@@ -59,7 +68,7 @@ export const filtrarArbol = (nodos, texto, tope = TOPE_FILAS) => {
     let sinAbrir = 0;
     nodos.forEach((n) => {
         const tipo = tipoDeNodo(n);
-        if (!tipo || !normalizar(n.name ?? n.text_node ?? n.text).includes(q)) return;
+        if (!tipo || !textoDe(n).includes(q)) return;
         porTipo[tipo]++;
         claves.add(n.key);
         const padres = camino(n, porClave);
@@ -86,6 +95,52 @@ export const resumenCoincidencias = (r) => {
     const cuantas = r.total === 1 ? "1 coincidencia" : `${r.total} coincidencias`;
     const resto = r.sinAbrir ? `. Sin abrir: ${r.sinAbrir}; escribe más para afinar` : "";
     return `${cuantas} en el árbol: ${detalle}${resto}`;
+};
+
+/** #3248: pasa el resultado a las marcas del árbol tocando solo las claves que cambian. */
+export const marcarCoincidencias = (claves, porRama, r) => {
+    claves.forEach((k) => r?.claves.has(k) || claves.delete(k));
+    r?.claves.forEach((k) => claves.add(k));
+    Object.keys(porRama).forEach((k) => r?.porRama[k] || delete porRama[k]);
+    Object.assign(porRama, r?.porRama);
+};
+
+/** Mismas ramas abiertas, en cualquier orden: entonces no hace falta repintar el árbol. */
+export const mismasRamas = (a, b) => {
+    const enB = new Set(b);
+    return a.length === b.length && a.every((k) => enB.has(k));
+};
+
+/**
+ * #3249: las dos esperas del filtro (filtrar lo cargado y, más tarde, completar el árbol). `cancelar` descarta
+ * también una carga que ya venía en camino, para que no vuelva a filtrar después de limpiar.
+ * `completar` devuelve una promesa solo si de verdad va a pedir algo; `ocupado(bool)` pinta el indicador.
+ */
+export const esperasDeFiltro = ({ aplicar, completar, ocupado, msFiltro = 300, msCompletar = 1500 }) => {
+    let filtro = null;
+    let carga = null;
+    let turno = 0;
+    const cancelar = () => {
+        clearTimeout(filtro);
+        clearTimeout(carga);
+        turno++;
+        ocupado(false);
+    };
+    const programar = () => {
+        cancelar();
+        const mio = turno;
+        filtro = setTimeout(aplicar, msFiltro);
+        carga = setTimeout(async () => {
+            const pedido = completar();
+            if (!pedido) return;
+            ocupado(true);
+            await pedido.catch(() => {});
+            if (mio !== turno) return;
+            ocupado(false);
+            aplicar();
+        }, msCompletar);
+    };
+    return { programar, cancelar };
 };
 
 /** Recuerda las ramas abiertas de antes de buscar para devolverlas tal cual al limpiar. */

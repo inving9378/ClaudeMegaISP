@@ -1,4 +1,6 @@
 // #1898 — rutas fijas por puerto en «Dispositivos y conexiones»: lógica pura (sin Vue) para poder probarla en Node.
+import { puertoDeElemento } from "./trazoSite.js";
+
 // Cada puerto es independiente: se guarda el id del elemento del puerto, no el de la conexión.
 export const TOPE_RUTAS_FIJAS = 12;
 export const AVISO_TOPE = `Puedes tener hasta ${TOPE_RUTAS_FIJAS} rutas encendidas; apaga una para encender otra`;
@@ -131,7 +133,27 @@ export const tituloBotonRutas = (encendidas, hayUltimas) => {
 /** Conexiones a pintar fijas: las que tengan al menos un extremo encendido. El hover no interviene. */
 export const conexionesFijas = (conexiones, lista) => {
     const s = new Set(lista);
-    return (conexiones ?? []).filter((c) => c && c.visible && c.pathPasillo && (s.has(c.from_element) || s.has(c.to_element)));
+    return (conexiones ?? []).filter((c) => c && c.visible && c.pathPasillo && tocaRuta(c, s));
+};
+const tocaRuta = (c, s) => s.has(c.from_element) || s.has(c.to_element);
+
+/**
+ * #3145 — conexiones OCULTAS que pertenecen al trazo encendido: claves (`_k`, o `id`). Misma regla que las visibles
+ * (ruta directa, o los dos extremos encendidos). Sin rutas encendidas no hay ninguna.
+ */
+export const conexionesOcultasDeRuta = (conexiones, listaRutasFijas, puertoEncendido) => {
+    const s = new Set(listaRutasFijas);
+    const claves = new Set();
+    if (!s.size) return claves;
+    const encendido = (el) => {
+        const id = puertoDeElemento(el);
+        return !!id && puertoEncendido(id);
+    };
+    for (const c of conexiones ?? []) {
+        if (!c || c.visible !== false) continue;
+        if (tocaRuta(c, s) || (encendido(c.from_element) && encendido(c.to_element))) claves.add(c._k ?? c.id);
+    }
+    return claves;
 };
 
 /** #2412 — puertos (id numérico) que toca una ruta encendida: el propio de la ruta y los que devolvió el servidor. */

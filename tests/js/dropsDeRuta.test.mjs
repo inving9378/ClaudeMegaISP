@@ -42,3 +42,10 @@ test('el tope corta el dibujo y avisa cuántos faltan', () => {
     assert.equal(r.drops.length, 1);
     assert.equal(r.omitidos, 1);
 });
+
+test('usa el camino por postes del servidor y deja recta a los demás', () => {
+    const coords = [[10, 20], [10.05, 20.05], [10.1, 20.1]];
+    const r = dropsDeRuta({ ...datos, drops_ruta: [{ caja: 1, cliente: 100, coords }] });
+    assert.deepEqual(r.drops[0].coords, coords);
+    assert.deepEqual(r.drops[1].coords, [[11, 21], [11.1, 21.1]]);
+});

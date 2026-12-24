@@ -30,8 +30,46 @@ class PotenciaCajaCalculoService
     /** #3023 — resumen de la lectura de Rx (hora, origen, ONU apagadas) armado por clientes(). */
     private ?array $lectura = null;
 
-    public function __construct(private PresupuestoCajaService $presupuesto, private PotenciaCajaService $potencia)
+    public function __construct(private PresupuestoCajaService $presupuesto, private PotenciaCajaService $potencia, private DeclaradoCajaService $declarado,
+        private RutaLuzService $ruta, private PotenciaRutaService $potenciaRuta)
     {
+    }
+
+    /**
+     * #3380 (F2 de #3377) — respaldo de la esperada con el MISMO cálculo de los nodos de la ruta que muestra el panel de la caja
+     * (PotenciaRutaService/CalculadorPerdidas). Se usa cuando el presupuesto no pudo dar esperada (p. ej. un splitter sin relación
+     * 1:N no genera paso en la caja). Devuelve esperada exacta o, si falta un dato, su cota (mejor caso) y un motivo con código fijo:
+     * sin_camino_pon · caja_fuera_de_ruta · falta_splitter · tramo_sin_longitud · sin_catalogo.
+     *
+     * @return array{dbm:?float,exacta:?bool,cota_dbm:?float,motivo_codigo:?string,motivo:?string}
+     */
+    private function respaldoRuta(int $layerId, ?string $motivoPresupuesto): array
+    {
+        $r = ['dbm' => null, 'exacta' => null, 'cota_dbm' => null, 'motivo_codigo' => null, 'motivo' => $motivoPresupuesto];
+        try {
+            $pon = $this->ruta->haciaCaja($layerId, 1)['puertos_pon'][0] ?? null;
+            if (! $pon) {
+                return ['motivo_codigo' => 'sin_camino_pon', 'motivo' => $motivoPresupuesto ?? 'Ningún puerto PON alimenta esta caja.'] + $r;
+            }
+            $ids = array_flip(array_column($pon['camino'] ?? [], 'id'));
+            $nodos = array_values(array_filter($this->potenciaRuta->desdePuertoPon((int) $pon['puerto_id'])['nodos'] ?? [], fn ($n) => isset($ids[$n['id']])));
+            $nodo = collect($nodos)->first(fn ($n) => ($n['caja_id'] ?? null) === $layerId) ?? end($nodos) ?: null;
+        } catch (\Throwable) {
+            return ['motivo_codigo' => 'sin_catalogo', 'motivo' => 'No se pudo calcular la ruta de la caja.'] + $r;
+        }
+        if (! $nodo) {
+            return ['motivo_codigo' => 'caja_fuera_de_ruta', 'motivo' => 'La caja no aparece en la ruta del puerto PON.'] + $r;
+        }
+        $b = $nodo['bajada'] ?? [];
+        if (! empty($nodo['exacta']) && ($b['potencia_dbm'] ?? null) !== null) {
+            return ['dbm' => (float) $b['potencia_dbm'], 'exacta' => true, 'motivo' => null] + $r;
+        }
+        $sup = implode(' ', $nodo['supuestos'] ?? []);
+        $codigo = str_contains($sup, 'Splitter') ? 'falta_splitter' : (str_contains($sup, 'sin distancia') || str_contains($sup, 'sin longitud') ? 'tramo_sin_longitud' : 'sin_catalogo');
+        $motivo = ['falta_splitter' => 'Falta la relación 1:N de un splitter de la ruta.', 'tramo_sin_longitud' => 'Un tramo de la ruta no tiene longitud.',
+            'sin_catalogo' => 'Falta un dato del catálogo óptico.'][$codigo];
+
+        return ['exacta' => false, 'cota_dbm' => isset($b['potencia_max_dbm']) ? (float) $b['potencia_max_dbm'] : null, 'motivo_codigo' => $codigo, 'motivo' => $motivo] + $r;
     }
 
     public function calcular(int $layerId): array
@@ -41,8 +79,15 @@ class PotenciaCajaCalculoService
         $faltantes = [];
 
         $esperada = $p['esperada_dbm'] ?? null;
+        $ext = ['origen' => 'presupuesto', 'exacta' => $esperada !== null ? ($p['exacta'] ?? true) : null, 'cota_dbm' => null, 'motivo_codigo' => null];
         if ($esperada === null) {
-            $faltantes[] = ['clave' => 'esperada', 'motivo' => $p['motivo'] ?? 'No hay ruta PON → caja para calcular la esperada.'];
+            $rr = $this->respaldoRuta($layerId, $p['motivo'] ?? null);
+            $ext = ['origen' => 'ruta', 'exacta' => $rr['exacta'], 'cota_dbm' => $rr['cota_dbm'], 'motivo_codigo' => $rr['motivo_codigo']];
+            if ($rr['dbm'] !== null) { // misma esperada que el panel de la caja: exacta, entra al cálculo normal
+                $esperada = $rr['dbm'];
+            } else {
+                $faltantes[] = ['clave' => 'esperada', 'motivo' => $rr['motivo'] ?? 'No hay ruta PON → caja para calcular la esperada.', 'codigo' => $rr['motivo_codigo']];
+            }
         }
         $pon = $p['pon'] ?? [];
         if (($pon['origen'] ?? 'catalogo') === 'catalogo') {
@@ -66,6 +111,10 @@ class PotenciaCajaCalculoService
         return [
             'caja_id' => $layerId,
             'esperada_dbm' => $esperada,
+            'esperada_exacta' => $ext['exacta'],
+            'esperada_cota_dbm' => $ext['cota_dbm'],
+            'esperada_origen' => $ext['origen'],
+            'esperada_motivo' => $ext['motivo_codigo'],
             'desglose' => $this->desglose($p, $layerId),
             'real_dbm' => $real,
             'mejor_cliente' => $mejor,
@@ -77,7 +126,20 @@ class PotenciaCajaCalculoService
             'origen_olt' => ['puerto_id' => $pon['puerto_id'] ?? null, 'dbm' => $pon['dbm'] ?? null, 'origen' => $pon['origen'] ?? 'catalogo'],
             'lectura' => $this->lectura,
             'faltantes' => $faltantes,
+            'declarado' => $this->contraDeclarado($p, $layerId, $mejor),
         ];
+    }
+
+    /** #3338 — declarado (manual, informativo) contra lo que recibe la ONT del mejor cliente. No cambia el semáforo. */
+    private function contraDeclarado(array $p, int $layerId, ?array $mejor): array
+    {
+        $d = $this->declarado->desglose($p['pasos'] ?? [], $layerId);
+        $margen = (float) config('mapared.potencia_caja.margen_declarado_db', 1.5);
+        $ont = $mejor['rx_dbm'] ?? null;
+        $dif = ($ont !== null && $d['total_dbm'] !== null) ? round($ont - $d['total_dbm'], 2) : null;
+
+        return $d + ['ont_dbm' => $ont, 'diferencia_db' => $dif, 'margen_db' => $margen,
+            'estado' => $dif === null ? null : (abs($dif) <= $margen ? 'dentro' : 'revisar')];
     }
 
     /** Pérdidas agrupadas hasta la entrada de la caja: su total = potencia inicial − esperada (el mismo de PresupuestoCajaService). */

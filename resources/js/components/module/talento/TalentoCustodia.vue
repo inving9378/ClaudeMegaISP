@@ -86,7 +86,7 @@
                     <td>{{ s.item_name }}</td>
                     <td class="font-monospace small">{{ s.serial_number ?? '—' }}</td>
                     <td>{{ categoryLabel(s.category) }}</td>
-                    <td>{{ s.current_stock }}</td>
+                    <td>{{ s.current_stock }} {{ s.unidad === 'metro' ? 'm' : 'pzas' }}</td>
                     <td>{{ s.condition ?? '—' }}</td>
                     <td class="small">{{ formatDate(s.assigned_at) }}</td>
                   </tr>

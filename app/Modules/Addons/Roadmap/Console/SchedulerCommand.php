@@ -503,8 +503,39 @@ class SchedulerCommand extends Command
         // abierto no falla (verificado con dash, el shell real de `/bin/sh` aquí).
         $cierraFds = 'exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- 2>/dev/null';
         $cmd    = "{$cierraFds}; setsid nohup env {$env} " . escapeshellarg($script) . ' >/dev/null 2>&1 &';
-        $p = Process::fromShellCommandline($cmd, base_path());
+        // #2561 — Sin env explícito, Symfony Process hereda $_SERVER+$_ENV+getenv() de este PHP, que ya
+        // cargó el .env del checkout principal: la terminal arrancaba con DB_DATABASE=megaisp,
+        // APP_ENV=local, etc. exportados, y como Dotenv es inmutable el `.env.testing` del slot se
+        // ignoraba con `--env=testing`. Quitamos del entorno heredado SOLO las claves que define el
+        // .env principal (false = unset en Symfony Process); el `php artisan` del slot las vuelve a
+        // leer de su propio .env (symlink al principal) o del .env.testing si se pide. vuelta.sh no
+        // lee ninguna de esas claves (sus CIRCUITO_* van por $env arriba; ANTHROPIC_* ya las borra).
+        $p = Process::fromShellCommandline($cmd, base_path(), self::envSinClavesDelDotenv());
         $p->run();
+    }
+
+    /**
+     * #2561 — Mapa clave => false de cada variable definida en el .env principal, para que
+     * Symfony Process NO la herede al lanzar vuelta.sh. Si el .env no se puede leer, no quita nada
+     * (comportamiento previo).
+     *
+     * @return array<string,false>
+     */
+    private static function envSinClavesDelDotenv(): array
+    {
+        $ruta = base_path('.env');
+        if (! is_readable($ruta)) {
+            return [];
+        }
+        try {
+            $claves = array_keys(\Dotenv\Dotenv::parse((string) file_get_contents($ruta)));
+        } catch (\Throwable $e) {
+            Log::warning('circuito: no se pudo leer el .env para limpiar el entorno de vuelta.sh (#2561)', ['error' => $e->getMessage()]);
+
+            return [];
+        }
+
+        return array_fill_keys($claves, false);
     }
 
     /**

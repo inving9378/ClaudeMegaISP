@@ -466,6 +466,20 @@ return [
     ],
 
     /*
+    | Freno de cuota del circuito (RitmoCircuitoService::limite): con la cuota semanal del plan por
+    | arriba de este porcentaje no se toman pendientes nuevos; lo que ya corre termina. 80 por defecto.
+    | Moverlo es decisión de Irving; se regresa quitando la variable del .env.
+    */
+    'ritmo' => [
+        // #3077 (regla fija de Irving): el tope del freno es 80 %. Esta variable solo puede BAJARLO; un valor
+        // mayor a 80 se ignora. Subirlo es una autorización temporal: `php artisan circuito:tope-cuota 88
+        // --motivo="…"`, que vence sola al reiniciarse la semana de cuota o al reactivarse el freno.
+        'umbral_semana' => (int) env('CIRCUITO_RITMO_UMBRAL_SEMANA', 80),
+        // Quién recibe en la campana el aviso de «la cuota llegó al tope» (una vez por semana de cuota).
+        'aviso_roles'   => array_values(array_filter(array_map('trim', explode(',', (string) env('CIRCUITO_RITMO_AVISO_ROLES', 'super-administrator'))))),
+    ],
+
+    /*
     |--------------------------------------------------------------------------
     | Item #9990210 — QUÉ CATEGORÍAS RETIENEN AUNQUE SEAN SÓLO UNA MENCIÓN
     |--------------------------------------------------------------------------
@@ -1370,6 +1384,15 @@ return [
         |  - Security / Voice: son librerías internas sin module.json ni provider, no módulos.
         */
         'excluir_modulos' => ['Demo', 'Security', 'Voice'],
+
+        /*
+        | Foco por módulo (4-dic, Irving). Si se define, el auditor mecánico y el barrido recorren
+        | SOLO estos módulos (reemplaza a `carriles`; `excluir_modulos` sigue aplicando). Vacío = los
+        | carriles de arriba. Lista separada por comas con el nombre del módulo, p. ej.:
+        |   CIRCUITO_AUDITOR_SOLO_MODULOS=MapaRed,Inventario
+        | Revertir = borrar esa línea del .env.
+        */
+        'solo_modulos' => array_values(array_filter(array_map('trim', explode(',', (string) env('CIRCUITO_AUDITOR_SOLO_MODULOS', ''))))),
 
         /*
         |-----------------------------------------------------------------------------------------

@@ -117,6 +117,12 @@
                 </div>
 
                 <template v-if="sidePanelNode.coords">
+                    <div v-if="resumen" class="element-side-panel__coords mr-fn-estado-obra">
+                        <q-icon name="engineering" size="14px" />
+                        <span>Estado de obra: <b>{{ textoEstadoObra(resumen.estado_obra) }}</b></span>
+                        <span v-if="textoFusionesPorEstado">· Fusiones: {{ textoFusionesPorEstado }}</span>
+                    </div>
+
                     <div class="element-side-panel__tarjetas">
                         <div class="element-side-panel__tarjeta mr-fn-puertos" title="Puertos ocupados / total">
                             <q-icon name="settings_input_hdmi" size="16px" />
@@ -526,6 +532,7 @@ import { fichaTapada,
 } from "../../../../../composables/useElementSidePanel";
 import { darkMode } from "../../../../../hook/appConfig";
 import { getLayerResumen } from "../../helper/layers-request";
+import { textoEstadoObra } from "../../helper/estado-obra";
 import { getEnlacesPorNap, getTrazoEnlace } from "../../helper/enlaces-request";
 import { getSalud, actualizarPotenciaInstalacion } from "../../helper/naps-request";
 import { message } from "../../../../../helpers/toastMsg";
@@ -565,6 +572,12 @@ const mostrarUnionHilos = computed(
 // nodos de organización de árbol —carpetas/proyectos— no tienen puertos).
 const resumen = ref(null);
 const loadingResumen = ref(false);
+
+const textoFusionesPorEstado = computed(() =>
+    Object.entries(resumen.value?.fusiones_por_estado ?? {})
+        .map(([estado, total]) => `${total} ${textoEstadoObra(estado).toLowerCase()}`)
+        .join(", ")
+);
 
 // Enlaces de servicio + presupuesto óptico (MR-18/#954, UI seguimiento #9990440):
 // solo aplica a nodos NAP (dialog === 'service_box'), que son los que agrupan
@@ -716,8 +729,8 @@ const classificationLabel = computed(() => {
 const clienteIdRuta = computed(() => {
     const n = sidePanelNode.value;
     if (!n || n.classification !== "client") return null;
-    // Solo el client_id real: el id del nodo es de otra tabla y pintaría la ruta de otro cliente.
-    return n.client_id ?? n.properties?.client_id ?? null;
+    // #3296: los puertos del mapa guardan la ficha (properties.id); properties.client_id es de otra tabla.
+    return n.properties?.id ?? null;
 });
 const verRutaLuzCliente = () =>
     window.dispatchEvent(new CustomEvent("mapared:ruta-luz", { detail: { tipo: "cliente", id: clienteIdRuta.value } }));

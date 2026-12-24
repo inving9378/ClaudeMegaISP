@@ -60,8 +60,11 @@ class CajaCalculoService
                 'perdida_puertos_db' => $s->estimado ? [] : array_fill(1, (int) explode(':', $s->ratio)[1], (float) $s->perdida_insercion_db)];
         }
         $emp = [];
-        foreach (DB::table('mapared_caja_empalmes')->where('layer_id', $layerId)->orderBy('id')->get() as $e) {
-            $ext = DB::table('mapared_caja_empalme_extremos')->where('empalme_id', $e->id)->orderBy('orden')->get()
+        $empalmes = DB::table('mapared_caja_empalmes')->where('layer_id', $layerId)->orderBy('id')->get();
+        // #3178 — todos los extremos en una consulta (antes una por empalme)
+        $extremos = DB::table('mapared_caja_empalme_extremos')->whereIn('empalme_id', $empalmes->pluck('id'))->orderBy('orden')->get()->groupBy('empalme_id');
+        foreach ($empalmes as $e) {
+            $ext = collect($extremos->get($e->id, []))
                 ->map(function ($x) use ($hilos, $nombre) {
                     if ($x->caja_hilo_id) {
                         $h = $hilos[$x->caja_hilo_id] ?? null;

@@ -347,7 +347,7 @@ class CajaEmpalmesService
     private function empalmeArray(MapaRedCajaEmpalme $e): array
     {
         return ['id' => $e->id, 'charola_id' => $e->charola_id, 'union' => $e->union, 'tipo' => $e->tipo, 'perdida_db' => $e->perdida_db,
-            'estimado' => $e->estimado, 'medido_por' => $e->medido_por, 'medido_en' => $e->medido_en?->toIso8601String(), 'grupo' => $e->grupo, 'nota' => $e->nota,
+            'estimado' => $e->estimado, 'medido_por' => $e->medido_por, 'medido_en' => $e->medido_en?->toIso8601String(), 'grupo' => $e->grupo, 'nota' => $e->nota, 'estado_obra' => $e->estado_obra,
             'extremos' => $e->extremos->map(fn ($x) => ['orden' => $x->orden, 'caja_hilo_id' => $x->caja_hilo_id, 'splitter_id' => $x->splitter_id, 'splitter_puerto' => $x->splitter_puerto])->all()];
     }
 
@@ -396,7 +396,10 @@ class CajaEmpalmesService
             'calculos' => null,
         ];
         $calc = '\\App\\Modules\\Addons\\MapaRed\\Services\\CajaCalculoService';
-        if (class_exists($calc) && method_exists($calc, 'calcular')) {
+        // #3227 — sin entradas, splitters ni empalmes la pantalla no muestra cálculos (mismo criterio que
+        // hayDatosNuevos): no se recorre la ruta de luz hasta la OLT, que era casi todo el tiempo de abrir la caja.
+        $hayDatos = $arr['entradas'] || $arr['splitters'] || $arr['empalmes'];
+        if ($hayDatos && class_exists($calc) && method_exists($calc, 'calcular')) {
             $arr['calculos'] = (new $calc())->calcular($layerId);
         }
 

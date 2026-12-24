@@ -16,6 +16,7 @@
 @use "base/choice/choice";
 @use "base/drif_image/drif_image";
 @use "./base/dark_mode/dark_mode.scss";
+@use "base/contraste_aa"; // contraste WCAG AA de botones/texto del tema (#2741)
 @use "base/quasar_bootstrap"; // botones, barras y pestañas de Quasar dentro de filas de Bootstrap (21-dic)
 
 // Module
@@ -354,4 +355,16 @@ td.client-cancel,   div.client-cancel   { background-color: #cccccf; }
 
 .swal-error-container {
     color: red !important;
+}
+
+// Los usan varias páginas: aquí y no en el <style> de una, que a las demás no les llega.
+.error-message {
+    color: red;
+}
+
+// #9991208: notas de versión, HTML saneado que llega por v-html (historial de versiones y aviso de versión nueva).
+.release-notes {
+    ul { padding-left: 1.2rem; margin-bottom: .5rem; }
+    h3 { font-size: 1rem; margin: .6rem 0 .3rem; }
+    p { margin-bottom: .4rem; }
 }

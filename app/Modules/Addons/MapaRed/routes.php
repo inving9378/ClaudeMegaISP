@@ -189,6 +189,15 @@ Route::middleware(['web', 'auth', 'check_route_permission'])->prefix('mapa-red/a
     // #2410 — ficha de la caja de empalme (junction_box).
     Route::get('/layers/{caja}/caja-info', [CajaInfoController::class, 'show'])->whereNumber('caja')->name('mapa-red.api.layers.caja-info');
     Route::put('/layers/{caja}/caja-info', [CajaInfoController::class, 'update'])->whereNumber('caja')->middleware('mapa_red.escribe:caja-info')->name('mapa-red.api.layers.caja-info.update');
+    // #3298 — potencia de llegada por hilo en la caja de empalme: últimas por caja, historial por hilo y captura en lote.
+    Route::get('/layers/{caja}/potencia-hilos', [\App\Modules\Addons\MapaRed\Controllers\PotenciaHiloController::class, 'index'])->whereNumber('caja')->name('mapa-red.api.layers.potencia-hilos');
+    Route::get('/layers/{caja}/potencia-hilos/{hilo}/historial', [\App\Modules\Addons\MapaRed\Controllers\PotenciaHiloController::class, 'historial'])->whereNumber(['caja', 'hilo'])->name('mapa-red.api.layers.potencia-hilos.historial');
+    Route::post('/layers/{caja}/potencia-hilos', [\App\Modules\Addons\MapaRed\Controllers\PotenciaHiloController::class, 'store'])->whereNumber('caja')->middleware('mapa_red.escribe:caja-info')->name('mapa-red.api.layers.potencia-hilos.store');
+    // #3229 — catálogo de modelos de caja. Se lee con mapa_red_view; administrarlo pide editar cajas. Sin borrado.
+    Route::get('/modelos-caja', [\App\Modules\Addons\MapaRed\Controllers\ModelosCajaController::class, 'index'])->name('mapa-red.api.modelos-caja');
+    Route::post('/modelos-caja', [\App\Modules\Addons\MapaRed\Controllers\ModelosCajaController::class, 'store'])->middleware('mapa_red.escribe:modelos-caja')->name('mapa-red.api.modelos-caja.store');
+    Route::put('/modelos-caja/orden', [\App\Modules\Addons\MapaRed\Controllers\ModelosCajaController::class, 'ordenar'])->middleware('mapa_red.escribe:modelos-caja')->name('mapa-red.api.modelos-caja.orden');
+    Route::put('/modelos-caja/{modelo}', [\App\Modules\Addons\MapaRed\Controllers\ModelosCajaController::class, 'update'])->whereNumber('modelo')->middleware('mapa_red.escribe:modelos-caja')->name('mapa-red.api.modelos-caja.update');
     // #2781 — raquetas de las troncales dibujadas (para pintarlas) y cable de una troncal (lo crea si falta).
     Route::get('/rutas/raquetas', [\App\Modules\Addons\MapaRed\Controllers\RaquetasController::class, 'porRutas'])->name('mapa-red.api.rutas.raquetas');
     Route::post('/rutas/{ruta}/cable', [\App\Modules\Addons\MapaRed\Controllers\RaquetasController::class, 'cableDeRuta'])->whereNumber('ruta')->middleware('mapa_red.escribe:caja-info')->name('mapa-red.api.rutas.cable');
@@ -333,6 +342,9 @@ Route::middleware(['web', 'auth', 'check_route_permission'])->prefix('mapa-red/a
     Route::put('/naps/{layerId}/potencia-instalacion', [NapSaludController::class, 'actualizarPotenciaInstalacion'])->middleware('mapa_red.escribe:caja-servicio')->name('mapa-red.api.naps.potencia-instalacion');
     Route::get('/naps/{layerId}/potencia-historial', [NapSaludController::class, 'potenciaHistorial'])->name('mapa-red.api.naps.potencia-historial');
 
+    // 16-dic-2026 (pedido de Irving) — velocidad del cliente en su caja: su plan y «Medir ahora» en su MikroTik (solo lectura).
+    Route::get('/clientes/{clientId}/velocidad', [\App\Modules\Addons\MapaRed\Controllers\VelocidadClienteController::class, 'show'])->whereNumber('clientId')->name('mapa-red.api.clientes.velocidad');
+    Route::post('/clientes/{clientId}/velocidad/medir', [\App\Modules\Addons\MapaRed\Controllers\VelocidadClienteController::class, 'medir'])->whereNumber('clientId')->name('mapa-red.api.clientes.velocidad.medir');
     // Item #1235 — potencia por cliente y de la caja de servicio.
     Route::get('/service-box/{layerId}/potencia', [\App\Modules\Addons\MapaRed\Controllers\PotenciaCajaController::class, 'show'])->name('mapa-red.api.service-box.potencia');
     // Item #3059 — estado del halo de potencia por caja, en lote (?ids=1,2,3).
@@ -341,10 +353,20 @@ Route::middleware(['web', 'auth', 'check_route_permission'])->prefix('mapa-red/a
     Route::get('/service-box/{layerId}/potencia-calculo', [\App\Modules\Addons\MapaRed\Controllers\PotenciaCajaController::class, 'calculo'])->whereNumber('layerId')->name('mapa-red.api.service-box.potencia-calculo');
     // Item #2874 (F2 de #2861) — historial trimestral de potencia de la caja; mismo grupo y permiso (ver cajas).
     Route::get('/service-box/{layerId}/potencia-historial-trimestral', [\App\Modules\Addons\MapaRed\Controllers\PotenciaCajaController::class, 'historialTrimestral'])->whereNumber('layerId')->name('mapa-red.api.service-box.potencia-historial-trimestral');
+    // Item #3074 — serie mensual de las capturas guardadas; mismo grupo que la trimestral.
+    Route::get('/service-box/{layerId}/potencia-historial-mensual', [\App\Modules\Addons\MapaRed\Controllers\PotenciaCajaController::class, 'historialMensual'])->whereNumber('layerId')->name('mapa-red.api.service-box.potencia-historial-mensual');
     // #3025 (fase 3 de #3019) — «Guardar antes/después»: lectura en cola + captura. Permiso propio (route_permission, #3024).
+    Route::get('/cajas/{layerId}/ordenes', [\App\Modules\Addons\MapaRed\Controllers\PotenciaCajaController::class, 'ordenes'])->whereNumber('layerId')->name('mapa-red.api.cajas.ordenes'); // #3071
+    Route::get('/cajas/{layerId}/ordenes-fotos', [\App\Modules\Addons\MapaRed\Controllers\PotenciaCajaController::class, 'fotosOrdenes'])->whereNumber('layerId')->name('mapa-red.api.cajas.ordenes-fotos'); // #3256
+    // #3231/#3232 — comentarios del historial: comenta quien puede editar esa caja; cada quien cambia solo los suyos.
+    Route::post('/cajas/{layerId}/comentarios', [\App\Modules\Addons\MapaRed\Controllers\CajaComentarioController::class, 'store'])->whereNumber(['layerId'])->middleware('mapa_red.escribe:caja-comentarios')->name('mapa-red.api.cajas.comentarios.crear');
+    Route::put('/cajas/{layerId}/comentarios/{id}', [\App\Modules\Addons\MapaRed\Controllers\CajaComentarioController::class, 'update'])->whereNumber(['layerId', 'id'])->middleware('mapa_red.escribe:caja-comentarios')->name('mapa-red.api.cajas.comentarios.editar');
+    Route::delete('/cajas/{layerId}/comentarios/{id}', [\App\Modules\Addons\MapaRed\Controllers\CajaComentarioController::class, 'destroy'])->whereNumber(['layerId', 'id'])->middleware('mapa_red.escribe:caja-comentarios')->name('mapa-red.api.cajas.comentarios.quitar');
     Route::post('/cajas/{layerId}/potencia/capturas', [\App\Modules\Addons\MapaRed\Controllers\PotenciaCajaController::class, 'capturar'])->whereNumber('layerId')->name('mapa-red.api.cajas.potencia.capturas.crear');
     Route::get('/cajas/{layerId}/potencia/capturas', [\App\Modules\Addons\MapaRed\Controllers\PotenciaCajaController::class, 'capturas'])->whereNumber('layerId')->name('mapa-red.api.cajas.potencia.capturas');
     Route::get('/cajas/{layerId}/potencia/capturas/estado/{token}', [\App\Modules\Addons\MapaRed\Controllers\PotenciaCajaController::class, 'estadoCaptura'])->whereNumber('layerId')->name('mapa-red.api.cajas.potencia.capturas.estado');
+    // #3026 — comparativa antes/después por cliente; mismo grupo y permiso de lectura que potencia-calculo.
+    Route::get('/service-box/{layerId}/potencia-comparativa', [\App\Modules\Addons\MapaRed\Controllers\PotenciaCajaController::class, 'comparativa'])->whereNumber('layerId')->name('mapa-red.api.service-box.potencia-comparativa');
     Route::put('/service-box/puertos/{portId}/potencia-inicial', [\App\Modules\Addons\MapaRed\Controllers\PotenciaCajaController::class, 'corregirInicial'])->middleware('mapa_red.escribe:caja-servicio')->name('mapa-red.api.service-box.potencia-inicial');
 
     // MR-20 (item #956) — semáforo de ocupación de puertos por NAP (D16).
@@ -432,6 +454,9 @@ Route::middleware(['web', 'auth', 'check_route_permission'])->prefix('mapa-red/a
     // #2682 — «Cobertura Wi-Fi»: ubicación de cada cliente con ONU (solo lectura).
     Route::get('/cobertura/wifi', [CoberturaController::class, 'wifi'])->name('mapa-red.api.cobertura.wifi');
 
+    // #3196 — capa «Municipios» (límites del INEGI, solo lectura).
+    Route::get('/limites/municipios', [\App\Modules\Addons\MapaRed\Controllers\LimitesMunicipioController::class, 'index'])->name('mapa-red.api.limites.municipios');
+
     // MR-26 Fase 2 (item #9990577) — ¿hay cobertura vendible en este punto?
     Route::get('/cobertura/consultar', [CoberturaController::class, 'consultar'])->name('mapa-red.api.cobertura.consultar');
 
@@ -452,6 +477,12 @@ Route::middleware(['web', 'auth', 'check_route_permission'])->prefix('mapa-red/a
 
     // MR-24e Fase 3b (item #9990582) — catálogo mínimo de tipos de cable para el <q-select>.
     Route::get('/catalogos/tipo-cable', [CatalogosController::class, 'tipoCable'])->name('mapa-red.api.catalogos.tipo-cable');
+
+    // #3069 — colores por tamaño de cable (línea fija de la ruta encendida). Leer = ver el mapa; cambiar = catálogos.
+    Route::get('/catalogos/colores-tamano', [CatalogosController::class, 'coloresTamano'])->name('mapa-red.api.catalogos.colores-tamano');
+    Route::post('/catalogos/colores-tamano', [CatalogosController::class, 'storeColorTamano'])->name('mapa-red.api.catalogos.colores-tamano.store');
+    Route::put('/catalogos/colores-tamano/{id}', [CatalogosController::class, 'updateColorTamano'])->whereNumber('id')->name('mapa-red.api.catalogos.colores-tamano.update');
+    Route::delete('/catalogos/colores-tamano/{id}', [CatalogosController::class, 'destroyColorTamano'])->whereNumber('id')->name('mapa-red.api.catalogos.colores-tamano.destroy');
 
     // MR-08 Fase 2a (item #9990536) — CRUD de catálogos: cables y conectores.
     Route::get('/catalogos/cables', [CatalogosController::class, 'cables'])->name('mapa-red.api.catalogos.cables');
@@ -517,6 +548,20 @@ Route::middleware(['web', 'auth', 'check_route_permission'])->prefix('mapa-red/a
     Route::post('/cobertura-declarada', [CoberturaDeclaradaController::class, 'store'])->name('mapa-red.api.cobertura-declarada.store');
     Route::put('/cobertura-declarada/{id}', [CoberturaDeclaradaController::class, 'update'])->name('mapa-red.api.cobertura-declarada.update');
     Route::delete('/cobertura-declarada/{id}', [CoberturaDeclaradaController::class, 'destroy'])->name('mapa-red.api.cobertura-declarada.destroy');
+    // #3098 (#3122) — municipio de las regiones-zona (mapared_layers, dialog=region), siempre por id.
+    // Escritura: mapa_red.escribe:elemento-edit y, en el controller, maps_region_edit.
+    Route::get('/regiones-zona', [\App\Modules\Addons\MapaRed\Controllers\MunicipioZonaController::class, 'index'])->name('mapa-red.api.regiones-zona.index');
+    // #3101 — bitácora de la vista abierta (no toca el mapa: basta con poder verlo).
+    Route::post('/vista-registro', [\App\Modules\Addons\MapaRed\Controllers\VistaRegistroController::class, 'store'])->middleware('throttle:60,1')->name('mapa-red.api.vista-registro');
+    // #3100 — lectura: elementos dentro de las zonas elegidas.
+    Route::get('/regiones-zona/elementos', [\App\Modules\Addons\MapaRed\Controllers\MunicipioZonaController::class, 'elementos'])->name('mapa-red.api.regiones-zona.elementos');
+    Route::get('/regiones-zona/municipios', [\App\Modules\Addons\MapaRed\Controllers\MunicipioZonaController::class, 'municipios'])->name('mapa-red.api.regiones-zona.municipios');
+    Route::put('/regiones-zona/{id}/municipio', [\App\Modules\Addons\MapaRed\Controllers\MunicipioZonaController::class, 'update'])->whereNumber('id')->middleware('mapa_red.escribe:elemento-edit')->name('mapa-red.api.regiones-zona.municipio');
+    // #3251 — puerto PON de la región-zona, por id (captura manual). Mismos gates que el municipio.
+    Route::get('/regiones-zona/puertos-pon', [\App\Modules\Addons\MapaRed\Controllers\RegionPuertoPonController::class, 'puertos'])->name('mapa-red.api.regiones-zona.puertos-pon');
+    Route::get('/regiones-zona/{id}/puerto-pon', [\App\Modules\Addons\MapaRed\Controllers\RegionPuertoPonController::class, 'show'])->whereNumber('id')->name('mapa-red.api.regiones-zona.puerto-pon');
+    Route::put('/regiones-zona/{id}/puerto-pon', [\App\Modules\Addons\MapaRed\Controllers\RegionPuertoPonController::class, 'update'])->whereNumber('id')->middleware('mapa_red.escribe:elemento-edit')->name('mapa-red.api.regiones-zona.puerto-pon.ligar');
+
     // MR-23 fase 4a (item #9990518) — enlace trazado entre dos nodos del mapa (gate fino
     // mapa_red_trazar dentro del controller).
     Route::post('/enlaces', [EnlacesController::class, 'store'])->name('mapa-red.api.enlaces.store');
@@ -528,6 +573,8 @@ Route::middleware(['web', 'auth', 'check_route_permission'])->prefix('mapa-red/a
 
     // Item #2360 — pestaña «Evidencias» (ver = mapa_red_view; escribir = mapa_red.escribe).
     Route::get('/evidencias/{evidencia}/archivo', [\App\Modules\Addons\MapaRed\Controllers\EvidenciasController::class, 'archivo'])->whereNumber('evidencia')->name('mapa-red.api.evidencias.archivo');
+    // #3073 — lecturas «antes/después» de la caja como tarjetas de Evidencias.
+    Route::get('/evidencias/caja_servicio/{layerId}/lecturas', [\App\Modules\Addons\MapaRed\Controllers\PotenciaCajaController::class, 'tarjetasEvidencias'])->whereNumber('layerId')->name('mapa-red.api.evidencias.lecturas');
     Route::get('/evidencias/{tipo}/{id}', [\App\Modules\Addons\MapaRed\Controllers\EvidenciasController::class, 'index'])->whereNumber('id')->name('mapa-red.api.evidencias.index');
     Route::post('/evidencias/{tipo}/{id}', [\App\Modules\Addons\MapaRed\Controllers\EvidenciasController::class, 'store'])->whereNumber('id')->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.evidencias.store');
     Route::put('/evidencias/{evidencia}', [\App\Modules\Addons\MapaRed\Controllers\EvidenciasController::class, 'update'])->whereNumber('evidencia')->middleware('mapa_red.escribe:contenido-site')->name('mapa-red.api.evidencias.update');

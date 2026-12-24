@@ -1,5 +1,5 @@
 <template>
-    <div class="mr-ban">
+    <div ref="raiz" class="mr-ban" :class="{ 'mr-ban--potencia': potenciaHilos }" :style="altoCaja ? { minHeight: `${altoCaja}px` } : null">
         <div class="mr-ban__barra">
             <template v-if="hasEdit">
                 <span class="mr-ban__sub">Fusionar:</span>
@@ -28,7 +28,7 @@
             <barra-zoom v-if="zoomActivo && (routes.length || splitters.length)" class="mr-barra-zoom--en-fila" :zoom="zl.zoom.value" :min="ZOOM_MIN" :max="ZOOM_MAX" @cambiar="zl.cambiar" @cien="zl.zoomEn(1)" @ajustar="zl.ajustar" />
         </div>
 
-        <div v-if="!routes.length && !splitters.length" class="mr-ban__vacio">Esta caja aún no tiene cables. Usa «Agregar cable» o las entradas de la izquierda y de la derecha.</div>
+        <div v-if="!hayDibujo" class="mr-ban__vacio">Esta caja aún no tiene cables. Usa «Agregar cable».</div>
 
         <!-- #2231: el lienzo crece hasta lo dibujado (un splitter movido abajo y sus líneas no se recortan). -->
         <!-- #2456: marco del zoom (solo con la clave): recorta y recibe rueda, pinza y arrastre desde el fondo. -->
@@ -37,7 +37,6 @@
             ref="vistaZoom"
             class="mr-zoom-vista"
             :class="{ 'mr-zoom-vista--activa': zoomActivo, 'mr-zoom-vista--moviendo': zl.moviendo.value }"
-            :style="zoomActivo ? { height: `${altoVista}px` } : null"
             @pointerdown="zoomActivo && zl.alPulsar($event)"
             @pointermove="zoomActivo && zl.alMoverDedo($event)"
             @pointerup="zoomActivo && zl.alSoltarDedo($event)"
@@ -56,11 +55,24 @@
                 @drop.prevent="soltarEntrada($event, lado)"
             >
                 <!-- Cada entrada abre hacia el centro la bandera del cable (#2154): datos · buffer · hilos. -->
-                <div v-for="(e, i) in vista[lado]" :key="e.route_id" class="mr-ban__entrada" :class="[`mr-ban__entrada--${lado}`, { 'mr-ban__entrada--resaltada': resaltadas.has(e.route_id) }]" :data-route="e.route_id">
-                    <div class="mr-ban__cable" :class="{ 'mr-ban__cable--abierto': e.abierto }" :data-ancla="e.route_id" data-suelta :data-route="e.route_id">
+                <template v-for="f in filas[lado]" :key="f.clave">
+                <!-- #3277: entrada sin cable, igual en todas las charolas. -->
+                <div v-if="f.libre" class="mr-ban__libre" :class="`mr-ban__libre--${lado}`">
+                    <menu-route v-if="hasEdit" class="mr-ban__libreCaja" :layer="layer" :current-input="f.libre" :inputs="inputs" :selected-routes="routes" elegir-lado sin-etiqueta :aria-label="`Entrada ${f.libre}: libre, conectar un cable`" @update="(d) => emit('update', d)">
+                        <span class="mr-ban__entradaNum">Entrada {{ f.libre }}</span>
+                        <span class="mr-ban__sub">libre, lista para usar</span>
+                    </menu-route>
+                    <div v-else class="mr-ban__libreCaja mr-ban__libreCaja--fija">
+                        <span class="mr-ban__entradaNum">Entrada {{ f.libre }}</span>
+                        <span class="mr-ban__sub">libre, lista para usar</span>
+                    </div>
+                </div>
+                <div v-else v-for="e in [f.cable]" :key="e.route_id" class="mr-ban__entrada" :class="[`mr-ban__entrada--${lado}`, { 'mr-ban__entrada--resaltada': resaltadas.has(e.route_id) }]" :data-route="e.route_id">
+                    <div class="mr-ban__cable" :class="[`mr-ban__cable--${estados.get(e.route_id).tipo}`, { 'mr-ban__cable--abierto': e.abierto }]" :style="estados.get(e.route_id).color ? { borderLeftColor: estados.get(e.route_id).color } : null" :data-ancla="e.route_id" data-suelta :data-route="e.route_id">
                         <span v-if="puedeJalar('cable', e)" class="mr-ban__punta mr-ban__punta--cable" title="Jalar: lleva el cable completo" @pointerdown.stop.prevent="jalar($event, { route_id: e.route_id, buffer: null, n: null }, GRIS)"></span>
                         <button type="button" class="mr-ban__tarjeta" :aria-expanded="e.abierto" :title="distancia(e.cable)" @click="emit('update:abiertas', alternarCable(abiertas, e.route_id))">
                             <span class="mr-ban__entradaNum">Entrada {{ e.input }}</span>
+                            <span class="mr-ban__estado">{{ estados.get(e.route_id).subtitulo }}</span>
                             <span class="mr-ban__nombre" :title="e.nombre">{{ e.nombre }}</span>
                             <span class="mr-ban__sub">{{ e.total }} hilos</span>
                             <span class="mr-ban__dist" aria-label="Distancias del cable">
@@ -95,8 +107,8 @@
                         <ir-otro-extremo v-if="irOtroExtremo" :destinos="destinosDeEntrada(extremos, e.route_id)" @ir="(d, ancla) => irA(e, d, ancla)" />
                         <div v-if="hasEdit" class="mr-ban__acciones mr-ban__colocar">
                             <span class="mr-ban__asa" draggable="true" title="Arrastrar para cambiar de lugar o de lado" @dragstart="tomarEntrada($event, e.route_id)" @dragend="arrastrada = null"><q-icon name="drag_indicator" size="16px" /></span>
-                            <q-btn flat round dense size="7px" color="primary" icon="arrow_upward" :aria-label="`Subir la entrada ${e.input}`" :disable="guardando || i === 0" @click="colocar(paso(cols, e.route_id, -1))"><q-tooltip>Subir</q-tooltip></q-btn>
-                            <q-btn flat round dense size="7px" color="primary" icon="arrow_downward" :aria-label="`Bajar la entrada ${e.input}`" :disable="guardando || i === vista[lado].length - 1" @click="colocar(paso(cols, e.route_id, 1))"><q-tooltip>Bajar</q-tooltip></q-btn>
+                            <q-btn flat round dense size="7px" color="primary" icon="arrow_upward" :aria-label="`Subir la entrada ${e.input}`" :disable="guardando || posicion(lado, e) === 0" @click="colocar(paso(cols, e.route_id, -1))"><q-tooltip>Subir</q-tooltip></q-btn>
+                            <q-btn flat round dense size="7px" color="primary" icon="arrow_downward" :aria-label="`Bajar la entrada ${e.input}`" :disable="guardando || posicion(lado, e) === vista[lado].length - 1" @click="colocar(paso(cols, e.route_id, 1))"><q-tooltip>Bajar</q-tooltip></q-btn>
                             <q-btn flat round dense size="7px" color="primary" :icon="lado === 'izq' ? 'arrow_forward' : 'arrow_back'" :aria-label="`Mover la entrada ${e.input} al lado ${NOMBRE_LADO[OTRO_LADO[lado]]}`" :disable="guardando" @click="colocar(mover(cols, e.route_id, OTRO_LADO[lado]))"><q-tooltip>Mover al lado {{ NOMBRE_LADO[OTRO_LADO[lado]] }}</q-tooltip></q-btn>
                         </div>
                         <div class="mr-ban__acciones mr-ban__acciones--cable">
@@ -122,6 +134,25 @@
                         @elegir-buffer="(clave) => emit('update:abiertas', elegirBuffer(abiertas, e.route_id, clave))"
                         @punto="(p) => jalar(p.evento, { route_id: e.route_id, buffer: p.clave, n: p.n }, p.color)"
                     >
+                        <!-- #3299/#3300: última potencia del hilo (abre su historial), «registrar» y captura del buffer; solo en la caja de empalme. -->
+                        <template v-if="potenciaHilos && hasEdit && puedeRegistrar && elegido(e)" #fin-titulo-hilos>
+                            <button type="button" class="mr-ban__registrar mr-ban__registrar--buffer" @pointerdown.stop @click.stop="registrarBuffer(e)">Registrar potencia del buffer</button>
+                        </template>
+                        <template v-if="potenciaHilos" #dato-hilo="{ hilo }">
+                            <!-- #3337: medida en este extremo, o estimada desde el otro lado de la fusión. -->
+                            <template v-if="lecturas">
+                                <button v-if="extremoDe(e, hilo)?.propia" type="button" class="mr-ban__potencia" :title="tooltipPropia(extremoDe(e, hilo).propia, extremoDe(e, hilo).estimado)" @pointerdown.stop @click.stop="verHistorial(e, hilo)">{{ textoLectura(extremoDe(e, hilo).propia) }}</button>
+                                <button v-else-if="!extremoDe(e, hilo)" type="button" class="mr-ban__potencia mr-ban__potencia--sin" title="Ver historial" @pointerdown.stop @click.stop="verHistorial(e, hilo)">{{ textoLectura() }}</button>
+                                <button v-else-if="extremoDe(e, hilo).estimado.dbm === null" type="button" class="mr-ban__potencia mr-ban__potencia--sin mr-ban__potencia--falta" :title="SIN_ESTIMAR" @pointerdown.stop @click.stop="verHistorial(e, hilo)">{{ SIN_ESTIMAR }}</button>
+                                <button v-else type="button" class="mr-ban__potencia mr-ban__potencia--estimada" :title="tooltipEstimado(extremoDe(e, hilo).estimado)" @pointerdown.stop @click.stop="verHistorial(e, hilo)">
+                                    <span>≈ {{ formatoDbm(extremoDe(e, hilo).estimado.dbm) }}</span>
+                                    <small>Estimado · no medido</small>
+                                </button>
+                            </template>
+                        </template>
+                        <template v-if="potenciaHilos && hasEdit && puedeRegistrar" #fin-hilo="{ hilo }">
+                            <button type="button" class="mr-ban__registrar" @pointerdown.stop @click.stop="registrar(e, hilo)">registrar</button>
+                        </template>
                         <template #accion-buffer="{ buffer }">
                             <span class="mr-ban__acciones" @click.stop>
                                 <cut-fiber v-if="hasEdit" :ports="buffer.fibras" :layer="layer" :route="e.cable" size="6px" @update="(d) => emit('update', d)" />
@@ -136,6 +167,7 @@
                         </template>
                     </bandera-cable>
                 </div>
+                </template>
             </div>
             <!-- #2174: los splitters de la charola, al centro, entre las entradas de ambos lados. -->
             <div v-if="splitters.length" class="mr-ban__splitters">
@@ -176,9 +208,12 @@
         </div>
 
         <!-- #2423: franja de drops en la parte baja del lienzo (apagada por defecto). -->
-        <franja-drops :has-edit="hasEdit" :layer-id="layer?.id ?? null" :libres="libresTotal" :tipicas="completa?.perdida_splitter_db" :por-ligar="porLigar" @update="(d) => emit('update', d)" @desconectar="(salida) => acciones.desligar(salida)" />
+        <franja-drops :has-edit="hasEdit" :layer-id="layer?.id ?? null" :libres="libresTotal" :tipicas="completa?.perdida_splitter_db" :por-ligar="porLigar" @plegado="ajustarAlAbrir" @update="(d) => emit('update', d)" @desconectar="(salida) => acciones.desligar(salida)" />
         <!-- #2333: el mismo formulario (y guardado) de «Equipos y puertos». -->
         <form-splitter-component ref="formSplitter" sin-boton :object="porEditar" @updated="(d) => emit('update', d)" />
+        <dialogo-potencia-hilo v-if="potenciaHilos" :hilo="hiloPorMedir" :caja-id="layer?.id ?? null" :medidores="medidores" @cerrar="hiloPorMedir = null" @guardado="ponerLecturas" />
+        <dialogo-potencia-buffer v-if="potenciaHilos" :buffer="bufferPorMedir" :caja-id="layer?.id ?? null" :medidores="medidores" @cerrar="bufferPorMedir = null" @guardado="ponerLecturas" />
+        <dialogo-historial-potencia-hilo v-if="potenciaHilos" :hilo="hiloEnHistorial" :caja-id="layer?.id ?? null" @cerrar="hiloEnHistorial = null" />
         <!-- #2367: «Conectar varios hilos» (buffer completo o rango con desfase). -->
         <conectar-varios-hilos v-if="hasEdit" :show="variosAbierto" :layer="layer" @cerrar="variosAbierto = false" @update="(d) => emit('update', d)" @conectado="variosListo" />
         <acciones-fusion ref="acciones" :layer="layer" :modo="modo" destinos=".mr-ban [data-suelta]" @update="(d) => emit('update', d)" />
@@ -196,6 +231,10 @@ import AccionesFusion from "./AccionesFusion.vue";
 import ConectarVariosHilos from "./ConectarVariosHilos.vue";
 import LineasBanderas from "./LineasBanderas.vue";
 import BanderaCable from "../BanderaCable.vue";
+import DialogoPotenciaHilo from "./DialogoPotenciaHilo.vue";
+import DialogoPotenciaBuffer from "./DialogoPotenciaBuffer.vue";
+import DialogoHistorialPotenciaHilo from "./DialogoHistorialPotenciaHilo.vue";
+import { SIN_ESTIMAR, formatoDbm, potenciaPorExtremo, textoLectura, tooltipEstimado, tooltipPropia } from "../../helper/potenciaHilo";
 import MenuRoute from "../others/MenuRoute.vue";
 import SplitterBandera from "./SplitterBandera.vue";
 import FranjaDrops from "./FranjaDrops.vue";
@@ -212,6 +251,7 @@ import { leerListasDelUsuario } from "../../helper/rutasEncendidasMapa";
 import { UMBRALES_DB, alternarCable, banderas, claveCable, conLuz, elegirBuffer, estiloBuffersCerrados, lineas, pendientesDeCable } from "../../helper/banderasCaja";
 import { AYUDA_MODO, MODOS, empalmesComoConexiones, resumenCables } from "../../helper/fusionesCaja";
 import { capacidadEntradas, connections, devices, inputs, routes, isAvaiableConnection } from "../../../../../composables/useMapConnections";
+import { coloresDeLinea, columnaConLibres, entradasLibres, estadoEntrada, fusionesDeCharola, usoPorEntrada } from "../../helper/entradasFijas";
 import { OTRO_LADO, columnas, mover, paso, siguienteEntrada } from "../../helper/colocacionEntradas";
 import { guardarColocacionEntradas, saveDisposicion } from "../../helper/layers-request";
 import { message } from "../../../../../helpers/toastMsg";
@@ -229,6 +269,8 @@ const props = defineProps({
     charolaId: { type: Number, default: null },
     // #2665 — potencias de la caja (`potencia.clientes`), la misma lista con la que el encabezado calcula el peor cliente.
     potencias: { type: Array, default: () => [] },
+    // #3299 — potencia de llegada por hilo (solo la caja de empalme la pide).
+    potenciaHilos: Boolean,
 });
 const emit = defineEmits(["update", "update:abiertas"]);
 
@@ -278,11 +320,13 @@ watch(
     },
     { immediate: true }
 );
+// #3277 — las fusiones capturadas en otra charola no se dibujan en esta.
+const deEstaCharola = computed(() => fusionesDeCharola(todas.value, props.completa, props.charolaId));
 const trazos = computed(() =>
     estiloBuffersCerrados(
         conLuz(
             [
-                ...lineas(routes.value, todas.value, props.abiertas, umbrales.value),
+                ...lineas(routes.value, deEstaCharola.value, props.abiertas, umbrales.value).map((l) => ({ ...l, colores: coloresDeLinea(l.uniones, colorPorNumero) })),
                 ...lineasSplitter(splitters.value, routes.value, todas.value, props.abiertas, umbrales.value, potenciaDe),
             ],
             routes.value,
@@ -304,6 +348,16 @@ const leyenda = computed(() => [
 const NOMBRE_LADO = { izq: "izquierdo", der: "derecho" };
 const cols = computed(() => columnas(routes.value));
 const nueva = computed(() => siguienteEntrada(routes.value, inputs.value));
+// ── #3277 — entradas fijas 1..N, iguales en todas las charolas ──
+const libres = computed(() => entradasLibres(routes.value, inputs.value));
+const filas = computed(() => Object.fromEntries(LADOS.map((lado) => [lado, columnaConLibres(vista.value[lado], libres.value, lado)])));
+const posicion = (lado, e) => cols.value[lado].indexOf(e.route_id);
+const hayDibujo = computed(() => routes.value.length > 0 || splitters.value.length > 0 || libres.value.length > 0);
+const estados = computed(() => {
+    const uso = usoPorEntrada(routes.value, todas.value, devices.value, props.completa);
+    const charolas = devices.value.filter((d) => d.type === "charole").map((d) => d.id);
+    return new Map(routes.value.map((r) => [r.route_id, estadoEntrada(uso.get(r.route_id), props.charolaId, charolas, colorPorNumero)]));
+});
 const excedida = computed(() => !!capacidadEntradas.value && routes.value.length > capacidadEntradas.value);
 const guardando = ref(false);
 const arrastrada = ref(null);
@@ -402,34 +456,51 @@ const puedeJalar = (nivel, e, b = null, h = null) => {
 // ── #2456 — zoom del lienzo (clave MAPARED_CAJA_ZOOM; viaja en la lectura `completa`). Misma pieza en las dos cajas. ──
 const zoomActivo = computed(() => !!props.completa?.caja_zoom);
 const vistaZoom = ref(null);
-const altoVista = ref(480);
+// #3148 — la caja mide al menos lo visible del diálogo: así la franja queda pegada abajo y el dibujo toma el resto.
+const raiz = ref(null);
+const altoCaja = ref(0);
 // Fondo = donde no hay tarjeta, bandera, hilo, fusión, latiguillo ni drop: ahí arrastrar mueve el dibujo.
 const esFondoZoom = (t) => t === vistaZoom.value || t === lienzo.value || !!t?.matches?.(".mr-ban__columna, .mr-ban__entrada, .mr-ban__splitters");
 // Una lista con scroll propio (hilos de una bandera) conserva su rueda.
 const noRuedaZoom = (t) => !!t?.closest?.(".mr-band__lista, textarea, select");
 const zl = useZoomLienzo({ vista: vistaZoom, lienzo, esFondo: esFondoZoom, noRueda: noRuedaZoom });
-const medirVista = () => {
-    if (!vistaZoom.value) return;
-    const top = Math.max(0, vistaZoom.value.getBoundingClientRect().top);
-    altoVista.value = Math.max(320, Math.round(window.innerHeight - top - 16));
+const medirCaja = () => {
+    const marco = raiz.value?.closest(".scroll");
+    if (!marco?.clientHeight) return;
+    const arriba = raiz.value.getBoundingClientRect().top - marco.getBoundingClientRect().top + marco.scrollTop;
+    const pie = raiz.value.closest(".q-layout")?.querySelector(".q-footer")?.offsetHeight ?? 0;
+    altoCaja.value = Math.max(0, Math.floor(marco.clientHeight - arriba - pie));
 };
 // Al abrir la caja (o cambiar de charola / de caja) vuelve a «Ajustar a pantalla»; el zoom no se guarda.
 let pedidoAjuste = 0;
 const ajustarAlAbrir = async () => {
     const n = ++pedidoAjuste;
     zl.reiniciar();
+    await nextTick();
+    medirCaja();
     if (!zoomActivo.value) return;
     await nextTick();
-    medirVista();
     for (let i = 0; i < 30 && n === pedidoAjuste; i++) {
         await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 60)));
         if (zl.ajustar()) return;
     }
 };
 watch(() => [zoomActivo.value, props.layer?.id, props.charolaId, routes.value.length > 0 || splitters.value.length > 0], ajustarAlAbrir, { immediate: true });
-const alRedimensionar = () => zoomActivo.value && medirVista();
-onMounted(() => window.addEventListener("resize", alRedimensionar));
-onBeforeUnmount(() => window.removeEventListener("resize", alRedimensionar));
+const alRedimensionar = () => medirCaja();
+// El diálogo termina de tomar su tamaño después de montar: se observa el marco, no solo la ventana.
+let observaMarco = null;
+onMounted(() => {
+    window.addEventListener("resize", alRedimensionar);
+    const marco = raiz.value?.closest(".scroll");
+    if (marco && window.ResizeObserver) {
+        observaMarco = new ResizeObserver(alRedimensionar);
+        observaMarco.observe(marco);
+    }
+});
+onBeforeUnmount(() => {
+    window.removeEventListener("resize", alRedimensionar);
+    observaMarco?.disconnect();
+});
 
 // ── #2455 — «Ir al otro extremo» (clave MAPARED_CAJA_IR_OTRO_EXTREMO; viaja en la lectura `completa`) ──
 const rutaCajas = inject("rutaCajas", null);
@@ -496,6 +567,42 @@ const detalle = (h) => {
 const corto = (h) => (h.estado === "fusionado" ? `→ ${h.con.replace("buffer ", "").replace("hilo ", "h")}` : detalle(h));
 /** Un hilo unido a un splitter dice a cuál y a qué puerto. */
 const conSplitter = (e, h) => (h.estado === "equipo" ? aSplitter.value.get(`${e.route_id}:${h.fibra.id}`) : null);
+
+// ── #3299 · Potencia por hilo: una sola petición por caja ────────────────────
+const lecturas = ref(null); // null = sin cargar: no se pinta «sin medir» de algo que no se sabe.
+const medidores = ref([]);
+const puedeRegistrar = ref(false);
+const hiloPorMedir = ref(null);
+const bufferPorMedir = ref(null);
+const hiloEnHistorial = ref(null);
+const ponerLecturas = (filas) => (lecturas.value = filas ?? []);
+const porExtremo = computed(() => potenciaPorExtremo(routes.value, todas.value, lecturas.value));
+const extremoDe = (e, h) => porExtremo.value.get(`${e.route_id}:${h.fibra.id}`);
+watch(
+    () => (props.potenciaHilos ? props.layer?.id : null),
+    async (caja) => {
+        lecturas.value = null;
+        puedeRegistrar.value = false;
+        hiloPorMedir.value = null;
+        bufferPorMedir.value = null;
+        hiloEnHistorial.value = null;
+        if (!caja) return;
+        try {
+            const { data } = await axios.get(`/mapa-red/api/layers/${caja}/potencia-hilos`);
+            if (caja !== props.layer?.id) return;
+            ponerLecturas(data.lecturas);
+            medidores.value = data.medidores ?? [];
+            puedeRegistrar.value = !!data.puede_registrar;
+        } catch {
+            message("No se pudo leer la potencia de los hilos.", "error");
+        }
+    },
+    { immediate: true }
+);
+const tituloBuffer = (e) => `E${e.input} · buffer ${elegido(e)?.nombre}`;
+const registrar = (e, h) => (hiloPorMedir.value = { entrada_id: e.route_id, fiber_id: h.fibra.id, titulo: `${tituloBuffer(e)} · hilo ${h.n}` });
+const verHistorial = (e, h) => (hiloEnHistorial.value = { fiber_id: h.fibra.id, titulo: `${tituloBuffer(e)} · hilo ${h.n}` });
+const registrarBuffer = (e) => (bufferPorMedir.value = { entrada_id: e.route_id, titulo: tituloBuffer(e), hilos: filasHilo(e).map((h) => ({ fiber_id: h.fibra.id, n: h.n, color: h.color })) });
 
 // ── Filas de la bandera del cable ────────────────────────────────────────────
 const elegido = (e) => e.buffers.find((b) => b.hilos) ?? null;
@@ -597,8 +704,11 @@ const distancia = (c) => `Distancia total: ${c.distance ?? "—"} m · calculada
 
 <style>
 .mr-ban { --ban-bg: #fff; --ban-fg: #1e1e1e; --ban-sub: #5f6368; --ban-borde: #0000002b; --ban-tarjeta: #eceff1; --ban-azul: var(--mn-principal, #1e88e5); --ban-fusion: #1e88e533;
-    min-height: 100%; padding: 0 12px 70px; background: var(--ban-bg); color: var(--ban-fg); }
+    display: flex; flex-direction: column; padding: 0 12px; background: var(--ban-bg); color: var(--ban-fg); }
 [data-layout-mode="dark"] .mr-ban { --ban-bg: var(--bg-surface); --ban-fg: var(--text-primary); --ban-sub: var(--text-secondary); --ban-borde: var(--border-default); --ban-tarjeta: var(--bg-hover); --ban-fusion: #1e88e55c; }
+/* #3148 — el dibujo toma todo el alto que deja la franja de drops. */
+.mr-ban > .mr-zoom-vista { flex: 1 0 auto; }
+.mr-ban > .mr-zoom-vista--activa { flex: 1 1 0; min-height: 240px; }
 .mr-ban__barra { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--ban-borde); }
 .mr-ban__sub { color: var(--ban-sub); font-size: 12px; }
 .mr-ban__distDato--raqueta b { color: #1E88E5; font-weight: 700; }
@@ -640,6 +750,16 @@ const distancia = (c) => `Distancia total: ${c.distance ?? "—"} m · calculada
 .mr-ban__columna--destino { outline: 1px dashed var(--ban-azul); outline-offset: 2px; min-height: 120px; align-self: stretch; }
 .mr-ban__aviso { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 6px; background: #ffb30033; border: 1px solid #ffb300; font-size: 12px; }
 .mr-ban__cable { position: relative; flex: 0 1 220px; min-width: 0; background: var(--ban-tarjeta); border: 1px solid var(--ban-borde); border-radius: 8px; }
+/* #3277 — estados de la entrada: en esta charola (color), en otra (gris) y libre (azul punteado). */
+.mr-ban__cable--aqui { border-left-width: 4px; }
+.mr-ban__cable--otra { border-left-width: 4px; border-left-color: #9e9e9e; }
+.mr-ban__cable--otra .mr-ban__entradaNum, .mr-ban__cable--otra .mr-ban__estado, .mr-ban__cable--otra .mr-ban__nombre { color: var(--ban-sub); }
+.mr-ban__estado { font-size: 11px; color: var(--ban-fg); }
+.mr-ban__libre { display: flex; min-width: 0; }
+.mr-ban__libre--der { justify-content: flex-end; }
+.mr-ban__libreCaja { width: 160px; max-width: 100%; border: 2px dashed #1e88e5; border-radius: 8px; padding: 4px 8px; text-align: left; }
+.mr-ban__libreCaja .q-btn__content { flex-direction: column; align-items: flex-start; }
+.mr-ban__libreCaja--fija { display: flex; flex-direction: column; }
 .mr-ban__cable--abierto { border-color: var(--ban-azul); box-shadow: 0 0 0 1px var(--ban-azul); }
 .mr-ban__tarjeta { display: flex; flex-direction: column; width: 100%; min-width: 0; padding: 6px 10px 2px; border: 0; background: none; color: inherit; text-align: left; cursor: pointer; }
 .mr-ban__entradaNum { font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--ban-azul); }
@@ -696,6 +816,17 @@ const distancia = (c) => `Distancia total: ${c.distance ?? "—"} m · calculada
 .mr-ban .mr-ban__bandera { flex: 0 1 auto; width: max-content; max-width: 460px; }
 .mr-ban .mr-band__cab { padding: 3px 6px 3px 8px; }
 .mr-ban .mr-band__nombre { font-size: 12px; }
+/* #3299 — potencia por hilo: la bandera se ensancha para que quepan el dato y el enlace. */
+.mr-ban--potencia .mr-ban__bandera { max-width: 600px; }
+.mr-ban__potencia { flex: none; border: 0; background: none; padding: 0; color: inherit; font-size: 11px; white-space: nowrap; cursor: pointer; }
+.mr-ban__potencia:hover { text-decoration: underline; }
+.mr-ban__potencia--sin { color: var(--band-sub); }
+.mr-ban__potencia--estimada { display: flex; flex-direction: column; border: 1px dashed #1e88e5; border-radius: 3px; padding: 0 3px; color: #1e88e5; font-size: 10px; line-height: 10px; text-align: left; }
+.mr-ban__potencia--estimada small { font-size: 8px; line-height: 9px; }
+.mr-ban__potencia--falta { max-width: 96px; white-space: normal; font-size: 8px; line-height: 9px; text-align: left; }
+.mr-ban__registrar { flex: none; border: 0; background: none; padding: 0 2px; color: #1e88e5; font-size: 11px; cursor: pointer; }
+.mr-ban__registrar:hover { text-decoration: underline; }
+.mr-ban__registrar--buffer { display: block; padding: 2px 0 0; font-weight: 400; }
 .mr-ban .mr-band__col--datos { width: max-content; min-width: 64px; max-width: 104px; padding: 4px 6px; gap: 4px; font-size: 11px; line-height: 1.3; }
 .mr-ban .mr-band__col--buffers { flex: 0 0 auto; width: max-content; }
 .mr-ban .mr-band__col--hilos { flex: 0 1 auto; width: max-content; max-width: 230px; }

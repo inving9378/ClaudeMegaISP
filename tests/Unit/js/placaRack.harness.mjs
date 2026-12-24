@@ -217,14 +217,15 @@ const salida = {
             izqPrimero: mIzq.principales[0].columna,
         };
     })(),
-    // #2079: 18 puertos en una fila donde solo caben 11 y medio: ninguno queda partido.
+    // #2079: 18 puertos en una fila donde no caben todos: ninguno queda partido. #3067: con los puertos pegados (GAP_ACTIVO)
+    // los 18 ya caben en 490 px, así que el caso usa 400 px; el hueco es el que devuelve la disposición.
     columnasEnteras: (() => {
         const ps = Array.from({ length: 18 }, (_, i) => ({ id: i + 1, name: String(i + 1).padStart(2, "0"), type: "in" }));
         const motor = h.puertosConDisposicion("switch", ps, { disposicion: { filas: 1, origen: "izq" } });
-        const ancho = 490;
+        const ancho = 400;
         const d = h.disposicionPuertos({ tipo: "switch", principales: 18, ancho, alto: zona(1), motor });
         const caso = (anclaDer, w = ancho) => h.columnasEnteras({ bahias: d.bahias, anchoRotulo: d.anchoRotulo, ancho: w, anclaDer });
-        return { ancho, anchoPuerto: d.anchoPuerto, gap: h.GAP, padX: h.PAD_X, franja: h.AVISO_FUERA, izq: caso(false), der: caso(true), holgado: caso(false, 1200), sinAncho: caso(false, 0) };
+        return { ancho, anchoPuerto: d.anchoPuerto, gap: d.gap ?? h.GAP, padX: h.PAD_X, franja: h.AVISO_FUERA, izq: caso(false), der: caso(true), holgado: caso(false, 1200), sinAncho: caso(false, 0) };
     })(),
     // #1663: router/switch con el motor único: 24 de cobre + 4 SFP+ con origen derecha, y una consola.
     motor: (() => {

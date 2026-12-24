@@ -6,6 +6,7 @@
       <template v-else>
         Cola: <b>{{ cola.tomables }}</b> tomables · <b>{{ cola.bloqueados }}</b> bloqueados · <b>{{ cola.en_curso }}</b> en curso
         <span v-if="ritmo && ritmo.motivo !== 'normal'" class="tcr-ritmo">· ritmo {{ ritmo.max }}/6</span>
+        <span v-if="ritmo && ritmo.en_tope" class="tcr-ritmo tcr-tope">· ⚠ cuota semanal al {{ ritmo.semana }} % (tope {{ ritmo.umbral_base || ritmo.umbral }} %)<template v-if="ritmo.tope_temporal"> · temporal {{ ritmo.tope_temporal.valor }} %</template></span>
       </template>
     </button>
 
@@ -74,6 +75,7 @@ export default {
     const clase = computed(() => {
       if (!cola.value) return "tcr-gris";
       if (ritmo.value && ritmo.value.motivo === "cuota_alta") return "tcr-rojo";
+      if (ritmo.value && ritmo.value.en_tope) return "tcr-ambar"; // #3077: llegó al tope de 80 (aviso; el freno es aparte)
       if (cola.value.tomables === 0 && cola.value.bloqueados > 0) return "tcr-ambar";
       return "tcr-verde";
     });
@@ -102,6 +104,7 @@ export default {
     display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; cursor: pointer;
     font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 999px; border: 1px solid;
 }
+.tcr-tope { font-weight: 700; }
 .tcr-ritmo { font-weight: 400; margin-left: 4px; }
 .tcr-verde { color: #166534; background: #f0fdf4; border-color: #bbf7d0; }
 .tcr-ambar { color: #92400e; background: #fffbeb; border-color: #fde68a; }

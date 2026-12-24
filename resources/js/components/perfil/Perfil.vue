@@ -71,6 +71,15 @@
                                 >INFORMACIÓN</a
                             >
                         </li>
+                        <li class="nav-item">
+                            <a
+                                class="nav-link px-3"
+                                data-bs-toggle="tab"
+                                href="#supervision"
+                                role="tab"
+                                >SUPERVISIÓN</a
+                            >
+                        </li>
                     </ul>
                 </div>
                 <div class="card-body">
@@ -389,6 +398,9 @@
                             <!-- end card -->
                         </div>
                         <!-- end tab pane -->
+                        <div class="tab-pane" id="supervision" role="tabpanel">
+                            <perfil-supervision :id="id" :es-propio="esPropio" />
+                        </div>
                     </div>
                 </div>
                 <!-- end card body -->
@@ -402,10 +414,13 @@
 <script>
 import { onMounted, ref } from "vue";
 import { requestPerfilJson } from "./helper/request";
+import PerfilSupervision from "./PerfilSupervision.vue";
 
 export default {
     name: "Perfil",
+    components: { PerfilSupervision },
     props: {
+        esPropio: { type: Boolean, default: false },
         id: {
             type: String,
             default: null,

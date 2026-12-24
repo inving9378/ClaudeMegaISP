@@ -2,9 +2,10 @@
     <q-btn
         flat
         no-caps
-        :label="object ? 'Editar' : label || 'Agregar troncal'"
+        :label="sinEtiqueta ? undefined : object ? 'Editar' : label || 'Agregar troncal'"
         color="primary"
     >
+        <slot />
         <q-menu
             v-model="menu"
             @before-show="lado = ladoDeCable({ current_input: currentInput })"
@@ -123,6 +124,8 @@ const props = defineProps({
     },
     flat: Boolean,
     label: String,
+    // #3277 — la tarjeta de «entrada libre» pone su propio contenido por el slot.
+    sinEtiqueta: Boolean,
     // #2177 — al agregar, preguntar en qué lado de la caja va el cable.
     elegirLado: Boolean,
     selectedRoutes: {

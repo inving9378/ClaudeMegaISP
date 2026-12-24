@@ -35,6 +35,9 @@ class RutaLuzService
 {
     public const AVISO = 'Calculada desde la topología guardada; no es estado en vivo de la OLT.';
 
+    /** #3209 — tope de la CTE: sin él, una consulta abandonada sigue corriendo y ocupa un proceso web. */
+    private const CTE_MAX_MS = 8000;
+
     private array $puertos = [];
     private array $dispositivos = [];
     private array $fibras = [];
@@ -51,6 +54,8 @@ class RutaLuzService
     private ?int $observada = null;  // #2176 — caja de la que se anotan los pasos de luz
     private bool $seguirSinCorte = false; // #2685 — ruta encendida: seguir fusiones en cajas sin corte registrado
     private array $pasos = [];
+    private bool $sinRepetidas = false; // #3276 — el mismo número capturado dos veces es una sola entrada
+    private bool $conservar = false; // #3178 — haciaCaja reutiliza lo precargado al subir cuando baja desde cada PON
 
     /** #2047 — copia que además sigue las conexiones del lienzo nuevo (asignaciones hilo → puerto). */
     public function conLienzo(): self
@@ -75,6 +80,21 @@ class RutaLuzService
         return $c;
     }
 
+    private bool $porNivel = false; // #3351
+
+    /**
+     * #3351 — copia que lee solo por nivel, sin la precarga del componente conectado (#2946). Ese componente puede
+     * ser casi toda la red (miles de puertos) para un árbol de pocas decenas de nodos: misma respuesta, ~10 veces
+     * más rápido, a cambio de consultas que crecen con la profundidad. Para pedir UN árbol suelto.
+     */
+    public function sinPrecargaCompleta(): self
+    {
+        $c = clone $this;
+        $c->porNivel = true;
+
+        return $c;
+    }
+
     private function reiniciar(): void
     {
         $this->puertos = $this->dispositivos = $this->fibras = $this->capas = $this->porDispositivo = [];
@@ -87,11 +107,14 @@ class RutaLuzService
     /** Árbol hacia abajo desde un puerto PON de OLT. */
     public function desdePuertoPon(int $puertoId, int $maxNodos = 20000): array
     {
-        $this->reiniciar();
+        if (! $this->conservar) {
+            $this->reiniciar();
+        }
+        $this->pasos = [];
         $r = ['puerto_id' => $puertoId, 'origen' => null, 'nodos' => [], 'total_clientes' => 0, 'truncado' => false, 'motivo' => null, 'sin_dato' => 0, 'aviso' => self::AVISO];
 
-        $ini = DB::table('mapared_devices_ports')->find($puertoId);
-        $dev = $ini ? DB::table('mapared_devices')->find($ini->device_id) : null;
+        $ini = $this->puertos[$puertoId] ?? DB::table('mapared_devices_ports')->find($puertoId);
+        $dev = $ini ? ($this->dispositivos[$ini->device_id] ?? DB::table('mapared_devices')->find($ini->device_id)) : null;
         if (! $ini || ! $dev || $dev->type !== 'olt' || $ini->type !== 'out') {
             $r['motivo'] = 'El puerto no existe o no es un puerto PON (salida) de una OLT.';
 
@@ -110,6 +133,7 @@ class RutaLuzService
         $cola = [['P', $puertoId, 'inicio', 'n1', 0, null, null]];
         $n = 1;
         $procesados = 0;
+        $this->precargarComponente([['P', $puertoId]], $maxNodos);
 
         while ($cola !== []) {
             $nivel = $cola;
@@ -378,6 +402,7 @@ class RutaLuzService
             $r['motivo'] = 'Más de '.$maxPon.' puertos PON alimentan esta caja; se muestran los primeros.';
             $pons = array_slice($pons, 0, $maxPon);
         }
+        $this->conservar = true; // misma petición: puertos, equipos, hilos y uniones ya leídos no se vuelven a consultar
         foreach ($pons as $pid) {
             $arbol = $this->desdePuertoPon($pid, $maxNodos);
             $porId = array_column($arbol['nodos'], null, 'id');
@@ -394,6 +419,70 @@ class RutaLuzService
                 'origen' => $arbol['origen'],
                 'camino' => array_values(array_filter($arbol['nodos'], fn ($nd) => isset($camino[$nd['id']]))),
             ];
+        }
+        $this->conservar = false;
+
+        return $r;
+    }
+
+    /**
+     * #3276 — por qué cable y entrada LLEGA la luz del site a cada caja, según el mismo árbol del trazo: se baja una
+     * sola vez desde cada PON y en cada caja cuenta el último tramo antes de su primer nodo. No adivina: si llegan
+     * cables o entradas distintas o no se sabe cuál de las dos entradas del cable es, la caja trae `motivo`.
+     * Una caja que no aparece no tiene luz trazable. Solo lectura.
+     *
+     * @return array<int,array{cable_id:?int, entrada:?int, motivo:?string}> por caja
+     */
+    public function llegadasPorCaja(int $maxNodos = 20000): array
+    {
+        $this->reiniciar();
+        $pons = DB::table('mapared_devices_ports as p')->join('mapared_devices as d', 'd.id', '=', 'p.device_id')
+            ->where('d.type', 'olt')->where('p.type', 'out')->orderBy('p.id')->pluck('p.id');
+        $llegadas = $dudas = [];
+        $this->conservar = $this->sinRepetidas = true;
+        try {
+            foreach ($pons as $pon) {
+                $arbol = $this->desdePuertoPon((int) $pon, $maxNodos);
+                $porId = array_column($arbol['nodos'], null, 'id');
+                $vistas = [];
+                foreach ($arbol['nodos'] as $nd) {
+                    $caja = $nd['caja_id'];
+                    if ($caja === null || isset($vistas[$caja])) {
+                        continue;
+                    }
+                    if ($arbol['truncado']) {
+                        $dudas[$caja] = 'traza truncada';
+                    }
+                    for ($x = $nd['padre']; $x !== null && $porId[$x]['tipo'] !== 'tramo'; $x = $porId[$x]['padre']) {
+                    }
+                    if ($x === null) {
+                        continue;
+                    }
+                    $vistas[$caja] = true; // solo el primer nodo de la caja: el más cercano a la OLT en este árbol
+                    $t = $porId[$x];
+                    $cable = (int) $t['cable_id'];
+                    $es = $this->entradasDe[$cable][$caja] ?? [];
+                    if (count($es) > 1) { // el cable pasa: la entrada es la del segmento que venía recorriendo la luz
+                        $es = array_values(array_filter($es, fn ($e) => $this->extremo((int) $t['fibra_id'], $caja, $e)['seg'] === ($t['segmento'] ?? -1)));
+                    }
+                    if (count($es) !== 1) {
+                        $dudas[$caja] = 'no se sabe por cuál entrada del cable llega la luz';
+
+                        continue;
+                    }
+                    $llegadas[$caja][$cable.':'.$es[0]] = ['cable_id' => $cable, 'entrada' => $es[0], 'motivo' => null];
+                }
+            }
+        } finally {
+            $this->conservar = $this->sinRepetidas = false;
+        }
+
+        $r = [];
+        foreach ($llegadas as $caja => $l) {
+            $r[$caja] = count($l) === 1 ? array_values($l)[0] : ['cable_id' => null, 'entrada' => null, 'motivo' => 'la luz llega por entradas distintas'];
+        }
+        foreach ($dudas as $caja => $motivo) {
+            $r[$caja] = ['cable_id' => null, 'entrada' => null, 'motivo' => $motivo];
         }
 
         return $r;
@@ -451,10 +540,12 @@ class RutaLuzService
         $F = MapaRedFiber::class;
         $pons = [];
         $procesados = 0;
+        $this->precargarComponente(array_map(fn ($e) => [$e[0], $e[1]], $cola), $maxNodos);
         while ($cola !== [] && $procesados < $maxNodos) {
             $nivel = $cola;
             $cola = [];
             $this->precargar(array_map(fn ($e) => [$e[0], $e[1]], $nivel));
+            $this->precargarVecinos($nivel);
             foreach ($nivel as [$t, $id, $modo, $llegada]) {
                 $procesados++;
                 $entrada = $segs = null;
@@ -522,6 +613,41 @@ class RutaLuzService
         sort($ids);
 
         return $ids;
+    }
+
+    /** #3178 — puertos y equipos del otro extremo de las uniones del nivel, en una consulta por tipo (antes una por unión). */
+    private function precargarVecinos(array $nivel): void
+    {
+        $P = MapaRedDevicePort::class;
+        $F = MapaRedFiber::class;
+        $ids = [];
+        foreach ($nivel as [$t, $id]) {
+            foreach ($this->unionesDe[$t][$id] ?? [] as $u) {
+                [$ot, $oid] = $this->otroLado($u, $t === 'P' ? $P : $F, $id);
+                if ($ot === $P && ! array_key_exists($oid, $this->puertos)) {
+                    $ids[$oid] = true;
+                }
+            }
+        }
+        if (! $ids) {
+            return;
+        }
+        $filas = DB::table('mapared_devices_ports')->whereIn('id', array_keys($ids))->get()->keyBy('id');
+        $devs = [];
+        foreach ($filas as $p) {
+            if (! array_key_exists($p->device_id, $this->dispositivos)) {
+                $devs[$p->device_id] = true;
+            }
+        }
+        if ($devs) {
+            foreach (DB::table('mapared_devices')->whereIn('id', array_keys($devs))->get() as $d) {
+                $this->dispositivos[$d->id] = $d;
+            }
+        }
+        // solo los encontrados: precargar() debe seguir viendo como pendientes los que no existen
+        foreach ($filas as $p) {
+            $this->puertos[$p->id] = $p;
+        }
     }
 
     private function encolarSubida(array &$cola, array &$visitados, string $t, int $id, string $modo, ?array $llegada = null): void
@@ -638,6 +764,49 @@ class RutaLuzService
         ], $extra);
     }
 
+    /**
+     * #2946 — Trae de una vez, con una CTE recursiva, el componente conectado desde la frontera inicial
+     * (uniones en ambos sentidos + hermanos de splitter/organizer) y lo pasa por precargar() en una sola
+     * pasada: las lecturas por nivel de la BFS encuentran todo en memoria y las consultas dejan de crecer
+     * con la profundidad. Solo agrega a las memorias; si falla o se pasa del tope, la BFS lee por nivel como antes.
+     */
+    private function precargarComponente(array $semillas, int $maxNodos): void
+    {
+        if (! $semillas || $this->porNivel) {
+            return;
+        }
+        try {
+            $ini = [];
+            $bind = [];
+            foreach ($semillas as [$t, $id]) {
+                $ini[] = 'SELECT ? AS t, ? AS id';
+                array_push($bind, $t, (int) $id);
+            }
+            $tope = max(1, $maxNodos);
+            $P = MapaRedDevicePort::class;
+            $F = MapaRedFiber::class;
+            $sql = 'WITH RECURSIVE comp (t, id) AS ('
+                .implode(' UNION ', $ini)
+                .' UNION SELECT IF(c.to_type = ?, \'P\', \'F\'), c.to_id FROM comp JOIN mapared_devices_ports_connections c'
+                .' ON c.from_id = comp.id AND c.from_type = IF(comp.t = \'P\', ?, ?) AND c.to_type IN (?, ?)'
+                .' UNION SELECT IF(c.from_type = ?, \'P\', \'F\'), c.from_id FROM comp JOIN mapared_devices_ports_connections c'
+                .' ON c.to_id = comp.id AND c.to_type = IF(comp.t = \'P\', ?, ?) AND c.from_type IN (?, ?)'
+                .' UNION SELECT \'P\', q.id FROM comp JOIN mapared_devices_ports p ON comp.t = \'P\' AND p.id = comp.id'
+                .' JOIN mapared_devices d ON d.id = p.device_id AND d.type IN (\'splitter\', \'organizer\')'
+                .' JOIN mapared_devices_ports q ON q.device_id = p.device_id'
+                .') SELECT /*+ MAX_EXECUTION_TIME('.self::CTE_MAX_MS.') */ t, id FROM comp LIMIT '.($tope + 1);
+            array_push($bind, $P, $P, $F, $P, $F, $P, $P, $F, $P, $F);
+            DB::statement('SET SESSION cte_max_recursion_depth = 100000');
+            $filas = DB::select($sql, $bind);
+            if (count($filas) > $tope) {
+                return;
+            }
+            $this->precargar(array_map(fn ($f) => [$f->t, (int) $f->id], $filas));
+        } catch (\Throwable $e) {
+            // sin CTE (motor sin soporte) o error: la BFS precarga por nivel como siempre
+        }
+    }
+
     /** Lecturas por nivel (whereIn) con memoria: puertos, dispositivos, hilos, uniones, hermanos y capas. */
     private function precargar(array $frontera): void
     {
@@ -675,6 +844,11 @@ class RutaLuzService
                 }
                 foreach (DB::table('mapared_layers_routes')->whereIn('route_id', $cables)->whereNotNull('input')->get(['route_id', 'layer_id', 'input']) as $e) {
                     $this->entradasDe[$e->route_id][$e->layer_id][] = (int) $e->input;
+                }
+                if ($this->sinRepetidas) {
+                    foreach ($cables as $c) {
+                        $this->entradasDe[$c] = array_map(fn ($es) => array_values(array_unique($es)), $this->entradasDe[$c]);
+                    }
                 }
             }
         }

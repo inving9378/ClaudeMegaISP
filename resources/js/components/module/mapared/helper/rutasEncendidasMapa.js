@@ -5,6 +5,7 @@ import { TOPE_RUTAS_FIJAS, AVISO_TOPE, refDeRuta, urlDeRuta, puertosDeRuta } fro
 import { clavesDeRuta, puntosDeRuta, clientesDeRuta, rutaFiltraClientes } from "./permitidoMapa";
 import { OPCIONES_ETIQUETA_CAJA, ajusteDentro } from "./etiquetasMapa";
 import { resumenRutas, contarRutas, leerApagadas, guardarApagadas, MENSAJES_RUTAS } from "./listaRutasPanel";
+import { cargarColoresTamano, tamanoDeCable, paralela, SEPARACION_PX } from "./colorTamano";
 
 export const PALETA_RUTAS = ["#f59e0b", "#06b6d4", "#a855f7", "#22c55e", "#ec4899", "#3b82f6", "#84cc16", "#14b8a6", "#f97316", "#8b5cf6", "#0ea5e9", "#d946ef"];
 // #2882 — lamparita (Material Icons, SVG en línea: sin emoji). Apagada: gris y tachada.
@@ -34,6 +35,22 @@ export const coloresDeTramo = (t, cf) => {
     const hilo = t.hilo?.color ? resolverColor(t.hilo.color) : null;
     if (!Number.isFinite(tubo) || tubo < 1 || !hilo) return { tipo: "sin_dato" };
     return { tipo: "dos", buffer: colorPorNumero(tubo).hex, hilo: hilo.hex };
+};
+
+/** Luminancia relativa (0 negro … 1 blanco) de un «#rrggbb». */
+export const luminancia = (hex) =>
+    [1, 3, 5]
+        .map((i) => parseInt(String(hex).slice(i, i + 2), 16) / 255)
+        .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+        .reduce((s, c, i) => s + c * [0.2126, 0.7152, 0.0722][i], 0);
+
+/**
+ * #3265 — color de las rayas animadas de un par {buffer, hilo}: el del buffer; si es igual al del hilo serían
+ * invisibles, así que van en blanco, u oscuras si el hilo es claro (blanco, amarillo, gris).
+ */
+export const colorDeRayas = ({ buffer, hilo }) => {
+    if (String(buffer).toLowerCase() !== String(hilo).toLowerCase()) return buffer;
+    return luminancia(hilo) > 0.45 ? "#212121" : "#ffffff";
 };
 
 /** «splitter-port-in-123» → «Splitter · puerto in #123». */
@@ -183,12 +200,13 @@ export function bloqueChipsEstado(catalogo, conteo, ocultos) {
 
 // #2186 — clientes sin ubicación de cada ruta (solo con permiso propio: la lista lleva nombres).
 
-// #3051 (E5/E6) — drops caja→cliente de una ruta: línea recta de cada caja ligada a cada cliente con ubicación, solo
-// con datos que la ruta ya trae (`cajas[].cliente_ids` + `clientes_mapa`). Sin consulta nueva. Son estimados (línea
-// recta, no el trazo real del drop). Por lotes: se dibuja hasta TOPE_DROPS y el resto se informa, no se pinta.
+// #3051 (E5/E6) — drops caja→cliente de una ruta: de cada caja ligada a cada cliente con ubicación, solo con datos que
+// la ruta ya trae (`cajas[].cliente_ids` + `clientes_mapa`). Sin consulta nueva. Son estimados (no el trazo real del
+// drop): por postes si el servidor armó el camino (`drops_ruta`, #3274) y, si no, línea recta. Por lotes: se dibuja hasta TOPE_DROPS y el resto se informa, no se pinta.
 export const TOPE_DROPS = 300;
 export function dropsDeRuta(datos, tope = TOPE_DROPS) {
     const pos = new Map((datos?.clientes_mapa ?? []).map((c) => [c.id, [c.lat, c.lng]]));
+    const porPostes = new Map((datos?.drops_ruta ?? []).map((d) => [`${d.caja}:${d.cliente}`, d.coords]));
     const out = [];
     let total = 0;
     for (const caja of datos?.cajas ?? []) {
@@ -198,7 +216,7 @@ export function dropsDeRuta(datos, tope = TOPE_DROPS) {
             const fin = pos.get(id);
             if (!fin) continue;
             total++;
-            if (out.length < tope) out.push({ caja: caja.id, cliente: id, coords: [origen, fin], estimado: true });
+            if (out.length < tope) out.push({ caja: caja.id, cliente: id, coords: porPostes.get(`${caja.id}:${id}`) ?? [origen, fin], estimado: true });
         }
     }
     return { drops: out, total, omitidos: total - out.length };
@@ -222,7 +240,7 @@ export function bloqueSinUbicacion(elementId, sin, abierta) {
     h += "</div>";
     if (n && abierta) {
         h += '<ul class="mapared-rutas-enc__lista">' +
-            sin.clientes.map((c) => `<li><b>${esc(c.numero)}</b> ${esc(c.nombre)}<small>${esc(c.caja)}</small></li>`).join("") + "</ul>";
+            sin.clientes.map((c) => `<li><b>${esc(c.numero)}</b> ${esc(c.nombre)}<small>${esc(c.caja)}${c.pon ? ` · ${esc(c.pon)}` : ""}</small></li>`).join("") + "</ul>";
     }
     return h;
 }
@@ -283,6 +301,8 @@ export function crearCapaRutasEncendidas(L, map, opciones) {
     let control = null;
     let cont = null;
     let renderer = null;
+    let tablaTamanos = null; // #3069: promesa de la tabla color-tamaño (una por montaje del mapa)
+    let coloresTamano = [];
     let mensaje = ""; // #2882: aviso breve bajo la lista tras cada acción
     const almacenLocal = () => { try { return window.localStorage; } catch (e) { return null; } };
     const usuarioId = () => document.querySelector('meta[name="user-id"]')?.content || null;
@@ -419,8 +439,9 @@ export function crearCapaRutasEncendidas(L, map, opciones) {
         rutas.forEach((r) => {
             (r.lineas ?? []).forEach((t) => {
                 const debe = tramoVisible(t.bounds, vista);
-                if (debe && !t.puesta) { t.linea.addTo(grupo); t.puesta = true; }
-                else if (!debe && t.puesta) { grupo.removeLayer(t.linea); t.puesta = false; }
+                if (debe) acomodarFija(t);
+                if (debe && !t.puesta) { t.linea.addTo(grupo); t.fija?.addTo(grupo); t.puesta = true; }
+                else if (!debe && t.puesta) { grupo.removeLayer(t.linea); if (t.fija) grupo.removeLayer(t.fija); t.puesta = false; }
             });
         });
     };
@@ -437,7 +458,7 @@ export function crearCapaRutasEncendidas(L, map, opciones) {
     };
 
     const quitarDibujo = (r) => {
-        (r.lineas ?? []).forEach((t) => { if (t.puesta) grupo.removeLayer(t.linea); });
+        (r.lineas ?? []).forEach((t) => { if (t.puesta) { grupo.removeLayer(t.linea); if (t.fija) grupo.removeLayer(t.fija); } });
         (r.marcas ?? []).forEach((m) => grupoCajas.removeLayer(m));
         r.lineas = []; r.marcas = [];
     };
@@ -456,8 +477,26 @@ export function crearCapaRutasEncendidas(L, map, opciones) {
             return L.layerGroup([borde, gris]);
         }
         const hilo = L.polyline(t.coords, { ...base, color: c.hilo, weight: 5.5, opacity: 1, lineCap: "butt", className: "ruta-encendida-hilo" });
-        const buffer = L.polyline(t.coords, { ...base, color: c.buffer, weight: 5.5, opacity: 1, lineCap: "butt", className: "ruta-encendida-buffer" });
+        const buffer = L.polyline(t.coords, { ...base, color: colorDeRayas(c), weight: 5.5, opacity: 1, lineCap: "butt", className: "ruta-encendida-buffer" });
         return L.layerGroup([borde, hilo, buffer]);
+    };
+
+    // #3069 — la paralela se calcula en píxeles, así que se rehace al cambiar el zoom (solo de lo visible).
+    const acomodarFija = (t) => {
+        if (!t.fija || t.zoomFija === map.getZoom()) return;
+        t.zoomFija = map.getZoom();
+        const coords = paralela(t.coords.map((c) => map.latLngToLayerPoint(c)), SEPARACION_PX).map((p) => map.layerPointToLatLng(L.point(p.x, p.y)));
+        t.fija.eachLayer((l) => l.setLatLngs(coords));
+    };
+    // Borde blanco (se ve el negro sobre satélite y modo oscuro), color del tamaño y una franja invisible más ancha
+    // que recibe el cursor y el toque para el letrero.
+    const fijaDeTramo = (t) => {
+        const tam = tamanoDeCable(t.numero_hilos, coloresTamano);
+        const borde = L.polyline(t.coords, { renderer, interactive: false, color: "#ffffff", weight: 5, opacity: 0.9, className: "ruta-fija-borde" });
+        const linea = L.polyline(t.coords, { renderer, interactive: false, color: tam.color, weight: 3, opacity: 1, className: "ruta-fija-tamano" });
+        const toque = L.polyline(t.coords, { renderer, interactive: true, color: tam.color, weight: 10, opacity: 0, className: "ruta-fija-toque" });
+        toque.bindTooltip(esc(tam.texto), { sticky: true, direction: "top" });
+        return { capa: L.layerGroup([borde, linea, toque]), tam };
     };
 
     const dibujar = (r) => {
@@ -472,10 +511,16 @@ export function crearCapaRutasEncendidas(L, map, opciones) {
             }
             renderer = L.svg({ padding: 0.4, ...(pane ? { pane: PANE_RUTAS } : {}) }).addTo(map);
         }
-        r.lineas = (d.tramos ?? []).filter((t) => (t.coords ?? []).length >= 2).map((t) => ({
-            linea: lineaDeTramo(r, t),
-            bounds: limitesDe(t.coords), puesta: false,
-        }));
+        const rotulados = new Set(); // #3069: un rótulo fijo por cada tamaño sin color, no uno por tramo
+        r.lineas = (d.tramos ?? []).filter((t) => (t.coords ?? []).length >= 2).map((t) => {
+            const fija = fijaDeTramo(t);
+            if (fija.tam.sinColor && !rotulados.has(fija.tam.texto)) {
+                rotulados.add(fija.tam.texto);
+                const rotulo = L.tooltip({ permanent: true, direction: "center", className: "mapared-tamano-sin-color" });
+                fija.capa.getLayers()[1].bindTooltip(rotulo.setContent(esc(fija.tam.texto.split(",")[0])));
+            }
+            return { linea: lineaDeTramo(r, t), fija: fija.capa, coords: t.coords, zoomFija: null, bounds: limitesDe(t.coords), puesta: false };
+        });
         r.marcas = [];
         const todos = (d.tramos ?? []).flatMap((t) => t.coords);
         (d.cajas ?? []).forEach((c) => {
@@ -505,7 +550,7 @@ export function crearCapaRutasEncendidas(L, map, opciones) {
                 m.addTo(grupoCajas); r.marcas.push(m);
             }
         });
-        // #3051 — drops caja→cliente con hormigas (estimados: línea recta punteada, borde blanco debajo).
+        // #3051 — drops caja→cliente con hormigas (estimados: punteada, borde blanco debajo).
         const dd = dropsDeRuta(d);
         dd.drops.forEach((x) => {
             const base = { renderer, interactive: false };
@@ -514,7 +559,7 @@ export function crearCapaRutasEncendidas(L, map, opciones) {
                 L.polyline(x.coords, { ...base, color: r.color, weight: 3, opacity: 1, lineCap: "butt", className: "ruta-encendida-drop" }),
             ]);
             g.addTo(grupoCajas); r.marcas.push(g);
-            todos.push(x.coords[1]);
+            todos.push(x.coords[x.coords.length - 1]);
         });
         // #2509 — cada corte es un icono chico (pin rojo con marca de corte, borde del color de su ruta), sin texto fijo:
         // el letrero sale al pasar el cursor o enfocarlo con Tab, y con clic / Enter / toque se queda abierto como popup.
@@ -568,7 +613,9 @@ export function crearCapaRutasEncendidas(L, map, opciones) {
     const cargarRuta = async (r, url, centrarAlTerminar) => {
         const id = r.id;
         try {
-            r.datos = (await axios.get(url)).data;
+            tablaTamanos ??= cargarColoresTamano(axios).then((t) => (coloresTamano = t));
+            const [resp] = await Promise.all([axios.get(url), tablaTamanos]);
+            r.datos = resp.data;
             r.etiqueta = etiquetaConDatos(id, r.datos);
         } catch (e) {
             r.error = true;

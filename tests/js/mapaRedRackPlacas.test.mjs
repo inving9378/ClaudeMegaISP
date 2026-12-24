@@ -2,19 +2,20 @@
 // rack vacío y lleno, sin desplazamiento horizontal y posiciones guardadas sin cambio. Helpers puros: no tocan BD.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CABECERA, MARCO_RACK, ANCHO_RACK_OBJETIVO, PUERTO_FISICO, altoU, columnasEnteras, disposicionPuertos, disposicionTarjetas } from "../../resources/js/components/module/mapared/helper/placaRack.js";
+import { CABECERA, MARCO_RACK, ANCHO_RACK_OBJETIVO, PUERTO_FISICO, PUERTO_PISO, lugarEnvuelto, altoU, columnasEnteras, disposicionPuertos, disposicionTarjetas } from "../../resources/js/components/module/mapared/helper/placaRack.js";
 import { capacidadDe, layoutEfectivo, validar, altoPorDefecto } from "../../resources/js/components/module/mapared/helper/disposicionRack.js";
+import { numeroEnPuerto, LETRA_MINIMA } from "../../resources/js/components/module/mapared/helper/numeroPuerto.js";
 
 const ANCHO = ANCHO_RACK_OBJETIVO - MARCO_RACK; // cuerpo del equipo en un rack de 640 px
 const altoCuerpo = (u) => u * altoU(ANCHO) - CABECERA;
 const placa = (n, filas, u) =>
     disposicionPuertos({ tipo: "switch", principales: n, ancho: ANCHO, alto: altoCuerpo(u), motor: { filas, columnas: Math.ceil(n / filas) } });
 
-test("1U de 24 puertos: 2 filas de 12, el puerto a tamaño físico (#2992) y no hay desplazamiento horizontal", () => {
+test("1U de 24 puertos: 2 filas de 12, el puerto en su piso o más (#3146) y no hay desplazamiento horizontal", () => {
     const d = placa(24, 2, 2);
     assert.deepEqual(d.bahias.map((b) => [b.n, b.cols, b.filas]), [[24, 12, 2]]);
-    assert.equal(d.anchoPuerto, PUERTO_FISICO.ancho);
-    assert.equal(d.altoPuerto, PUERTO_FISICO.alto);
+    assert.ok(d.anchoPuerto >= PUERTO_PISO.ancho);
+    assert.ok(d.altoPuerto >= PUERTO_PISO.alto);
     assert.equal(columnasEnteras({ bahias: d.bahias, anchoRotulo: d.anchoRotulo, ancho: ANCHO }), null, "caben todas las columnas");
 });
 
@@ -33,13 +34,42 @@ test("2 filas no caben en 1U con el puerto mínimo (avisa) y sí en 2U; el alto 
     assert.equal(altoPorDefecto("switch", {}), 1);
 });
 
-test("una sola fila de 24 en 640 px no cabe: avisa y solo muestra columnas enteras (sin puertos partidos)", () => {
-    const d = placa(24, 1, 1);
+test("piso de tamaño (#3146): 14 y 18 puertos en una fila de 1U miden 30x24 o más, sin aviso", () => {
+    assert.deepEqual(PUERTO_FISICO, { ancho: 30, alto: 24 });
+    for (const n of [14, 18]) {
+        const d = placa(n, 1, 1);
+        assert.ok(d.anchoPuerto >= 30 && d.altoPuerto >= 24, `${n}: ${d.anchoPuerto}x${d.altoPuerto}`);
+        assert.equal(d.gap, 2);
+        assert.equal(d.envuelta, null);
+        assert.equal(d.aviso, false);
+    }
+});
+
+test("19 y 22 puertos: en 2U saltan de renglón sin achicarse; en 1U se reparte el ancho sin ocultar puertos", () => {
+    for (const n of [19, 22]) {
+        const alto = placa(n, 1, 2);
+        assert.equal(alto.envuelta.k, 2);
+        assert.equal(alto.filas, 2);
+        assert.ok(alto.anchoPuerto >= 30 && alto.altoPuerto >= 24);
+        const lugares = Array.from({ length: n }, (_, i) => lugarEnvuelto(1, i + 1, alto.envuelta));
+        assert.equal(new Set(lugares.map((l) => `${l.fila},${l.columna}`)).size, n, "nadie se encima");
+        assert.ok(lugares.every((l) => l.fila <= 2 && l.columna <= alto.envuelta.cols));
+        const bajo = placa(n, 1, 1);
+        assert.equal(bajo.envuelta, null);
+        assert.equal(bajo.aviso, false);
+        assert.ok(bajo.anchoPuerto >= PUERTO_PISO.ancho && bajo.anchoPuerto < 30);
+        assert.equal(columnasEnteras({ bahias: bajo.bahias, anchoRotulo: bajo.anchoRotulo, ancho: ANCHO }), null);
+    }
+    assert.deepEqual(lugarEnvuelto(2, 7, null), { fila: 2, columna: 7 });
+});
+
+test("una sola fila de 26 en 640 px no cabe: avisa y solo muestra columnas enteras (sin puertos partidos)", () => {
+    const d = placa(26, 1, 1);
     assert.equal(d.aviso, true);
     const c = columnasEnteras({ bahias: d.bahias, anchoRotulo: d.anchoRotulo, ancho: ANCHO });
     assert.equal(c.length, 1);
     assert.equal(c[0].desde, 1);
-    assert.ok(c[0].hasta >= 1 && c[0].hasta < 24);
+    assert.ok(c[0].hasta >= 1 && c[0].hasta < 26);
 });
 
 test("OLT con dos tarjetas de 16: cada tarjeta en una fila de 16 con el mismo ancho de puerto, sin desplazamiento horizontal", () => {
@@ -86,4 +116,19 @@ test("posiciones guardadas sin cambio: las U guardadas se respetan y lo nuevo ca
     assert.deepEqual([l[1].rack_u, l[1].guardado], [5, true]);
     assert.deepEqual([l[2].rack_u, l[2].guardado], [1, true]);
     assert.deepEqual([l[3].rack_u, l[3].guardado], [2, false]);
+});
+
+test("#3147: con 14, 18 y 22 puertos el número mide 12 px o más y no se sale del puerto", () => {
+    for (const n of [14, 18, 22]) {
+        for (const [filas, u] of [[1, 1], [1, 2], [2, 2]]) {
+            const d = placa(n, filas, u);
+            const texto = String(n);
+            const r = numeroEnPuerto({ ancho: d.anchoPuerto, alto: d.altoPuerto, texto, lampara: false, piso: LETRA_MINIMA });
+            assert.ok(r.fuente >= 12, `${n}p ${filas} filas ${u}U: ${r.fuente}px`);
+            assert.ok(r.caja.w <= d.anchoPuerto && r.caja.h <= d.altoPuerto, `${n}p: se sale del puerto`);
+        }
+    }
+    // El puerto más chico permitido también respeta el piso.
+    const chico = numeroEnPuerto({ ancho: PUERTO_PISO.ancho, alto: PUERTO_PISO.alto, texto: "22", lampara: false, piso: LETRA_MINIMA });
+    assert.equal(chico.fuente, LETRA_MINIMA);
 });

@@ -14,12 +14,17 @@
                 </template>
                 <template v-else>
                     <path class="mr-lin__curva" :class="[`mr-lin__curva--${t.nivel}`, { 'mr-lin__curva--luz': t.luz && !t.mitades }]" :d="t.curva" />
+                    <!-- #3277: sin luz, cada mitad de la fusión con el color de su buffer. -->
+                    <g v-for="m in t.fusion || []" :key="`f-${m.lado}`" :data-fusion="m.lado">
+                        <path v-if="m.borde" class="mr-lin__par-borde" :class="`mr-lin__borde--${t.nivel}`" :d="m.d" />
+                        <path class="mr-lin__curva mr-lin__color-buffer" :class="`mr-lin__curva--${t.nivel}`" :style="{ stroke: m.color }" :d="m.d" />
+                    </g>
                     <!-- #2520: con luz, cada mitad de la curva con el color del hilo continuo y encima las rayas del buffer que
                          avanzan (como el mapa de afuera, #2366); borde fino si es blanco o negro. Sin dato: ámbar de siempre. -->
                     <g v-for="m in t.mitades || []" :key="m.lado" :data-mitad="m.lado" :data-buffer="m.buffer" :data-hilo="m.hilo">
                         <path v-if="m.borde" class="mr-lin__par-borde" :d="m.d" />
                         <path class="mr-lin__par-hilo" :style="{ stroke: m.hilo }" :d="m.d" />
-                        <path class="mr-cable__hormigas mr-lin__par-buffer" :style="{ stroke: m.buffer }" :d="m.d" />
+                        <path class="mr-cable__hormigas mr-lin__par-buffer" :style="{ stroke: m.rayas }" :d="m.d" />
                     </g>
                     <!-- #2176: las mismas hormigas del site (SvgConnections); el path se traza en el sentido de la luz. -->
                     <path v-if="t.luz && !t.mitades" class="mr-cable__hormigas" :d="t.curva" />
@@ -67,7 +72,8 @@
 // se miden en pantalla las anclas (`data-ancla`) del contenedor padre y se traza entre ellas.
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { colorPorNumero, resolverColor } from "../../../../../helpers/coloresFibra";
-import { hormigasDeLinea, mitadesDeCurva } from "../../helper/hormigasCaja";
+import { hormigasDeLinea, mitadesDeCurva, necesitaBorde } from "../../helper/hormigasCaja";
+import { colorDeRayas } from "../../helper/rutasEncendidasMapa";
 import { fondoDibujo, salidaDeSplitter, trazo } from "../../helper/curvaBanderas";
 import { HEX_POTENCIA } from "../../helper/splitterBanderas";
 import { anchoEtiqueta, cajaRombo, colocarEtiquetas, etiquetaEmpalme } from "../../helper/etiquetasEmpalme";
@@ -212,7 +218,9 @@ const medir = () => {
         // #2520 — colores del buffer y del hilo de cada lado (misma función que el mapa de afuera).
         const par = hormigasDeLinea(l, { colorPorNumero, resolverColor });
         const d = par && mitadesDeCurva([[x0, a.y], [c0, a.y], [c1, b.y], [x1, b.y]], l.luz);
-        const mitades = par && ["a", "b"].map((lado) => ({ lado, d: d[lado], ...par[lado] }));
+        const medias = !l.luz && !l.paso && l.colores && mitadesDeCurva([[x0, a.y], [c0, a.y], [c1, b.y], [x1, b.y]], 0);
+        const fusion = medias && ["a", "b"].filter((lado) => l.colores[lado]).map((lado) => ({ lado, d: medias[lado], color: l.colores[lado], borde: necesitaBorde(l.colores[lado]) }));
+        const mitades = par && ["a", "b"].map((lado) => ({ lado, d: d[lado], ...par[lado], rayas: colorDeRayas(par[lado]) }));
         return [{
             ...l,
             tramos: `M${a.x} ${a.y}H${x0}M${b.x} ${b.y}H${x1}`,
@@ -221,6 +229,7 @@ const medir = () => {
             x: rombo.x,
             y: rombo.y,
             mitades,
+            fusion,
             etiqueta: null,
         }];
     });
@@ -263,6 +272,10 @@ watch(() => [props.lineas, props.movidos], () => nextTick(pedir));
 .mr-lin__curva--hilo { stroke-width: 2; }
 .mr-lin__curva--buffer { stroke-width: 5; }
 .mr-lin__curva--cable { stroke-width: 9; }
+.mr-lin__svg .mr-lin__borde--buffer { stroke-width: 7; }
+.mr-lin__svg .mr-lin__borde--cable { stroke-width: 11; }
+.mr-lin__svg .mr-lin__borde--hilo { stroke-width: 4; }
+.mr-lin__svg .mr-lin__sindato .mr-lin__color-buffer { stroke-dasharray: 5 4; }
 .mr-lin__svg .mr-lin__curva--luz { stroke: var(--mr-ruta-ambar, #ffb300); }
 .mr-lin__curva--hilo.mr-lin__curva--luz { stroke-width: 4; }
 /* #2405: hilo sin dato — punteada gris (el color de la luz no aplica: no hay medición). */

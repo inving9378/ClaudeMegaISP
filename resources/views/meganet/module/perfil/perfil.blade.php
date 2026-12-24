@@ -7,5 +7,6 @@
 
     <perfil
     id="{{ $id }}"
+    :es-propio="{{ (string) auth()->id() === (string) $id ? 'true' : 'false' }}"
     ></perfil>
 @endsection

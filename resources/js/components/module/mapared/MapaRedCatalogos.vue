@@ -13,6 +13,7 @@
             <q-tab name="conectores" label="Tipos de conector" />
             <q-tab name="cajas" label="Tipos de caja" />
             <q-tab name="splitters" label="Tipos de splitter" />
+            <q-tab name="colores" label="Colores por tamaño" />
         </q-tabs>
 
         <q-tab-panels v-model="tab" animated :class="darkMode ? 'bg-grey-10 text-white' : 'bg-white'">
@@ -39,6 +40,12 @@
                     bordered
                     :dark="darkMode"
                 >
+                    <template v-slot:body-cell-color="props">
+                        <q-td :props="props">
+                            <span class="muestra-color" :style="{ background: props.row.color || GRIS_TAMANO }"></span>
+                            {{ props.row.color || "Sin color (gris)" }}
+                        </q-td>
+                    </template>
                     <template v-slot:body-cell-acciones="props">
                         <q-td :props="props" class="text-right">
                             <q-btn
@@ -66,7 +73,7 @@
 
         <!-- Modal de alta/edición, un formulario por catálogo -->
         <q-dialog v-model="mostrarForm" persistent>
-            <q-card style="min-width: 420px" :dark="darkMode">
+            <q-card style="width: 420px; max-width: 95vw" :dark="darkMode">
                 <q-card-section>
                     <div class="text-h6">
                         {{ formId ? "Editar" : "Nuevo" }} — {{ catalogos[formRecurso]?.titulo }}
@@ -74,9 +81,20 @@
                 </q-card-section>
 
                 <q-card-section class="q-gutter-sm">
-                    <q-input v-model="form.nombre" label="Nombre *" dense outlined />
+                    <q-input v-if="formRecurso !== 'colores'" v-model="form.nombre" label="Nombre *" dense outlined />
 
-                    <template v-if="formRecurso === 'cables'">
+                    <template v-if="formRecurso === 'colores'">
+                        <q-input v-model.number="form.numero_hilos" type="number" label="Número de hilos *" dense outlined />
+                        <q-input v-model="form.etiqueta" label="Etiqueta * (ej. FO144)" dense outlined />
+                        <label class="row items-center no-wrap q-gutter-sm">
+                            <input type="color" class="selector-color" :value="form.color || GRIS_TAMANO" @input="form.color = $event.target.value" />
+                            <span>{{ form.color || "Sin color (gris)" }}</span>
+                            <q-btn v-if="form.color" flat dense no-caps label="Quitar color" @click.prevent="form.color = null" />
+                        </label>
+                        <q-input v-model.number="form.orden" type="number" label="Orden" dense outlined />
+                    </template>
+
+                    <template v-else-if="formRecurso === 'cables'">
                         <q-input v-model="form.fabricante" label="Fabricante" dense outlined />
                         <q-input v-model.number="form.numero_hilos" type="number" label="Número de hilos *" dense outlined />
                         <q-input v-model.number="form.hilos_por_buffer" type="number" label="Hilos por buffer" dense outlined />
@@ -100,10 +118,22 @@
                     </template>
 
                     <template v-else-if="formRecurso === 'cajas'">
-                        <q-input v-model.number="form.capacidad_puertos" type="number" label="Capacidad de puertos" dense outlined />
-                        <q-input v-model.number="form.capacidad_fusiones" type="number" label="Capacidad de fusiones" dense outlined />
-                        <q-input v-model="form.ip_rating" label="Clasificación IP" dense outlined />
-                        <q-input v-model="form.ik_rating" label="Clasificación IK" dense outlined />
+                        <div>
+                            <q-input v-model.number="form.capacidad_puertos" type="number" label="Capacidad de puertos" dense outlined />
+                            <div class="ayuda-campo" :class="darkMode ? 'text-grey-5' : 'text-grey-7'">Cuántos clientes se pueden conectar a esta caja, por ejemplo 16.</div>
+                        </div>
+                        <div>
+                            <q-input v-model.number="form.capacidad_fusiones" type="number" label="Capacidad de fusiones" dense outlined />
+                            <div class="ayuda-campo" :class="darkMode ? 'text-grey-5' : 'text-grey-7'">Total de fusiones que soporta la caja completa, sumando todas sus charolas. Ejemplo: 2 charolas de 24 fusiones = 48.</div>
+                        </div>
+                        <div>
+                            <q-input v-model="form.ip_rating" label="Clasificación IP" dense outlined />
+                            <div class="ayuda-campo" :class="darkMode ? 'text-grey-5' : 'text-grey-7'">Protección contra polvo y agua. IP65 es sellada al polvo y aguanta lluvia fuerte.</div>
+                        </div>
+                        <div>
+                            <q-input v-model="form.ik_rating" label="Clasificación IK" dense outlined />
+                            <div class="ayuda-campo" :class="darkMode ? 'text-grey-5' : 'text-grey-7'">Resistencia a golpes, de 00 a 10. IK08 aguanta unos 5 joules.</div>
+                        </div>
                     </template>
 
                     <template v-else-if="formRecurso === 'splitters'">
@@ -159,6 +189,7 @@ import {
     guardarCatalogo,
     eliminarCatalogo,
 } from "./helper/catalogos-admin-request.js";
+import { GRIS_TAMANO } from "./helper/colorTamano.js";
 
 const props = defineProps({
     puedeGestionar: { type: Boolean, default: false },
@@ -216,6 +247,18 @@ const catalogos = reactive({
             { name: "acciones", label: "", field: "acciones", align: "right" },
         ],
     },
+    colores: {
+        titulo: "Colores por tamaño de cable",
+        cargando: false,
+        filas: [],
+        columnas: [
+            { name: "etiqueta", label: "Etiqueta", field: "etiqueta", align: "left" },
+            { name: "numero_hilos", label: "Hilos", field: "numero_hilos", align: "right", sortable: true },
+            { name: "color", label: "Color", field: "color", align: "left" },
+            { name: "orden", label: "Orden", field: "orden", align: "right", sortable: true },
+            { name: "acciones", label: "", field: "acciones", align: "right" },
+        ],
+    },
 });
 
 const opcionesConector = computed(() => catalogos.conectores.filas);
@@ -246,6 +289,9 @@ const form = reactive({
     tipo_conector_id: null,
     perdida_paso_db: null,
     perdida_derivacion_db: null,
+    etiqueta: null,
+    color: null,
+    orden: null,
 });
 
 const cargar = async (recurso) => {
@@ -284,6 +330,9 @@ const abrirFormulario = (recurso, fila = null) => {
 };
 
 const payloadPorRecurso = (recurso) => {
+    if (recurso === "colores") {
+        return { numero_hilos: form.numero_hilos, etiqueta: form.etiqueta, color: form.color, orden: form.orden || 0 };
+    }
     if (recurso === "cables") {
         return {
             nombre: form.nombre,
@@ -339,13 +388,25 @@ const guardar = async () => {
 
     $q.notify({ type: "positive", message: "Guardado correctamente." });
     mostrarForm.value = false;
-    cargar(formRecurso.value);
+    // #3252 — el guardado de un tipo de caja ya devuelve el registro completo: se pone en la
+    // tabla sin volver a pedir el catálogo (una petición menos).
+    if (formRecurso.value === "cajas") {
+        ponerFila("cajas", res.data);
+    } else {
+        cargar(formRecurso.value);
+    }
+};
+
+const ponerFila = (recurso, fila) => {
+    catalogos[recurso].filas = [...catalogos[recurso].filas.filter((f) => f.id !== fila.id), fila].sort((a, b) =>
+        a.nombre.localeCompare(b.nombre, "es", { sensitivity: "base" })
+    );
 };
 
 const confirmarEliminar = (recurso, fila) => {
     $q.dialog({
         title: "Eliminar",
-        message: `¿Eliminar "${fila.nombre}" del catálogo? Esta acción no se puede deshacer.`,
+        message: `¿Eliminar "${fila.nombre ?? fila.etiqueta}" del catálogo? Esta acción no se puede deshacer.`,
         cancel: true,
         persistent: true,
     }).onOk(async () => {
@@ -363,6 +424,27 @@ onMounted(cargarTodos);
 </script>
 
 <style scoped>
+.muestra-color {
+    display: inline-block;
+    width: 28px;
+    height: 12px;
+    margin-right: 8px;
+    border: 1px solid #bdbdbd;
+    border-radius: 2px;
+    vertical-align: middle;
+}
+.ayuda-campo {
+    margin-top: 4px;
+    padding: 0 12px;
+    font-size: 12px;
+    line-height: 1.35;
+}
+.selector-color {
+    width: 56px;
+    height: 36px;
+    padding: 0;
+    border: 1px solid #bdbdbd;
+}
 /* Quasar nombra su propio wrapper interno de <q-tabs> con la clase "row" (su convención
    de utilidades flex, no la de Bootstrap) — Bootstrap's .row > * { width: 100% } choca con
    eso y estira cada pestaña a casi el ancho completo del contenedor. Fix acotado a este

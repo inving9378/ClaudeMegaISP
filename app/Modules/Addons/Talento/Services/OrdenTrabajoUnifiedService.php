@@ -2304,6 +2304,8 @@ class OrdenTrabajoUnifiedService
                 && (bool) config('unificacion.interruptores.validacion_separada');
             $item['puede_pedir_correccion'] = $terminada && (bool) $task->validated_at;
             $item += $this->datosDePlantilla($task->id);
+            // #3255: la caja del mapa que se trabajó (solo planta externa).
+            $item += app(CajaTrabajadaService::class)->resumen($task, auth()->user());
             // 30-nov-2026: lo que leyó la ONU al cerrarla (solo supervisor y administrador; el técnico no lo ve).
             $item['potencia_onu'] = app(PotenciaOnuService::class)->resumen('task', $task->id);
             // 30-nov-2026: los avisos de la evidencia sin resolver, para el supervisor.

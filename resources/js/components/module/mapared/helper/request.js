@@ -1,3 +1,4 @@
+import { conDatosDeAlta } from "./guardarRuta";
 const route = "/configuracion/credenciales-google-maps";
 
 export const createMap = async (obj) => {
@@ -158,12 +159,15 @@ export const updateCoordinates = async (id, layer) => {
     return data;
 };
 
-export const saveObject = async (object) => {
+export const saveObject = async (original, opciones = {}) => {
     let data = null;
     saveObject.ultimoError = null;
+    // #3090: zona y tramo elegidos en «Guardar ruta» viajan con el alta.
+    const object = conDatosDeAlta(original, saveObject.extrasAlta);
     await axios[object.id ? "put" : "post"](
         `/mapa-red/api/layers${object.id ? `/${object.id}` : ""}`,
-        object
+        object,
+        opciones
     )
         .then((response) => {
             data = response.data;
@@ -174,6 +178,7 @@ export const saveObject = async (object) => {
             const r = e?.response?.data;
             const errores = r?.errors ? Object.values(r.errors).flat() : [];
             saveObject.ultimoError = errores[0] || r?.message || null;
+            saveObject.ultimaFalla = e;
         });
     return data;
 };

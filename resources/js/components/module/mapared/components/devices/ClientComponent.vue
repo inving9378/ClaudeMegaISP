@@ -56,6 +56,21 @@
                     <q-tooltip class="bg-grey">{{ rutaEncendida ? "Apagar" : "Encender" }} la ruta hasta la OLT (panel «Rutas encendidas»)</q-tooltip>
                 </q-btn>
             </q-item-section>
+            <q-item-section avatar :class="bandera ? 'mr-cli__accion' : null" style="padding: 0" v-if="port?.client?.client_id">
+                <!-- 16-dic-2026 (pedido de Irving): velocidad del cliente: su plan y «Medir ahora» en su MikroTik. -->
+                <q-btn size="sm" padding="5px" color="grey" icon="speed" aria-label="Velocidad del cliente" @click.stop>
+                    <q-tooltip class="bg-grey">Velocidad del cliente</q-tooltip>
+                    <q-menu anchor="bottom left" self="top left" @click.stop>
+                        <q-card style="min-width: 260px; max-width: 340px" class="q-pa-sm">
+                            <div class="text-subtitle2 q-mb-xs">Velocidad de {{ port.client.client_id }}</div>
+                            <velocidad-cliente
+                                :url-resumen="`/mapa-red/api/clientes/${port.client.client_id}/velocidad`"
+                                :url-medir="`/mapa-red/api/clientes/${port.client.client_id}/velocidad/medir`"
+                            />
+                        </q-card>
+                    </q-menu>
+                </q-btn>
+            </q-item-section>
             <q-item-section avatar class="mr-cli__accion" style="padding: 0">
                 <port-note-component
                     :object="port"
@@ -119,6 +134,21 @@
                     <q-tooltip class="bg-grey">{{ rutaEncendida ? "Apagar" : "Encender" }} la ruta hasta la OLT (panel «Rutas encendidas»)</q-tooltip>
                 </q-btn>
             </q-item-section>
+            <q-item-section avatar :class="bandera ? 'mr-cli__accion' : null" style="padding: 0" v-if="port?.client?.client_id">
+                <!-- 16-dic-2026 (pedido de Irving): velocidad del cliente: su plan y «Medir ahora» en su MikroTik. -->
+                <q-btn size="sm" padding="5px" color="grey" icon="speed" aria-label="Velocidad del cliente" @click.stop>
+                    <q-tooltip class="bg-grey">Velocidad del cliente</q-tooltip>
+                    <q-menu anchor="bottom left" self="top left" @click.stop>
+                        <q-card style="min-width: 260px; max-width: 340px" class="q-pa-sm">
+                            <div class="text-subtitle2 q-mb-xs">Velocidad de {{ port.client.client_id }}</div>
+                            <velocidad-cliente
+                                :url-resumen="`/mapa-red/api/clientes/${port.client.client_id}/velocidad`"
+                                :url-medir="`/mapa-red/api/clientes/${port.client.client_id}/velocidad/medir`"
+                            />
+                        </q-card>
+                    </q-menu>
+                </q-btn>
+            </q-item-section>
             <q-item-section avatar style="padding: 0">
                 <port-note-component
                     :object="port"
@@ -169,6 +199,7 @@ import { saveDevice } from "../../helper/devices-request";
 import { textoPotencia } from "../../helper/derivacionCaja";
 import { anclaCliente, franjaEstado, nivelPotencia } from "../../helper/splitterBanderas";
 import PortNoteComponent from "../PortNoteComponent.vue";
+import VelocidadCliente from "../../../../base/shared/VelocidadCliente.vue";
 import FormDisconnectClient from "../others/FormDisconnectClient.vue";
 import {
     getColorFromPort,
@@ -200,7 +231,12 @@ const CLASE_POTENCIA = { verde: "text-positive", ambar: "text-warning", rojo: "t
 const colorActual = computed(() => CLASE_POTENCIA[nivelPotencia(props.potencia?.actual_dbm)]);
 
 // #2320 — segunda línea de la bandera: estado del servicio y plan.
-const detalle = computed(() => [port.value?.client?.estado ?? "Sin estado", port.value?.client?.plan ?? "sin plan"].join(" · "));
+// 16-dic-2026: + la velocidad del plan en Mbps (bajada/subida), si el plan la tiene.
+const detalle = computed(() =>
+    [port.value?.client?.estado ?? "Sin estado", port.value?.client?.plan ?? "sin plan", port.value?.client?.velocidad]
+        .filter(Boolean)
+        .join(" · ")
+);
 
 onBeforeMount(() => {
     port.value = props.device.ports[0];
@@ -268,11 +304,21 @@ const changePortDirection = async () => {
 .mr-cli--der > .mr-cli__circulo { grid-column: 9; justify-self: end; }
 .mr-cli--der > .mr-cli__potencia { grid-column: 1; justify-self: start; text-align: left; }
 [data-layout-mode="dark"] .mr-cli__punto *:not(#_) { color: #fff !important; }
-/* #2757 — el chip sigue blanco en oscuro (ServiceBoxConfiguration): el texto «sin dato» y la lectura guardada deben ser oscuros. */
+/* #3374 — claro: texto oscuro (el chip es blanco en la caja de servicio). Oscuro: chip oscuro con texto claro del color de cada nivel (caja de servicio, empalme y charola). */
 .mr-cli .potencia-cliente { color: #1f1f1f; }
-[data-layout-mode="dark"] .mr-cli .potencia-cliente:not(#_) { color: #1f1f1f !important; }
 .mr-cli .potencia-cliente .text-warning { color: #8a5300 !important; }
 .mr-cli .potencia-cliente .text-negative { color: #a3000f !important; }
 .mr-cli .potencia-cliente .text-positive { color: #1b6b22 !important; }
-[data-layout-mode="dark"] .mr-cli .potencia-cliente .text-grey-7:not(#_) { color: #4a4a4a !important; }
+[data-layout-mode="dark"] .mr-cli .potencia-cliente:not(#_) { background: var(--bg-surface, #2b2b2b); color: #e8e8e8 !important; border-radius: 4px; padding: 1px 4px; }
+[data-layout-mode="dark"] .map-client .potencia-cliente:not(#_) { background: var(--bg-surface, #2b2b2b); color: #e8e8e8 !important; border-radius: 4px; padding: 1px 4px; }
+[data-layout-mode="dark"] .mr-cli .potencia-cliente .text-warning:not(#_) { color: #ffb74d !important; }
+[data-layout-mode="dark"] .map-client .potencia-cliente .text-warning:not(#_) { color: #ffb74d !important; }
+[data-layout-mode="dark"] .mr-cli .potencia-cliente .text-negative:not(#_) { color: #ff8a80 !important; }
+[data-layout-mode="dark"] .map-client .potencia-cliente .text-negative:not(#_) { color: #ff8a80 !important; }
+[data-layout-mode="dark"] .mr-cli .potencia-cliente .text-positive:not(#_) { color: #81c784 !important; }
+[data-layout-mode="dark"] .map-client .potencia-cliente .text-positive:not(#_) { color: #81c784 !important; }
+[data-layout-mode="dark"] .mr-cli .potencia-cliente .text-grey-7:not(#_) { color: #c8c8c8 !important; }
+[data-layout-mode="dark"] .map-client .potencia-cliente .text-grey-7:not(#_) { color: #c8c8c8 !important; }
+[data-layout-mode="dark"] .mr-cli .potencia-cliente small:not(#_) { color: #c8c8c8 !important; }
+[data-layout-mode="dark"] .map-client .potencia-cliente small:not(#_) { color: #c8c8c8 !important; }
 </style>

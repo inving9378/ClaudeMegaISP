@@ -5,6 +5,7 @@ namespace App\Modules\Addons\MapaRed\Support;
 use App\Modules\Addons\MapaRed\Models\MapaRedDevicePort;
 use App\Modules\Addons\MapaRed\Models\MapaRedFiber;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 /**
  * #2337 — regla del servidor «un puerto, un cliente; un cliente, un puerto».
@@ -71,6 +72,32 @@ class ReglaClientePuerto
                     (int) $cliente->id, (int) $cliente->client_id, (int) $ocupada->id, $layerId);
             }
             $this->revisarDestino($this->extremo($fila, $ladoOtro), $layerId, $exceptoId);
+        }
+    }
+
+    /**
+     * #3291 — un SFP dual no admite línea simple: entra solo por /connections/dual y /connections/dual/lado.
+     * Aparte de revisar() a propósito: restaurar() debe poder deshacer filas simples antiguas. No mira `data`,
+     * así que un `data.dual` mandado en la petición no salta la regla. El puerto de un organizador (ODF) no cuenta.
+     *
+     * @throws ValidationException
+     */
+    public function rechazarSfpDual(array $fila): void
+    {
+        $ids = [];
+        foreach (['from', 'to'] as $lado) {
+            $extremo = $this->extremo($fila, $lado);
+            if ($extremo['tipo'] === MapaRedDevicePort::class) {
+                $ids[] = $extremo['id'];
+            }
+        }
+        $esDual = $ids && DB::table(self::PUERTOS . ' as p')
+            ->join('mapared_devices as d', 'd.id', '=', 'p.device_id')
+            ->whereIn('p.id', $ids)->where('d.type', '!=', 'organizer')
+            ->whereRaw("TRIM(p.transceiver) = 'dual'")
+            ->exists();
+        if ($esDual) {
+            throw ValidationException::withMessages(['puerto' => 'Un SFP dual solo se conecta a dos puertos de un ODF (A y B).']);
         }
     }
 

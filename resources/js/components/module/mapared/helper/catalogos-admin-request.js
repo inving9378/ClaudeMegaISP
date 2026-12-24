@@ -8,6 +8,7 @@ const RECURSOS = {
     conectores: "conectores",
     cajas: "cajas",
     splitters: "splitters",
+    colores: "colores-tamano",
 };
 
 export const listarCatalogo = async (recurso) => {

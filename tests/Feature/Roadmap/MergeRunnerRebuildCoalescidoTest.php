@@ -29,6 +29,13 @@ use Tests\CreatesApplication;
 class MergeRunnerRebuildCoalescidoTest extends TestCase
 {
     use CreatesApplication, DatabaseTransactions;
+    use CandadosMergeTemporales;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->usarCandadosMergeTemporales(); // #2562: nunca el merge.lock real
+    }
 
     private array $tmpDirs = [];
 
@@ -54,7 +61,7 @@ class MergeRunnerRebuildCoalescidoTest extends TestCase
                 'estado_aprobacion' => 'en_progreso',
                 'branch' => $branch,
             ]);
-            $svc->enqueueMerge($item->id, 'test', 'test');
+            $svc->enqueueMerge($item->id, 'irving:prueba', 'boton'); // como el botón de la Torre (ver CandadosMergeTemporales)
         }
 
         $runner = $this->runner($dir, $svc);
@@ -173,7 +180,7 @@ class TestableRebuildMergeRunner extends MergeRunner
 
         // Si drain() ya soltó merge.lock (finally, antes de llamar aquí), este flock
         // no-bloqueante debe conseguirlo de inmediato — sin esperar ni competir con nadie.
-        $lock = @fopen(self::LOCK, 'c');
+        $lock = @fopen($this->rutaLock(), 'c');
         $this->lockLibreAlDisparar = (bool) ($lock && flock($lock, LOCK_EX | LOCK_NB));
         if ($lock) {
             @flock($lock, LOCK_UN);

@@ -480,6 +480,10 @@
                   </template>
                 </div>
               </div>
+              <div v-if="esPlantaExterna && !createModal.editId" class="col-12">
+                <label class="form-label" for="no_caja">Caja que se va a trabajar <span class="text-muted">(opcional)</span></label>
+                <CajaTrabajadaSelector v-model="createModal.caja" input-id="no_caja" />
+              </div>
               <!-- Carga de trabajo (item #1158): cuántas órdenes tiene ya cada quien por día; tocar un día lo elige. -->
               <div class="col-12">
                 <label class="form-label">Trabajo ya asignado</label>
@@ -567,6 +571,14 @@
               <div class="col-md-4" v-if="detail.order.validated_at">
                 <strong>Validada:</strong> {{ formatDatetime(detail.order.validated_at) }}<br>
                 <small class="text-muted">por {{ detail.order.validated_by?.name }}</small>
+              </div>
+              <!-- #3255: la caja del mapa que se trabajó; con ella la orden sale en el Historial de la caja. -->
+              <div class="col-12" v-if="detail.order.puede_editar_caja || detail.order.caja_trabajada">
+                <strong>Caja trabajada:</strong>
+                <CajaTrabajadaSelector v-if="detail.order.puede_editar_caja" :model-value="detail.order.caja_trabajada"
+                  :disabled="cajaEdit.guardando" @update:model-value="guardarCaja" />
+                <span v-else> {{ detail.order.caja_trabajada.tipo }} · {{ detail.order.caja_trabajada.nombre }}</span>
+                <div v-if="cajaEdit.error" class="text-danger small mt-1">{{ cajaEdit.error }}</div>
               </div>
               <!-- Item #1200: en órdenes con plantilla, la descripción es el texto armado que ve el técnico. -->
               <div class="col-12" v-if="detail.order.notes && !detail.order.datos && !detail.order.puede_editar_nota"><strong>Notas:</strong> {{ detail.order.notes }}</div>
@@ -1001,6 +1013,7 @@ import TalentoAgenda from "./TalentoAgenda.vue";
 import TiemposCampo from "./TiemposCampo.vue";
 import { fechaAgenda } from "./fechaAgenda.js";
 import CamposPlantilla from "./campos/CamposPlantilla.vue";
+import CajaTrabajadaSelector from "./CajaTrabajadaSelector.vue";
 import OrdenDocumentacion from "./ordenes/OrdenDocumentacion.vue";
 import {
   camposDe, validarCampos, limpiarValores, erroresDeServidor, textoMaterial, esVacio,
@@ -1050,7 +1063,7 @@ const COLUMNAS = [
 
 export default {
   name: 'TalentoOrdenes',
-  components: { FechaHoraOrden, CargaCalendario, ReprogramarOrden, TalentoAgenda, CamposPlantilla, OrdenDocumentacion, TiemposCampo },
+  components: { FechaHoraOrden, CargaCalendario, ReprogramarOrden, TalentoAgenda, CamposPlantilla, OrdenDocumentacion, TiemposCampo, CajaTrabajadaSelector },
   props: {
     // Si viene, filtra la lista a este colaborador únicamente (uso: pestaña
     // "Órdenes de trabajo" de la ficha de un colaborador) — sin esto, se
@@ -1083,6 +1096,7 @@ export default {
     return {
       // 3-dic-2026: editar la nota desde el detalle.
       notaEdit: { abierta: false, texto: "", guardando: false, error: "" },
+      cajaEdit: { guardando: false, error: "" },
       // "Nueva orden" es una acción de GESTIÓN, no de ver-lo-mío — un técnico
       // no debe poder crearse órdenes a sí mismo. talento.work_orders.manage
       // ya está acotado a super-administrator/DESARROLLADOR (David, 28-sep:
@@ -1438,8 +1452,21 @@ export default {
     this.load();
     this.permisosOrdenes = await allViewHasPermission();
     this.abrirDesdePin();
+    this.abrirDesdeEnlace();
   },
   methods: {
+    // #3255: la caja trabajada se guarda en cuanto se elige o se quita.
+    async guardarCaja(caja) {
+      this.cajaEdit = { guardando: true, error: "" };
+      try {
+        const { data } = await axios.put(`/talento/api/ordenes/${this.detail.ref ?? this.detail.order.id}/caja`, { caja_id: caja?.id ?? null });
+        this.detail.order = data;
+      } catch (e) {
+        this.cajaEdit.error = e?.response?.data?.error ?? e?.response?.data?.message ?? "No se pudo guardar la caja.";
+      } finally {
+        this.cajaEdit.guardando = false;
+      }
+    },
     abrirNota() {
       const o = this.detail.order;
       this.notaEdit = { abierta: true, texto: (o.datos ? o.nota_orden : o.notes) || "", guardando: false, error: "" };
@@ -1493,6 +1520,16 @@ export default {
     clasePotencia(p) {
       if (p.resultado === 'ok' && p.subida_fuera) return 'alert-warning';
       return { ok: 'alert-success', fuera: 'alert-danger' }[p.resultado] || 'alert-warning';
+    },
+    // #3071: «Abrir orden» desde el historial de una caja llega con ?orden=T-123 (o L-5): abre su detalle.
+    async abrirDesdeEnlace() {
+      const ref = new URLSearchParams(currentSearch()).get('orden');
+      if (!ref || !/^([TL]-)?\d+$/i.test(ref)) return;
+      try {
+        await this.viewOrder({ id: ref });
+      } catch (e) {
+        Swal.fire({ icon: 'error', title: this.mensajeError(e, 'No se pudo abrir la orden.') });
+      }
     },
     // 19-nov-2026: «Crear orden» en el pin de una carpeta (Recorridos) llega aquí con ?desde_pin=ID.
     async abrirDesdePin() {
@@ -1570,7 +1607,7 @@ export default {
         colaborador_name: this.colaboradorId ? this.colaboradorNombre : '',
         type_id: null, scheduled_at: '', notes: '', saving: false, error: '', choque: null, crm_lead_id: null, crm_lead_name: '',
         editId: null, client_id: null, client_name: '', client_dir: null, vinculos: [], original: null, tipoOriginal: null, puntosActuales: null, desdeDetalle: false,
-        template_id: null, datos: {}, cliente_ref: null, conPlantilla: false, area: null, auxiliares: [],
+        template_id: null, datos: {}, cliente_ref: null, caja: null, conPlantilla: false, area: null, auxiliares: [],
         modo: null, equipo_id: null, personas: [], prioridad: 'Media', pin: null,
         estimado: null, estimadoOtro: '',
       };
@@ -1886,6 +1923,7 @@ export default {
         payload.template_id = this.createModal.template_id || null;
         payload.datos = limpiarValores(this.camposCreacion, this.createModal.datos);
         payload.client_id = this.createModal.cliente_ref?.id || null;
+        if (!this.createModal.editId) payload.caja_id = this.createModal.caja?.id || null;
       }
       this.createModal.saving = true;
       try {
@@ -1902,6 +1940,7 @@ export default {
     async viewOrder(o) {
       const { data } = await axios.get(`/talento/api/ordenes/${o.id}`);
       this.detail = { show: true, order: data, ref: o.id };
+      this.cajaEdit.error = "";
     },
     openCorregir(o) {
       this.corregirModal = { show: true, order: o, tipo_id: o.type?.id ?? o.type_id ?? null, puntos: '', motivo: '', saving: false, error: '', resultado: '' };
@@ -2243,6 +2282,7 @@ export default {
       try {
         const { data } = await axios.post(`/talento/api/ordenes/${o.id}/incidencia/regresar`);
         this.detail = { show: true, order: data, ref: o.id };
+      this.cajaEdit.error = "";
         this.refrescar();
         Swal.fire({ icon: 'success', title: `Cancelación rechazada: la orden #${o.id} volvió al técnico`, timer: 2200, showConfirmButton: false });
       } catch (e) {

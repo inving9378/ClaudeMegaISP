@@ -4,6 +4,7 @@ namespace Tests\Feature\MapaRed;
 
 use App\Models\Nomenclature;
 use App\Models\User;
+use App\Modules\Addons\MapaRed\Services\DropAutomaticoService;
 use App\Modules\Core\Clientes\Services\BuscadorNomenclaturaService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
@@ -141,5 +142,71 @@ class BuscadorNomenclaturaCajaTest extends TestCase
         $this->assertSame($caja, (int) $fila->fresh()->mapared_layer_id);
         $this->assertSame($c, (int) Nomenclature::where('mapared_layer_id', $caja)->where('client_id', $c)->value('client_id'));
         $this->assertSame(1, $this->servicio()->buscar('DX7Z1C1')['data'][0]['libres']);
+    }
+
+    public function test_coordenadas_de_la_ficha_cuentan_geo_data_o_geodata(): void
+    {
+        $sin = $this->cliente();
+        $this->assertFalse(DropAutomaticoService::clienteTieneCoordenadas($sin));
+
+        foreach ([['geo_data' => '19.1,-99.1'], ['geodata' => '19.1,-99.1']] as $punto) {
+            $c = $this->cliente();
+            DB::table('client_main_information')->insert($punto + ['client_id' => $c, 'name' => 'Cliente prueba', 'created_at' => now(), 'updated_at' => now()]);
+            $this->assertTrue(DropAutomaticoService::clienteTieneCoordenadas($c));
+        }
+    }
+
+    private function ubicar(int $caja, float $lat, float $lng): void
+    {
+        DB::table('mapared_layers')->where('id', $caja)->update(['lat' => $lat, 'lng' => $lng]);
+    }
+
+    public function test_sin_ubicacion_el_orden_es_natural_por_distrito_zona_y_caja(): void
+    {
+        foreach (['D91Z12C1', 'D91Z1C10', 'D91Z1C2'] as $codigo) {
+            $this->filas($this->caja(), $codigo, 2);
+        }
+
+        foreach ([null, $this->cliente()] as $cliente) {
+            $r = $this->servicio()->buscar('D91Z', 1, 20, $cliente)['data'];
+            $this->assertSame(['D91Z1C2', 'D91Z1C10', 'D91Z12C1'], array_column($r, 'nomenclatura'));
+            $this->assertSame([null, null, null], array_column($r, 'distancia_m'));
+        }
+        $this->assertSame('Distrito 91 · Zona 12', $r[2]['zona']);
+    }
+
+    public function test_con_ubicacion_ordena_de_cercana_a_lejana_antes_de_paginar(): void
+    {
+        $lejos = $this->caja();
+        $cerca = $this->caja();
+        $llena = $this->caja();
+        $sinPunto = $this->caja();
+        $this->filas($lejos, 'D92Z1C1', 2);
+        $this->filas($cerca, 'D92Z1C9', 2);
+        $this->filas($llena, 'D92Z1C5', 1, 1);
+        $this->filas($sinPunto, 'D92Z1C2', 2);
+        $this->ubicar($lejos, 19.20, -99.10);
+        $this->ubicar($cerca, 19.1001, -99.10);
+        $this->ubicar($llena, 19.10, -99.10);
+        $c = $this->cliente();
+        DB::table('client_main_information')->insert(['client_id' => $c, 'name' => 'Cliente prueba', 'geo_data' => '19.10,-99.10', 'created_at' => now(), 'updated_at' => now()]);
+
+        $p1 = $this->servicio()->buscar('D92Z1C', 1, 2, $c);
+        $p2 = $this->servicio()->buscar('D92Z1C', 2, 2, $c);
+        $this->assertSame(['D92Z1C9', 'D92Z1C1'], array_column($p1['data'], 'nomenclatura'));
+        $this->assertTrue($p1['has_more']);
+        $this->assertSame(['D92Z1C2', 'D92Z1C5'], array_column($p2['data'], 'nomenclatura'));
+        $this->assertFalse($p2['has_more']);
+        $this->assertSame(11, $p1['data'][0]['distancia_m']);
+        $this->assertNull($p2['data'][0]['distancia_m']);
+    }
+
+    public function test_busqueda_parcial_y_puertos_libres_con_nomenclatura_completa(): void
+    {
+        $caja = $this->caja();
+        $this->filas($caja, 'D93Z4C7', 4, 1);
+
+        $r = $this->servicio()->buscar('Z4C7')['data'];
+        $this->assertSame(['D93Z4C7:2', 'D93Z4C7:3', 'D93Z4C7:4'], array_column($r[0]['puertos'], 'etiqueta'));
     }
 }

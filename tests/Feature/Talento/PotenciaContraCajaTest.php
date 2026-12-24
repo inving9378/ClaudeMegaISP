@@ -19,6 +19,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
 use Spatie\Permission\Models\Permission;
+use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
 use Tests\CreatesApplication;
 
@@ -29,6 +30,9 @@ use Tests\CreatesApplication;
  *
  * 14-dic-2026 (regla de Irving): se aceptan 0.3 dB (la fusión); también se compara lo que escribió el técnico y, si
  * se pasa, se le reporta directo al jefe del técnico y a la lista fija por la app y WhatsApp (simulado).
+ *
+ * 16-dic-2026 (David): sin área con supervisor (planta interna) le llega al supervisor de Mostrador, por rol; el
+ * supervisor del área también se toma por el departamento de la ficha.
  */
 class PotenciaContraCajaTest extends TestCase
 {
@@ -55,6 +59,9 @@ class PotenciaContraCajaTest extends TestCase
             Permission::firstOrCreate(['name' => $p, 'guard_name' => 'web']);
         }
         app(PermissionRegistrar::class)->forgetCachedPermissions();
+        // 16-dic-2026: el supervisor de planta interna es por rol; sin nadie con ese rol, cada prueba pone el suyo.
+        Role::firstOrCreate(['name' => AvisoPotenciaCaja::ROL_SUPERVISOR_INTERNA, 'guard_name' => 'web']);
+        DB::table('model_has_roles')->whereIn('role_id', DB::table('roles')->where('name', AvisoPotenciaCaja::ROL_SUPERVISOR_INTERNA)->pluck('id'))->delete();
         config(['unificacion.interruptores.validacion_separada' => true]);
         config(['services.smartolt.domain' => 'sintetico', 'services.smartolt.token' => 'sintetico']); // SmartOLT va simulado
         DB::table('settings')->whereIn('key', [PotenciaOnuService::CLAVE_ACTIVA, PotenciaOnuService::CLAVE_LIMITE,
@@ -359,5 +366,51 @@ class PotenciaContraCajaTest extends TestCase
         $this->cerrar()->assertOk();
         $this->assertSame(['5215511112222'], collect($this->whatsapps)->pluck(0)->all());
         $this->assertSame(1, $this->reportes());
+    }
+
+    /** 16-dic-2026: planta interna (sin jefe ni área): al supervisor de Mostrador por rol, nunca a uno inactivo. */
+    public function test_planta_interna_le_llega_al_supervisor_de_mostrador_por_rol(): void
+    {
+        $mostrador = $this->usuario();
+        $inactivo = $this->usuario();
+        DB::table('users')->where('id', $mostrador)->update(['phone' => '5533334444']);
+        DB::table('users')->where('id', $inactivo)->update(['phone' => '5599990000', 'estado' => 'inactivo']);
+        User::find($mostrador)->assignRole(AvisoPotenciaCaja::ROL_SUPERVISOR_INTERNA);
+        User::find($inactivo)->assignRole(AvisoPotenciaCaja::ROL_SUPERVISOR_INTERNA);
+        $fijo = $this->usuario(['talento.work_orders.validate']);
+        DB::table('users')->where('id', $fijo)->update(['phone' => '5587654321']);
+        app(AvisoPotenciaCaja::class)->guardar(null, [$fijo]);
+        DB::table('talento_colaboradores')->where('user_id', $this->tecnicoId)->update(['supervisor_id' => null, 'talento_area_id' => null, 'department' => null]);
+        $this->cajaConCliente($this->orden);
+        $this->esperada([-22.0]);
+        $this->smartolt($this->lectura('-22.10'));
+        $this->escrita(-23.0);
+
+        $this->cerrar()->assertOk();
+        $this->assertSame(['5215533334444', '5215587654321'], collect($this->whatsapps)->pluck(0)->sort()->values()->all());
+        $this->assertSame(1, $this->reportes());
+    }
+
+    /** 16-dic-2026: con área por departamento (sin área asignada) le llega a su supervisor, no al de Mostrador. */
+    public function test_el_area_por_departamento_le_llega_a_su_supervisor_y_no_al_de_mostrador(): void
+    {
+        $mostrador = $this->usuario();
+        DB::table('users')->where('id', $mostrador)->update(['phone' => '5533334444']);
+        User::find($mostrador)->assignRole(AvisoPotenciaCaja::ROL_SUPERVISOR_INTERNA);
+        $jefeArea = $this->usuario(['talento.work_orders.validate']);
+        DB::table('users')->where('id', $jefeArea)->update(['phone' => '5511112222']);
+        $nombre = 'Área sintética ' . Str::random(5);
+        DB::table('talento_areas')->insert([
+            'nombre' => $nombre, 'supervisor_colaborador_id' => $this->colaborador($jefeArea),
+            'active' => true, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        DB::table('talento_colaboradores')->where('user_id', $this->tecnicoId)->update(['supervisor_id' => null, 'talento_area_id' => null, 'department' => $nombre]);
+        $this->cajaConCliente($this->orden);
+        $this->esperada([-22.0]);
+        $this->smartolt($this->lectura('-22.10'));
+        $this->escrita(-23.0);
+
+        $this->cerrar()->assertOk();
+        $this->assertSame(['5215511112222'], collect($this->whatsapps)->pluck(0)->all());
     }
 }

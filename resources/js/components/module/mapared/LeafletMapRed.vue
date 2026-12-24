@@ -17,7 +17,6 @@
                     </button>
                 </div>
                 <projects-component
-                    :style="barraNuevaActiva ? { height: 'calc(100% - 32px)' } : null"
                     :reload="reloadProjects"
                     :removedObject="removedObject"
                     :permissons="permissons"
@@ -25,6 +24,7 @@
                     @selected="(project) => (currentProject = project)"
                     @loaded="onRealoadedProject"
                     @draw-layers="drawLayers"
+                    @marca-de-rama="encuadrarMarca"
                     @new-component="onNewComponent"
                     @edit-component="onEditComponent"
                     @destroy-component="onDestroyComponent"
@@ -41,9 +41,22 @@
                     <div v-if="buscadorOcupado" class="buscador-ocupado" role="status" aria-live="polite">
                         <q-spinner size="16px" /> {{ buscadorOcupado }}
                     </div>
+                    <filtros-zona
+                        v-if="zonaVista.ids.length"
+                        :filtros="filtrosVista"
+                        :proyectos="proyectosDeZona"
+                        :tamanos="tamanosDeZona"
+                        :zonas="zonaVista.ids.length"
+                        :total="elementosFiltrados.length"
+                        :dark="darkMode"
+                        @filtros="cambiarFiltrosVista"
+                    />
                     <!-- #2434: barra nueva en paralelo (apagada por defecto) + «Guía de herramientas» -->
                     <barra-herramientas-mapa
                         :activa="barraNuevaActiva"
+                        :cinta="cintaHabilitada"
+                        :usuario-id="usuarioId"
+                        @redimensionar="redimensionarMapa"
                         :puede-administrar="permissons.data.canView('mapa_red_trazar')"
                         :rutas="totalRutasEncendidas"
                         :rutas-apagadas="totalRutasApagadas"
@@ -53,6 +66,7 @@
                         :geocodificar="buscarDireccion"
                         @elegir-red="onBuscadorElegir"
                         @elegir-direccion="elegirDireccion"
+                        @limpiar-marca="quitarMarcaBusqueda"
                         @arbol="alternarArbol"
                         @capas="cambiarCapas"
                     >
@@ -66,6 +80,7 @@
                             />
                         </template>
                         <template #zonas>
+                            <selector-vista :aplicar="aplicarVista" :usuario-id="usuarioId" />
                             <arbol-grupos-panel
                                 en-barra
                                 :dark="darkMode"
@@ -207,6 +222,14 @@
                         @click="showZonasCobertura = true"
                     />
                     <div id="map" style="width: 100%"></div>
+                    <barra-estado-mapa
+                        ref="barraEstado"
+                        :version="versionSistema"
+                        :zonas="zonaVista.ids"
+                        :filtros="filtrosVista"
+                        :proyectos="proyectosDeZona"
+                        :dark="darkMode"
+                    />
                     <div v-if="fichaPuertoId" class="mapared-ficha-pon">
                         <div class="row items-center q-mb-xs">
                             <div class="text-subtitle2 col">Puerto PON</div>
@@ -218,6 +241,9 @@
                             @encender-lampara="encenderLamparaCajaPon"
                             @ver-ruta-luz="verRutaLuz('puerto', $event)"
                         />
+                    </div>
+                    <div v-if="rutaLuzCargando" class="buscador-ocupado" role="status" aria-live="polite">
+                        <q-spinner size="16px" /> Calculando ruta…
                     </div>
                     <div v-if="rutaLuzActiva" class="mapared-ruta-luz-leyenda" role="status">
                         <div class="row items-center no-wrap">
@@ -258,6 +284,7 @@
         :layer="currentLayerOptions"
         :project="currentProject ?? null"
         :show="dialogs.region"
+        :puede-municipio="permissons.data.canView('maps_region_edit')"
         @hide="onDialogHide"
     />
 
@@ -414,6 +441,8 @@
             }
         "
     />
+
+    <guardar-ruta-dialog :datos="guardarRuta" @continuar="continuarGuardado" @cancelar="setDefaultData" />
 
     <dialog-component
         :show="showDialogConfirm"
@@ -720,8 +749,6 @@ import "leaflet.awesome-markers/dist/leaflet.awesome-markers";
 import "leaflet-sidebar-v2/css/leaflet-sidebar.min.css";
 import "leaflet-sidebar-v2/js/leaflet-sidebar.min.js";
 
-import "leaflet-mouse-position/src/L.Control.MousePosition.css";
-import "leaflet-mouse-position/src/L.Control.MousePosition.js";
 
 import "leaflet-control-geocoder/dist/Control.Geocoder.css";
 import "leaflet-control-geocoder";
@@ -755,7 +782,8 @@ import { distance, length, sector as turfSector } from "@turf/turf";
 import ProjectsComponent from "./components/ProjectsComponent.vue";
 // #1948 — encendido por grupos del árbol lateral
 import ArbolGruposPanel from "./components/ArbolGruposPanel.vue";
-import { crearPintor } from "./helper/arbolPintado";
+import { crearPintor, TOPE_ENCENDIDOS } from "./helper/arbolPintado";
+import { CAPAS_PRINCIPALES, elementosPorCapa, estadoTodaLaRed, encenderTodaLaRed, apagarTodaLaRed, textoTodaLaRed } from "./helper/todaLaRed"; // #3091
 import KMZComponent from "./components/KMZComponent.vue";
 import RegionComponent from "./components/RegionComponent.vue";
 import RouteComponent from "./components/RouteComponent.vue";
@@ -774,14 +802,17 @@ import ClientToProjectComponent from "./components/ClientToProjectComponent.vue"
 import FolderComponent from "./components/FolderComponent.vue";
 import ObjectsInSerieComponent from "./components/ObjectsInSerieComponent.vue";
 import DialogComponent from "./components/DialogComponent.vue";
+import GuardarRutaDialog from "./components/GuardarRutaDialog.vue";
+import { TIPOS_POR_TRAZO, pideGuardar, puntoDelTrazo, sugerirZona, sugerirTramo } from "./helper/guardarRuta";
 import ServiceBoxConfiguration from "./components/configuration/ServiceBoxConfiguration.vue";
 import SiteComponent from "./components/SiteComponent.vue";
 import SiteConfiguration from "./components/configuration/SiteConfiguration.vue";
 import RackConfiguration from "./components/configuration/RackConfiguration.vue";
 import JunctionBoxConfiguration from "./components/configuration/JunctionBoxConfiguration.vue";
 import BuscadorMapaRed from "./components/BuscadorMapaRed.vue";
+import { crearMarcaBusqueda } from "./helper/estadoBusqueda";
 import { sidebarPlegado, irAResultado } from "./helper/buscadorArbol";
-import { leerCapas, guardarCapas, tipoSatelite, leerArbolMin, guardarArbolMin } from "./helper/capasMapaBase";
+import { leerCapas, guardarCapas, tipoSatelite, leerArbolMin, guardarArbolMin, arbolArrancaCerrado } from "./helper/capasMapaBase";
 import { separadorArrastrable } from "./helper/arrastreSeparador";
 
 import { darkMode } from "../../../hook/appConfig";
@@ -800,7 +831,11 @@ import { getTrazoEnlace } from "./helper/enlaces-request";
 import { getCoberturaCapa, consultarCobertura, getCoberturaWifi } from "./helper/cobertura-request";
 import { CAPA_COBERTURA_WIFI, COBERTURA_WIFI_ENCENDIDA_POR_DEFECTO, RADIO_SENAL_INICIAL_M, RADIO_SENAL_MIN_M, RADIO_SENAL_MAX_M, ZOOM_MIN_COBERTURA_WIFI, normalizarRadioSenal, crearCapaCoberturaWifi } from "./helper/capaCoberturaWifi"; // #2523, #2525, #2682
 import { CAPA_COBERTURA_VENDIBLE, COBERTURA_VENDIBLE_ENCENDIDA_POR_DEFECTO, RADIO_VENDIBLE_INICIAL_M, RADIO_VENDIBLE_MIN_M, RADIO_VENDIBLE_MAX_M, COLOR_COBERTURA_VENDIBLE, PANE_RELLENO_VENDIBLE, PANE_CONTORNO_VENDIBLE, PANE_RELLENO_OPACIDAD, CONTORNO_VENDIBLE, normalizarRadioVendible, centrosVendibles } from "./helper/capaCoberturaVendible"; // #2691
+import { CAPA_LIMITES_MUNICIPIO, crearCapaLimitesMunicipio } from "./helper/capaLimitesMunicipio"; // #3196
 import { CAPA_ZONA_COBERTURA, ZONA_COBERTURA_ENCENDIDA_POR_DEFECTO, estiloZona, zonasVisibles, zonasDeRutas, popupZona, PANE_ZONAS_COBERTURA } from "./helper/capaZonaCobertura"; // #2529, #2684
+import { crearOrdenCapasMapa } from "./helper/ordenCapasMapa"; // #3115
+import { crearControlOrdenCapas } from "./helper/controlOrdenCapas"; // #3115
+import { leerOrden, guardarOrden } from "./helper/ordenCapas"; // #3115
 import { getZonasCobertura } from "./helper/zonas-cobertura-request"; // #2529
 import { getSectoresCapa } from "./helper/sectores-request";
 import { getTiposSplitter, crearNapRapida } from "./helper/nap-alta-request";
@@ -809,6 +844,7 @@ import { crearDropRapido, crearDuctoTunelRapido } from "./helper/drop-alta-reque
 import { crearEnlaceRapido } from "./helper/enlace-alta-request";
 
 import Swal from "sweetalert2";
+import { cargarHalos } from "./helper/haloPotencia";
 import {
     createLayerFromObject,
     getLayersInPolygon,
@@ -845,6 +881,8 @@ import { useQuasar } from "../../../../../public/plugins/quasar/js/quasar.umd.pr
 
 import { useFullScreen, isFullScreen } from "../../../composables/useFullScreen";
 import { message } from "../../../helpers/toastMsg";
+import { iconoDeModelo } from "./helper/modeloCaja";
+import { cargarModelos, modelos as modelosDeCaja } from "./helper/modelosCajaStore";
 import {
     getFromLocalStorage,
     setToLocalStorage,
@@ -885,19 +923,29 @@ import { openElementSidePanel, registrarAlVolver, iniciarRecientes, sidePanelRec
 import { anchoOcupado } from "../../../composables/fichaPanelEstado";
 import { crearGestorLamparas } from "./helper/lamparas";
 import BarraHerramientasMapa from "./components/BarraHerramientasMapa.vue"; // #2434
+import { cargarColoresTamano, leyendaTamanos } from "./helper/colorTamano"; // #3069
 import PanelRaqueta from "./components/others/PanelRaqueta.vue"; // #2781
 import { useRaquetasMapa } from "./helper/useRaquetasMapa"; // #2781
 import { contarCajas, avisoFiltroLibres, avisoVistaCajas, avisoArbolDerivado } from "./helper/avisosDatos"; // #2667
 import SelectorProyectoActivo from "./components/SelectorProyectoActivo.vue"; // #2535
-import { destinoDibujo, mensajeGuardado, MENSAJE_SIN_PROYECTO, BOTON_ELEGIR, BOTON_VER_EN_ARBOL, ofrecerVerEnArbol, ramasDelNodo } from "./helper/proyectoActivo";
+import { destinoDibujo, mensajeGuardado, MENSAJE_SIN_PROYECTO, BOTON_ELEGIR, BOTON_VER_EN_ARBOL, ofrecerVerEnArbol, ramasDelNodo, nodoDeProyecto } from "./helper/proyectoActivo";
 import { getProyectoActivo, fijarProyectoActivo } from "./helper/proyecto-activo-request";
 import { montarRutasEncendidasMapa, elementosEncendidos, rutasListas, rutasCargando, puntosEncendidos, clientesEncendidos, hayRutasEncendidas, totalRutasEncendidas, totalRutasApagadas } from "../../../composables/useRutasEncendidasMapa"; // #1947
-import { conjuntoPermitido, estaPermitida, sincronizarMarcas, nodosPorMarcar, filtrarCobertura, filtrarCortes, filtrarSectores, atenuarCable, cableSoloPorRuta, filtroDeClientes, filtroDeCajas, filtroDeTroncales, visiblePorRutas, recordarElegido, troncalesAQuitarAlApagar, leerSoloDeRutas, guardarSoloDeRutas } from "./helper/permitidoMapa"; // #2048
+import { conjuntoPermitido, estaPermitida, sincronizarMarcas, nodosPorMarcar, filtrarCobertura, filtrarCortes, filtrarSectores, atenuarCable, cableSoloPorRuta, clicsDeMarca, filtroDeClientes, filtroDeCajas, filtroDeTroncales, visiblePorRutas, recordarElegido, troncalesAQuitarAlApagar, leerSoloDeRutas, guardarSoloDeRutas } from "./helper/permitidoMapa"; // #2048
 import { puntoDe, geometriaValida, dibujable } from "./helper/geometriaNodo"; // #2236
+import { crearCapaPorArea } from "./helper/capaPorArea"; // #3348
+import { limitesDeTroncales, convieneEncuadrar } from "./helper/encuadreMarca"; // #3163
+import SelectorVista from "./components/SelectorVista.vue"; // #3184
+import { limitesDeRegiones, marcasDeVista } from "./helper/seleccionVista"; // #3184
+import FiltrosZona from "./components/FiltrosZona.vue"; // #3100
+import BarraEstadoMapa from "./components/BarraEstadoMapa.vue"; // #3101
+import { CAPAS_CONTEO, FILTROS_VACIOS, filtrarElementos, contarPorCapa, tamanosDeFibra, claveDeElemento } from "./helper/filtrosZona"; // #3100
+import { getElementosDeZonas } from "./helper/regiones-zona-request"; // #3100
 import { lamparasPuerto, TOPE_LAMPARAS } from "./helper/lamparasEstado";
 import { crearRutaCajas } from "./helper/rutaCajas";
 import { marcadoresPorLotes, separarPorEncuadre, TAM_LOTE } from "./helper/marcadoresPorLotes"; // #2913
 import { confirmarCambios } from "./helper/cambiosPendientes";
+import { posicionValida, puntosDeEncuadre, avisoSinRuta, tramosFinales, avisoTramoFinal, rotuloTramoFinal } from "./helper/rutaCliente"; // #3346 · #3352
 import { AVISO_RUTA_LUZ, tramosDeRespuesta, colorNivel, COLOR_MARGEN, ROTULO_MARGEN, estiloMargen, potenciaPorId, leerModoColor, guardarModoColor } from "./helper/rutaLuz";
 
 defineOptions({
@@ -912,9 +960,19 @@ const props = defineProps({
         type: Boolean,
         default: false,
     },
+    // #3101: versión publicada, para la barra de estado.
+    versionSistema: {
+        type: String,
+        default: "",
+    },
     usuarioId: {
         type: [String, Number],
         default: null,
+    },
+    // #3115 — herramienta «Orden de capas» (config mapared.orden_capas).
+    ordenCapasEnabled: {
+        type: Boolean,
+        default: false,
     },
     flujoAnimadoEnabled: {
         type: Boolean,
@@ -984,6 +1042,7 @@ watch(splitterModel, (ancho) => {
 });
 
 let map = null;
+const barraEstado = ref(null); // #3101
 
 // #1995 (absorbe #1967): la ficha lateral ya no tapa el mapa; el contenedor (mapa, botones, buscador y
 // zoom) se encoge lo que ocupa la ficha y Leaflet recalcula su tamaño.
@@ -1029,6 +1088,9 @@ let lamparasGestor = null; // #1240: gestor de N lámparas
 let rutasEncendidas = null; // #1947
 // La barra nueva es la única barra del mapa (siempre activa).
 const barraNuevaActiva = computed(() => true);
+// #3088: cinta de herramientas (config mapared.cinta_habilitada).
+const cintaHabilitada = document.getElementById("mapared-banderas")?.dataset.cinta !== "0";
+const redimensionarMapa = () => nextTick(() => map?.invalidateSize());
 // #2436: árbol lateral minimizable + menú «Capas» (solo con la barra nueva activa; apagada = mapa de siempre).
 const arbolMin = computed(() => sidebarPlegado(splitterModel.value));
 let arbolAnchoPrevio = 350;
@@ -1045,7 +1107,9 @@ const alternarArbol = () => {
         guardarArbolMin(props.usuarioId, true);
     }
 };
-if (barraNuevaActiva.value && leerArbolMin(props.usuarioId)) {
+// #3112: en celular arranca cerrado aunque no se haya minimizado (no se guarda como preferencia).
+if (barraNuevaActiva.value && arbolArrancaCerrado(window.innerWidth, leerArbolMin(props.usuarioId))) {
+    arbolAnchoPrevio = splitterModel.value;
     splitterModel.value = 0;
     arbolMinimizadoPorBarra = true;
 }
@@ -1292,6 +1356,7 @@ const CAPAS_MAPA_RED = [
     { ...CAPA_COBERTURA_WIFI, dialogs: [] }, // #2523: «Cobertura Wi-Fi»
     { ...CAPA_COBERTURA_VENDIBLE, dialogs: [] }, // #2691: NAP con puertos libres, radio visual propio
     { ...CAPA_ZONA_COBERTURA, dialogs: [] }, // #2529: zonas comerciales, aparte de la Wi-Fi
+    { ...CAPA_LIMITES_MUNICIPIO }, // #3196: límites oficiales del INEGI, apagada de fábrica
     // MR-26 Fase 4b (#9990527): sectores inalámbricos (#9990524) — capa calculada en vivo,
     // igual que cobertura (sin dialog propio en mapared_layers).
     { key: "sectores", label: "Sectores", icon: "mdi-cone", dialogs: [] },
@@ -1319,6 +1384,7 @@ const capasEncendidas = reactive({
     cobertura: COBERTURA_WIFI_ENCENDIDA_POR_DEFECTO, // #2523
     coberturaVendible: COBERTURA_VENDIBLE_ENCENDIDA_POR_DEFECTO, // #2691
     zonasCobertura: ZONA_COBERTURA_ENCENDIDA_POR_DEFECTO, // #2529
+    limitesMunicipio: false, // #3196
     sectores: false,
     cortes: false,
 });
@@ -1402,7 +1468,21 @@ const pintarAlLlegar = (key) => {
         }, 500)
     );
 };
+// #3348 / #3350 — Postes y Clientes se pintan por área visible, sin pasar por el árbol.
+let capaPorArea = null;
+const avisarPorArea = (capa, aviso) => {
+    const casilla = casillasCapas[capa];
+    if (!casilla) return;
+    let nota = casilla.parentElement.querySelector("small.capas-panel__aviso");
+    if (!nota) nota = L.DomUtil.create("small", "capas-panel__aviso", casilla.parentElement);
+    nota.textContent = aviso;
+};
+watch(
+    () => [capasEncendidas.postes, capasEncendidas.clientes, clientesFiltrados.value === null],
+    () => capaPorArea?.actualizar()
+);
 watch(permitidos, () => {
+    capaPorArea?.repintar();
     quitarNoPermitidas();
     aplicarVisibilidadCapas();
     repintarCapasPropias();
@@ -1482,11 +1562,100 @@ const aplicarVisibilidadCapas = () => {
     capasDibujadas.eachLayer((layer) => aplicarVisibilidadPorCapa(layer));
 };
 
+const casillasCapas = {}; // #3115: para que la casilla siga al ojo de «Orden de capas»
 watch(capasEncendidas, () => {
     aplicarVisibilidadCapas();
+    Object.entries(casillasCapas).forEach(([k, chk]) => (chk.checked = !!capasEncendidas[k]));
+    controlOrdenCapas?.pintar();
+});
+// #3031: al encender la primera ruta se encienden Drops y Clientes (el zoom mínimo se respeta); al apagar la última
+// vuelven a como estaban. Snapshot solo en memoria: no escribe ninguna preferencia guardada, y si el admin tocó la
+// capa a mano mientras tanto, no se le pisa.
+let capasAntesDeRuta = null;
+const reflejarCapaEnPanel = (key) => {
+    document.querySelectorAll(`.capas-panel input[data-capa="${key}"]`).forEach((c) => (c.checked = capasEncendidas[key]));
+};
+watch(hayRutasEncendidas, (hay) => {
+    const claves = ["drops", "clientes"];
+    if (hay && !capasAntesDeRuta) {
+        capasAntesDeRuta = {};
+        claves.forEach((k) => { capasAntesDeRuta[k] = capasEncendidas[k]; capasEncendidas[k] = true; reflejarCapaEnPanel(k); });
+    } else if (!hay && capasAntesDeRuta) {
+        claves.forEach((k) => { if (capasEncendidas[k] === true) capasEncendidas[k] = capasAntesDeRuta[k]; reflejarCapaEnPanel(k); });
+        capasAntesDeRuta = null;
+    }
 });
 watch(cajasFiltradas, () => aplicarVisibilidadCapas()); // #2312: cambian las rutas o el interruptor
 watch(troncalesFiltradas, () => aplicarVisibilidadCapas()); // #2500: marcar/desmarcar una troncal la enciende/apaga sola
+
+// #3091 — «Toda la red»: marca en el árbol todo lo de las capas principales (tope por capa); el pintado por
+// lotes y el diferido fuera del encuadre son los de siempre. La casilla y el texto viven en el panel Capas.
+const porCapaDeLaRed = computed(() => elementosPorCapa(allNodes.value, TOPE_ENCENDIDOS));
+let casillaTodaLaRed = null;
+let estadoRedEl = null;
+let cargandoTodaLaRed = false;
+let refrescoRedPendiente = null;
+const pintarControlTodaLaRed = () => {
+    refrescoRedPendiente = null;
+    if (!casillaTodaLaRed) return;
+    if (cargandoTodaLaRed) return;
+    const porCapa = porCapaDeLaRed.value;
+    const marcados = new Set(tickedNodes.value);
+    const estado = estadoTodaLaRed({ porCapa, marcados, encendidas: capasEncendidas });
+    casillaTodaLaRed.checked = estado === "on";
+    casillaTodaLaRed.indeterminate = estado === "mixto";
+    const dibujadas = new Set();
+    if (drawnItems) capasDibujadas.eachLayer((l) => dibujadas.add(l.properties?.key));
+    estadoRedEl.textContent = textoTodaLaRed({ porCapa, marcados, dibujadas, pendientes: marcadoresPendientes, encendidas: capasEncendidas });
+    estadoRedEl.style.display = estadoRedEl.textContent ? "block" : "none";
+};
+// Los lotes llegan de a muchos: se cuenta a lo más cada 250 ms.
+const refrescarTodaLaRed = () => { refrescoRedPendiente ??= setTimeout(pintarControlTodaLaRed, 250); };
+watch([tickedNodes, capasEncendidas, porCapaDeLaRed], refrescarTodaLaRed);
+
+const alternarTodaLaRed = async (encender) => {
+    cargandoTodaLaRed = true;
+    casillaTodaLaRed.disabled = true;
+    estadoRedEl.textContent = "Cargando la red…";
+    estadoRedEl.style.display = "block";
+    try {
+        await asegurarArbolCompleto(); // con el árbol por ramas hace falta completo para saber qué hay
+        const datos = { porCapa: porCapaDeLaRed.value, marcados: tickedNodes.value, porRuta: marcadosPorRuta.value };
+        if (encender) {
+            cambiarCapas({ red: true });
+            CAPAS_PRINCIPALES.forEach((c) => { capasEncendidas[c.capa] = true; });
+            const r = encenderTodaLaRed(datos);
+            marcadosPorRuta.value = r.porRuta;
+            // #3079: lo encendido por la persona pasa «Solo de rutas encendidas».
+            clicsPropios.value = clicsDeMarca({ clics: clicsPropios.value, antes: tickedNodes.value, ahora: r.marcados, porRuta: r.porRuta });
+            tickedNodes.value = r.marcados;
+        } else {
+            tickedNodes.value = apagarTodaLaRed(datos);
+        }
+    } catch (e) {
+        console.warn("Mapa de red: no se pudo cargar toda la red", e);
+        message("No se pudo cargar toda la red; intenta de nuevo", "warning");
+    } finally {
+        cargandoTodaLaRed = false;
+        casillaTodaLaRed.disabled = false;
+        refrescarTodaLaRed();
+    }
+};
+
+const crearFilaTodaLaRed = (body) => {
+    const fila = L.DomUtil.create("label", "capas-panel__row capas-panel__row--rutas capas-panel__row--toda-red", body);
+    casillaTodaLaRed = document.createElement("input");
+    casillaTodaLaRed.type = "checkbox";
+    casillaTodaLaRed.addEventListener("change", () => alternarTodaLaRed(casillaTodaLaRed.checked));
+    fila.appendChild(casillaTodaLaRed);
+    const texto = document.createElement("span");
+    texto.textContent = "Toda la red";
+    fila.appendChild(texto);
+    estadoRedEl = L.DomUtil.create("small", "capas-panel__estado-red", body);
+    estadoRedEl.setAttribute("role", "status");
+    estadoRedEl.style.display = "none";
+    refrescarTodaLaRed();
+};
 
 // #2152: dibuja los clientes de las rutas que aún no están en el mapa (no recarga nada de lo ya dibujado).
 const dibujarClientesDeRuta = () => {
@@ -1834,6 +2003,15 @@ watch(
 // que contienen sus cajas o clientes; los borradores ya no se pintan aquí (solo en la administración).
 // Se pide al encenderla y al cambiar algo en la administración.
 let zonasCoberturaLayer = null;
+let ordenCapasMapa = null; // #3115
+let ordenCapasElegido = null; // #3115: se guarda por usuario
+let controlOrdenCapas = null; // #3115
+const cambiarOrdenCapas = (orden) => {
+    ordenCapasElegido = orden;
+    guardarOrden(props.usuarioId, orden);
+    ordenCapasMapa?.poner(orden);
+    controlOrdenCapas?.pintar();
+};
 let zonasCoberturaDatos = null;
 const cargarCapaZonasCobertura = async () => {
     zonasCoberturaDatos = await getZonasCobertura();
@@ -1864,6 +2042,20 @@ watch(
     (encendida) => (encendida ? cargarCapaZonasCobertura() : zonasCoberturaLayer?.clearLayers())
 );
 watch([soloDeRutas, hayRutasEncendidas, puntosEncendidos, clientesEncendidos], () => pintarZonasCobertura()); // #2684
+
+// #3196 — capa «Municipios»: el aviso («sin datos», «acerca el mapa») va junto a su casilla.
+let limitesMunicipio = null;
+const avisarLimitesMunicipio = (texto) => {
+    const casilla = casillasCapas[CAPA_LIMITES_MUNICIPIO.key];
+    if (!casilla) return;
+    let nota = casilla.parentElement.querySelector("small.capas-panel__conteo");
+    if (!nota) nota = L.DomUtil.create("small", "capas-panel__conteo", casilla.parentElement);
+    nota.textContent = texto;
+};
+watch(
+    () => capasEncendidas.limitesMunicipio,
+    (encendida) => limitesMunicipio?.poner(encendida)
+);
 
 // MR-26 Fase 4b (item roadmap #9990527) — capa "Sectores" en vivo (backend #9990524). El
 // endpoint devuelve un Feature Point por sector (lat/lng + azimut/apertura/alcance/altura);
@@ -1957,21 +2149,28 @@ const crearControlCapas = () => {
                 '<i class="mdi mdi-layers-outline"></i><span>Capas</span><i class="mdi mdi-chevron-up capas-panel__chevron"></i>';
             const body = L.DomUtil.create("div", "capas-panel__body", container);
 
+            crearFilaTodaLaRed(body);
+
             CAPAS_MAPA_RED.forEach((capa) => {
                 const row = L.DomUtil.create("label", "capas-panel__row", body);
                 const checkbox = document.createElement("input");
                 checkbox.type = "checkbox";
                 checkbox.checked = capasEncendidas[capa.key];
+                checkbox.dataset.capa = capa.key; // #3031: para reflejar el encendido automático
                 checkbox.addEventListener("change", () => {
                     capasEncendidas[capa.key] = checkbox.checked;
                 });
                 row.appendChild(checkbox);
+                casillasCapas[capa.key] = checkbox;
                 const text = document.createElement("span");
                 const zoomMin = CAPA_ZOOM_MIN[capa.key];
                 text.innerHTML = `<i class="mdi ${capa.icon}"></i> ${capa.label}${
                     zoomMin ? ` <small>(zoom&nbsp;≥&nbsp;${zoomMin})</small>` : ""
                 }`;
                 row.appendChild(text);
+                if (CAPAS_CONTEO.some((c) => c.capa === capa.key)) {
+                    conteosCapas[capa.key] = L.DomUtil.create("small", "capas-panel__conteo", row); // #3100
+                }
                 if (capa.key === "cobertura") {
                     // #2525: junto a «Cobertura Wi-Fi»; solo cambia el dibujo, no la consulta vendible.
                     const filaRadio = L.DomUtil.create("label", "capas-panel__row capas-panel__row--rutas capas-panel__row--radio-senal", body);
@@ -2025,7 +2224,25 @@ const crearControlCapas = () => {
                     filaTodas.appendChild(txtTodas);
                 }
             });
+            // #3100: capas sin identificador en los datos; solo informan.
+            CAPAS_CONTEO.filter((c) => c.sinDato).forEach((c) => {
+                const row = L.DomUtil.create("label", "capas-panel__row capas-panel__row--sin-dato", body);
+                row.title = "Los elementos todavía no distinguen esta capa";
+                L.DomUtil.create("span", "", row).textContent = c.nombre;
+                conteosCapas[c.capa] = L.DomUtil.create("small", "capas-panel__conteo", row);
+            });
+            pintarConteos();
             crearFilaSoloRutas(body);
+
+            // #3115: «Orden de capas»; el ojo y las casillas de arriba son el mismo estado.
+            if (props.ordenCapasEnabled) {
+                ordenCapasElegido = leerOrden(props.usuarioId);
+                controlOrdenCapas = crearControlOrdenCapas(body, {
+                    capas: capasEncendidas,
+                    leer: () => ordenCapasElegido,
+                    cambiar: cambiarOrdenCapas,
+                });
+            }
 
             // #1809: color de las cajas (NAP) y leyenda.
             const filaColor = L.DomUtil.create("label", "capas-panel__row", body);
@@ -2046,6 +2263,12 @@ const crearControlCapas = () => {
             });
             filaLey.appendChild(chkLey);
             filaLey.insertAdjacentHTML("beforeend", "<span>Leyenda de colores</span>");
+
+            // #3069: color de la línea fija de la ruta encendida según el tamaño del cable (tabla editable).
+            const filaTamanos = L.DomUtil.create("div", "capas-panel__tamanos", body);
+            cargarColoresTamano(axios).then((tabla) => {
+                filaTamanos.innerHTML = `<b>Tamaño de cable (ruta encendida)</b><div>${leyendaTamanos(tabla)}</div>`;
+            });
 
             header.addEventListener("click", () => {
                 const abierto = body.style.display !== "none";
@@ -2091,7 +2314,8 @@ onMounted(async () => {
     initMap();
 });
 
-watch(drawLayer, (n) => {
+// #3090: aparte del watch porque «Guardar ruta» cambia tipo y carpeta con el trazo ya hecho.
+const armarOpcionesDeCapa = (n) => {
     currentLayerOptions.value =
         n && currentProject.value
             ? {
@@ -2109,7 +2333,41 @@ watch(drawLayer, (n) => {
                   ...objectCurrentType.value,
               }
             : null;
-});
+};
+watch(drawLayer, armarOpcionesDeCapa);
+
+
+// #3090 — al terminar de trazar: diálogo «Guardar ruta» antes del formulario del tipo.
+const guardarRuta = ref(null);
+
+const abrirGuardarRuta = async (layer) => {
+    const coords = layerType === "marker" ? layer.getLatLng() : layer.getLatLngs();
+    const punto = puntoDelTrazo(coords);
+    const vecinos = [];
+    capasDibujadas.eachLayer((c) => c.properties && vecinos.push(c.properties));
+    const tipos = TIPOS_POR_TRAZO[layerType].filter((t) => permissons.data.canView(`maps_${t}_add`));
+    const datos = {
+        tipo: objectCurrentType.value.dialog,
+        tipos,
+        zona: "",
+        tramo: sugerirTramo(punto, vecinos),
+        carpeta: currentProject.value ? { id: currentProject.value.id, name: currentProject.value.name } : null,
+    };
+    guardarRuta.value = datos;
+    const zonas = await getZonasCobertura();
+    // Si mientras llegaban las zonas se canceló o se trazó otra cosa, no se toca.
+    if (drawLayer.value !== layer || !guardarRuta.value) return;
+    guardarRuta.value = { ...guardarRuta.value, zona: sugerirZona(punto, zonas?.features, vecinos) };
+};
+
+const continuarGuardado = ({ tipo, zona, tramo, carpeta }) => {
+    guardarRuta.value = null;
+    objectCurrentType.value = menuOptions.find((m) => m.dialog === tipo);
+    if (carpeta && carpeta.id !== currentProject.value?.id) currentProject.value = nodoDeProyecto(carpeta);
+    saveObject.extrasAlta = { dialog: tipo, zona, tramo };
+    armarOpcionesDeCapa(drawLayer.value);
+    dialogs.value[tipo] = true;
+};
 
 // MR-22 Fase 3a (item roadmap #9990515): `currentMarker` (mapUtils.js) ya se actualiza en
 // cada click sobre una capa del mapa (createLayerFromObject) — aquí solo se deriva el id
@@ -2232,6 +2490,9 @@ const initMap = async () => {
     zonasCoberturaLayer = L.layerGroup().addTo(map);
     cargarCapaZonasCobertura();
 
+    limitesMunicipio = crearCapaLimitesMunicipio(L, map, avisarLimitesMunicipio); // #3196
+    if (capasEncendidas.limitesMunicipio) limitesMunicipio.poner(true);
+
     // MR-26 Fase 4b (#9990527): capa de sectores inalámbricos, mismo criterio que cobertura
     // (controlada por el checkbox propio del panel "Capas", no por el control nativo de Leaflet).
     sectoresLayer = L.layerGroup().addTo(map);
@@ -2348,7 +2609,7 @@ const initMap = async () => {
         ],
     }).addTo(map);
 
-    L.control.mousePosition().addTo(map);
+    barraEstado.value?.conectar(map);
 
     geocoderCtl = L.Control.geocoder({
         geocoder: L.Control.Geocoder.nominatim({
@@ -2367,7 +2628,7 @@ const initMap = async () => {
     const geocoder = geocoderCtl;
     geocoder.on("markgeocode", async function (e) {
         const { center, name, bbox } = e.geocode;
-        L.marker(center, {
+        const pin = L.marker(center, {
             icon: L.AwesomeMarkers.icon({
                 icon: "map-marker",
                 markerColor: "blue",
@@ -2377,6 +2638,7 @@ const initMap = async () => {
             .addTo(drawnItems)
             .bindPopup(name)
             .openPopup();
+        pinesDireccion.push(pin); // #3210: se quitan al limpiar el buscador
         map.fitBounds(bbox, {
             padding: [50, 50],
             maxZoom: 16,
@@ -2434,6 +2696,10 @@ const initMap = async () => {
     }).addTo(map);
 
     map.addLayer(drawnItems);
+    // #3115: orden de capas; cada tanda de capas que entra se vuelve a ordenar.
+    ordenCapasMapa = crearOrdenCapasMapa(L, map, { capas: () => drawnItems.getLayers() });
+    drawnItems.on("layeradd", () => ordenCapasMapa.reaplicar());
+    ordenCapasMapa.poner(props.ordenCapasEnabled ? leerOrden(props.usuarioId) : null); // apagado = orden de fábrica
     // #1808: toda capa que entra al grupo nace ya con su visibilidad aplicada (sin parpadeo).
     // En microtarea: el agrupador avisa mientras recorre sus capas y sacar una ahí mismo lo descuadra.
     drawnItems.on("layeradd", (e) => queueMicrotask(() => {
@@ -2472,6 +2738,16 @@ const initMap = async () => {
     });
 
     map.editTools = new L.Editable(map);
+
+    capaPorArea = crearCapaPorArea(L, map, {
+        pedir: (bounds, zoom) => getZona(bounds, zoom),
+        encendidas: () => capasEncendidas,
+        permitida,
+        soloDeRutas: () => clientesFiltrados.value != null,
+        nombreDeRuta: (id) => getNodeByKey(`layer-${id}`)?.name,
+        avisar: avisarPorArea,
+    });
+    capaPorArea.actualizar();
 
     tooltip = L.DomUtil.get("tooltip");
 
@@ -2584,8 +2860,13 @@ const initMap = async () => {
             layerType = e.layerType;
             drawLayer.value = e.layer;
             if (objectCurrentType.value?.dialog) {
-                dialogs.value[objectCurrentType.value.dialog] = true;
                 map.addLayer(drawLayer.value);
+                // #3090: «Guardar y colocar otro» del poste conserva lo ya elegido.
+                if (pideGuardar(objectCurrentType.value.dialog, layerType) && !plantillaPoste.value) {
+                    abrirGuardarRuta(drawLayer.value);
+                } else {
+                    dialogs.value[objectCurrentType.value.dialog] = true;
+                }
             } else {
                 if (
                     layerType === "circle" ||
@@ -3198,6 +3479,7 @@ const initMap = async () => {
 // Fase 3c (#9990761): cancela el loop de requestAnimationFrame al salir del mapa (SPA nav) para
 // no dejarlo corriendo de fondo sin el contenedor del mapa vivo.
 onBeforeUnmount(() => {
+    ordenCapasMapa?.destruir(); // #3115
     arbol1948Pintor?.destruir(); // #1948
     observadorTamanoMapa?.disconnect(); // #2702
     clearTimeout(esperaTamanoMapa);
@@ -3809,6 +4091,18 @@ const buscarDireccion = (texto) =>
         g.geocode(texto, (r) => resolve(r || []));
     });
 const elegirDireccion = (d) => geocoderCtl?.fire("markgeocode", { geocode: d });
+// #3210: lo que el buscador dejó en el mapa (marca del elemento, globo, pin de dirección) se puede quitar.
+const marcaBusqueda = crearMarcaBusqueda();
+const pinesDireccion = [];
+const desmarcar = (claves) => {
+    if (claves.length) tickedNodes.value = tickedNodes.value.filter((k) => !claves.includes(k));
+    nodoEncontrado.value = null;
+    map?.closePopup();
+};
+const quitarMarcaBusqueda = () => {
+    pinesDireccion.splice(0).forEach((p) => drawnItems.removeLayer(p));
+    desmarcar(marcaBusqueda.vaciar());
+};
 const buscadorOcupado = ref(null); // #2862: indicador mientras un resultado abre ramas y datos
 // #2862: el globo de siempre (el mismo que abre el clic en el mapa), una vez dibujada la capa.
 const abrirGloboDe = async (nodo) => {
@@ -3827,6 +4121,8 @@ const onBuscadorElegir = async (resultado) => {
     lupaAbierta.value = false;
     // #1564: un puerto PON además abre su ficha (#1551).
     if (resultado.tipo === "puerto_pon") fichaPuertoId.value = resultado.id;
+    const turno = marcaBusqueda.turno();
+    const nuevas = resultado.clave && !tickedNodes.value.includes(resultado.clave) ? [resultado.clave] : [];
     await irAResultado(resultado, {
         cargarRama,
         mezclar: mergeNodes,
@@ -3852,6 +4148,8 @@ const onBuscadorElegir = async (resultado) => {
         tiempo: (paso, ms) => console.debug(`[buscador] ${paso}: ${ms} ms`),
         avisar: (textoAviso) => message(textoAviso, "warning"),
     });
+    // Si se limpió mientras cargaba, se deshace lo recién puesto.
+    if (!marcaBusqueda.anotar(turno, nuevas)) desmarcar(nuevas);
 };
 
 // MR-16 Fase 2a (item roadmap #9990495): dibuja la ruta física del enlace hasta la OLT
@@ -4082,6 +4380,65 @@ let rutaLuzGrupo = null;
 // la clase enlace-fibra no llega a ningún <path> y la animación megaisp-flow (CSS) no corre.
 let rutaLuzRenderer = null;
 let rutaLuzSolicitud = 0;
+const rutaLuzCargando = ref(false); // #3346
+// #3346: la ruta y el cliente van en panes propios para que se vean con «Mi red» apagada (ese interruptor oculta
+// los panes de Leaflet); así no se toca ninguna preferencia guardada.
+const PANE_RUTA_LUZ = "mapared-ruta-luz";
+const PANE_RUTA_LUZ_CLIENTE = "mapared-ruta-luz-cliente";
+const paneRutaLuz = (nombre, z) => {
+    if (!map.getPane(nombre)) map.createPane(nombre).style.zIndex = String(z);
+    return nombre;
+};
+// #3352: el fondo es el color de las banderas del cliente (el mismo de su marcador en el mapa).
+const marcarClienteDeRuta = ({ punto, color }, grupo) => {
+    const marcador = L.marker(punto, {
+        pane: paneRutaLuz(PANE_RUTA_LUZ_CLIENTE, 650),
+        icon: L.divIcon({ className: "ruta-luz-cliente", html: '<i class="mdi mdi-account"></i>', iconSize: [30, 30], iconAnchor: [15, 15] }),
+        interactive: false,
+        keyboard: false,
+    });
+    if (color) marcador.on("add", () => (marcador.getElement().style.background = color));
+    return marcador.addTo(grupo);
+};
+// El id es client_main_information.id. Sin árbol cargado (o nodo ligero) se pide solo ese nodo.
+const clienteEnMapa = async (id) => {
+    const clave = `client-${id}`;
+    const conPunto = (nodo) => {
+        const punto = posicionValida(nodo?.coords);
+        return punto ? { punto, color: nodo.color } : null;
+    };
+    const cargado = conPunto(getNodeByKey(clave));
+    if (cargado) return cargado;
+    try {
+        const { data } = await axios.get("/mapa-red/api/projects/detalle", { params: { keys: clave } });
+        return conPunto(data?.nodes?.[0]);
+    } catch (e) {
+        return null;
+    }
+};
+// Caja de servicio del cliente: la que ya trae la ruta o la ligada a su puerto (sin permiso de cajas, no hay).
+const posicionDeCaja = async (id, cajaDeLiga) => {
+    try {
+        const caja = cajaDeLiga ?? (await axios.get(`/mapa-red/api/clientes/${id}/cajas`)).data?.cajas?.[0]?.layer_id;
+        if (!caja) return null;
+        const { data } = await axios.get("/mapa-red/api/projects/detalle", { params: { keys: `layer-${caja}` } });
+        return posicionValida(data?.nodes?.[0]?.coords);
+    } catch (e) {
+        return null;
+    }
+};
+// Sin tramos: cliente, si no su caja de servicio, si no el mapa se queda como está.
+const enfocarSinRuta = async (id, r, cliente, mia, silencioso) => {
+    const punto = cliente?.punto;
+    const caja = punto ? null : await posicionDeCaja(id, r?.liga?.caja_layer_id);
+    if (mia !== rutaLuzSolicitud) return;
+    if (punto) {
+        rutaLuzGrupo = L.layerGroup().addTo(map);
+        marcarClienteDeRuta(cliente, rutaLuzGrupo);
+    }
+    if (punto || caja) map.setView(punto || caja, 18);
+    if (!silencioso) message(avisoSinRuta(r?.motivo || avisoTramoFinal(r?.puertos), { cliente: !!punto, caja: !!caja }), "warning");
+};
 const limpiarRutaLuz = () => {
     rutaLuzSolicitud++;
     rutaLuzGrupo?.remove();
@@ -4089,6 +4446,7 @@ const limpiarRutaLuz = () => {
     if (rutaLuzRenderer && map) map.removeLayer(rutaLuzRenderer);
     rutaLuzRenderer = null;
     rutaLuzActiva.value = false;
+    rutaLuzCargando.value = false;
     rutaLuzNiveles.value = [];
     rutaLuzUltima = null;
 };
@@ -4102,27 +4460,39 @@ const verRutaLuz = async (tipo, id, silencioso = false) => {
     rutaLuzUltima = { tipo, id };
     const conMargen = modoColorRuta.value === "margen";
     const mia = ++rutaLuzSolicitud;
+    rutaLuzCargando.value = true;
     let r;
+    let cliente = null;
     try {
-        r = (await axios.get(`/mapa-red/api/ruta-luz/${tipo}/${id}`, conMargen ? { params: { potencia: 1 } } : undefined)).data;
+        const [respuesta, enMapa] = await Promise.all([
+            axios.get(`/mapa-red/api/ruta-luz/${tipo}/${id}`, conMargen ? { params: { potencia: 1 } } : undefined),
+            tipo === "cliente" ? clienteEnMapa(id) : null,
+        ]);
+        r = respuesta.data;
+        cliente = enMapa;
     } catch (e) {
-        if (mia === rutaLuzSolicitud) message("No se pudo calcular la ruta de luz", "warning");
+        if (mia === rutaLuzSolicitud) {
+            rutaLuzCargando.value = false;
+            message("No se pudo calcular la ruta de luz", "warning");
+        }
         return;
     }
     if (mia !== rutaLuzSolicitud) return; // llegó otra petición o se cerró
+    rutaLuzCargando.value = false;
     if (tipo === "cliente") r = { ...r, puertos_pon: r.puertos ?? [] }; // #1653: misma forma que la ruta por caja
     const tramos = tramosDeRespuesta(r);
+    const finales = tipo === "cliente" ? tramosFinales(r.puertos) : []; // #3352: caja → cliente
     rutaLuzGrupo?.remove();
     rutaLuzGrupo = null;
-    if (!tramos.length) {
+    if (!tramos.length && !finales.length) {
         rutaLuzActiva.value = false;
+        if (tipo === "cliente") return enfocarSinRuta(id, r, cliente, mia, silencioso);
         if (!silencioso) message(r?.motivo || "Esta ruta no tiene tramos con coordenadas para pintar", "info");
         return;
     }
     rutaLuzGrupo = L.layerGroup();
     if (rutaLuzRenderer) map.removeLayer(rutaLuzRenderer);
-    rutaLuzRenderer = L.svg({ padding: 0.3 });
-    const todos = [];
+    rutaLuzRenderer = L.svg({ padding: 0.3, pane: paneRutaLuz(PANE_RUTA_LUZ, 450) });
     const potencias = conMargen ? potenciaPorId(r) : null;
     tramos.forEach((t) => {
         const est = conMargen ? estiloMargen(potencias.get(t.id)) : null;
@@ -4136,12 +4506,25 @@ const verRutaLuz = async (tipo, id, silencioso = false) => {
             ...(est?.dashArray ? { dashArray: est.dashArray } : {}),
         }).addTo(rutaLuzGrupo);
         if (est) linea.bindTooltip(est.tooltip, { sticky: true });
-        todos.push(...t.coords);
     });
+    finales.forEach((t) =>
+        L.polyline(t.coords, {
+            renderer: rutaLuzRenderer,
+            color: cliente?.color || "#1E88E5",
+            weight: 4,
+            opacity: 0.95,
+            ...(t.aproximado ? { dashArray: "3 9" } : {}),
+        })
+            .bindTooltip(rotuloTramoFinal(t), { sticky: true })
+            .addTo(rutaLuzGrupo)
+    );
+    if (cliente) marcarClienteDeRuta(cliente, rutaLuzGrupo);
     rutaLuzGrupo.addTo(map);
     rutaLuzNiveles.value = [...new Set(tramos.map((t) => Math.min(t.nivel, 3)))].sort();
     rutaLuzActiva.value = true;
-    map.fitBounds(L.latLngBounds(todos), { padding: [40, 40], maxZoom: 18 });
+    const avisoFinal = tipo === "cliente" ? avisoTramoFinal(r.puertos) : "";
+    if (avisoFinal && !silencioso) message(avisoFinal, "warning");
+    map.fitBounds(L.latLngBounds(puntosDeEncuadre([...tramos, ...finales], cliente?.punto)), { padding: [40, 40], maxZoom: 18 });
 };
 
 // #1703 (S8 de #1695): corte marcado en una caja = tramo roto de la troncal (rojo discontinuo + X en la caja).
@@ -4315,7 +4698,8 @@ const hechoNodoUrl = ref(false);
 watch(
     () => allNodes.value.length,
     (n) => {
-        if (n && !hechoNodoUrl.value) {
+        // #3346: la ruta de un cliente no necesita el árbol; se pide de inmediato.
+        if (!hechoNodoUrl.value && (n || leerNodoDeUrl()?.tipo === "cliente")) {
             hechoNodoUrl.value = true;
             abrirNodoDeUrl();
         }
@@ -4420,6 +4804,7 @@ const verPosteEnMapa = (obj) => {
 const onNewComponent = (project, type) => {
     plantillaPoste.value = null;
     seguirColocandoPoste = null;
+    saveObject.extrasAlta = null;
     objectCurrentType.value = type;
     currentProject.value = project;
     if (type.dialog === "folder" || type.dialog === "elements_in_serie") {
@@ -4514,7 +4899,7 @@ const aplicarColorMarcador = (layer) => {
         const color = clave ? (coloresCajas[clave] ?? COLOR_SIN_DATO) : COLOR_SIN_DATO;
         layer.setIcon(
             L.AwesomeMarkers.icon({
-                icon: layer.properties.icon,
+                icon: iconoDeModelo(layer.properties.modelo_caja_id) ?? layer.properties.icon,
                 markerColor: color.marker,
                 iconColor: layer.properties.icon_color ?? "#FFFFFF",
                 prefix: "mdi",
@@ -4534,7 +4919,7 @@ const aplicarColorMarcador = (layer) => {
     const esCaida = vistaSemaforoNap.value === "salud" && dato.caida_detectada;
     layer.setIcon(
         L.AwesomeMarkers.icon({
-            icon: esCaida ? "mdi-alert" : layer.properties.icon,
+            icon: esCaida ? "mdi-alert" : iconoDeModelo(layer.properties.modelo_caja_id) ?? layer.properties.icon,
             markerColor: paleta[dato.semaforo] ?? "gray",
             iconColor: layer.properties.icon_color ?? "#FFFFFF",
             prefix: "mdi",
@@ -4692,11 +5077,111 @@ const cambiarModoColorCajas = (modo) => {
     recalcularColoresCajas();
 };
 
+// #3229 — al llegar o cambiar el catálogo de modelos se repintan solo las cajas que tienen uno (una
+// sola petición para todo el mapa).
+cargarModelos();
+watch(modelosDeCaja, () =>
+    capasDibujadas.eachLayer((l) => {
+        if (!l.properties?.modelo_caja_id) return;
+        updateLayerFromObject(l, l.properties);
+        aplicarColorMarcador(l);
+    })
+);
+
 // Repinta los íconos ya cargados con el dato ya cacheado (sin nueva request de red).
 const toggleVistaSemaforoNap = (vista) => {
     vistaSemaforoNap.value = vista;
     capasDibujadas.eachLayer((layer) => aplicarColorMarcador(layer));
     avisarDatos(avisoVistaCajas(vista, contarCajas(capasDibujadas), modoColorCajas.value)); // #2667
+};
+
+// #3163: al marcar una rama de troncales el mapa se acerca si no se distinguirían (abre en zoom 5 sin vista
+// guardada). Quien ya está mirando la zona conserva su vista.
+const encuadrarMarca = async (claves) => {
+    if (!map || !capasEncendidas.troncales) return;
+    const nodos = claves.map((k) => getNodeByKey(k)).filter((n) => n?.dialog === "route");
+    if (nodos.length < 2) return; // una troncal suelta no mueve el mapa
+    const ligeros = nodos.filter(esLigero); // árbol ligero: primero llegan sus trazos
+    if (ligeros.length) await completarNodos(ligeros);
+    const caja = limitesDeTroncales(nodos.filter((n) => permitida(n.key)));
+    if (!caja) return;
+    const limites = L.latLngBounds([caja.sur, caja.oeste], [caja.norte, caja.este]);
+    const zoomIdeal = map.getBoundsZoom(limites, false, L.point(80, 80));
+    if (convieneEncuadrar({ caja, vista: limitesDelMapa(), zoom: map.getZoom(), zoomIdeal })) {
+        map.fitBounds(limites, { padding: [40, 40], maxZoom: 18 });
+    }
+};
+
+// #3184: selector «Vista». Las zonas elegidas se marcan en el árbol (así pasan por `permitida`) y el mapa se
+// encuadra en ellas; al cambiar de vista solo se apaga lo que el selector encendió.
+const claveMarcasVista = () => `mapared:vista-marcas:${props.usuarioId ?? ""}`;
+let turnoVista = 0;
+// #3100: además de las zonas se enciende lo que cae dentro; los chips recortan y el panel Capas lo cuenta.
+const zonaVista = ref({ ids: [], elementos: [] });
+const filtrosVista = ref({ ...FILTROS_VACIOS });
+const elementosFiltrados = computed(() => filtrarElementos(zonaVista.value.elementos, filtrosVista.value));
+const proyectosDeZona = computed(() =>
+    [...new Set(zonaVista.value.elementos.map((e) => e.project_id).filter((id) => id != null))].map((id) => ({
+        id,
+        nombre: (getNodeByKey(`project-${id}`) ?? getNodeByKey(`network-${id}`))?.name || `Proyecto ${id}`,
+    }))
+);
+const tamanosDeZona = computed(() => tamanosDeFibra(zonaVista.value.elementos));
+const conteosCapas = {}; // capa -> <small> de su fila en el panel Capas
+const pintarConteos = () => {
+    const conteos = zonaVista.value.ids.length ? contarPorCapa(elementosFiltrados.value) : null;
+    Object.entries(conteosCapas).forEach(([capa, el]) => {
+        const n = conteos?.[capa];
+        el.textContent = conteos ? (n == null ? "sin dato" : n.toLocaleString("es-MX")) : "";
+    });
+};
+watch([zonaVista, elementosFiltrados], pintarConteos);
+
+const marcarVista = (claves) => {
+    let delSelector = [];
+    try {
+        delSelector = JSON.parse(localStorage.getItem(claveMarcasVista())) ?? [];
+    } catch (e) {
+        delSelector = [];
+    }
+    const r = marcasDeVista({ marcados: tickedNodes.value, delSelector, claves });
+    localStorage.setItem(claveMarcasVista(), JSON.stringify(r.delSelector));
+    tickedNodes.value = r.marcados;
+};
+const clavesDeVista = () => [
+    ...zonaVista.value.ids.map((id) => `layer-${id}`),
+    ...elementosFiltrados.value.map(claveDeElemento),
+];
+const cambiarFiltrosVista = (filtros) => {
+    filtrosVista.value = filtros;
+    marcarVista(clavesDeVista());
+};
+
+const aplicarVista = async (ids) => {
+    const turno = ++turnoVista;
+    let respuesta = null;
+    if (ids?.length) {
+        [respuesta] = await Promise.all([getElementosDeZonas(ids), asegurarArbolCompleto().catch(() => {})]);
+    }
+    const nodos = (ids ?? []).map((id) => getNodeByKey(`layer-${id}`)).filter(Boolean);
+    const ligeros = nodos.filter(esLigero);
+    if (ligeros.length) await completarNodos(ligeros);
+    if (turno !== turnoVista) return; // ya se eligió otra cosa
+    if (ids?.length && !respuesta) message("No se pudo contar lo que hay en la zona; intenta de nuevo", "warning");
+    if (!ids?.length) filtrosVista.value = { ...FILTROS_VACIOS };
+    zonaVista.value = {
+        ids: nodos.map((n) => Number(n.key.replace("layer-", ""))),
+        // Solo lo que está en el árbol de esta persona.
+        elementos: (respuesta?.elementos ?? []).filter((e) => getNodeByKey(claveDeElemento(e))),
+    };
+    marcarVista(clavesDeVista());
+    await nextTick();
+    const caja = limitesDeRegiones(nodos.filter((n) => permitida(n.key)).map((n) => getNodeByKey(n.key)), ids);
+    if (map && caja) {
+        map.fitBounds([[caja.sur, caja.oeste], [caja.norte, caja.este]], { padding: [40, 40], maxZoom: 18 });
+    } else if (ids?.length) {
+        message("Las zonas elegidas no tienen un trazo para encuadrar el mapa", "info");
+    }
 };
 
 const drawLayers = (selectedLayers, noSelectedLayers = []) => {
@@ -4717,6 +5202,7 @@ const drawLayers = (selectedLayers, noSelectedLayers = []) => {
         marcadoresPendientes.delete(key);
         removeLayerByKey(key);
     });
+    refrescarTodaLaRed(); // #3091
 };
 
 const marcadoresPendientes = new Map(); // #2917: key -> nodo aún sin agregar al mapa
@@ -4744,8 +5230,22 @@ const pintarPendientesDelEncuadre = () => {
     pintarNodos(visibles);
 };
 
+// #3061: halo de potencia de las cajas de servicio visibles, en lote; al llegar se repinta su icono.
+const pintarHalosCajas = async (nodos) => {
+    const cajas = nodos.filter((o) => o.dialog === "service_box" && o.id != null);
+    if (!cajas.length) return;
+    const recibidos = new Set(await cargarHalos(axios, cajas.map((o) => o.id)));
+    cajas.forEach((o) => {
+        if (!recibidos.has(Number(o.id))) return;
+        const layer = getLayerByKeyProperty(o.key);
+        if (layer) updateLayerFromObject(layer, o);
+    });
+};
+
 const pintarNodos = (selectedLayers) => {
+    pintarHalosCajas(selectedLayers).catch(() => {});
     processInBatches(selectedLayers, TAM_LOTE, (batch) => {
+        refrescarTodaLaRed(); // #3091: el conteo avanza con los lotes
         batch.forEach((o) => {
             // #2048: el permiso se pregunta aquí porque las tandas siguen corriendo después de desmarcar.
             if (!permitida(o.key) || !dibujable(o)) return;
@@ -4801,6 +5301,7 @@ const pintarNodos = (selectedLayers) => {
         cargarTrazabilidadCajas(selectedLayers);
         aplicarVisibilidadCapas();
         raquetas.cargar(); // #2781
+        refrescarTodaLaRed(); // #3091
     });
 };
 
@@ -4838,6 +5339,8 @@ const setDefaultData = () => {
     }
     drawLayer.value = null;
     currentClientLayer = null;
+    guardarRuta.value = null; // #3090: cancelar descarta el trazo sin guardar nada
+    if (!seguirColocandoPoste) saveObject.extrasAlta = null;
 };
 
 const onDialogHide = (object) => {
@@ -5138,6 +5641,7 @@ const toKmlColor = (hexColor, opacity = 1) => {
 .mapared-arbol-cab button:focus-visible, .mapared-arbol-pestana:focus-visible { outline: 2px solid #1e88e5; outline-offset: 1px; }
 .mapared-arbol-pestana { position: absolute; left: 0; bottom: 56px; z-index: 1002; display: flex; align-items: center; gap: 4px; padding: 10px 4px; border: 1px solid #cbd5e1; border-left: 0; border-radius: 0 8px 8px 0; background: #fff; color: #1f2937; cursor: pointer; writing-mode: vertical-rl; box-shadow: 0 1px 5px rgba(0,0,0,.35); }
 .mapared-arbol-pestana--oscuro { background: #1f2937; color: #f1f5f9; border-color: #475569; }
+.ruta-luz-cliente { display: flex; align-items: center; justify-content: center; background: #1E88E5; color: #fff; border: 3px solid #fff; border-radius: 50%; box-shadow: 0 1px 6px rgba(0,0,0,.45); font-size: 17px; }
 .mapared-red-oculta .leaflet-overlay-pane, .mapared-red-oculta .leaflet-marker-pane, .mapared-red-oculta .leaflet-shadow-pane, .mapared-red-oculta .leaflet-tooltip-pane { visibility: hidden; }
 </style>
 <style scope>
@@ -5482,6 +5986,9 @@ body:has(#fullscreen-map) .footer .text-sm-end {
 .capas-panel__header .capas-panel__chevron {
     margin-left: auto;
 }
+.capas-panel__conteo { margin-left: auto; padding-left: 8px; font-variant-numeric: tabular-nums; color: #1e88e5; }
+.capas-panel__row--sin-dato { opacity: .55; }
+
 .capas-panel__body {
     display: flex;
     flex-direction: column;
@@ -5496,6 +6003,38 @@ body:has(#fullscreen-map) .footer .text-sm-end {
     cursor: pointer;
     padding: 2px 0;
 }
+/* #3115: «Orden de capas» (azul #1E88E5). */
+.orden-capas { display: flex; flex-direction: column; gap: 2px; border-top: 1px solid #cbd5e1; padding-top: 6px; margin-top: 4px; }
+.orden-capas__fila { display: flex; align-items: center; gap: 4px; }
+.orden-capas__fila span { flex: 1; white-space: nowrap; }
+.orden-capas__btn { border: 0; background: transparent; color: #1e88e5; cursor: pointer; width: 26px; height: 26px; border-radius: 4px; font-size: 15px; padding: 0; }
+.orden-capas__btn:hover, .orden-capas__btn:focus-visible { background: rgba(30, 136, 229, 0.15); }
+.orden-capas__btn:disabled { opacity: 0.3; cursor: default; background: transparent; }
+.orden-capas__restablecer { align-self: flex-start; margin-top: 4px; border: 1px solid #1e88e5; background: transparent; color: #1e88e5; border-radius: 4px; padding: 3px 10px; cursor: pointer; }
+.capas-panel__tamanos {
+    font-size: 12px;
+    max-width: 230px;
+}
+
+.capas-panel__tamanos > div {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 10px;
+}
+
+.capas-panel__tamano {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.capas-panel__tamano i {
+    width: 16px;
+    height: 4px;
+    border-radius: 2px;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.8);
+}
+
 .capas-panel__row small {
     color: #888;
 }
@@ -5505,6 +6044,16 @@ body:has(#fullscreen-map) .footer .text-sm-end {
 }
 .capas-panel__row--rutas input {
     accent-color: #1e88e5;
+}
+/* #3091: casilla maestra, separada de las capas individuales. */
+.capas-panel__row--toda-red {
+    font-weight: 600;
+}
+.capas-panel__estado-red {
+    color: #1e88e5;
+    max-width: 230px;
+    padding-bottom: 4px;
+    border-bottom: 1px solid rgba(128, 128, 128, 0.35);
 }
 /* #2525: «Radio de señal (m)» junto a «Cobertura Wi-Fi». */
 .capas-panel__row--radio-senal {

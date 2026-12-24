@@ -660,6 +660,9 @@ return [
         '/olts/onus/sync/{id}',
         '/olts/onus/full-status/{id}',
         '/olts/onus/running-config/{id}',
+        // 16-dic-2026: velocidad del cliente de la ONU (plan y medición en su MikroTik, solo lectura).
+        '/olts/onus/velocidad/{id}',
+        '/olts/onus/velocidad/{id}/medir',
 
         '/olts/settings/odbs',
         '/olts/settings/zones',
@@ -2851,6 +2854,9 @@ return [
         '/talento/api/ordenes/{id}',
         '/talento/api/ordenes/{id}/restaurar', // #1860 (el controller exige talento.ordenes.eliminar)
         '/talento/api/ordenes/{id}/nota', // 3-dic-2026: la regla de quién la edita está en OrdenPendienteService::puedeEditarNota
+        // #3255: caja trabajada en planta externa (quién la cambia lo decide CajaTrabajadaService).
+        '/talento/api/ordenes/cajas',
+        '/talento/api/ordenes/{id}/caja',
         // "Asignar trabajo" desde la ficha del cliente o del prospecto (2026-10-22).
         '/talento/api/ordenes/asignables',
         // #1324: quiénes marcaron asistencia hoy en «Nueva orden» (el controller acota a su equipo si no gestiona).

@@ -5,6 +5,7 @@
 // #2667: `activo` = selector que existe en el mapa mientras la herramienta está encendida (clase «<estado>-active»
 // que Leaflet.EasyButton pone a su botón); la barra lo usa para marcarla como activa y que se vea cómo apagarla.
 export const GRUPOS = [
+    { clave: "moverme", nombre: "Moverme" }, // #3020: «Zonas de cobertura» tiene ícono propio junto al árbol, ya no está en «Más»
     { clave: "ver", nombre: "Ver" },
     { clave: "rutas", nombre: "Rutas" },
     { clave: "dibujar", nombre: "Dibujar" },
@@ -108,7 +109,7 @@ export const HERRAMIENTAS = [
     { id: "atajos", grupo: "ayuda", icono: "keyboard", nombre: "Atajos de teclado", sel: ".mapared-ayuda-btn",
       texto: "Muestra la lista de atajos de teclado del mapa (también con la tecla ?)." },
     // #2642: el botón de #2529 (solo existe con el permiso de administrar zonas de cobertura); en la barra sale solo si existe.
-    { id: "cobertura", grupo: "ayuda", icono: "mdi-map-marker-radius-outline", nombre: "Administrar zonas de cobertura", sel: ".mapared-zonas-cobertura-btn",
+    { id: "cobertura", grupo: "moverme", icono: "mdi-map-marker-radius-outline", nombre: "Administrar zonas de cobertura", sel: ".mapared-zonas-cobertura-btn",
       soloSiExiste: true, texto: "Abre la administración de las zonas de cobertura declaradas (solo con el permiso correspondiente)." },
     // ── Zoom
     { id: "acercar", grupo: "zoom", icono: "add", nombre: "Acercar", sel: ".leaflet-control-zoom-in",

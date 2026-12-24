@@ -1,5 +1,8 @@
+import { dashDeElemento } from "./guardarRuta";
 import { nombreFijo } from "./etiquetasMapa";
 import { htmlIconoCaja } from "./iconoCaja";
+import { iconoDeModelo } from "./modeloCaja";
+import { estadoHaloCaja, getHaloSoloAlertas } from "./haloPotencia";
 import { resolverColor } from "../../../../helpers/coloresFibra";
 import { crearReserva } from "./reservaCapas";
 import { ref, reactive, nextTick } from "vue";
@@ -792,7 +795,7 @@ export const updateLayerFromObject = (layer, obj, searched = false) => {
                 : ["service_box", "junction_box"].includes(obj.dialog)
                 ? L.divIcon({
                       className: "icono-caja-mapa",
-                      html: htmlIconoCaja(obj, { ruta: obj.data?.ruta_fibra ?? null, potencia: obj.data?.potencia_caja ?? null, resolverColor }),
+                      html: htmlIconoCaja(obj, { iconoModelo: iconoDeModelo(obj.modelo_caja_id), ruta: obj.data?.ruta_fibra ?? null, potencia: obj.data?.potencia_caja ?? (estadoHaloCaja(obj.id) ? { estado: estadoHaloCaja(obj.id) } : null), soloAlertas: getHaloSoloAlertas(), resolverColor }),
                       iconSize: [30, 46],
                       iconAnchor: [15, 39],
                       popupAnchor: [0, -36],
@@ -816,6 +819,8 @@ export const updateLayerFromObject = (layer, obj, searched = false) => {
         } else {
             layer.setStyle({
                 color: color,
+                // #3090: planeado punteado, construido sólido (el color por fibra no cambia).
+                dashArray: type === "polyline" ? dashDeElemento(obj) : null,
             });
             if (type === "polyline") {
                 applyFlujoAnimadoPilotClass(layer, obj);

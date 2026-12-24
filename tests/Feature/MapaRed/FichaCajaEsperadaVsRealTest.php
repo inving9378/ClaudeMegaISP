@@ -65,6 +65,16 @@ class FichaCajaEsperadaVsRealTest extends TestCase
         return ['nap' => $nap, 'olt' => $olt];
     }
 
+    /** #3296: ficha (cmi.id) cuyo clients.id es otro. */
+    private function ficha(int $cmiId): int
+    {
+        $u = (int) (DB::table('users')->value('id') ?: \App\Models\User::factory()->create()->id);
+        $clientId = DB::table('clients')->insertGetId(['id' => $cmiId + 50000, 'created_by' => $u, 'updated_by' => $u, 'created_at' => now(), 'updated_at' => now()]);
+        DB::table('client_main_information')->insert(['id' => $cmiId, 'client_id' => $clientId, 'name' => 'FICTICIO']);
+
+        return $clientId;
+    }
+
     public function test_por_caja_ok_desvio_y_sin_dato(): void
     {
         $this->assertStringEndsWith('_test', DB::connection()->getDatabaseName(), 'Solo sobre una BD de pruebas');
@@ -78,8 +88,8 @@ class FichaCajaEsperadaVsRealTest extends TestCase
         $this->assertNotNull($esp);
 
         $onu = fn ($sn, $cid, $rx) => DB::table('olt_onus')->insert(['olt_id' => $c['olt'], 'sn' => $sn, 'board' => 1, 'port' => 0, 'onu' => '1', 'status' => 'Online', 'client_id' => $cid, 'signal_1490' => $rx, 'created_at' => $now, 'updated_at' => $now]);
-        $onu('PRUEBA11', 9201, $esp + 1.0);
-        $onu('PRUEBA12', 9202, $esp - 6.0);
+        $onu('PRUEBA11', $this->ficha(9201), $esp + 1.0);
+        $onu('PRUEBA12', $this->ficha(9202), $esp - 6.0);
 
         $r = $svc->porCaja($c['nap']);
         $this->assertSame(['ok' => 1, 'desvio' => 1, 'sin_dato' => 1], $r['resumen']);

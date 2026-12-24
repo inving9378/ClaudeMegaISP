@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Console\Commands\Concerns\NiegaBaseDeDevEnPruebas;
 use App\Services\MigrationGuardService;
 use Illuminate\Database\Console\Migrations\MigrateCommand;
 
@@ -21,6 +22,8 @@ use Illuminate\Database\Console\Migrations\MigrateCommand;
  */
 class GuardedMigrateCommand extends MigrateCommand
 {
+    use NiegaBaseDeDevEnPruebas;
+
     protected $signature = 'migrate {--database= : The database connection to use}
                 {--force : Force the operation to run when in production}
                 {--force-uncommitted : Omite el guardrail de migraciones sin ruta segura a main (uso manual, queda auditado)}
@@ -34,6 +37,11 @@ class GuardedMigrateCommand extends MigrateCommand
 
     public function handle()
     {
+        // Item #2553 — con --env=testing y una base que no termina en _test (la de dev), no se migra.
+        if (($negado = $this->negadoEnEntornoDePruebas()) !== null) {
+            return $negado;
+        }
+
         $guard = $this->laravel->make(MigrationGuardService::class);
 
         if ($guard->shouldEnforce() && ! $this->option('pretend')) {

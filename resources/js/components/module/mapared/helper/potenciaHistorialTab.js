@@ -3,6 +3,11 @@
 // Los umbrales llegan del servidor (CatalogoOptico); los de respaldo solo cubren una respuesta vieja.
 export const urlHistorialTrimestral = (layerId) => `/mapa-red/api/service-box/${layerId}/potencia-historial-trimestral`;
 
+// #3257 — cómo nace una medición: solo el comando mapared:potencia-historial-capturar (cron trimestral en Kernel.php).
+export const AYUDA_MEDICIONES =
+    "Estas mediciones no se capturan a mano. El sistema las guarda el 1 de enero, abril, julio y octubre (la primera vez y después una por trimestre), " +
+    "con la lectura de señal de las ONU de los clientes de la caja. Si ninguna tiene lectura guardada, la caja se salta.";
+
 export const dbm = (v) => (v === null || v === undefined || Number.isNaN(Number(v)) ? "—" : `${Number(v).toFixed(1)} dBm`);
 export const db = (v) => (v === null || v === undefined ? "—" : `${v > 0 ? "+" : ""}${Number(v).toFixed(1)} dB`);
 

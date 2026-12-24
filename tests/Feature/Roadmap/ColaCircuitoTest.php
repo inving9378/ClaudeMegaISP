@@ -32,7 +32,8 @@ class ColaCircuitoTest extends TestCase
         Cache::forget('circuito.cola_foto');
         Cache::forget('circuito.que_sigue');
         $this->cuota = sys_get_temp_dir() . '/cuota-cola-prueba-' . uniqid() . '.json';
-        config(['circuito.cuota_plan.archivo' => $this->cuota, 'circuito.cuota_plan.logs_vueltas' => '']);
+        // El umbral del freno se fija aquí: el .env del 80 puede traer otro (CIRCUITO_RITMO_UMBRAL_SEMANA).
+        config(['circuito.cuota_plan.archivo' => $this->cuota, 'circuito.cuota_plan.logs_vueltas' => '', 'circuito.ritmo.umbral_semana' => 80]);
     }
 
     protected function tearDown(): void

@@ -25,7 +25,8 @@ export const colaDePuerto = (device, port) => {
 export const dbDeFusion = (fusion, umbrales = UMBRALES_DB) => {
     const db = fusion?.data?.loss_insertion_db;
     const calidad = calidadEmpalme(db, umbrales);
-    return { calidad, texto: calidad === "sin-dato" ? "— dB" : `${Number(db).toFixed(2)} dB` };
+    const est = fusion?.data?.estimado === true && calidad !== "sin-dato"; // #3064: estimada, no medida
+    return { calidad, estimado: est, texto: calidad === "sin-dato" ? "— dB" : `${est ? "~" : ""}${Number(db).toFixed(2)} dB${est ? " est." : ""}` };
 };
 
 /** #2320 — color de la potencia óptica del cliente: mismos cortes que la caja de servicio (-24 y -27 dBm). */

@@ -52,7 +52,7 @@ class FichaCajaService
             }
         }
 
-        $puertos = $this->puertos($dispositivos->pluck('id')->all());
+        $puertos = $this->puertos($porDisp);
 
         $splitters = [];
         $niveles = [];
@@ -149,12 +149,16 @@ class FichaCajaService
     /**
      * #1652 — puertos de salida (splitter «out» y «drop_out») de la caja y cuántos tienen una unión. Aditivo.
      */
-    private function puertos(array $deviceIds): array
+    private function puertos(array $porDisp): array
     {
-        if ($deviceIds === []) {
-            return ['total' => 0, 'ocupados' => 0, 'libres' => 0];
+        $ids = [];
+        foreach ($porDisp as $ps) {
+            foreach ($ps as $p) {
+                if (in_array($p->type, ['out', 'drop_out'], true)) {
+                    $ids[] = (int) $p->id;
+                }
+            }
         }
-        $ids = DB::table('mapared_devices_ports')->whereIn('device_id', $deviceIds)->whereIn('type', ['out', 'drop_out'])->pluck('id')->all();
         if ($ids === []) {
             return ['total' => 0, 'ocupados' => 0, 'libres' => 0];
         }

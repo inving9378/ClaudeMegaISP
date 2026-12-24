@@ -155,9 +155,7 @@
             @texto="onBuscadorTexto"
             @elegir="onElegirResultado"
         />
-        <div v-if="filtro" class="mapared-filtro-resumen" role="status">
-            {{ resumenCoincidencias(filtro) }}
-        </div>
+        <ResumenFiltro />
     </div>
     <!-- #2338: cuántas marcas hay (también en carpetas cerradas) y cómo quitarlas todas. -->
     <div class="mapared-marcas" :class="{ 'mapared-marcas--oscuro': darkMode }">
@@ -203,59 +201,91 @@
         </template>
     </div>
 
+    <!-- #3271: lista plana virtualizada: solo se montan las filas en pantalla. -->
+    <div v-if="!filas.length" class="q-pa-sm text-grey">No existen proyectos</div>
     <q-virtual-scroll
+        v-else
+        ref="listaRef"
+        class="mapared-arbol"
         :class="{ 'mapared-arbol--compacto': arbolCompacto }"
         style="max-height: 76vh"
-        :items="treeData"
-        separator
-        v-slot="{ item }"
+        :items="filas"
+        :virtual-scroll-item-size="arbolCompacto ? 24 : 36"
     >
-        <q-tree
-            ref="treeRef"
-            :nodes="[item]"
-            :dark="darkMode"
-            node-key="key"
-            label-key="text_node"
-            tick-strategy="leaf"
-            no-nodes-label="No existen proyectos"
-            selected-color="primary"
-            v-model:selected="selected"
-            :ticked="tickedNodes"
-            @update:ticked="alMarcarEnArbol"
-            v-model:expanded="expandedNodes"
-            no-transition
-            @update:selected="onSelectedNode"
-            @update:expanded="guardarRamas"
-            @lazy-load="onLazyLoad"
+        <template v-slot="{ item: fila }">
+        <div
+            :key="fila.key"
+            class="q-tree q-tree--standard mapared-fila"
+            :class="{ 'q-tree--dark': darkMode, 'mapared-fila--hija': fila.ancestros.length }"
+            :style="{ paddingLeft: fila.ancestros.length * pasoNivel + 'px' }"
         >
-            <template v-slot:default-header="prop">
+            <span
+                v-for="(ancestro, i) in fila.ancestros"
+                :key="ancestro"
+                class="mapared-guia"
+                :class="{ 'mapared-guia--camino': caminoSet.has(ancestro) && ancestro !== caminoDestino }"
+                :style="{ left: i * pasoNivel + 9 + 'px' }"
+            ></span>
+            <div class="q-tree__node relative-position" :class="fila.conFlecha ? 'q-tree__node--parent' : 'q-tree__node--child'">
+            <div
+                class="q-tree__node-header relative-position row no-wrap items-center q-tree__node--link q-hoverable q-focusable"
+                :class="{ 'q-tree__node--selected': selected === fila.key, 'highlighted-node': destacada === fila.key }"
+                tabindex="0"
+                @click="onClickFila(fila.key)"
+                @keydown.enter.self="onClickFila(fila.key)"
+                @keydown.space.self.prevent="abrirCerrar(fila)"
+            >
+                <div class="q-focus-helper" tabindex="-1"></div>
+                <q-spinner v-if="cargando.has(fila.key)" class="q-tree__spinner" />
+                <q-icon
+                    v-else-if="fila.conFlecha"
+                    class="q-tree__arrow"
+                    :class="{ 'q-tree__arrow--rotate': fila.abierta }"
+                    :name="$q.iconSet.tree.icon"
+                    @click.stop.prevent="abrirCerrar(fila)"
+                />
+                <q-checkbox
+                    v-if="conCasilla(fila.key)"
+                    class="q-tree__tickbox"
+                    :model-value="casillasArbol.get(fila.key).parcial ? null : casillasArbol.get(fila.key).marcado"
+                    :disable="!casillasArbol.get(fila.key).marcable"
+                    :dark="darkMode"
+                    dense
+                    keep-color
+                    @update:model-value="(v) => alternarCasilla(fila.key, v)"
+                    @keydown.stop
+                />
+                <div
+                    class="q-tree__node-header-content col row no-wrap items-center"
+                    :class="{ 'text-primary': selected === fila.key }"
+                >
                 <q-item
                     dense
                     style="padding: 0"
-                    :id="`node-${prop.node.key}`"
+                    :id="`node-${fila.node.key}`"
                     draggable="true"
-                    @dragstart="onDragStart($event, prop.node)"
-                    @dragover.prevent="onDragOver($event, prop.node)"
+                    @dragstart="onDragStart($event, fila.node)"
+                    @dragover.prevent="onDragOver($event, fila.node)"
                     @dragenter.prevent
-                    @drop="onDrop($event, prop.node)"
+                    @drop="onDrop($event, fila.node)"
                     @dragend="onDragEnd"
                     class="node-wrapper"
                     :class="{
                         'is-dragging':
-                            isDragging && draggedNode?.id === prop.node.id,
-                        'mapared-camino-ancestro': caminoSet.has(prop.node.key) && prop.node.key !== caminoDestino,
-                        'mapared-camino-destino': prop.node.key === caminoDestino,
-                        'mapared-camino-animado': caminoAnimado && caminoSet.has(prop.node.key),
+                            isDragging && draggedNode?.id === fila.node.id,
+                        'mapared-camino-ancestro': caminoSet.has(fila.node.key) && fila.node.key !== caminoDestino,
+                        'mapared-camino-destino': fila.node.key === caminoDestino,
+                        'mapared-camino-animado': caminoAnimado && caminoSet.has(fila.node.key),
                     }"
                 >
                     <div
-                        v-if="isDropTarget(prop.node, 'before')"
+                        v-if="isDropTarget(fila.node, 'before')"
                         class="drop-indicator drop-indicator-before"
                     ></div>
                     <q-item-section
                         avatar
                         style="margin-left: -20px"
-                        v-if="isDraggable(prop.node)"
+                        v-if="isDraggable(fila.node)"
                     >
                         <q-icon
                             name="drag_indicator"
@@ -265,30 +295,30 @@
                     </q-item-section>
                     <q-item-section avatar>
                         <q-icon
-                            :name="prop.node.icon"
-                            :style="{ color: prop.node.color }"
+                            :name="fila.node.icon"
+                            :style="{ color: fila.node.color }"
                         />
                     </q-item-section>
                     <q-item-section class="mapared-nombre-fila" style="min-width: 7em">
-                        <q-item-label lines="1" class="q-ml-sm" :title="prop.node.name ?? prop.node.text_node ?? prop.node.text">
-                            <span :class="{ 'mapared-coincidencia': filtro?.claves.has(prop.node.key) }">
-                                {{ prop.node.name ?? prop.node.text_node ?? prop.node.text }}
+                        <q-item-label lines="1" class="q-ml-sm" :title="fila.node.name ?? fila.node.text_node ?? fila.node.text">
+                            <span :class="{ 'mapared-coincidencia': coincidencias.has(fila.node.key) }">
+                                {{ fila.node.name ?? fila.node.text_node ?? fila.node.text }}
                             </span>
                         </q-item-label>
                     </q-item-section>
                     <q-item-section
                         side
                         style="padding-left: 2px !important"
-                        v-if="filtro?.porRama[prop.node.key]"
+                        v-if="porRama[fila.node.key]"
                     >
                         <q-badge color="blue-8" class="mapared-coincidencias-rama" title="Coincidencias dentro">
-                            {{ filtro.porRama[prop.node.key] }}
+                            {{ porRama[fila.node.key] }}
                         </q-badge>
                     </q-item-section>
                     <q-item-section
                         side
                         style="padding-left: 2px !important"
-                        v-if="clavesPorRuta.has(prop.node.key)"
+                        v-if="clavesPorRuta.has(fila.node.key)"
                     >
                         <q-badge outline color="amber-9" class="marca-por-ruta">
                             por ruta encendida
@@ -297,16 +327,16 @@
                     <q-item-section
                         side
                         style="padding-left: 2px !important"
-                        v-if="rotuloOrigenTroncal(prop.node)"
+                        v-if="rotuloOrigenTroncal(fila.node)"
                     >
-                        <q-badge outline color="grey-8" class="marca-a-mano marca-sin-dibujar" :title="`${rotuloOrigenTroncal(prop.node)}: esta troncal está marcada pero no se dibuja mientras «Solo de rutas encendidas» esté activa (solo se dibuja la que marcas con su casilla o la de una ruta encendida). Vuelve a marcar su casilla o apaga «Solo de rutas encendidas» para verla.`">
-                            {{ rotuloOrigenTroncal(prop.node) }}
+                        <q-badge outline color="grey-8" class="marca-a-mano marca-sin-dibujar" :title="`${rotuloOrigenTroncal(fila.node)}: esta troncal está marcada pero no se dibuja mientras «Solo de rutas encendidas» esté activa (solo se dibuja la que marcas con su casilla o la de una ruta encendida). Vuelve a marcar su casilla o apaga «Solo de rutas encendidas» para verla.`">
+                            {{ rotuloOrigenTroncal(fila.node) }}
                         </q-badge>
                     </q-item-section>
                     <q-item-section
                         side
                         style="padding-left: 2px !important"
-                        v-if="esMarcadaAMano(prop.node)"
+                        v-if="esMarcadaAMano(fila.node)"
                     >
                         <q-badge outline color="grey-8" class="marca-a-mano" title="Se dibuja aunque no sea de la ruta encendida porque está marcada en el árbol (puede venir de una sesión anterior). Desmárcala para ocultarla.">
                             marcada a mano
@@ -316,7 +346,7 @@
                         avatar
                         side
                         style="padding-left: 2px !important"
-                        v-if="tieneRama(prop.node)"
+                        v-if="tieneRama(fila.node)"
                     >
                         <q-btn
                             icon="mdi-dots-vertical"
@@ -325,7 +355,7 @@
                             dense
                             color="primary"
                             class="menu-rama"
-                            :loading="ramaOcupada === prop.node.key"
+                            :loading="ramaOcupada === fila.node.key"
                             :disable="loading || hasLayerEdit"
                             @click.stop
                         >
@@ -334,23 +364,23 @@
                                     <q-item
                                         clickable
                                         v-close-popup
-                                        @click="onEncenderRama(prop.node)"
+                                        @click="onEncenderRama(fila.node)"
                                     >
                                         <q-item-section avatar>
                                             <q-icon size="xs" name="mdi-file-tree" />
                                         </q-item-section>
                                         <q-item-section>
                                             <q-item-label>Encender toda la rama</q-item-label>
-                                            <q-item-label caption v-if="prop.node.dialog === 'site'">
-                                                Todo lo de su carpeta «{{ ramaDe(prop.node)?.name }}»
+                                            <q-item-label caption v-if="fila.node.dialog === 'site'">
+                                                Todo lo de su carpeta «{{ ramaDe(fila.node)?.name }}»
                                             </q-item-label>
                                         </q-item-section>
                                     </q-item>
                                     <q-item
                                         clickable
                                         v-close-popup
-                                        :disable="!ramaEncendida(prop.node)"
-                                        @click="onApagarRama(prop.node)"
+                                        :disable="!ramaEncendida(fila.node)"
+                                        @click="onApagarRama(fila.node)"
                                     >
                                         <q-item-section avatar>
                                             <q-icon size="xs" name="mdi-file-tree-outline" />
@@ -366,8 +396,8 @@
                         style="padding-left: 2px !important"
                         v-if="
                             permissons.data.canView(`maps_folder_edit`) &&
-                            prop.node.classification === 'project' &&
-                            prop.node.id !== null
+                            fila.node.classification === 'project' &&
+                            fila.node.id !== null
                         "
                     >
                         <q-btn
@@ -379,8 +409,8 @@
                             :disable="
                                 loading ||
                                 hasLayerEdit ||
-                                (prop.node.is_layer &&
-                                    prop.node.type !== 'marker')
+                                (fila.node.is_layer &&
+                                    fila.node.type !== 'marker')
                             "
                             ><q-tooltip
                                 class="bg-primary"
@@ -388,8 +418,8 @@
                                 v-if="
                                     !loading &&
                                     !hasLayerEdit &&
-                                    prop.node.is_layer &&
-                                    prop.node.type === 'marker'
+                                    fila.node.is_layer &&
+                                    fila.node.type === 'marker'
                                 "
                             >
                                 Convertir a
@@ -418,7 +448,7 @@
                                         )"
                                         :key="`convert-opt-${indexItem}`"
                                         clickable
-                                        @click="convertObject(prop.node, item)"
+                                        @click="convertObject(fila.node, item)"
                                     >
                                         <q-item-section avatar
                                             ><q-icon
@@ -438,9 +468,9 @@
                         side
                         style="padding-left: 2px !important"
                         v-if="
-                            prop.node.dialog === 'folder' &&
-                            prop.node.id !== null &&
-                            prop.node.key !== 'project-root' &&
+                            fila.node.dialog === 'folder' &&
+                            fila.node.id !== null &&
+                            fila.node.key !== 'project-root' &&
                             permissons.data.canView(`mapa_red_view`)
                         "
                     >
@@ -450,7 +480,7 @@
                             flat
                             dense
                             color="primary"
-                            @click.stop="descargarMateriales(prop.node)"
+                            @click.stop="descargarMateriales(fila.node)"
                             ><q-tooltip class="bg-primary" :offset="[10, 10]">
                                 Descargar materiales (Excel)
                             </q-tooltip></q-btn
@@ -461,17 +491,17 @@
                         side
                         style="padding-left: 2px !important"
                         v-if="
-                            (prop.node.classification === 'project' ||
-                                prop.node.classification === 'network') &&
+                            (fila.node.classification === 'project' ||
+                                fila.node.classification === 'network') &&
                             permissons.data.canView(
                                 `maps_change_classification`
                             ) &&
-                            prop.node.id !== null
+                            fila.node.id !== null
                         "
                     >
                         <q-btn
                             :icon="
-                                prop.node.classification === 'project'
+                                fila.node.classification === 'project'
                                     ? 'mdi-map-marker-up'
                                     : 'mdi-map-marker-down'
                             "
@@ -480,7 +510,7 @@
                             dense
                             color="primary"
                             :disable="loading || hasLayerEdit"
-                            @click.stop="changeClassification(prop.node)"
+                            @click.stop="changeClassification(fila.node)"
                             ><q-tooltip
                                 class="bg-primary"
                                 :offset="[10, 10]"
@@ -488,7 +518,7 @@
                             >
                                 Pasar a
                                 {{
-                                    prop.node.classification === "project"
+                                    fila.node.classification === "project"
                                         ? "red"
                                         : "proyectos"
                                 }}
@@ -500,9 +530,9 @@
                         side
                         style="padding-left: 2px !important"
                         v-if="
-                            prop.node.key !== 'root-node' &&
-                            !tienePosicion(prop.node) &&
-                            prop.node.classification === 'project'
+                            fila.node.key !== 'root-node' &&
+                            !tienePosicion(fila.node) &&
+                            fila.node.classification === 'project'
                         "
                     >
                         <q-btn
@@ -545,7 +575,7 @@
                                         )"
                                         :key="`menu-opt-${indexItem}`"
                                         clickable
-                                        @click="onNewComponent(prop.node, item)"
+                                        @click="onNewComponent(fila.node, item)"
                                     >
                                         <q-item-section avatar
                                             ><q-icon
@@ -562,7 +592,7 @@
                     </q-item-section>
                     <!-- #2704: menú propio del elemento (clic derecho) -->
                     <q-menu
-                        v-if="prop.node.id !== null && prop.node.key !== 'root-node'"
+                        v-if="fila.node.id !== null && fila.node.key !== 'root-node'"
                         context-menu
                         touch-position
                         auto-close
@@ -570,99 +600,102 @@
                     >
                         <q-list dense style="min-width: 220px">
                             <q-item
-                                v-if="tienePosicion(prop.node)"
+                                v-if="tienePosicion(fila.node)"
                                 clickable
-                                @click="showOnMap(prop.node)"
+                                @click="showOnMap(fila.node)"
                             >
                                 <q-item-section avatar><q-icon size="xs" name="mdi-crosshairs-gps" /></q-item-section>
                                 <q-item-section>Ir al mapa</q-item-section>
                             </q-item>
                             <q-item
-                                v-if="prop.node.dialog"
+                                v-if="fila.node.dialog"
                                 clickable
-                                :disable="!puedeEditarNodo(prop.node) || hasLayerEdit"
-                                @click="editNode(prop.node)"
+                                :disable="!puedeEditarNodo(fila.node) || hasLayerEdit"
+                                @click="editNode(fila.node)"
                             >
                                 <q-item-section avatar><q-icon size="xs" name="mdi-pencil-outline" /></q-item-section>
                                 <q-item-section>
-                                    <q-item-label>{{ tienePosicion(prop.node) ? "Editar" : "Renombrar" }}</q-item-label>
-                                    <q-item-label caption v-if="!puedeEditarNodo(prop.node)">Sin permiso para editar</q-item-label>
+                                    <q-item-label>{{ tienePosicion(fila.node) ? "Editar" : "Renombrar" }}</q-item-label>
+                                    <q-item-label caption v-if="!puedeEditarNodo(fila.node)">Sin permiso para editar</q-item-label>
                                 </q-item-section>
                             </q-item>
                             <q-item
-                                v-if="prop.node.dialog === 'route' && prop.node.id !== null && permissons.data.canView('maps_junction_box_edit')"
+                                v-if="fila.node.dialog === 'route' && fila.node.id !== null && permissons.data.canView('maps_junction_box_edit')"
                                 clickable
                                 :disable="hasLayerEdit"
-                                @click="agregarRaqueta(prop.node)"
+                                @click="agregarRaqueta(fila.node)"
                             >
                                 <q-item-section avatar><q-icon size="xs" name="mdi-lasso" /></q-item-section>
                                 <q-item-section>Agregar raqueta</q-item-section>
                             </q-item>
                             <q-item
-                                v-if="!tienePosicion(prop.node) && !prop.node.is_layer && permissons.data.canView('maps_folder_add')"
+                                v-if="!tienePosicion(fila.node) && !fila.node.is_layer && permissons.data.canView('maps_folder_add')"
                                 clickable
                                 :disable="hasLayerEdit"
-                                @click="onNewComponent(prop.node, { dialog: 'folder' })"
+                                @click="onNewComponent(fila.node, { dialog: 'folder' })"
                             >
                                 <q-item-section avatar><q-icon size="xs" name="mdi-folder-plus-outline" /></q-item-section>
                                 <q-item-section>Nueva subcarpeta</q-item-section>
                             </q-item>
                             <q-item
-                                v-if="puedeMoverNodo(prop.node)"
+                                v-if="puedeMoverNodo(fila.node)"
                                 clickable
                                 :disable="hasLayerEdit"
-                                @click="abrirMoverNodo(prop.node)"
+                                @click="abrirMoverNodo(fila.node)"
                             >
                                 <q-item-section avatar><q-icon size="xs" name="mdi-folder-move-outline" /></q-item-section>
                                 <q-item-section>Mover a otra carpeta</q-item-section>
                             </q-item>
-                            <q-item v-if="tieneRama(prop.node)" clickable @click="onEncenderRama(prop.node)">
+                            <q-item v-if="tieneRama(fila.node)" clickable @click="onEncenderRama(fila.node)">
                                 <q-item-section avatar><q-icon size="xs" name="mdi-file-tree" /></q-item-section>
                                 <q-item-section>Encender rama</q-item-section>
                             </q-item>
                             <q-item
-                                v-if="tieneRama(prop.node)"
+                                v-if="tieneRama(fila.node)"
                                 clickable
-                                :disable="!ramaEncendida(prop.node)"
-                                @click="onApagarRama(prop.node)"
+                                :disable="!ramaEncendida(fila.node)"
+                                @click="onApagarRama(fila.node)"
                             >
                                 <q-item-section avatar><q-icon size="xs" name="mdi-file-tree-outline" /></q-item-section>
                                 <q-item-section>Apagar rama</q-item-section>
                             </q-item>
                             <q-item
-                                v-if="prop.node.dialog && prop.node.dialog !== 'client' && enlaceNodo(origenUrl, prop.node)"
+                                v-if="fila.node.dialog && fila.node.dialog !== 'client' && enlaceNodo(origenUrl, fila.node)"
                                 clickable
-                                @click="copiarEnlaceNodo(prop.node)"
+                                @click="copiarEnlaceNodo(fila.node)"
                             >
                                 <q-item-section avatar><q-icon size="xs" name="mdi-link-variant" /></q-item-section>
                                 <q-item-section>Copiar enlace</q-item-section>
                             </q-item>
                             <q-item
-                                v-if="prop.node.dialog"
+                                v-if="fila.node.dialog"
                                 clickable
-                                :disable="!puedeEliminarNodo(prop.node) || carpetaConContenido(prop.node) || hasLayerEdit"
-                                @click="deleteObject(prop.node)"
+                                :disable="!puedeEliminarNodo(fila.node) || carpetaConContenido(fila.node) || hasLayerEdit"
+                                @click="deleteObject(fila.node)"
                             >
                                 <q-item-section avatar><q-icon size="xs" color="negative" name="mdi-delete-outline" /></q-item-section>
                                 <q-item-section>
                                     <q-item-label class="text-negative">Eliminar</q-item-label>
-                                    <q-item-label caption v-if="!puedeEliminarNodo(prop.node)">Sin permiso para eliminar</q-item-label>
-                                    <q-item-label caption v-else-if="carpetaConContenido(prop.node)">Vacía la carpeta primero</q-item-label>
+                                    <q-item-label caption v-if="!puedeEliminarNodo(fila.node)">Sin permiso para eliminar</q-item-label>
+                                    <q-item-label caption v-else-if="carpetaConContenido(fila.node)">Vacía la carpeta primero</q-item-label>
                                 </q-item-section>
                             </q-item>
                         </q-list>
                     </q-menu>
                     <div
-                        v-if="isDropTarget(prop.node, 'child')"
+                        v-if="isDropTarget(fila.node, 'child')"
                         class="drop-indicator drop-indicator-child"
                     ></div>
                     <div
-                        v-if="isDropTarget(prop.node, 'after')"
+                        v-if="isDropTarget(fila.node, 'after')"
                         class="drop-indicator drop-indicator-after"
                     ></div>
                 </q-item>
-            </template>
-        </q-tree>
+                </div>
+            </div>
+            </div>
+        </div>
+        </template>
     </q-virtual-scroll>
 
     <!-- MR-22 Fase 3b (item roadmap #9990516): vista DERIVADA (máx. 3 niveles) del nodo
@@ -846,8 +879,7 @@
 </template>
 
 <script setup>
-import { ref, shallowRef, watch, computed, nextTick, onMounted, onBeforeUnmount } from "vue";
-import { debounce } from "lodash";
+import { ref, shallowRef, shallowReactive, toRaw, watch, computed, nextTick, onMounted, onBeforeUnmount, h } from "vue";
 import {
     getProjects,
     saveProject,
@@ -905,7 +937,22 @@ import {
 import { hojasDeRama, encenderRama, apagarRama, marcadaAMano, rotuloDeTroncal, clicsDeMarca } from "../helper/permitidoMapa"; // #2048, #3079
 import { hayRutasEncendidas, elementosEncendidos } from "../../../../composables/useRutasEncendidasMapa"; // #2508
 import { consultaValida } from "../helper/buscadorArbol";
-import { filtrarArbol, resumenCoincidencias, memoriaDeRamas } from "../helper/filtroArbol"; // #2096
+import {
+    filtrarArbol,
+    resumenCoincidencias,
+    memoriaDeRamas,
+    marcarCoincidencias,
+    mismasRamas,
+    esperasDeFiltro,
+} from "../helper/filtroArbol"; // #2096
+import {
+    filasVisibles,
+    casillas,
+    siguienteDeParcial,
+    marcarNodo,
+    aplicarMarcas,
+    todasAbiertas,
+} from "../helper/arbolPlano"; // #3271
 import { textoMarcados, pideConfirmacion, sinMarcas } from "../helper/marcasArbol"; // #2338
 
 import {
@@ -915,6 +962,9 @@ import {
 
 defineOptions({
     name: "ProjectsComponent",
+    // #3007: raíz múltiple (fragmento): Vue no puede heredar atributos y avisaba en consola.
+    // Nunca se aplicaban, así que no se hereda ninguno y el aspecto no cambia.
+    inheritAttrs: false,
 });
 
 const props = defineProps({
@@ -925,6 +975,7 @@ const props = defineProps({
 });
 
 const emits = defineEmits([
+    "marca-de-rama",
     "selected",
     "new-component",
     "edit-component",
@@ -946,7 +997,6 @@ const excludes = [
 ];
 
 const kmzFile = ref(null);
-const treeRef = ref(null);
 // #2696: árbol compacto (valor inicial) o normal; se recuerda por navegador.
 const CLAVE_COMPACTO = "mapared.arbol.compacto";
 const arbolCompacto = ref(localStorage.getItem(CLAVE_COMPACTO) !== "0");
@@ -1004,38 +1054,47 @@ onMounted(() => {
 
 // #2096: al escribir en el buscador se abren las ramas con coincidencias y se cuentan; al limpiar la caja
 // el árbol vuelve a como estaba.
-const ESPERA_FILTRO_MS = 300;
 const textoBusqueda = ref("");
 const filtro = shallowRef(null);
 const memoria = memoriaDeRamas();
 
+// #3248: cada fila depende solo de su clave. Si las filas leyeran `filtro`, cada tecla encolaba miles de
+// subcomponentes en Vue (costo cuadrático: la pantalla se congelaba). El resumen se pinta aparte por lo mismo:
+// leído en la plantilla de este componente repintaba el árbol completo.
+const coincidencias = shallowReactive(new Set());
+const porRama = shallowReactive({});
+const textoResumen = shallowRef("");
+const completandoArbol = shallowRef(false);
+const ResumenFiltro = () => {
+    const texto = completandoArbol.value ? "Completando el árbol…" : textoResumen.value;
+    return texto ? h("div", { class: "mapared-filtro-resumen", role: "status" }, texto) : null;
+};
+
 const aplicarFiltro = () => {
-    filtro.value = filtrarArbol(allNodes.value, textoBusqueda.value);
-    expandedNodes.value = filtro.value
+    // #3271: sin los proxies de Vue; el filtro recorre todo el árbol y no necesita reactividad.
+    filtro.value = filtrarArbol(toRaw(allNodes.value), textoBusqueda.value);
+    marcarCoincidencias(coincidencias, porRama, filtro.value);
+    textoResumen.value = resumenCoincidencias(filtro.value);
+    const abiertas = filtro.value
         ? memoria.abrir(expandedNodes.value, filtro.value.ramas)
         : memoria.limpiar(expandedNodes.value);
+    if (!mismasRamas(abiertas, expandedNodes.value)) expandedNodes.value = abiertas;
 };
 
 // #2814: el árbol completo (miles de nodos, varios MB) NO se baja mientras se escribe: competía con la
 // petición de búsqueda y congelaba el navegador (ruedita girando). Primero se filtra lo ya cargado (barato)
 // y, solo cuando se deja de escribir un rato, se completa el árbol y se reaplica el filtro.
-const ESPERA_ARBOL_COMPLETO_MS = 1500;
-const filtrarConEspera = debounce(() => aplicarFiltro(), ESPERA_FILTRO_MS);
-const completarYFiltrar = debounce(async () => {
-    if (!consultaValida(textoBusqueda.value)) return;
-    await asegurarArbolCompleto().catch(() => {});
-    if (consultaValida(textoBusqueda.value)) aplicarFiltro();
-}, ESPERA_ARBOL_COMPLETO_MS);
+// #3249: sin `loading` (nada tapa el árbol) y solo cuando el árbol carga por ramas; sin eso ya está completo.
+const esperas = esperasDeFiltro({
+    aplicar: () => aplicarFiltro(),
+    completar: () => (zonaActiva() ? asegurarArbolCompleto() : null),
+    ocupado: (si) => (completandoArbol.value = si),
+});
 
 const onBuscadorTexto = (texto) => {
     textoBusqueda.value = texto;
-    if (consultaValida(texto)) {
-        filtrarConEspera();
-        completarYFiltrar();
-        return;
-    }
-    filtrarConEspera.cancel();
-    completarYFiltrar.cancel();
+    if (consultaValida(texto)) return esperas.programar();
+    esperas.cancelar();
     aplicarFiltro();
 };
 
@@ -1054,7 +1113,60 @@ const onElegirResultado = (resultado) => {
     emits("buscar-elegir", resultado);
 };
 
-onBeforeUnmount(() => filtrarConEspera.cancel());
+onBeforeUnmount(() => esperas.cancelar());
+
+// #3271 — árbol como lista plana virtualizada: solo se montan las filas en pantalla.
+const listaRef = ref(null);
+const cargando = shallowReactive(new Set());
+const cargadas = shallowReactive(new Set());
+const destacada = ref(null);
+let destacadaTimer = null;
+onBeforeUnmount(() => clearTimeout(destacadaTimer));
+// Sangría por nivel: la misma que daba el q-tree en cada modo.
+const pasoNivel = computed(() => (arbolCompacto.value ? 34 : 47));
+const filas = computed(() => filasVisibles(treeData.value, new Set(expandedNodes.value), cargadas));
+const casillasArbol = computed(() => casillas(treeData.value, new Set(tickedNodes.value), cargadas));
+const conCasilla = (key) => !cargando.has(key) && casillasArbol.value.get(key)?.sinCasilla === false;
+
+const fijarAbiertas = (abiertas) => {
+    expandedNodes.value = abiertas;
+    guardarRamas(abiertas);
+};
+const abrirCerrar = async ({ key, node, abierta, conFlecha }) => {
+    if (!conFlecha || cargando.has(key)) return;
+    if (node.lazy === true && !cargadas.has(key)) {
+        cargando.add(key);
+        try {
+            await cargarRamaYTildes(key);
+            cargadas.add(key);
+            fijarAbiertas([...new Set([...expandedNodes.value, key])]);
+        } finally {
+            cargando.delete(key);
+        }
+        return;
+    }
+    fijarAbiertas(
+        abierta ? expandedNodes.value.filter((k) => k !== key) : [...new Set([...expandedNodes.value, key])]
+    );
+};
+const onClickFila = (key) => {
+    selected.value = selected.value === key ? null : key;
+    onSelectedNode(selected.value);
+};
+const alternarCasilla = (key, valor) => {
+    const c = casillasArbol.value.get(key);
+    alMarcarEnArbol(marcarNodo(tickedNodes.value, c, c.parcial ? siguienteDeParcial(c) : valor));
+};
+const marcarClave = (key) => alMarcarEnArbol(aplicarMarcas(tickedNodes.value, [key], true));
+
+// La fila puede no estar montada: se lleva la lista a su posición.
+const irAFila = async (key) => {
+    await nextTick();
+    const i = filas.value.findIndex((f) => f.key === key);
+    if (i < 0) return;
+    listaRef.value?.scrollTo(i, "center");
+    setTimeout(() => document.getElementById(`node-${key}`)?.scrollIntoView({ block: "nearest" }), 100);
+};
 
 // #2764: camino resaltado hasta el elemento localizado (mapa, buscador, «Ver en el árbol»).
 const caminoDestino = ref(null);
@@ -1086,11 +1198,7 @@ const resaltarCamino = async (key) => {
     const reducido = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     caminoAnimado.value = !reducido;
     caminoTimer = setTimeout(() => (caminoAnimado.value = false), 3000);
-    await nextTick();
-    setTimeout(
-        () => document.getElementById(`node-${key}`)?.scrollIntoView({ block: "center" }),
-        100
-    );
+    await irAFila(key);
 };
 const irATramo = (key) => {
     if (key === "__raiz") return;
@@ -1144,7 +1252,7 @@ watch(
                 addNode(n);
             }
             if (tienePosicion(n)) {
-                treeRef.value?.setTicked(n.key, true);
+                marcarClave(n.key);
             }
         }
     },
@@ -1162,19 +1270,9 @@ watch(currentMarker, async (n) => {
         currentMarker.value = null;
         selected.value = n.key;
         resaltarCamino(n.key);
-        nextTick(() => {
-            const el = document.getElementById(`node-${n.key}`);
-            if (!el) return;
-            el.scrollIntoView({
-                behavior: "smooth",
-                block: "nearest", // #2703: sin saltos si ya está a la vista
-            });
-            const item = el.closest(".q-tree__node-header");
-            item.classList.add("highlighted-node");
-            setTimeout(() => {
-                item.classList.remove("highlighted-node");
-            }, 3500);
-        });
+        destacada.value = n.key;
+        clearTimeout(destacadaTimer);
+        destacadaTimer = setTimeout(() => (destacada.value = null), 3500);
     }
 });
 
@@ -1260,6 +1358,7 @@ const onEncenderRama = async (node) => {
     // #3079: lo que la persona enciende con la rama en esta sesión cuenta como marca a mano (pasa «Solo de rutas encendidas»).
     clicsPropios.value = clicsDeMarca({ clics: clicsPropios.value, antes: tickedNodes.value, ahora: r.marcados, porRuta: r.porRuta });
     tickedNodes.value = r.marcados;
+    emits("marca-de-rama", r.agregadas); // #3163
     message(`${r.agregadas.length} elemento(s) encendidos de «${rama.name}»`, "info");
 };
 
@@ -1333,21 +1432,18 @@ const cargarRamaYTildes = async (key) => {
     }
 };
 
-// #3079 — el q-tree emite update:ticked solo por un clic de la persona (o por setTicked de una acción suya): todo lo
+// #3079 — aquí solo se llega por un clic de la persona (o por una acción suya, con marcarClave): todo lo
 // que agrega esa marca cuenta como clic propio, también una carpeta con cientos de elementos. Antes solo contaba
 // una casilla suelta (#2819) y, con una ruta encendida, las troncales de la carpeta no se dibujaban.
 const alMarcarEnArbol = (nuevos) => {
     clicsPropios.value = clicsDeMarca({ clics: clicsPropios.value, antes: tickedNodes.value, ahora: nuevos, porRuta: marcadosPorRuta.value });
+    const antes = new Set(tickedNodes.value);
     tickedNodes.value = nuevos;
-};
-
-const onLazyLoad = async ({ key, done }) => {
-    await cargarRamaYTildes(key);
-    done();
+    emits("marca-de-rama", nuevos.filter((k) => !antes.has(k))); // #3163: que lo marcado se vea
 };
 
 // Carpetas ya abiertas (guardadas del día anterior o con hijos que llegaron por la zona) y
-// carpetas tildadas: se pide su rama aunque el q-tree no la considere perezosa.
+// carpetas tildadas: se pide su rama aunque no esté marcada como perezosa.
 const pedirRamasPendientes = () => {
     if (!zonaActiva()) {
         return;
@@ -1368,6 +1464,7 @@ watch([expandedNodes, tickedNodes, () => allNodes.value.length], pedirRamasPendi
 const loadData = async () => {
     loading.value = true;
     if (zonaActiva()) {
+        cargadas.clear();
         await cargarRaiz();
         loading.value = false;
         pedirRamasPendientes();
@@ -1487,7 +1584,7 @@ const onDrop = (event, targetNode) => {
         parent = targetNode;
     } else {
         const targetParent = targetNode?.parent_key
-            ? treeRef.value.getNodeByKey(targetNode.parent_key)
+            ? nodeMap.value[targetNode.parent_key]
             : treeData.value[0].children[1];
         const siblings = targetParent.children;
         const targetIndex = siblings.findIndex((n) => n.key === targetNode.key);
@@ -1520,6 +1617,7 @@ const onDrop = (event, targetNode) => {
     });
 
     treeData.value = [...treeData.value];
+    onDragEnd(); // la fila arrastrada puede haberse desmontado y no emitir dragend
 };
 
 const onDragEnd = () => {
@@ -1634,7 +1732,7 @@ const abrirMoverNodo = (node) => {
 };
 const confirmarMoverNodo = () => {
     const nodeToMove = moverNodo.value;
-    const target = moverDestino.value !== null ? treeRef.value.getNodeByKey(moverDestino.value) : null;
+    const target = moverDestino.value !== null ? nodeMap.value[moverDestino.value] : null;
     if (!nodeToMove || !target || target.key === nodeToMove.key || isDescendant(nodeToMove, target)) {
         message("Destino no válido.", "error");
         return;
@@ -1656,7 +1754,7 @@ const carpetaConContenido = (node) => !tienePosicion(node) && !node.is_layer && 
 
 const editNode = (node) => {
     if (tienePosicion(node)) {
-        treeRef.value.setTicked([node.key], true);
+        marcarClave(node.key);
         emits("edit-component", node);
     } else {
         project.value = node;
@@ -1665,7 +1763,7 @@ const editNode = (node) => {
 };
 
 const showOnMap = (node) => {
-    treeRef.value.setTicked([node.key], true);
+    marcarClave(node.key);
     emits("show-on-map", node);
 };
 
@@ -1674,9 +1772,9 @@ const toggleTree = async () => {
     if (expanded.value) {
         // «Expandir todo» necesita todas las ramas (con el interruptor mapared-zona prendido).
         await asegurarArbolCompleto();
-        treeRef.value.expandAll();
+        fijarAbiertas(todasAbiertas(treeData.value, expandedNodes.value));
     } else {
-        treeRef.value.collapseAll();
+        fijarAbiertas([]);
     }
 };
 
@@ -1715,15 +1813,11 @@ const onSelectKMZ = async (val) => {
         setNodes(nodes);
         avisarOmitidos(omitidos);
         nextTick(() => {
-            tickeds.forEach((key) => {
-                const el = document.getElementById(`node-${key}`);
-                const check = el
-                    .closest(".q-tree__node-header")
-                    .getElementsByTagName("input")[0];
-                if (check) {
-                    check.click();
-                }
-            });
+            const marcadas = tickeds.reduce((lista, key) => {
+                const c = casillasArbol.value.get(key);
+                return c ? marcarNodo(lista, c, true) : lista;
+            }, tickedNodes.value);
+            alMarcarEnArbol(marcadas);
         });
     } else {
         message("Error al cargar el KMZ", "error");
@@ -1973,7 +2067,6 @@ i.q-tree__arrow {
 .mapared-arbol--compacto {
     font-size: 13px;
     .q-tree__node-header { padding: 0 2px; min-height: 24px; margin-top: 0; }
-    .q-tree__children { padding-left: 12px; }
     i.q-tree__arrow { margin-right: 4px; font-size: 16px; }
     .q-tree__node-header-content { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
@@ -2042,10 +2135,46 @@ i.q-tree__arrow {
     background-color: rgba(25, 118, 210, 0.1);
 }
 
-/* #2764: camino resaltado hasta el elemento. */
-.q-tree__node:has(> .q-tree__node-header .mapared-camino-ancestro) > .q-tree__node-collapsible > .q-tree__children {
+/* #3271: fila de la lista plana: líneas guía por nivel (azul en el camino, #2764) y sin margen que
+   altere el alto que mide la lista virtual. */
+.mapared-fila.q-tree {
+    display: flow-root;
+}
+/* Bootstrap (.row) pone flex-wrap y ancho 100 % a los hijos: sin esto la flecha ocupa un renglón propio.
+   La fila conserva su ancho y lo que no cabe se desplaza en horizontal. */
+.mapared-fila .q-tree__node-header {
+    flex-wrap: nowrap;
+}
+.mapared-fila .q-tree__node-header > * {
+    width: auto;
+    max-width: none;
+    margin-top: 0;
+    padding-left: 0;
+    padding-right: 0;
+}
+.mapared-fila .q-tree__node-header > .q-tree__node-header-content {
+    flex: 1 0 auto;
+    flex-wrap: nowrap;
+    overflow: visible;
+}
+.mapared-fila .node-wrapper {
+    flex: 1 0 auto;
+    flex-wrap: nowrap;
+    width: auto;
+}
+.mapared-guia {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    border-left: 1px solid currentColor;
+}
+.mapared-guia--camino {
     border-left: 2px solid #1e88e5;
 }
+.mapared-fila--hija.q-tree > .q-tree__node--child > .q-tree__node-header {
+    padding-left: 2px;
+}
+/* #2764: camino resaltado hasta el elemento. */
 .mapared-camino-ancestro {
     font-weight: 600;
 }

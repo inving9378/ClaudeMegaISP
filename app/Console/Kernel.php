@@ -102,6 +102,8 @@ class Kernel extends ConsoleKernel
         $schedule->command('backups:purge-test --force')->dailyAt('02:20')->withoutOverlapping();
         // Item #1270 (MR-33): historial diario de potencia por caja (Mapa de Red).
         $schedule->command('mapared:potencia-capturar')->dailyAt('04:30')->withoutOverlapping();
+        // #3072: lectura automática por caja; cada noche en su ventana, solo actúa si la bandera está encendida y la caja venció
+        $schedule->command('mapared:potencia-auto-capturar')->dailyAt('01:00')->withoutOverlapping(360);
         $schedule->command('mapared:potencia-historial-capturar --aplicar')->cron('30 5 1 1,4,7,10 *')->withoutOverlapping(); // #2874: una vez por trimestre
         $schedule->command('crme:propuestas-vencer')->dailyAt('01:10')->withoutOverlapping();
 

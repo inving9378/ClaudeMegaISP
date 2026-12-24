@@ -11,7 +11,9 @@ use App\Modules\Addons\MapaRed\Models\MapaRedDevicePortConnection;
 use App\Modules\Addons\MapaRed\Models\MapaRedFiber;
 use App\Modules\Addons\MapaRed\Models\MapaRedLayerRoute;
 use App\Modules\Addons\MapaRed\Services\PotenciaCajaService;
+use App\Support\Red\VelocidadCliente;
 use Illuminate\Support\Collection;
+
 
 /**
  * Espejo de App\Http\Traits\Maps\LayerConfig + LayerRoutes, apuntando a los modelos
@@ -52,9 +54,21 @@ trait LayerConfig
             $this->ponerPlanYPotenciaEnPuertos($devices);
         }
         $routes = $this->routesByLayer($layer);
+        // #3275 — en una caja, las entradas son de la caja: 1..N aunque no tengan cable.
+        $inputs = in_array($layer->dialog, NumeroEntradas::CAJAS, true)
+            ? NumeroEntradas::deCaja($layer, collect($routes)->pluck('current_input'))
+            : $layer->inputs;
         $conexiones = [];
         if ($ligero) {
-            $ligeras = MapaRedDevicePortConnection::where('layer_id', $layer->id)->toBase()->get(self::CAMPOS_CONEXION_LIGERA);
+            $ligeras = MapaRedDevicePortConnection::where('layer_id', $layer->id)->toBase()->get([...self::CAMPOS_CONEXION_LIGERA, 'data'])
+                // #3152 — de `data` solo viaja el par dual (marcas A/B del ODF); el resto de filas va como siempre.
+                ->each(function ($c) {
+                    $dual = json_decode($c->data ?? '', true)['dual'] ?? null;
+                    unset($c->data);
+                    if ($dual) {
+                        $c->data = ['dual' => $dual];
+                    }
+                });
             $conexiones = ['conexiones_ligeras' => $ligeras, 'conteo_conexiones' => $this->conteoConexiones($devices, $ligeras)];
         } else {
             $connections = MapaRedDevicePortConnection::where('layer_id', $layer->id)->get();
@@ -72,7 +86,7 @@ trait LayerConfig
             $routes = EstructuraSite::rutas($routes);
         }
         return response()->json([
-            'inputs' => $layer->inputs,
+            'inputs' => $inputs,
             // #2177 — solo viaja si la caja tiene una capacidad definida.
             ...($layer->capacidad_entradas ? ['capacidad_entradas' => (int) $layer->capacidad_entradas] : []),
             'devices' => $devices,
@@ -124,12 +138,18 @@ trait LayerConfig
             ->join('internets', 'internets.id', '=', 'client_internet_services.internet_id')
             ->whereIn('client_internet_services.client_id', $puertos->map(fn ($p) => $p->client->get('client_id'))->filter()->unique()->values())
             ->orderBy('client_internet_services.id')
-            ->toBase()->get(['client_internet_services.client_id', 'internets.title'])
-            ->groupBy('client_id')->map(fn ($s) => $s->pluck('title')->unique()->implode(', '));
+            ->toBase()->get(['client_internet_services.client_id', 'internets.title', 'internets.download_speed', 'internets.upload_speed'])
+            ->groupBy('client_id');
+        // 16-dic-2026 (pedido de Irving): la velocidad del plan en Mbps (bajada/subida), de la misma consulta.
+        $velocidades = $planes->map(fn ($s) => $s->map(fn ($r) => VelocidadCliente::mbps($r->download_speed) !== null
+            ? VelocidadCliente::mbps($r->download_speed) . '/' . (VelocidadCliente::mbps($r->upload_speed) ?? '?') . ' Mbps' : null)
+            ->filter()->unique()->implode(', ') ?: null);
+        $planes = $planes->map(fn ($s) => $s->pluck('title')->unique()->implode(', '));
         $lecturas = app(PotenciaCajaService::class)->lecturasGuardadas($puertos);
-        $puertos->each(function ($p) use ($planes, $lecturas) {
+        $puertos->each(function ($p) use ($planes, $velocidades, $lecturas) {
             // Copia por puerto: dos puertos del mismo cliente comparten la ficha.
-            $p->setRelation('client', collect($p->client)->put('plan', $planes->get($p->client->get('client_id'))));
+            $p->setRelation('client', collect($p->client)->put('plan', $planes->get($p->client->get('client_id')))
+                ->put('velocidad', $velocidades->get($p->client->get('client_id'))));
             $p->setRelation('potencia', collect($lecturas[$p->id] ?? []));
         });
     }

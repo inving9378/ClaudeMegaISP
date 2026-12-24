@@ -12,7 +12,7 @@
           Si no se puede leer la ONU, la orden se cierra «sin verificar» y espera al supervisor.
           Al cerrar, la ONU y la lectura que escribió el técnico se comparan contra lo que entrega su caja en el Mapa de Red;
           si se alejan más de la diferencia aceptada, se le avisa por la app y por WhatsApp al jefe directo del técnico,
-          al supervisor de su área y a las personas elegidas abajo. También cuando la IA lee en la foto del medidor un número distinto al escrito.
+          al supervisor de su área (en planta interna, que no tiene área, al supervisor de Mostrador) y a las personas elegidas abajo. También cuando la IA lee en la foto del medidor un número distinto al escrito.
         </small>
       </div>
       <div class="p-3 d-flex align-items-end flex-wrap gap-3">
@@ -39,7 +39,7 @@
           <label class="form-label small mb-1">Avisar siempre a</label>
           <q-select v-model="potencia.avisar_a" :options="potencia.candidatos" option-value="id" option-label="nombre"
                     emit-value map-options multiple use-chips dense outlined :disable="potencia.cargando || !potencia.activa"
-                    placeholder="Además del jefe y del supervisor de su área" />
+                    placeholder="Además del jefe y del supervisor (aquí va la dirección)" />
         </div>
         <button class="tc-btn tc-btn-primary" :disabled="potencia.cargando || potencia.guardando" @click="guardarPotencia">
           <i class="fas" :class="potencia.guardando ? 'fa-spinner fa-spin' : 'fa-save'"></i> Guardar

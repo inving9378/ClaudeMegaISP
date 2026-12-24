@@ -71,6 +71,11 @@ const EXCEPCIONES = {
     'public/assets/css/bootstrap.css': 'sin cargar', 'public/assets/css/bootstrap-rtl.min.css': 'sin cargar',
     'public/assets/css/preloader.css': 'sin cargar', 'public/assets/css/preloader-rtl.min.css': 'sin cargar',
     'resources/sass/_variables.scss': 'color con nombre $purple',
+    // #2445 — colores puestos a propósito:
+    // JARVIS: solo respaldo dentro de var(--mn-principal, …) para instalaciones sin la paleta (f27009030).
+    'resources/js/components/ia/IaChatFloat.vue': 'respaldo de var() sin paleta',
+    // Campañas/Blaster: paleta categórica validada (8 colores, uno por campaña); el morado es uno de ellos (d60f015a5).
+    'resources/js/components/module/cobranza/colores.js': 'paleta categórica de campañas',
     // Código de fibra, mapa y diagramas: el color significa algo.
     'resources/data/colores-fibra.json': 'código de fibra',
     'resources/js/components/module/mapared/LeafletMapRed.vue': 'mapa',
@@ -86,9 +91,12 @@ const EXCEPCIONES = {
     'resources/js/components/module/mapared/helper/rutasEncendidasMapa.js': 'colores por ruta',
     'resources/js/components/module/mapared/components/formulario/muestras.js': 'selector de color del usuario',
     'app/Modules/Addons/Talento/migrations/2026_11_03_120000_add_color_to_talento_work_order_types.php': 'color por tipo de orden (dato)',
+    // #3240 — FO288 es un color de la leyenda de tamaños de cable: dato con significado, editable desde la app (migración ya aplicada).
+    'app/Modules/Addons/MapaRed/migrations/2026_12_16_180000_create_mapared_colores_tamano_table.php': 'color por tamaño de cable (dato editable)',
     // Series y categorías que necesitan distinguirse entre sí, o marcas de terceros.
     'app/Modules/Addons/PortalCliente/Support/AparienciaCatalogo.php': 'tema «Violeta» que elige el usuario',
     'app/Modules/Core/Layout/views/mobile-nav.blade.php': 'color por módulo',
+    'app/Modules/Addons/Seguridad/Services/Servicios.php': 'categoría de servicio (VoIP) que debe distinguirse del azul de Web',
     'app/Modules/Addons/Payments/views/whatsapp-comprobantes.blade.php': 'tipo de archivo',
     'resources/sass/app.scss': 'estado «futura» de tareas',
     'resources/js/components/admin/ModuleVisibilityConfig.vue': 'vista previa por ubicación',

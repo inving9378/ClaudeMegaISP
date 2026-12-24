@@ -23,7 +23,7 @@ class OtrosExtremosCaja
     private const CAJAS = ['service_box', 'junction_box'];
 
     /** Metros máximos entre una capa y el trazo del cable para contarla como parte de su recorrido. */
-    private const TOLERANCIA_M = 30.0;
+    public const TOLERANCIA_M = 30.0;
 
     /** @return array<int, array{cable_id:int, destinos:array<int,array>}> por id de entrada */
     public function deCaja(int $layerId): array

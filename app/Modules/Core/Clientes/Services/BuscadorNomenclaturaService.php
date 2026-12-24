@@ -3,9 +3,12 @@
 namespace App\Modules\Core\Clientes\Services;
 
 use App\Models\Nomenclature;
+use App\Modules\Addons\MapaRed\Models\MapaRedDrop;
+use App\Modules\Addons\MapaRed\Services\DropAutomaticoService;
 use App\Modules\Addons\MapaRed\Services\PuertoClienteService;
 use App\Modules\Addons\MapaRed\Support\NomenclaturaCaja;
 use App\Services\LogService;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -15,6 +18,8 @@ use Illuminate\Validation\ValidationException;
  * (`where client_id is null`), sin la carrera de leer y luego escribir. #2331: un puerto está libre si existe
  * en el splitter de la caja, no lo ocupa nadie en el mapa y su fila de `nomenclatures` no tiene cliente. #2072: una primera página vacía siempre explica por qué (`mensaje`).
  * La liga cliente→fila→caja va por ids: renombrar la caja no la rompe.
+ * #3155: orden antes de paginar; primero las que se pueden elegir y, entre ellas, de la más cercana al cliente
+ * a la más lejana o, sin ubicación, por distrito, zona y caja (numérico).
  */
 class BuscadorNomenclaturaService
 {
@@ -42,12 +47,7 @@ class BuscadorNomenclaturaService
             ->where('l.dialog', 'service_box')
             ->groupBy('l.id', 'l.lat', 'l.lng', 'l.data', 'l.text')
             ->selectRaw('l.id as layer_id, l.lat, l.lng, l.data, l.text, MIN(n.name) as primer_nombre, '
-                . 'COUNT(*) as total, SUM(n.client_id IS NULL) as libres')
-            ->orderByRaw("(EXISTS(SELECT 1 FROM mapared_devices d WHERE d.layer_id = l.id AND d.type = 'splitter') "
-                . 'OR EXISTS(SELECT 1 FROM mapared_caja_salidas s WHERE s.layer_id = l.id)) DESC')
-            ->orderByRaw('SUM(n.client_id IS NULL) > 0 DESC')
-            ->orderBy('primer_nombre')
-            ->orderBy('l.id');
+                . 'SUM(n.client_id IS NULL) as libres');
 
         $q = trim((string) $q);
         if ($q !== '') {
@@ -56,10 +56,10 @@ class BuscadorNomenclaturaService
                 ->whereNotNull('mapared_layer_id')->where('name', 'like', $like));
         }
 
-        $filas = $query->offset(($page - 1) * $limite)->limit($limite + 1)->get();
-        $hayMas = $filas->count() > $limite;
+        $filas = $this->ordenar($query->get(), $clientId ? DropAutomaticoService::coordenadasDeCliente($clientId) : null);
+        $hayMas = $filas->count() > $page * $limite;
 
-        $pagina = $filas->take($limite);
+        $pagina = $filas->slice(($page - 1) * $limite, $limite);
         $cajas = $pagina->pluck('layer_id')->map(fn ($i) => (int) $i)->all();
         $enMapa = $this->mapa->puertosDeCajas($cajas);
         $catalogo = DB::table('nomenclatures')->whereIn('mapared_layer_id', $cajas)->orderBy('id')
@@ -78,6 +78,8 @@ class BuscadorNomenclaturaService
                 'layer_id' => (int) $f->layer_id,
                 'nomenclatura' => $codigo,
                 'ubicacion' => $this->ubicacion($f),
+                'zona' => $this->zona($codigo),
+                'distancia_m' => $f->distancia === null ? null : (int) round($f->distancia),
                 'libres' => $libres,
                 'total' => $total,
                 'puertos' => $puertos,
@@ -93,6 +95,34 @@ class BuscadorNomenclaturaService
         }
 
         return $r;
+    }
+
+    /** @param ?array{0:float,1:float} $cliente */
+    private function ordenar(Collection $filas, ?array $cliente): Collection
+    {
+        // Aparte y una sola vez: como EXISTS dentro de la consulta agrupada se evalúa por cada fila del catálogo.
+        $ids = $filas->pluck('layer_id')->all();
+        $conSplitter = DB::table('mapared_devices')->whereIn('layer_id', $ids)->where('type', 'splitter')->select('layer_id')
+            ->union(DB::table('mapared_caja_salidas')->whereIn('layer_id', $ids)->select('layer_id'))
+            ->pluck('layer_id')->flip();
+
+        foreach ($filas as $f) {
+            $f->con_splitter = isset($conSplitter[$f->layer_id]);
+            $f->distancia = $cliente && is_numeric($f->lat) && is_numeric($f->lng)
+                ? MapaRedDrop::haversine($cliente[0], $cliente[1], (float) $f->lat, (float) $f->lng)
+                : null;
+        }
+
+        return $filas->sort(fn ($a, $b) => [(int) $b->con_splitter, $b->libres > 0, $a->distancia ?? INF]
+            <=> [(int) $a->con_splitter, $a->libres > 0, $b->distancia ?? INF]
+            ?: strnatcasecmp($a->primer_nombre, $b->primer_nombre)
+            ?: $a->layer_id <=> $b->layer_id)->values();
+    }
+
+    /** «Distrito 1 · Zona 12» sacado del código de la caja; null si el código no lo trae. */
+    private function zona(string $codigo): ?string
+    {
+        return preg_match('/^D(\d+)Z(\d+)C/i', $codigo, $m) ? "Distrito {$m[1]} · Zona {$m[2]}" : null;
     }
 
     private function porQueNoHayResultados(string $q): string
@@ -144,7 +174,7 @@ class BuscadorNomenclaturaService
             }
             if (! isset($out[$n]) || $propio) {
                 $out[$n] = ['id' => (int) $fila->id, 'puerto' => $n, 'nombre' => (string) $fila->name,
-                    'etiqueta' => 'Puerto ' . $n . ($propio ? ' (actual)' : ''), 'propio' => $propio];
+                    'etiqueta' => $fila->name . ($propio ? ' (actual)' : ''), 'propio' => $propio];
             }
         }
         ksort($out);

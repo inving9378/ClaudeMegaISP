@@ -810,6 +810,38 @@ cerrarse**:
 Mientras `RendimientoApiTest` no exista (M1.1 pendiente), el cierre reporta las mediciones a mano contra
 la línea base y deja anotado que falta el test.
 
+## Criterio de Mapa de red e Inventario frente al módulo OLTs (Irving, 2026-12-16)
+
+Irving cierra Mapa de red antes de trabajar el módulo OLTs (plan #2074). Ese plan tiene tres capas:
+pantallas, servicio MegaISP con copia local, y conectores. SmartOLT es solo un conector: a futuro
+habrá uno nativo y un importador de migración desde SmartOLT con corte guiado.
+
+Por eso, todo cambio NUEVO en Mapa de red o Inventario debe:
+
+1. **Usar identificadores fijos, nunca el nombre.** El nombre es solo una etiqueta.
+2. **No hablar directo con SmartOLT.** OLT, tarjeta, puerto y ONU se leen de la copia local
+   (`olt_onus` y sus tablas relacionadas).
+3. **Guardar el vínculo caja–puerto–ONU–cliente en nuestra base**, para que un conector futuro lo
+   llene sin cambiar Mapa.
+
+Si un item choca con esto, se avisa en su «Canal de respuesta» ANTES de construir.
+El módulo OLTs es de mezcla manual: lo decide Irving.
+
+**Cadena de punta a punta (Irving, 2026-12-16, item #3108).** Mapa de red, drops, Inventario,
+Talento y clientes potenciales van ligados en UNA cadena:
+
+1. venta;
+2. búsqueda previa;
+3. orden;
+4. consumo, o reconexión sin consumo (reconectar un drop ya instalado no gasta material);
+5. material recuperado por el técnico, en estado reutilizable, dañado o basura;
+6. entrega y auditoría semanal;
+7. comisión.
+
+Cada paso se liga al anterior por identificador fijo. Ningún dato personal sale en reportes ni
+pantallas de vendedor: solo códigos, conteos y «hay coincidencia» con su tipo. Si un item choca,
+Canal de respuesta antes de construir.
+
 ## Detalle fuera de este archivo (#1078 y #1372)
 
 Para que cada sesión arranque con menos contexto, el detalle e histórico vive fuera de este archivo. El texto se movió sin cambios.

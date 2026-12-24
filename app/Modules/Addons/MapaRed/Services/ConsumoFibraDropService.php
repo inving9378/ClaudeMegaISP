@@ -28,6 +28,10 @@ class ConsumoFibraDropService
         if ($drop->fibra_descontada_m !== null) {
             return $this->r(true, 'ya_descontado', (int) $drop->fibra_descontada_m);
         }
+        // #3106 — reconectar usa el cable que ya estaba tendido: no sale fibra del inventario.
+        if ($drop->reconectado_at !== null) {
+            return $this->r(true, 'reconectado_sin_consumo', 0);
+        }
         $metros = (int) ceil((float) $drop->longitud_m);
         if ($metros <= 0) {
             return $this->r(false, 'sin_longitud', 0);

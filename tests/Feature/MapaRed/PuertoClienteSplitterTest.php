@@ -102,7 +102,7 @@ class PuertoClienteSplitterTest extends TestCase
 
         $r = $this->buscador()->buscar("P{$caja}:")['data'][0];
         $this->assertSame([1, 3, 4], array_column($r['puertos'], 'puerto'));
-        $this->assertSame('Puerto 1', $r['puertos'][0]['etiqueta']);
+        $this->assertStringEndsWith(':1', $r['puertos'][0]['etiqueta']);
         $this->assertSame([3, 4], [$r['libres'], $r['total']]);
 
         [$cliente] = $this->cliente();

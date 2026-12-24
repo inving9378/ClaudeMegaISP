@@ -272,12 +272,17 @@
                         </site-rejillas>
                         <!-- #2164/#2218: columna fija «Bandeja de llegada» junto al equipo, siempre visible en Atrás -->
                         <!-- #2767: con la llave de la bandeja nueva, la columna de solo lectura (F2) ocupa su lugar -->
-                        <bandeja-llegada-columna
-                            v-if="bandejaVisible && bandejaColumnaOn"
-                            :key="`blc-${object.id}-${equipoBandeja.id}`"
-                            :site-id="object.id"
-                            :equipo-id="equipoBandeja.id"
-                        />
+                        <!-- #3205: una columna por ODF, cada una con su propio cable de llegada -->
+                        <template v-if="bandejaVisible && bandejaColumnaOn">
+                            <bandeja-llegada-columna
+                                v-for="b in bandejasOdf"
+                                :key="`blc-${object.id}-${b.id}`"
+                                :site-id="object.id"
+                                :equipo-id="b.id"
+                                :principal="b.principal"
+                                :cable-elegido="b.id === anclaBandeja ? llegada?.cableId ?? null : null"
+                            />
+                        </template>
                         <bandeja-llegada
                             v-else-if="bandejaVisible"
                             :key="`bll-${object.id}`"
@@ -692,6 +697,21 @@
                     Actual: <b>{{ ligaOlt.datos.olt ? `${ligaOlt.datos.olt.nombre} (${ligaOlt.datos.olt.modelo ?? "sin modelo"})` : "sin ligar" }}</b>
                     · fuente de datos: {{ ligaOlt.datos.origen }}. La sugerencia es por parecido de nombre: confírmala tú.
                 </q-card-section>
+                <!-- #3104: estimación desde la copia local; no consulta la OLT -->
+                <q-card-section v-if="ligaOlt.datos.carga" class="q-pt-none">
+                    <div class="text-subtitle2">Carga estimada: {{ ligaOlt.datos.carga.pct }} %</div>
+                    <div class="text-caption text-grey-7">
+                        {{ ligaOlt.datos.carga.activas }} ONU activas ({{ ligaOlt.datos.carga.registradas }} registradas) de {{ ligaOlt.datos.carga.capacidad }} posibles en
+                        {{ ligaOlt.datos.carga.puertos.length }} puertos PON, a {{ ligaOlt.datos.carga.capacidad_por_puerto }} por puerto. No es tráfico real.
+                    </div>
+                    <div style="max-height: 25vh; overflow: auto">
+                        <div v-for="p in ligaOlt.datos.carga.puertos" :key="`${p.slot}/${p.puerto}`" class="row items-center no-wrap text-caption">
+                            <span style="width: 70px">PON {{ p.slot }}/{{ p.puerto }}</span>
+                            <q-linear-progress class="col q-mx-sm" :value="Math.min(p.pct / 100, 1)" color="primary" />
+                            <span style="width: 110px; text-align: right">{{ p.activas }} act. · {{ p.pct }} %</span>
+                        </div>
+                    </div>
+                </q-card-section>
                 <q-card-section class="q-pt-none" style="max-height: 40vh; overflow: auto">
                     <q-option-group
                         v-model="ligaOlt.seleccion"
@@ -813,6 +833,7 @@ import SvgConnections from "../others/SvgConnections.vue";
 import IconoRutas from "../others/IconoRutas.vue";
 import { almacenNavegador, crearCacheConexiones, esEscritura, mostrarConCache } from "../../helper/cacheConexiones";
 import { rutasFijas, todasLasRutas, tituloRutas, alternarTodasRutas, iniciarRutasFijas, alternarRutaFija, alternarRutaDePuerto, puertoEncendido, conectorDePuerto, publicarTrazoSite } from "../../../../../composables/useRutasFijas";
+import { conexionesOcultasDeRuta } from "../../helper/rutasFijas";
 import { textoConector } from "../../helper/trazoSite";
 import EquipoAcercamiento from "./EquipoAcercamiento.vue";
 import PlacaFrontal from "../others/PlacaFrontal.vue";
@@ -834,6 +855,7 @@ import SiteRejillas from "../others/SiteRejillas.vue";
 import PanelConectarCable from "../others/PanelConectarCable.vue";
 import BandejaLlegada from "../others/BandejaLlegada.vue";
 import BandejaLlegadaColumna from "../others/BandejaLlegadaColumna.vue";
+import { bandejasDeSite } from "../../helper/bandejaLlegada";
 import { AVISO_SOLO_ATRAS, entradaBloqueada, esOrganizador, esTrasero } from "../../helper/caraPuerto";
 import { xEspejo } from "../../helper/troncalesSite";
 import { marcaDeEntrada } from "../../helper/rejillasSite";
@@ -883,6 +905,7 @@ import {
     getDeviceFromPort,
     getPortsFromDevice,
     unselectAllPort,
+    isDevicePort,
     isAvaiableConnection,
     addDevice,
     devices,
@@ -908,8 +931,10 @@ import {
 } from "../../../../../composables/useMapConnections";
 import {
     saveConnection,
+    saveConnectionDual,
     saveConnectionMultiple,
 } from "../../helper/connections-request";
+import { armarPayloadDual, pasoDualSite } from "../../helper/conexionDual";
 import {
     setToLocalStorage,
 } from "../../../../../composables/useLocalStorage";
@@ -1237,10 +1262,63 @@ const fusionAll = async (fiber) => {
     }
 };
 
+// #3150 — SFP dual → puertos A y B del mismo ODF (igual que en el rack, #2852). La regla: pasoDualSite.
+const dualOdfA = ref(null);
+const limpiarDual = () => {
+    if (dualOdfA.value) dualOdfA.value.selected = false;
+    dualOdfA.value = null;
+};
+
+const conectarDual = async (odfB) => {
+    // Ids sueltos: element_id del puerto es su id en el DOM, no el del ODF (el mismo ODF ya se validó).
+    const armado = armarPayloadDual(props.object.id, fromSelected.value.id, dualOdfA.value.id, odfB.id);
+    if (!armado.ok) {
+        message(armado.error, "error");
+        cancelarSeleccion();
+        limpiarDual();
+        return;
+    }
+    showLoading();
+    let aviso = null;
+    const result = await saveConnectionDual(armado.payload, (m) => (aviso = m));
+    hideLoading();
+    limpiarDual();
+    cancelarSeleccion();
+    if (!result) {
+        message(aviso ?? "Error al tratar de crear la conexión dual", "error");
+        return;
+    }
+    update(result);
+    message("Conexión dual guardada: A y B quedaron ocupados en el ODF");
+    (result.avisos ?? []).forEach((a) => message(a, "warning"));
+};
+
 const togglePort = async (port) => {
     if (!props.hasEdit || colocandoDesdeBandeja) {
         return;
     }
+    const origen = fromSelected.value;
+    if (origen?.selected && !isLayerModel(origen) && isDevicePort(origen)) {
+        const { paso, error } = pasoDualSite(dualOdfA.value, origen, port);
+        if (paso !== "normal") {
+            if (paso === "rechazar") {
+                message(error, "error");
+            } else if (paso === "cancelarA") {
+                limpiarDual();
+            } else if (!isAvaiableConnection(port)) {
+                message("Ese puerto del ODF ya está ocupado", "error");
+            } else if (paso === "elegirA") {
+                port.selected = true;
+                dualOdfA.value = port;
+                message("Puerto A del ODF elegido; elige ahora el puerto B");
+            } else {
+                port.selected = true;
+                await conectarDual(port);
+            }
+            return;
+        }
+    }
+    limpiarDual();
     if (enableMultiConnections.value) {
         if (!fromSelected.value) {
             port.selected = true;
@@ -1478,6 +1556,7 @@ onBeforeUnmount(() => {
 
 /** #1596: vuelve al estado «ninguno»: sin origen, sin destino, sin rango, sin línea elástica ni marcas. */
 const cancelarSeleccion = () => {
+    dualOdfA.value = null; // #3150: Escape o clic fuera sueltan también el puerto A del ODF
     unselectAllPort();
     elastica.value = null;
     document
@@ -2436,6 +2515,24 @@ watch(
     () => nextTick(() => redrawConnections(workspace))
 );
 
+// #3142 — al encender una ruta se dibujan las conexiones ocultas de su trazo; al apagarla vuelven a ocultarse.
+// Solo cambia `porRuta` (en memoria): `visible`, el ojo de cada equipo y «Ver conexiones» no se enteran.
+watch(
+    () => {
+        const claves = conexionesOcultasDeRuta(connections.value, rutasFijas.value, puertoEncendido);
+        return connections.value.filter((c) => !!c.porRuta !== claves.has(c._k ?? c.id));
+    },
+    async (pendientes) => {
+        if (!pendientes.length) return;
+        const cambian = new Set(pendientes);
+        connections.value = connections.value.map((c) => (cambian.has(c) ? { ...c, porRuta: !c.porRuta } : c));
+        // Las ocultas pueden venir ligeras (sin extremos): se piden completas antes de dibujar.
+        await asegurarConexiones((devices.value ?? []).flatMap((d) => d.ports ?? []).filter((p) => getConnectionByPort(p)?.porRuta));
+        nextTick(() => redrawConnections(workspace));
+    },
+    { immediate: true }
+);
+
 // ── #1401 (M-S5): acercamiento a un equipo (pantalla completa, zoom de rueda) ────────────────────
 const equipoAcercado = ref(null);
 const acercarEquipo = (equipoId) => {
@@ -2677,6 +2774,13 @@ watchEffect(() => {
     }
     publicarTrazoSite(devices.value ?? [], connections.value, conectores, (id) => hilosDePuerto(id).length > 0);
 });
+const bandejasOdf = computed(() =>
+    bandejasDeSite(
+        (devices.value ?? []).filter((d) => d.type !== "rack" && puertosTraserosDe(d).length),
+        equipoBandeja.value?.id ?? null,
+        (d) => esOrganizador(d.type)
+    )
+);
 /** #2175: puertos traseros del equipo de la bandeja (sus filas de doce). */
 const traserosLlegada = computed(() => puertosTraserosDe(equipoBandeja.value).map((p) => p.id));
 const equipoDePuerto = (portId) => (devices.value ?? []).find((d) => (d.ports ?? []).some((p) => p.id === portId));

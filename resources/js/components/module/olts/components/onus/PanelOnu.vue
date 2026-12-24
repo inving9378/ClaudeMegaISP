@@ -714,6 +714,22 @@
                     </q-item-section>
                 </q-item>
 
+                <!-- 16-dic-2026 (pedido de Irving): velocidad del cliente: su plan y «Medir ahora» en su MikroTik. -->
+                <q-item dense class="q-gutter-md q-pt-md" v-if="onu.client_id">
+                    <q-item-section avatar top>
+                        <q-item-label class="olt-prop text-right text-bold q-pt-md">
+                            Velocidad del cliente
+                        </q-item-label>
+                    </q-item-section>
+                    <q-item-section class="q-pt-md">
+                        <velocidad-cliente
+                            :key="onu.id"
+                            :url-resumen="`/olts/onus/velocidad/${onu.id}`"
+                            :url-medir="`/olts/onus/velocidad/${onu.id}/medir`"
+                        />
+                    </q-item-section>
+                </q-item>
+
                 <q-item dense class="q-gutter-md q-pt-md">
                     <q-item-section avatar top>
                         <q-item-label
@@ -880,6 +896,7 @@
 import { ref, watch } from "vue";
 import ImageComponent from "./ImageComponent.vue";
 import SpeedProfile from "./SpeedProfile.vue";
+import VelocidadCliente from "../../../../base/shared/VelocidadCliente.vue";
 import EthPorts from "./EthPorts.vue";
 import WifiPorts from "./WifiPorts.vue";
 import VoipPorts from "./VoipPorts.vue";

@@ -9,6 +9,7 @@
                 option-label="etiqueta"
                 option-disable="disabled"
                 label="Caja"
+                color="blue-7"
                 popup-content-class="nomen-caja-menu"
                 outlined
                 dense
@@ -17,7 +18,7 @@
                 hide-selected
                 fill-input
                 input-debounce="300"
-                :hint="actual && !seleccion ? 'Nomenclatura actual: ' + actual : ''"
+                :hint="actual && !seleccion ? 'Nomenclatura actual: ' + actual : sinCoordenadas ? '' : 'Las cajas salen de la más cercana al domicilio a la más lejana'"
                 persistent-hint
                 :loading="cargando"
                 :error="!!error"
@@ -30,10 +31,10 @@
                     <q-item v-bind="scope.itemProps">
                         <q-item-section>
                             <q-item-label>{{ scope.opt.nomenclatura }}</q-item-label>
-                            <q-item-label caption>{{ scope.opt.ubicacion }}</q-item-label>
+                            <q-item-label caption>{{ detalle(scope.opt) }}</q-item-label>
                         </q-item-section>
                         <q-item-section side>
-                            <q-badge :color="scope.opt.disabled ? 'grey' : 'positive'" :label="scope.opt.aviso || scope.opt.libres + ' de ' + scope.opt.total + ' libres'" />
+                            <q-badge :color="scope.opt.disabled ? 'grey' : 'blue-7'" :label="scope.opt.aviso || scope.opt.libres + ' de ' + scope.opt.total + ' libres'" />
                         </q-item-section>
                     </q-item>
                 </template>
@@ -41,6 +42,10 @@
                     <q-item><q-item-section class="text-grey">{{ mensaje || "Sin cajas en Red con esa nomenclatura" }}</q-item-section></q-item>
                 </template>
             </q-select>
+            <div v-if="sinCoordenadas" class="text-warning q-mt-xs">
+                <i class="fa fa-exclamation-triangle"></i>
+                Este cliente no tiene coordenadas en su ficha. Captúralas para poder trazar el drop hasta su domicilio.
+            </div>
             <q-select
                 v-if="seleccion"
                 class="q-mt-sm"
@@ -49,11 +54,12 @@
                 option-value="id"
                 option-label="etiqueta"
                 label="Puerto"
+                color="blue-7"
                 popup-content-class="nomen-caja-menu"
                 outlined
                 dense
                 clearable
-                :hint="puerto ? puerto.nombre : 'Elige el puerto para asignar la nomenclatura'"
+                :hint="puerto ? '' : 'Elige el puerto para asignar la nomenclatura'"
                 persistent-hint
                 @update:model-value="elegirPuerto"
             />
@@ -79,6 +85,7 @@ export default {
         const cargando = ref(false);
         const actual = ref(null);
         const mensaje = ref("");
+        const sinCoordenadas = ref(false);
         let termino = "";
         let pagina = 1;
         let hayMas = false;
@@ -95,6 +102,7 @@ export default {
                 if (data.actual !== undefined) {
                     actual.value = data.actual;
                 }
+                sinCoordenadas.value = !!data.sin_coordenadas;
                 if (reiniciar) {
                     mensaje.value = data.mensaje || "";
                 }
@@ -128,9 +136,15 @@ export default {
             elegirPuerto(null);
         };
 
+        const detalle = (caja) => {
+            const m = caja.distancia_m;
+            const distancia = m === null ? "" : m < 1000 ? `a ${m} m` : `a ${(m / 1000).toFixed(1)} km`;
+            return [caja.zona || caja.ubicacion, distancia].filter(Boolean).join(" · ");
+        };
+
         onMounted(() => props.clientId && cargar(true));
 
-        return { opciones, seleccion, puerto, cargando, actual, mensaje, filtrar, alScroll, elegir, elegirPuerto };
+        return { opciones, seleccion, puerto, cargando, actual, mensaje, sinCoordenadas, filtrar, alScroll, elegir, elegirPuerto, detalle };
     },
 };
 </script>

@@ -48,6 +48,7 @@
 // mismo patrón que FotosPanel.vue (props tipo+id, carga en onMounted, estado vacío/loading).
 import { ref, onMounted } from "vue";
 import { getHistorialLayer } from "../../helper/historial-request";
+import { textoEstadoObra } from "../../helper/estado-obra";
 
 defineOptions({
     name: "HistorialPanel",
@@ -107,6 +108,9 @@ const formatearFecha = (fecha) => {
 const diffResumen = (registro) => {
     if (registro.accion === "crear") return "Elemento creado";
     if (registro.accion === "eliminar") return "Elemento eliminado";
+    if (registro.campo === "estado_obra") {
+        return `Estado de obra: ${textoEstadoObra(registro.valor_anterior)} → ${textoEstadoObra(registro.valor_nuevo)}`;
+    }
     if (registro.campo) {
         const anterior = registro.valor_anterior ?? "(vacío)";
         const nuevo = registro.valor_nuevo ?? "(vacío)";

@@ -355,3 +355,16 @@ se conservan hasta cerrar el período de revisión. Nada de esto toca `APP_ENV` 
 - §5.4: la reversa del dibujo es `carga-dibujo.sh respaldar` (antes) y `revertir` (después), verificada con `checksum` + `diff`.
 - Antes de cargar en prod hay que aplicar las migraciones pendientes (en la copia: 103, 2 min 4 s); el script no crea tablas.
 - Pendiente: repetir con un volcado fresco de prod. Detalle y comandos en `docs/bitacora/2026-12-05-item-2467.md`.
+
+---
+
+## 2026-12-11 11:24 — Actualización por #2474/#2804: hueco de ediciones de prod y paso previo de la ventana
+
+- **§3.2 (riesgo «pisar edición hecha en prod desde el 10-nov»):** el ensayo no lo cubre. El destino lleva el dibujo de dev y reemplaza las tablas `mapared_*` por grupo; lo que prod haya editado en su mapa después del 2026-11-10 se perdería.
+- **§5 — paso previo de la ventana (corre Irving en prod, solo lectura + respaldo):** contar filas `mapared_*` creadas/editadas después de 2026-11-10 y respaldar esas tablas (§5.1, punto 2). **Si el conteo no es cero, la subida se detiene a decidir.**
+- **Resultado del ensayo con la base de prod del 10-dic:** pendiente de #2803 (aún sin ejecutar). Detalle en `docs/bitacora/2026-12-11-item-2474.md`.
+
+## 2026-12-11 19:11 — Resultado del ensayo (#2803) en §3.2/§5 (por #2804)
+
+- Ensayo en copia de dev: carga 49.6 s, reversa 39.9 s, validación OK, checksum idéntico tras revertir, clients/payments/users sin cambio. Detalle: `docs/bitacora/2026-12-11-item-2803.md`.
+- Sigue vigente el paso previo de la ventana (Irving en prod): contar filas `mapared_*` posteriores al 2026-11-10 y respaldarlas; si el conteo no es cero, la subida se detiene a decidir.

@@ -404,7 +404,7 @@ const conexionPorElemento = computed(() => {
 const encendidas = computed(() => {
     const directas = new Set(conexionesFijas(connections.value, rutasFijas.value));
     return connections.value.filter((c) => {
-        if (!c?.visible || !c.pathPasillo) return false;
+        if (!(c?.visible || c?.porRuta) || !c.pathPasillo) return false; // #3142
         return directas.has(c) || [c.from_element, c.to_element].map(puertoDeElemento).every((id) => id && puertoEncendido(id));
     });
 });

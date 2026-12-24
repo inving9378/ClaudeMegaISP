@@ -20,6 +20,8 @@ class NomenclaturaCajaBuscadorController extends Controller
         // #1956: la ficha muestra la nomenclatura que el cliente ya tiene (aunque su caja esté en Proyectos).
         if ($request->filled('client_id')) {
             $r['actual'] = \App\Models\Nomenclature::where('client_id', (int) $request->query('client_id'))->value('name');
+            // #3105: se avisa (todavía no se exige) que sin coordenadas no se puede trazar el drop.
+            $r['sin_coordenadas'] = ! \App\Modules\Addons\MapaRed\Services\DropAutomaticoService::clienteTieneCoordenadas((int) $request->query('client_id'));
         }
 
         return response()->json($r);

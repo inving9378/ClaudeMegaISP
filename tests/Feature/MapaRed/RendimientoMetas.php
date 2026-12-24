@@ -34,5 +34,9 @@ final class RendimientoMetas
         // #2916 — esqueleto del árbol (#2883) y /layers (#2895), medidos con 10,000 nodos: las consultas no crecen con capas/nodos.
         'esqueleto' => ['consultas' => 3, 'kb' => 3540],
         'layers' => ['consultas' => 1, 'kb' => 1014],
+        // #3178 — abrir una caja conectada a su OLT con 32 puertos (antes: una consulta por empalme, ONU, entrada y puerto).
+        'caja_completa' => ['consultas' => 33, 'kb' => 30],
+        'caja_ficha' => ['consultas' => 20, 'kb' => 6],
+        'caja_modelo' => ['consultas' => 31, 'kb' => 40],
     ];
 }

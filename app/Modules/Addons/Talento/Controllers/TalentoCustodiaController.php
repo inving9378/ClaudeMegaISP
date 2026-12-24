@@ -74,6 +74,7 @@ class TalentoCustodiaController extends Controller
                 'i.id as item_id',
                 'i.name as item_name',
                 'i.serial_number',
+                'i.unidad',
                 't.categoria as category',
                 's.current_stock',
                 's.condition',

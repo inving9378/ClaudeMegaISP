@@ -65,8 +65,8 @@ export const useZoomLienzo = ({ vista, lienzo, esFondo = () => false, noRueda = 
             zMax: 1,
         });
         zoom.value = r.zoom;
-        // Centrado a lo ancho y pegado arriba, como se veía sin zoom.
-        pan.value = { x: r.pan.x, y: v.top + 8 - base.y };
+        // #3148 — centrado a lo ancho y a lo alto; si no cabe, pegado arriba.
+        pan.value = { x: r.pan.x, y: Math.max(v.top + 8 - base.y, r.pan.y) };
         return true;
     };
     /** Lleva el elemento al centro de la vista (p. ej. el cable resaltado al llegar con «Ir al otro extremo»). */

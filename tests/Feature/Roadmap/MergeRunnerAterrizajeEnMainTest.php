@@ -33,6 +33,13 @@ use Tests\CreatesApplication;
 class MergeRunnerAterrizajeEnMainTest extends TestCase
 {
     use CreatesApplication, DatabaseTransactions;
+    use CandadosMergeTemporales;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->usarCandadosMergeTemporales(); // #2562: nunca el merge.lock real
+    }
 
     private array $tmpDirs = [];
 
@@ -70,7 +77,7 @@ class MergeRunnerAterrizajeEnMainTest extends TestCase
             $this->git($dir, ['checkout', 'rama-interactiva']);
         };
 
-        $res = $runner->performMerge($item);
+        $res = $runner->performMerge($item, $this->solicitudDePersona());
 
         $this->assertFalse($res['ok'], 'El merge debía reportarse como fallido: aterrizó fuera de main.');
         $this->assertTrue($res['escalado'] ?? false, 'Un aterrizaje fuera de main debe ser escalable, no silencioso.');
@@ -114,7 +121,7 @@ class MergeRunnerAterrizajeEnMainTest extends TestCase
         ]);
 
         $runner = $this->runner($dir); // sin interferencia: antesDeCommitParaPruebas() no hace nada.
-        $res = $runner->performMerge($item);
+        $res = $runner->performMerge($item, $this->solicitudDePersona());
 
         $this->assertTrue($res['ok'], $res['salida'] ?? 'fallo inesperado');
         $this->assertFalse($res['escalado'] ?? true);

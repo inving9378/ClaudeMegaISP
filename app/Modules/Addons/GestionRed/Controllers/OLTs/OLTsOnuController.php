@@ -9,6 +9,7 @@ use App\Models\Olt;
 use App\Models\OltOnu;
 use App\Models\OltUnconfiguredOnu;
 use App\Services\OLTsService;
+use App\Support\Red\VelocidadCliente;
 use App\Services\OltDriver\OltDriverManager;
 use Illuminate\Http\Request;
 
@@ -276,6 +277,31 @@ class OLTsOnuController extends Controller
             'success' => true,
             'onu' => $onu
         ]);
+    }
+
+    /** 16-dic-2026: la velocidad del plan del cliente de esta ONU (sin preguntarle al router). */
+    public function velocidad($id, VelocidadCliente $velocidad)
+    {
+        $clientId = (int) OltOnu::whereKey($id)->value('client_id');
+        if (! $clientId) {
+            return response()->json(['success' => false, 'message' => 'La ONU no tiene un cliente asignado.'], 404);
+        }
+
+        return response()->json($velocidad->resumen($clientId));
+    }
+
+    /** 16-dic-2026: «Medir ahora»: lo que pasa por la línea del cliente, leído de su MikroTik (unos 8 segundos). */
+    public function medirVelocidad($id, VelocidadCliente $velocidad)
+    {
+        $clientId = (int) OltOnu::whereKey($id)->value('client_id');
+        if (! $clientId) {
+            return response()->json(['success' => false, 'message' => 'La ONU no tiene un cliente asignado.'], 404);
+        }
+        $r = $velocidad->enVivo($clientId);
+        $codigo = $r['status_code'] ?? 200;
+        unset($r['status_code']);
+
+        return response()->json($r, $codigo);
     }
 
     public function getSignalAndStatus($id)

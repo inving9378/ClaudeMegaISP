@@ -84,9 +84,9 @@ class MapaRedProyectRepository extends BaseRepository
     {
         return Cache::remember(self::skeletonCacheKey(), self::SKELETON_CACHE_TTL, function () {
             $nodes = array_map(fn ($n) => $n + ['has_coords' => false], $this->getDefaultNodes());
-            $rows = DB::select("with children AS (SELECT id, parent_id, name, classification, FALSE AS is_layer, 'mdi-folder-outline' AS icon, NULL AS icon_color, NULL AS color, NULL AS dialog, NULL AS type, NULL AS text, level, NULL AS layers, FALSE AS has_coords FROM mapared_proyects
+            $rows = DB::select("with children AS (SELECT id, parent_id, name, classification, FALSE AS is_layer, 'mdi-folder-outline' AS icon, NULL AS icon_color, NULL AS color, NULL AS dialog, NULL AS type, NULL AS text, level, NULL AS layers, FALSE AS has_coords, NULL AS modelo_caja_id FROM mapared_proyects
                 UNION all
-                SELECT l.id, l.project_id AS parent_id, JSON_UNQUOTE(JSON_EXTRACT(DATA, CONCAT('$.',label))) AS name, l.classification, TRUE AS is_layer, l.icon, l.icon_color, l.color, l.dialog, l.type, l.text, l.level, CASE WHEN COUNT(r.id) = 0 THEN NULL ELSE JSON_ARRAYAGG(r.route_id) END AS layers, COALESCE(JSON_TYPE(l.coords) <> 'NULL', FALSE) AS has_coords FROM mapared_layers l LEFT JOIN mapared_layers_routes r ON l.id=r.layer_id GROUP BY l.id)
+                SELECT l.id, l.project_id AS parent_id, JSON_UNQUOTE(JSON_EXTRACT(DATA, CONCAT('$.',label))) AS name, l.classification, TRUE AS is_layer, l.icon, l.icon_color, l.color, l.dialog, l.type, l.text, l.level, CASE WHEN COUNT(r.id) = 0 THEN NULL ELSE JSON_ARRAYAGG(r.route_id) END AS layers, COALESCE(JSON_TYPE(l.coords) <> 'NULL', FALSE) AS has_coords, l.modelo_caja_id FROM mapared_layers l LEFT JOIN mapared_layers_routes r ON l.id=r.layer_id GROUP BY l.id)
                 SELECT * FROM children ORDER BY parent_id, level");
             foreach ($rows as $row) {
                 // Lo pesado no sale de la base: getNodeData() lo recibe vacío y aligerar() lo retira.
@@ -132,7 +132,7 @@ class MapaRedProyectRepository extends BaseRepository
         $porClave = [];
         if ($capas = array_keys($ids['layer'])) {
             $marcas = implode(',', array_fill(0, count($capas), '?'));
-            $rows = DB::select("SELECT l.id, l.project_id AS parent_id, JSON_UNQUOTE(JSON_EXTRACT(DATA, CONCAT('$.',label))) AS name, l.classification, TRUE AS is_layer, l.icon, l.icon_color, l.color, l.dialog, l.coords, l.data, l.weight, l.distance, l.type, l.text, CASE WHEN COUNT(r.id) = 0 THEN NULL ELSE JSON_ARRAYAGG(r.route_id) END AS layers FROM mapared_layers l LEFT JOIN mapared_layers_routes r ON l.id=r.layer_id WHERE l.id IN ($marcas) GROUP BY l.id", $capas);
+            $rows = DB::select("SELECT l.id, l.project_id AS parent_id, JSON_UNQUOTE(JSON_EXTRACT(DATA, CONCAT('$.',label))) AS name, l.classification, TRUE AS is_layer, l.icon, l.icon_color, l.color, l.dialog, l.coords, l.data, l.weight, l.distance, l.type, l.text, CASE WHEN COUNT(r.id) = 0 THEN NULL ELSE JSON_ARRAYAGG(r.route_id) END AS layers, l.modelo_caja_id FROM mapared_layers l LEFT JOIN mapared_layers_routes r ON l.id=r.layer_id WHERE l.id IN ($marcas) GROUP BY l.id", $capas);
             foreach ($rows as $row) {
                 $porClave['layer-' . $row->id] = $this->getNodeData($row, $row->classification);
             }
@@ -140,7 +140,7 @@ class MapaRedProyectRepository extends BaseRepository
         $carpetas = $ids['project'] + $ids['network'];
         if ($carpetas) {
             $marcas = implode(',', array_fill(0, count($carpetas), '?'));
-            $rows = DB::select("SELECT id, parent_id, name, classification, FALSE AS is_layer, 'mdi-folder-outline' AS icon, NULL AS icon_color, NULL AS color, NULL AS dialog, NULL AS coords, NULL AS data, NULL AS weight, NULL AS distance, NULL AS type, NULL AS text, NULL AS layers FROM mapared_proyects WHERE id IN ($marcas)", array_keys($carpetas));
+            $rows = DB::select("SELECT id, parent_id, name, classification, FALSE AS is_layer, 'mdi-folder-outline' AS icon, NULL AS icon_color, NULL AS color, NULL AS dialog, NULL AS coords, NULL AS data, NULL AS weight, NULL AS distance, NULL AS type, NULL AS text, NULL AS layers, NULL AS modelo_caja_id FROM mapared_proyects WHERE id IN ($marcas)", array_keys($carpetas));
             foreach ($rows as $row) {
                 foreach (['project', 'network'] as $classification) {
                     if (isset($ids[$classification][$row->id])) {
@@ -233,7 +233,7 @@ class MapaRedProyectRepository extends BaseRepository
         $totalN = (int) DB::selectOne("SELECT COUNT(*) n FROM mapared_layers l WHERE $whereL", $b)->n;
         $totalC = (int) DB::selectOne("SELECT COUNT(*) n FROM client_main_information c WHERE $whereC", $b)->n;
         $rows = DB::select("SELECT l.id, l.project_id AS parent_id, JSON_UNQUOTE(JSON_EXTRACT(l.data, CONCAT('$.',l.label))) AS name, l.classification, TRUE AS is_layer, l.icon, l.icon_color, l.color, l.dialog, l.coords, l.data, l.weight, l.distance, l.type, l.text,
-            (SELECT JSON_ARRAYAGG(r.route_id) FROM mapared_layers_routes r WHERE r.layer_id = l.id) AS layers
+            (SELECT JSON_ARRAYAGG(r.route_id) FROM mapared_layers_routes r WHERE r.layer_id = l.id) AS layers, l.modelo_caja_id
             FROM mapared_layers l WHERE $whereL LIMIT $max", $b);
         $nodes = [];
         foreach ($rows as $r) {
@@ -306,11 +306,11 @@ class MapaRedProyectRepository extends BaseRepository
         $rows = [];
         if (in_array($classification, ['project', 'network'], true)) {
             $w = $parentId === null ? 'parent_id IS NULL' : 'parent_id = ?';
-            $rows = DB::select("SELECT id, parent_id, name, classification, FALSE AS is_layer, 'mdi-folder-outline' AS icon, NULL AS icon_color, NULL AS color, NULL AS dialog, NULL AS coords, NULL AS data, NULL AS weight, NULL AS distance, NULL AS type, NULL AS text, level, NULL AS layers FROM mapared_proyects WHERE $w ORDER BY level", $parentId === null ? [] : [$parentId]);
+            $rows = DB::select("SELECT id, parent_id, name, classification, FALSE AS is_layer, 'mdi-folder-outline' AS icon, NULL AS icon_color, NULL AS color, NULL AS dialog, NULL AS coords, NULL AS data, NULL AS weight, NULL AS distance, NULL AS type, NULL AS text, level, NULL AS layers, NULL AS modelo_caja_id FROM mapared_proyects WHERE $w ORDER BY level", $parentId === null ? [] : [$parentId]);
         }
         $w = $parentId === null ? 'l.project_id IS NULL' : 'l.project_id = ?';
         $bind = $parentId === null ? [$classification] : [$parentId, $classification];
-        $layers = DB::select("SELECT l.id, l.project_id AS parent_id, JSON_UNQUOTE(JSON_EXTRACT(DATA, CONCAT('$.',label))) AS name, l.classification, TRUE AS is_layer, l.icon, l.icon_color, l.color, l.dialog, l.coords, l.data, l.weight, l.distance, l.type, l.text, l.level, CASE WHEN COUNT(r.id) = 0 THEN NULL ELSE JSON_ARRAYAGG(r.route_id) END AS layers FROM mapared_layers l LEFT JOIN mapared_layers_routes r ON l.id=r.layer_id WHERE $w AND l.classification = ? GROUP BY l.id ORDER BY l.level", $bind);
+        $layers = DB::select("SELECT l.id, l.project_id AS parent_id, JSON_UNQUOTE(JSON_EXTRACT(DATA, CONCAT('$.',label))) AS name, l.classification, TRUE AS is_layer, l.icon, l.icon_color, l.color, l.dialog, l.coords, l.data, l.weight, l.distance, l.type, l.text, l.level, CASE WHEN COUNT(r.id) = 0 THEN NULL ELSE JSON_ARRAYAGG(r.route_id) END AS layers, l.modelo_caja_id FROM mapared_layers l LEFT JOIN mapared_layers_routes r ON l.id=r.layer_id WHERE $w AND l.classification = ? GROUP BY l.id ORDER BY l.level", $bind);
         return array_merge($rows, $layers);
     }
 
@@ -379,6 +379,7 @@ class MapaRedProyectRepository extends BaseRepository
             'type' => $node->type,
             'color' => $node->color,
             'layers' => $node->layers,
+            'modelo_caja_id' => $node->modelo_caja_id,
         ];
     }
 
@@ -480,7 +481,7 @@ class MapaRedProyectRepository extends BaseRepository
             // mapUtils.js «Recalcular distancia de marcadores» filtra n.layers, y showRoutesLayer/getRoutesByLayer
             // lo leen vía layer.properties (= el nodo, mapUtils.js:633) al mover un marcador sobre sus rutas.
             'layers' => json_decode($node->layers ?? "null") ?? null,
-        ];
+        ] + (isset($node->modelo_caja_id) ? ['modelo_caja_id' => (int) $node->modelo_caja_id] : []); // #3229: solo si tiene
     }
 
     public function getClientNodeData($item)
@@ -517,9 +518,9 @@ class MapaRedProyectRepository extends BaseRepository
 
     public function getProjectsTree()
     {
-        return DB::select("with children AS (SELECT id, parent_id, name, classification, FALSE AS is_layer, 'mdi-folder-outline' AS icon, NULL AS icon_color, NULL AS color, NULL AS dialog, NULL AS coords, NULL AS data, NULL AS weight, NULL AS distance, NULL AS type, NULL AS text, level, NULL AS layers FROM mapared_proyects
+        return DB::select("with children AS (SELECT id, parent_id, name, classification, FALSE AS is_layer, 'mdi-folder-outline' AS icon, NULL AS icon_color, NULL AS color, NULL AS dialog, NULL AS coords, NULL AS data, NULL AS weight, NULL AS distance, NULL AS type, NULL AS text, level, NULL AS layers, NULL AS modelo_caja_id FROM mapared_proyects
             UNION all
-            SELECT l.id, l.project_id AS parent_id, JSON_UNQUOTE(JSON_EXTRACT(DATA, CONCAT('$.',label))) AS name, l.classification, TRUE AS is_layer, l.icon, l.icon_color, l.color, l.dialog, l.coords, l.data, l.weight, l.distance, l.type, l.text, l.level, CASE WHEN COUNT(r.id) = 0 THEN NULL ELSE JSON_ARRAYAGG(r.route_id) END AS layers FROM mapared_layers l LEFT JOIN mapared_layers_routes r ON l.id=r.layer_id GROUP BY l.id)
+            SELECT l.id, l.project_id AS parent_id, JSON_UNQUOTE(JSON_EXTRACT(DATA, CONCAT('$.',label))) AS name, l.classification, TRUE AS is_layer, l.icon, l.icon_color, l.color, l.dialog, l.coords, l.data, l.weight, l.distance, l.type, l.text, l.level, CASE WHEN COUNT(r.id) = 0 THEN NULL ELSE JSON_ARRAYAGG(r.route_id) END AS layers, l.modelo_caja_id FROM mapared_layers l LEFT JOIN mapared_layers_routes r ON l.id=r.layer_id GROUP BY l.id)
             SELECT * FROM children ORDER BY parent_id, level");
     }
 }

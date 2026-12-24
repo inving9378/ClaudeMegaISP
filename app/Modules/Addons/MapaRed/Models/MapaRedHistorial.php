@@ -27,7 +27,7 @@ class MapaRedHistorial extends Model
     ];
 
     /** Campos de negocio de MapaRedLayer que sí generan renglón al editarse (q3, Opción 1). */
-    public const CAMPOS_RELEVANTES_LAYER = ['text', 'coords', 'data', 'label', 'classification', 'color', 'project_id'];
+    public const CAMPOS_RELEVANTES_LAYER = ['text', 'coords', 'data', 'label', 'classification', 'color', 'project_id', 'estado_obra'];
 
     public function usuario()
     {

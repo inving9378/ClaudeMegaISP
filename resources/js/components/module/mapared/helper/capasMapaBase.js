@@ -36,3 +36,7 @@ export const leerArbolMin = (usuarioId, storage = globalThis.localStorage) => {
 export const guardarArbolMin = (usuarioId, min, storage = globalThis.localStorage) => {
     try { storage.setItem(claveArbolMin(usuarioId), min ? "1" : "0"); } catch (e) { /* sin persistencia */ }
 };
+
+// #3112: en pantalla angosta (celular) el árbol abierto ocupa todo el ancho y deja el mapa en 0.
+export const ANCHO_PANTALLA_ANGOSTA = 600;
+export const arbolArrancaCerrado = (anchoVentana, minimizado) => minimizado || anchoVentana < ANCHO_PANTALLA_ANGOSTA;

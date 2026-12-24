@@ -156,6 +156,9 @@ Route::middleware(['web', 'auth', 'check_route_permission'])->prefix('olts')->gr
         Route::post('/signal-graph/{id}', [OLTsOnuController::class, 'getSignalGrap']);
         Route::post('/update-mgmt-and-vo-ip/{id}', [OLTsOnuController::class, 'updateMgmtAndVoIp']);
         Route::post('/full-status/{id}', [OLTsOnuController::class, 'getFullStatus']);
+        // 16-dic-2026: velocidad del cliente de la ONU (plan y «Medir ahora» en su MikroTik, solo lectura).
+        Route::get('/velocidad/{id}', [OLTsOnuController::class, 'velocidad'])->whereNumber('id');
+        Route::post('/velocidad/{id}/medir', [OLTsOnuController::class, 'medirVelocidad'])->whereNumber('id');
         Route::post('/running-config/{id}', [OLTsOnuController::class, 'getRunningConfig']);
         Route::post('/update-external-id/{id}', [OLTsOnuController::class, 'updateExternalId']);
         Route::post('/change-web-user-pass/{id}', [OLTsOnuController::class, 'changeWebUserPass']);

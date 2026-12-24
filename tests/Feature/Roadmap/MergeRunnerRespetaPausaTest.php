@@ -28,6 +28,13 @@ use Tests\CreatesApplication;
 class MergeRunnerRespetaPausaTest extends TestCase
 {
     use CreatesApplication, DatabaseTransactions;
+    use CandadosMergeTemporales;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->usarCandadosMergeTemporales(); // #2562: nunca el merge.lock real
+    }
 
     public function test_drain_no_mergea_ni_vacia_la_cola_si_esta_pausado(): void
     {

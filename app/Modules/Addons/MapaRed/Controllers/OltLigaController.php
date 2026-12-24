@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Modules\Addons\MapaRed\Contracts\FuenteDatosOlt;
 use App\Modules\Addons\MapaRed\Models\MapaRedDevice;
 use App\Modules\Addons\MapaRed\Models\MapaRedHistorial;
+use App\Modules\Addons\MapaRed\Services\CargaOltService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -16,7 +17,7 @@ use Illuminate\Http\Request;
  */
 class OltLigaController extends Controller
 {
-    public function __construct(private FuenteDatosOlt $fuente)
+    public function __construct(private FuenteDatosOlt $fuente, private CargaOltService $carga)
     {
     }
 
@@ -48,7 +49,7 @@ class OltLigaController extends Controller
         })->sortByDesc('puntaje')->values()->all();
     }
 
-    /** GET /mapa-red/api/devices/{id}/olt — liga actual, sugerencias y datos de la OLT ligada. */
+    /** GET /mapa-red/api/devices/{id}/olt — liga actual, sugerencias, datos y carga estimada de la OLT ligada. */
     public function show(int $id): JsonResponse
     {
         $d = $this->equipoOlt($id);
@@ -66,6 +67,7 @@ class OltLigaController extends Controller
             'origen' => $this->fuente->origen(),
             'sugerencias' => $this->sugerencias((string) $d->name),
             'tarjetas' => $tarjetas,
+            'carga' => $ligada ? $this->carga->estimar($ligada['id']) : null,
             'puertos_pon' => $ligada ? $this->fuente->puertosPon($ligada['id']) : [],
             'primera_tarjeta' => (int) ($data['primera_tarjeta'] ?? 1),
             // Si la OLT ligada rotula su primera tarjeta PON con el slot 0, se sugiere 0 (si no, 1).

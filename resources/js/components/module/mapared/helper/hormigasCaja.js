@@ -1,16 +1,9 @@
 // #2520 — hormigas de la ruta encendida DENTRO de la caja de empalme (vista Banderas): en vez de ámbar con negro,
 // el color del buffer y el del hilo, igual que en el mapa de afuera (#2366). Lógica pura (sin Vue ni DOM) para
 // probarla en Node (tests/js/hormigasCaja.test.mjs). El par de colores lo da la MISMA función del mapa: coloresDeTramo.
-import { coloresDeTramo } from "./rutasEncendidasMapa";
+import { coloresDeTramo, luminancia } from "./rutasEncendidasMapa";
 
 const UNICO = { tipo: "unico" };
-
-/** Luminancia relativa (0 negro … 1 blanco) de un «#rrggbb». */
-const luminancia = (hex) =>
-    [1, 3, 5]
-        .map((i) => parseInt(String(hex).slice(i, i + 2), 16) / 255)
-        .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
-        .reduce((s, c, i) => s + c * [0.2126, 0.7152, 0.0722][i], 0);
 
 /** Hilo o buffer blanco/natural o negro: lleva un borde fino para que se vea sobre cualquier fondo. */
 export const necesitaBorde = (hex) => {

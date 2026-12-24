@@ -27,7 +27,7 @@ class TablasInventarioConsultasTest extends TestCase
 {
     // Mismo patrón que CatalogoArticulosTest: base de catálogo (megaisp_test) con transacción, porque los helpers
     // leen las columnas de la tabla en `modules`.
-    use CreatesApplication, DatabaseTransactions;
+    use CreatesApplication, DatabaseTransactions, SiembraModulosInventario;
 
     private string $sufijo;
 
@@ -96,6 +96,7 @@ class TablasInventarioConsultasTest extends TestCase
     public function test_tabla_de_articulos_muestra_lo_mismo_sin_consultas_por_fila(): void
     {
         $this->sufijo = Str::lower(Str::random(5));
+        $this->sembrarModulosInventario();
         $this->actingAs($this->usuario());
         $duenio = $this->usuario();
         [$alm, $ids] = $this->sembrar(12, $duenio);
@@ -137,6 +138,7 @@ class TablasInventarioConsultasTest extends TestCase
     public function test_tabla_de_movimientos_muestra_lo_mismo_sin_consultas_por_fila(): void
     {
         $this->sufijo = Str::lower(Str::random(5));
+        $this->sembrarModulosInventario();
         $this->actingAs($this->usuario());
         $duenio = $this->usuario();
         $this->sembrar(10, $duenio);

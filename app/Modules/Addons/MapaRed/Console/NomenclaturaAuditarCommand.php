@@ -91,7 +91,9 @@ class NomenclaturaAuditarCommand extends Command
     /** Solo lectura. Sin liga o sin dato comparable cuenta como «sin determinar»; nunca se afirma sin evidencia. */
     private function compararContraLiga(LigaClienteRedService $svc, object $fila, array $p, array &$n, array &$ids, int $maxIds): void
     {
-        $res = $fila->client_id ? $svc->paraCliente((int) $fila->client_id) : null;
+        // #3296: nomenclatures.client_id es clients.id; los puertos del mapa guardan la ficha.
+        $ficha = $fila->client_id ? DB::table('client_main_information')->where('client_id', $fila->client_id)->whereNull('deleted_at')->orderBy('id')->value('id') : null;
+        $res = $ficha ? $svc->paraCliente((int) $ficha) : null;
         $liga = $res['liga'] ?? null;
         if (! $liga) {
             $n['sin_determinar']++;

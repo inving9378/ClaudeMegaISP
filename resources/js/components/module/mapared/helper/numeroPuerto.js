@@ -4,6 +4,8 @@
 
 /** Letra del número respecto al alto del puerto (pedido: 55 a 60 %). */
 export const FRACCION_NUMERO = 0.58;
+/** #3147: letra mínima (px) del número de puerto en la placa del rack; en un puerto chico gana sobre la fracción. */
+export const LETRA_MINIMA = 12;
 /** Alto de la «tinta» de un número respecto a su letra. */
 export const ALTO_TINTA = 0.74;
 /** Borde del puerto: el número no lo toca. */
@@ -27,16 +29,17 @@ export const seCruzan = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.
 
 /**
  * Tamaño y centro del número dentro de un puerto de `ancho` × `alto`. `zona` = letra de la zona PON que va al pie
- * (0 si no hay). Centrado; si chocaría con la lámpara se recorre abajo o a la izquierda (lo que deje la letra más
+ * (0 si no hay). `piso` = letra mínima: se respeta usando el margen del puerto, sin salirse de su ancho. Centrado; si chocaría con la lámpara se recorre abajo o a la izquierda (lo que deje la letra más
  * grande). La letra sale del alto y, con etiquetas largas, del ancho: nunca se recorta.
  * @returns {{fuente:number, cx:number, cy:number, dx:number, dy:number, caja:{x:number,y:number,w:number,h:number}}}
  */
-export const numeroEnPuerto = ({ ancho, alto, texto, lampara = true, zona = 0 }) => {
+export const numeroEnPuerto = ({ ancho, alto, texto, lampara = true, zona = 0, piso = 0 }) => {
     const letras = anchoEnLetras(texto);
     const area = { x1: BORDE + 1, x2: ancho - BORDE - 1, y1: BORDE, y2: alto - BORDE - zona * 0.8 };
     const tope = alto * FRACCION_NUMERO;
     const probar = (a) => {
-        const fuente = abajo1(Math.max(1, Math.min(tope, (a.x2 - a.x1) / letras, (a.y2 - a.y1) / ALTO_TINTA)));
+        const minima = Math.min(piso, (ancho - BORDE) / letras, (alto - BORDE) / ALTO_TINTA);
+        const fuente = abajo1(Math.max(1, minima, Math.min(tope, (a.x2 - a.x1) / letras, (a.y2 - a.y1) / ALTO_TINTA)));
         const w = fuente * letras;
         const h = fuente * ALTO_TINTA;
         // Centrado en el puerto, sin salirse de su área.

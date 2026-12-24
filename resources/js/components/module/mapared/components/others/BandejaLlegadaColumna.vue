@@ -6,6 +6,7 @@
             <header class="mr-blc__cab">Bandeja de llegada</header>
             <div class="mr-blc__cuerpo">
                 <div v-if="error" class="mr-blc__sub mr-blc__sub--no">{{ error }}</div>
+                <div v-else-if="ducto && !cable" class="mr-blc__sub" data-blc-sin-cable>Sin cable de llegada. Suelta un cable sobre este ODF.</div>
                 <div v-else-if="!buffers" class="mr-blc__sub">Cargando hilos…</div>
                 <div v-else-if="!buffers.length" class="mr-blc__sub">Este cable no tiene hilos registrados.</div>
                 <template v-else>
@@ -74,14 +75,15 @@
                     </div>
                 </template>
             </div>
+            <div v-if="elegido" class="mr-blc__sel" data-blc-seleccion><i class="mr-blc__sel-color" :style="{ background: elegido.hex }"></i><span>Buffer {{ elegido.tubo }} · {{ elegido.nombre || "sin nombre" }}</span></div>
             <div v-if="resumen" class="mr-blc__resumen" data-blc-resumen>{{ resumen }}</div>
             <div v-if="aviso" class="mr-blc__aviso" role="alert" @click="aviso = ''">{{ aviso }}</div>
             <div v-if="deshacer" class="mr-blc__deshacer" role="status" data-blc-deshacer>
                 <span>{{ deshacer.texto }}</span>
                 <button type="button" @click="deshacerUltimo">Deshacer</button>
             </div>
-            <footer class="mr-blc__pie" :class="{ 'mr-blc__pie--ok': !!cable }">
-                <template v-if="cable"><span class="mr-blc__ok">Conectado</span><span class="mr-blc__origen" :title="cable.nombre">{{ cable.nombre }}</span></template>
+            <footer class="mr-blc__pie" :class="{ 'mr-blc__pie--ok': conectadoAqui }">
+                <template v-if="cable"><span v-if="conectadoAqui" class="mr-blc__ok">Conectado</span><span class="mr-blc__origen" :title="cable.nombre">{{ cable.nombre }}</span></template>
                 <span v-else class="mr-blc__origen">Sin cable de entrada</span>
             </footer>
         </section>
@@ -104,12 +106,15 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { conectarBufferBandeja, conectarHiloBandeja, desconectarBandeja, getHilosCable, getLineasDucto } from "../../helper/layers-request";
-import { buffersDeBandeja, cableDeBandeja, filasDeTraseros, marcasDePuertos, ocupantesDePuertos, puertoIdDeElemento, sumaFusiones } from "../../helper/bandejaLlegada";
+import { buffersDeBandeja, cableDeOdf, filasDeTraseros, marcasDePuertos, ocupantesDePuertos, puertoIdDeElemento, sumaFusiones } from "../../helper/bandejaLlegada";
 import { colorPorNumero } from "../../../../../helpers/coloresFibra";
 
 const props = defineProps({
     siteId: { type: Number, required: true },
     equipoId: { type: Number, required: true },
+    // #3205: hay una columna por ODF. `principal` = el último tocado (o el primero); `cableElegido` = el soltado sobre él.
+    principal: { type: Boolean, default: false },
+    cableElegido: { type: Number, default: null },
 });
 
 // #3039: la columna vive dentro del equipo (ODF): se monta en su contenedor y lo sigue sola (zoom, arrastre, redimensionado).
@@ -124,7 +129,8 @@ const alSeleccionHilo = (e) => e.detail?.tipo === "hilo" && (encendido.value = n
 onMounted(() => window.addEventListener("mr-seleccion", alSeleccionHilo));
 onBeforeUnmount(() => window.removeEventListener("mr-seleccion", alSeleccionHilo));
 
-const cable = computed(() => cableDeBandeja(ducto.value?.cables ?? [], null, props.equipoId));
+const cable = computed(() => cableDeOdf(ducto.value?.cables ?? [], props.cableElegido, props.equipoId, props.principal));
+const conectadoAqui = computed(() => !!cable.value?.conexiones?.some((k) => k.equipo_id === props.equipoId));
 const buffers = computed(() => {
     if (!hilos.value || hilos.value.cableId !== cable.value?.cable_id) return null;
     return buffersDeBandeja(hilos.value.buffers, cable.value.conexiones, (n) => colorPorNumero(n).hex).map((b) => ({ ...b, nombre: colorPorNumero(b.tubo).nombre ?? "" }));
@@ -145,6 +151,8 @@ const avisar = (t) => {
 const conexionDe = (h) => cable.value?.conexiones?.find((k) => k.tubo === h.tubo && k.hilo === h.numero);
 const marcas = computed(() => marcasDePuertos(buffers.value ?? [], cable.value?.conexiones ?? []));
 const elegido = computed(() => (buffers.value ?? []).find((b) => b.tubo === encendido.value) ?? null);
+// #2982: Esc quita la selección del buffer (con el diálogo abierto no, para no perder el hilo de lo que se confirma).
+const alTecla = (e) => e.key === "Escape" && !modal.value && (encendido.value = null);
 const totalHilos = computed(() => (buffers.value ?? []).reduce((t, b) => t + b.hilos.length, 0));
 const todosColocados = computed(() => totalHilos.value > 0 && (buffers.value ?? []).every((b) => b.colocados === b.hilos.length));
 // Fusión por hilo: medida = negro y negrita; estimada = gris. Un hilo sin colocar muestra la estimación de omisión.
@@ -316,15 +324,25 @@ const confirmar = async () => {
 const recargar = async () => {
     await cargar();
     pintar();
+    window.dispatchEvent(new CustomEvent("mr-bandeja-cambio", { detail: { equipoId: props.equipoId } }));
 };
+// #3205: lo que cambia en la bandeja de un ODF lo releen las demás (puertos ocupados, hilos ya colocados).
+const alCambioBandeja = async (e) => {
+    if (e.detail?.equipoId === props.equipoId) return;
+    await cargar();
+    pintar();
+};
+watch(() => [props.cableElegido, props.principal], () => cargar());
 
-// Marcas sobre los puertos del lienzo: fondo verde (fila), borde ámbar (hilo único) y punto del color del hilo.
-const pintar = () => {
-    document.querySelectorAll(".mr-puerto--blc-fila, .mr-puerto--blc-unico").forEach((n) => {
+const limpiarMarcas = () =>
+    puertosDelEquipo().forEach((n) => {
         n.classList.remove("mr-puerto--blc-fila", "mr-puerto--blc-unico");
         n.removeAttribute("data-blc-db");
         n.style.removeProperty("--blc-punto");
     });
+// Marcas sobre los puertos del lienzo: fondo verde (fila), borde ámbar (hilo único) y punto del color del hilo.
+const pintar = () => {
+    limpiarMarcas();
     for (const el of puertosDelEquipo()) {
         const m = marcas.value.get(puertoIdDeElemento(el.id));
         if (!m) continue;
@@ -363,6 +381,8 @@ onMounted(() => {
     document.addEventListener("dragover", alPasar);
     document.addEventListener("drop", alSoltar);
     document.addEventListener("contextmenu", alMenu);
+    document.addEventListener("keydown", alTecla);
+    window.addEventListener("mr-bandeja-cambio", alCambioBandeja);
     const el = document.querySelector(`[data-mr-equipo="${props.equipoId}"]`);
     if (el) {
         el.setAttribute("data-blc", "1");
@@ -376,12 +396,11 @@ onBeforeUnmount(() => {
     document.removeEventListener("dragover", alPasar);
     document.removeEventListener("drop", alSoltar);
     document.removeEventListener("contextmenu", alMenu);
+    document.removeEventListener("keydown", alTecla);
     limpiarResalte();
     marcas.value.clear?.();
-    document.querySelectorAll(".mr-puerto--blc-fila, .mr-puerto--blc-unico").forEach((n) => {
-        n.classList.remove("mr-puerto--blc-fila", "mr-puerto--blc-unico");
-        n.removeAttribute("data-blc-db");
-    });
+    limpiarMarcas();
+    window.removeEventListener("mr-bandeja-cambio", alCambioBandeja);
     clearTimeout(deshacerReloj);
     destino.value?.removeAttribute("data-blc");
 });
@@ -423,6 +442,8 @@ onBeforeUnmount(() => {
 .mr-blc__pie--ok { border-top: 3px solid var(--blc-ok); }
 .mr-blc__ok { color: var(--blc-ok); font-weight: 700; }
 .mr-blc__origen { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mr-blc__sel { display: flex; align-items: center; gap: 4px; padding: 3px 0; font-size: 10px; font-weight: 600; border-top: 1px solid var(--blc-borde); }
+.mr-blc__sel-color { width: 10px; height: 10px; flex: none; border: 1px solid var(--blc-borde); border-radius: 50%; }
 .mr-blc__resumen { padding: 4px 0; font-size: 10px; color: var(--blc-sub); border-top: 1px solid var(--blc-borde); }
 .mr-blc__aviso { padding: 4px 6px; font-size: 10px; background: #fff3cd; color: #5c4400; cursor: pointer; }
 .body--dark .mr-blc__aviso, [data-layout-mode="dark"] .mr-blc__aviso { background: #4a3b00; color: #ffe08a; }

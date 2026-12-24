@@ -150,4 +150,13 @@ class CajaEntradasColocacionTest extends TestCase
         $this->actingAs($u);
         $this->colocar(['capacidad_entradas' => 2])->assertForbidden();
     }
+
+    public function test_agregar_entrada_suma_una_libre_a_la_caja_sin_crear_cables(): void
+    {
+        $antes = DB::table('mapared_layers_routes')->where('layer_id', $this->caja)->count();
+        $this->assertSame(7, $this->colocar(['agregar_entrada' => true])->assertOk()->json('inputs'));
+        $this->assertSame(8, $this->colocar(['agregar_entrada' => true])->assertOk()->json('inputs'));
+        $this->assertSame(8, (int) DB::table('mapared_layers')->where('id', $this->caja)->value('inputs'));
+        $this->assertSame($antes, DB::table('mapared_layers_routes')->where('layer_id', $this->caja)->count());
+    }
 }

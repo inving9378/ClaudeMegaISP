@@ -345,11 +345,6 @@ export default {
 </script>
 
 <style>
-/* #9991208 — notas renderizadas desde markdown/html saneado (estilo NO scoped: el HTML llega por v-html) */
-.release-notes ul{padding-left:1.2rem;margin-bottom:.5rem;}
-.release-notes h3{font-size:1rem;margin:.6rem 0 .3rem;}
-.release-notes p{margin-bottom:.4rem;}
-
 /* --- Contenedor principal del contenido del CKEditor --- */
 .card-text {
     max-width: 100%;

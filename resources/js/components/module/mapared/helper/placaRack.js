@@ -17,6 +17,8 @@ export const PAD_X = 10;
 export const PAD_Y = 3;
 export const GAP = 5;
 export const GAP_BAHIA = 14;
+/** #3146: separación entre puertos de un equipo activo (switch/router): pegados. */
+export const GAP_ACTIVO = 2;
 /** Alto de cada U libre con la franja expandida (sin equipo que dibujar). */
 export const ALTO_U_LIBRE = 20;
 
@@ -158,9 +160,46 @@ export const reglaBahias = (tipo, n, filasDisponibles = 1) => {
 
 const r1 = (v) => Math.round(v * 10) / 10;
 
-/** #2992: tamaño físico del puerto de un equipo activo (RJ45/SFP) a escala 1; la separación se reparte a lo ancho. */
-export const PUERTO_FISICO = { ancho: 22, alto: 18 };
+/**
+ * #3146: tamaño del puerto de un equipo activo (RJ45/SFP) a escala 1; único lugar donde se define. `PUERTO_PISO` es lo
+ * menos que se acepta cuando ni repartiendo en más renglones caben a ese tamaño (p. ej. 19 o más en una fila de 1U);
+ * por debajo del piso se avisa.
+ */
+export const PUERTO_FISICO = { ancho: 30, alto: 24 };
+export const PUERTO_PISO = { ancho: 22, alto: 18 };
 export const esEquipoActivo = (tipo) => !TIPOS_FIBRA.includes(tipo) && tipo !== "olt";
+
+/** #3146: lugar (desde 1) de un puerto cuando cada renglón se parte en `k` renglones de `cols` columnas; solo dibujo. */
+export const lugarEnvuelto = (fila, columna, envuelta) =>
+    envuelta
+        ? { fila: (fila - 1) * envuelta.k + Math.floor((columna - 1) / envuelta.cols) + 1, columna: ((columna - 1) % envuelta.cols) + 1 }
+        : { fila, columna };
+
+/**
+ * #3146: si los puertos de un equipo activo no caben a lo ancho con su tamaño, saltan de renglón (sin achicarse) SIEMPRE
+ * que el alto del equipo lo permita. Cambia `bahias` en sitio y devuelve {cols, k}; null = no hizo falta o no cabe.
+ */
+const envolverRenglones = (bahias, zonaAncho, zonaAlto) => {
+    const [principal, ...otras] = bahias;
+    if (!principal || principal.secundaria) return null;
+    const anchoCon = (lista) =>
+        (zonaAncho - lista.reduce((t, b) => t + (b.cols - 1) * GAP_ACTIVO, 0) - (lista.length - 1) * GAP_BAHIA) / lista.reduce((t, b) => t + b.cols, 0);
+    if (anchoCon(bahias) >= PUERTO_FISICO.ancho) return null;
+    for (let k = 2; k <= principal.cols; k++) {
+        const cols = Math.ceil(principal.cols / k);
+        const filas = principal.filas * k;
+        if (filas * PUERTO_FISICO.alto + (filas - 1) * GAP_ACTIVO > zonaAlto) return null;
+        const lista = [
+            { ...principal, cols, filas },
+            ...otras.map((b) => ({ ...b, cols: Math.ceil(b.n / filas), filas: Math.ceil(b.n / Math.ceil(b.n / filas)) })),
+        ];
+        if (anchoCon(lista) >= PUERTO_FISICO.ancho) {
+            lista.forEach((b, i) => Object.assign(bahias[i], b));
+            return { cols, k };
+        }
+    }
+    return null;
+};
 
 /**
  * Cómo se acomodan los puertos en la zona de puertos de un equipo de `ancho` × `alto` px (el alto
@@ -170,7 +209,7 @@ export const esEquipoActivo = (tipo) => !TIPOS_FIBRA.includes(tipo) && tipo !== 
  *            filas:number, anchoPuerto:number, altoPuerto:number, minimo:{ancho:number, alto:number}, aviso:boolean}}
  */
 export const disposicionPuertos = ({ tipo, principales, secundarios = 0, ancho, alto, cuadricula = null, motor = null, fibrasAbajo = true }) => {
-    const minimo = esEquipoActivo(tipo) ? PUERTO_FISICO : minimoPara(tipo, principales); // #2992: el equipo activo mide como el puerto físico
+    const minimo = esEquipoActivo(tipo) ? PUERTO_PISO : minimoPara(tipo, principales); // #3146: el equipo activo acepta hasta el piso
     // #1657: con cuadrícula pedida y rótulos de buffer, la columna de rótulos sale del ancho de los puertos.
     // #1672: el rótulo es SIEMPRE el corto («B1…B8»); el nombre completo va en el tooltip.
     const anchoRotulo = cuadricula?.buffer ? ANCHO_BUFFER_CORTO : 0;
@@ -198,18 +237,26 @@ export const disposicionPuertos = ({ tipo, principales, secundarios = 0, ancho, 
         b.desde = b.secundaria ? 0 : desde;
         if (!b.secundaria) desde += b.n;
     }
+    // #2992: equipo activo (switch/router…). #3146: puertos de PUERTO_FISICO o más, pegados (GAP_ACTIVO), a todo lo
+    // ancho; si no caben saltan de renglón, y si el alto no lo permite se reparte el ancho (nunca menos del piso).
+    const fisico = esEquipoActivo(tipo);
+    const gap = fisico ? GAP_ACTIVO : GAP;
+    const envuelta = fisico ? envolverRenglones(bahias, zonaAncho, zonaAlto) : null;
     const filas = Math.max(...bahias.map((b) => b.filas));
     const totalCols = bahias.reduce((t, b) => t + b.cols, 0);
-    const huecos = bahias.reduce((t, b) => t + (b.cols - 1) * GAP, 0) + (bahias.length - 1) * GAP_BAHIA;
+    const huecos = bahias.reduce((t, b) => t + (b.cols - 1) * gap, 0) + (bahias.length - 1) * GAP_BAHIA;
     const anchoLibre = (zonaAncho - huecos) / totalCols;
-    const altoFila = (zonaAlto - (filas - 1) * GAP) / filas;
+    const altoFila = (zonaAlto - (filas - 1) * gap) / filas;
     const aviso = anchoLibre < minimo.ancho || altoFila < minimo.alto;
-    // #2992: equipo activo (switch/router…): puerto de tamaño físico y bahía a todo lo ancho (los puertos se reparten parejo).
-    const fisico = esEquipoActivo(tipo);
-    const anchoPuerto = fisico ? PUERTO_FISICO.ancho : Math.max(minimo.ancho, anchoLibre);
-    const altoPuerto = fisico ? PUERTO_FISICO.alto : Math.max(minimo.alto, Math.min(altoFila, altoMaximo(tipo, anchoPuerto)));
-    for (const b of bahias) b.ancho = fisico ? r1(Math.max(b.cols * anchoPuerto + (b.cols - 1) * GAP, (zonaAncho - huecos) * (b.cols / totalCols) + (b.cols - 1) * GAP)) : r1(b.cols * anchoPuerto + (b.cols - 1) * GAP + (b.secundaria ? 0 : rotulos));
-    return { bahias, filas, anchoPuerto: r1(anchoPuerto), anchoLibre: r1(anchoLibre), altoPuerto: r1(altoPuerto), minimo, aviso, anchoRotulo, fisico };
+    const anchoPuerto = Math.max(minimo.ancho, anchoLibre);
+    const altoPuerto = Math.max(minimo.alto, Math.min(altoFila, fisico ? Math.min(anchoPuerto, 40) : altoMaximo(tipo, anchoPuerto)));
+    for (const b of bahias) {
+        if (fisico) {
+            b.gap = gap;
+            b.ancho = r1(Math.max(b.cols * anchoPuerto + (b.cols - 1) * gap, (zonaAncho - huecos) * (b.cols / totalCols) + (b.cols - 1) * gap));
+        } else b.ancho = r1(b.cols * anchoPuerto + (b.cols - 1) * GAP + (b.secundaria ? 0 : rotulos));
+    }
+    return { bahias, filas, anchoPuerto: r1(anchoPuerto), anchoLibre: r1(anchoLibre), altoPuerto: r1(altoPuerto), minimo, aviso, anchoRotulo, fisico, gap, envuelta };
 };
 
 // ── #2079: ningún puerto partido en el borde ─────────────────────────────────────────────────────
@@ -231,9 +278,10 @@ export const columnasEnteras = ({ bahias, anchoRotulo = 0, ancho, anclaDer = fal
     let x = PAD_X + (anclaDer ? ancho - contenido : 0);
     return bahias.map((b) => {
         const rotulo = anchoRotulo && !b.secundaria ? anchoRotulo + GAP : 0;
-        const w = (b.ancho - rotulo - (b.cols - 1) * GAP) / b.cols;
+        const gap = b.gap ?? GAP;
+        const w = (b.ancho - rotulo - (b.cols - 1) * gap) / b.cols;
         const x0 = x + rotulo;
-        const paso = w + GAP;
+        const paso = w + gap;
         x += b.ancho + GAP_BAHIA;
         return {
             desde: Math.max(1, Math.ceil((min - x0) / paso) + 1),
@@ -407,9 +455,10 @@ export const conectorDe = (tipoEquipo, conectorTipo, puerto = null) => {
     const clase = pulidoDePuerto(tipoEquipo, { ...puerto, conector_tipo: conectorTipo });
     if (!clase) return { clase: "cobre", texto: "Cobre/SFP", forma: "sc" };
     // #2772: fibra sin conector_tipo guardado → se dibuja «sin dato» (el cálculo de material también lo cuenta sin tipo).
-    if (!conectorTipo) return { clase: "sindato", texto: "Sin dato", forma: "sc" };
+    if (!conectorTipo) return { clase: "sindato", texto: "Sin conector definido", forma: "sc" };
     const forma = String(conectorTipo || "sc_apc").toLowerCase().startsWith("lc") ? "lc" : "sc";
-    return { clase, texto: `${forma.toUpperCase()}/${clase.toUpperCase()}`, forma };
+    // #3055: un conector asumido (no capturado) se dice distinto.
+    return { clase, texto: `${forma.toUpperCase()}/${clase.toUpperCase()}${puerto?.conector_asumido ? " (asumido)" : ""}`, forma };
 };
 
 /** «Puerto 87 · Buffer 8 negro · fibra 3 verde · SC/APC · ocupado → ODF B · Puerto 13» (#1672: buffer y fibra antes del conector). */

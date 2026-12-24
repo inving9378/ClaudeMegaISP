@@ -1,24 +1,11 @@
 <template>
     <!-- #2423: franja de drops (lo que existe físicamente en la caja). Detrás de mapared.franja_drops_enabled. -->
-    <div class="mr-fd" :class="{ 'mr-fd--min': minimizado }" :style="{ transform: `translate(${pos.dx}px, ${pos.dy}px)` }" data-bloque-drops>
+    <div class="mr-fd" :class="{ 'mr-fd--min': minimizado }" data-bloque-drops>
         <header class="mr-fd__enc">
-            <span v-if="hasEdit" class="mr-fd__asa" title="Arrastrar para mover el bloque" @pointerdown.prevent="empezar"><q-icon name="drag_indicator" size="16px" /></span>
             <b class="mr-fd__titulo">Drops · {{ banderitas.length }}</b>
-            <span class="mr-fd__flechas">
-                <template v-if="hasEdit">
-                    <q-btn flat round dense size="7px" icon="arrow_upward" aria-label="Subir el bloque Drops" @click="paso(0, -PASO)"><q-tooltip>Subir</q-tooltip></q-btn>
-                    <q-btn flat round dense size="7px" icon="arrow_downward" aria-label="Bajar el bloque Drops" @click="paso(0, PASO)"><q-tooltip>Bajar</q-tooltip></q-btn>
-                    <q-btn flat round dense size="7px" icon="arrow_back" aria-label="Mover el bloque Drops a la izquierda" @click="paso(-PASO, 0)"><q-tooltip>Izquierda</q-tooltip></q-btn>
-                    <q-btn flat round dense size="7px" icon="arrow_forward" aria-label="Mover el bloque Drops a la derecha" @click="paso(PASO, 0)"><q-tooltip>Derecha</q-tooltip></q-btn>
-                </template>
-                <q-btn flat round dense size="7px" :icon="minimizado ? 'unfold_more' : 'unfold_less'" :aria-label="minimizado ? 'Expandir Drops' : 'Minimizar Drops'" @click="alternarMin"><q-tooltip>{{ minimizado ? "Expandir" : "Minimizar" }}</q-tooltip></q-btn>
-                <q-btn flat round dense size="7px" icon="more_vert" aria-label="Más opciones de Drops">
-                    <q-menu><q-list dense style="min-width: 190px"><q-item v-close-popup clickable @click="reubicar"><q-item-section>Volver a su lugar</q-item-section></q-item></q-list></q-menu>
-                </q-btn>
-                <q-btn flat round dense size="7px" :icon="oculto ? 'visibility_off' : 'visibility'" :aria-label="oculto ? 'Mostrar los drops' : 'Ocultar los drops'" @click="oculto = !oculto"><q-tooltip>{{ oculto ? "Mostrar" : "Ocultar" }}</q-tooltip></q-btn>
-            </span>
+            <q-btn flat round dense size="9px" :icon="minimizado ? 'expand_less' : 'expand_more'" :aria-expanded="!minimizado" :aria-label="minimizado ? 'Desplegar drops' : 'Plegar drops'" @click="alternarMin"><q-tooltip>{{ minimizado ? "Desplegar" : "Plegar" }}</q-tooltip></q-btn>
         </header>
-        <div v-if="!minimizado && !oculto" class="mr-fd__cuerpo">
+        <div v-if="!minimizado" class="mr-fd__cuerpo">
         <div v-if="!banderitas.length" class="mr-fd__vacio">Sin drops todavía</div>
         <div v-else class="mr-fd__fila" role="list" aria-label="Cables drop de la caja">
             <div v-for="b in banderitas" :key="b.clave" class="mr-fd__item" role="listitem">
@@ -60,7 +47,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref } from "vue";
 import DialogConfirm from "../others/DialogConfirm.vue";
 import { clienteArrastrado } from "../../helper/arrastreCliente";
 import { banderitasDrop, tooltipBanderita } from "../../helper/franjaDrops";
@@ -72,71 +59,30 @@ import { connections, devices, routes } from "../../../../../composables/useMapC
 defineOptions({ name: "FranjaDrops" });
 
 const props = defineProps({ hasEdit: Boolean, layerId: { type: Number, default: null }, libres: { type: Number, default: 0 }, tipicas: { type: Object, default: () => ({}) }, porLigar: { type: Array, default: () => [] } });
-const emit = defineEmits(["update", "desconectar"]);
+const emit = defineEmits(["update", "desconectar", "plegado"]);
 
 // Solo una cápsula por drop que existe: los puertos sin cliente ni domicilio no se dibujan.
 const banderitas = computed(() => banderitasDrop(devices.value, routes.value, connections.value, props.tipicas).filter((b) => b.estado !== "libre"));
 
-// Posición y minimizado: se recuerdan por caja en este navegador (sin tocar la base de datos).
-const PASO = 40;
-const LIMITE = 3000;
-const clave = computed(() => `mapared.bloque_drops.${props.layerId ?? "sin"}`);
-const leer = () => {
+// #3148 — plegado o desplegado se recuerda por usuario en este navegador (sin tocar la base de datos).
+const clave = `mapared.franja_drops.${document.querySelector('meta[name="user-id"]')?.content ?? "0"}`;
+const leerPlegado = () => {
     try {
-        const v = JSON.parse(localStorage.getItem(clave.value) ?? "null");
-        return { dx: Number(v?.dx) || 0, dy: Number(v?.dy) || 0, min: !!v?.min };
+        return localStorage.getItem(clave) === "1";
     } catch (e) {
-        return { dx: 0, dy: 0, min: false };
+        return false;
     }
 };
-const inicial = leer();
-const pos = ref({ dx: inicial.dx, dy: inicial.dy });
-const minimizado = ref(inicial.min);
-const oculto = ref(false);
-const guardar = () => {
-    try {
-        localStorage.setItem(clave.value, JSON.stringify({ ...pos.value, min: minimizado.value }));
-    } catch (e) {
-        /* sin almacenamiento: la posición vale solo mientras la caja está abierta */
-    }
-};
-watch(clave, () => {
-    const v = leer();
-    pos.value = { dx: v.dx, dy: v.dy };
-    minimizado.value = v.min;
-});
-const poner = (dx, dy) => {
-    pos.value = { dx: Math.max(-LIMITE, Math.min(LIMITE, Math.round(dx))), dy: Math.max(-LIMITE, Math.min(LIMITE, Math.round(dy))) };
-};
-const paso = (x, y) => {
-    poner(pos.value.dx + x, pos.value.dy + y);
-    guardar();
-};
+const minimizado = ref(leerPlegado());
 const alternarMin = () => {
     minimizado.value = !minimizado.value;
-    guardar();
+    try {
+        localStorage.setItem(clave, minimizado.value ? "1" : "0");
+    } catch (e) {
+        /* sin almacenamiento: vale solo mientras la caja está abierta */
+    }
+    emit("plegado", minimizado.value);
 };
-const reubicar = () => {
-    poner(0, 0);
-    guardar();
-};
-let arranque = null;
-const mover = (e) => arranque && poner(arranque.dx + e.clientX - arranque.x, arranque.dy + e.clientY - arranque.y);
-const soltar = () => {
-    arranque = null;
-    window.removeEventListener("pointermove", mover);
-    window.removeEventListener("pointerup", soltar);
-    guardar();
-};
-const empezar = (e) => {
-    arranque = { x: e.clientX, y: e.clientY, dx: pos.value.dx, dy: pos.value.dy };
-    window.addEventListener("pointermove", mover);
-    window.addEventListener("pointerup", soltar);
-};
-onBeforeUnmount(() => {
-    window.removeEventListener("pointermove", mover);
-    window.removeEventListener("pointerup", soltar);
-});
 // Misma regla que DropOut (#2324): se arrastra el cliente con tarjeta en la caja y sin unión.
 // #2453 — color por estado del cliente con el mapeo único del sistema (item #488): verde Activo, rojo Bloqueado,
 // ámbar Inactivo, azul Nuevo, gris Cancelado y gris cálido Desinstalado, en claro y en oscuro (tokens de app.scss).
@@ -166,14 +112,13 @@ const quitar = async () => {
 /* #2453 — con estado de cliente conocido, la banderita toma fondo, borde y texto del tono del estado (variables
    --estado-* de app.scss, las mismas del listado de clientes). Se conserva el estilo del borde (punteado = sin puerto). */
 .mr-fd .mr-fd__ban.mr-fd__ban--tono { background: var(--estado-bg); border-color: var(--estado-border); color: var(--estado-text); box-shadow: inset 0 3px 0 var(--estado-accent); }
-.mr-fd { position: relative; margin: 26px auto 0; width: fit-content; max-width: 100%; border: 1px solid #1e88e5; border-radius: 8px; background: #fff; color: #1a1a1a; }
-.mr-fd::before { content: ""; position: absolute; left: 50%; top: -26px; height: 26px; border-left: 1px solid #1e88e5; }
-.mr-fd__enc { display: flex; align-items: center; gap: 6px; padding: 3px 6px; background: #1e88e5; color: #fff; border-radius: 7px 7px 0 0; }
-.mr-fd--min .mr-fd__enc { border-radius: 7px; }
-.mr-fd__asa { cursor: grab; display: inline-flex; touch-action: none; }
+/* #3148 — parte de la caja: pegada abajo, a todo el ancho (compensa el relleno de .mr-ban) y con el alto de su contenido. */
+.mr-fd { flex: none; margin: auto -12px 0; border-top: 1px solid #1e88e5; background: #fff; color: #1a1a1a; }
+/* #3148 — el hueco derecho deja la flecha y las banderitas libres de los botones flotantes (asistente y ayuda). */
+.mr-fd__enc { display: flex; align-items: center; gap: 6px; padding: 3px 200px 3px 12px; background: #1e88e5; color: #fff; }
 .mr-fd__titulo { flex: 1; font-size: 13px; white-space: nowrap; }
-.mr-fd__flechas { display: inline-flex; align-items: center; }
-.mr-fd__cuerpo { padding: 8px; }
+.mr-fd__cuerpo { padding: 8px 200px 8px 8px; }
+@media (max-width: 599px) { .mr-fd__cuerpo { padding-right: 8px; } }
 .mr-fd__vacio { padding: 6px 12px; font-size: 12px; opacity: 0.75; text-align: center; }
 .mr-fd__pie { margin-top: 6px; font-size: 11px; opacity: 0.8; text-align: center; }
 .body--dark .mr-fd { background: #1b2733; color: #e8eaed; }

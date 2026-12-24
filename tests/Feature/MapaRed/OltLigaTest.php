@@ -92,6 +92,19 @@ class OltLigaTest extends TestCase
         $this->assertNull(DB::table('mapared_devices')->where('id', $this->equipo)->value('olt_id'));
     }
 
+    public function test_la_carga_estimada_cuenta_onus_activas_por_puerto(): void
+    {
+        config(['mapared.carga_olt.onus_por_puerto' => 4]);
+        DB::table('olt_onus')->where('sn', 'PRUEBA0002')->update(['status' => 'Offline']);
+        DB::table('mapared_devices')->where('id', $this->equipo)->update(['olt_id' => $this->oltNorte]);
+        $this->actingAs($this->usuario(['mapa_red_view']));
+        $c = $this->getJson("/mapa-red/api/devices/{$this->equipo}/olt")->assertOk()->json('carga');
+        $this->assertSame([2, 3, 12], [$c['activas'], $c['registradas'], $c['capacidad']]);
+        $this->assertEquals(16.7, $c['pct']);
+        $this->assertSame([[0, 1, 1, 2], [1, 0, 1, 1], [0, 0, 0, 0]], array_map(fn ($p) => [$p['slot'], $p['puerto'], $p['activas'], $p['registradas']], $c['puertos']));
+        $this->assertNull(app(\App\Modules\Addons\MapaRed\Services\CargaOltService::class)->estimar($this->oltSur), 'Sin puertos no hay estimación');
+    }
+
     public function test_rechaza_equipos_que_no_son_olt_y_olts_inexistentes(): void
     {
         $this->actingAs($this->usuario(['mapa_red_view', 'maps_site_edit']));

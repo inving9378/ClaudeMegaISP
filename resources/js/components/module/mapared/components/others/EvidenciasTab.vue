@@ -23,17 +23,35 @@
         </div>
 
         <div v-if="cargando" class="text-caption mr-evid__vacio">Cargando…</div>
-        <div v-else-if="!visibles.length" class="mr-evid__vacio">
+        <div v-else-if="!visibles.length && !lecturasVisibles.length" class="mr-evid__vacio">
             <q-icon name="photo_camera" size="32px" />
             <div>{{ items.length ? "No hay fotos de este tipo." : `Sube la primera foto de ${etiquetaObjeto}.` }}</div>
         </div>
         <div v-else class="mr-evid__grid">
+            <div v-for="l in lecturasVisibles" :key="'l' + l.id" class="mr-evid__card mr-evid__lectura">
+                <div class="mr-evid__lectura-cab">
+                    <span class="mr-evid__chip" :class="l.tipo_evidencia === 'antes' ? 'mr-evid__chip--antes' : 'mr-evid__chip--despues'">{{ etiquetaTipo(l.tipo_evidencia) }}</span>
+                    <span class="mr-evid__meta">Lectura de potencia</span>
+                </div>
+                <div class="mr-evid__lectura-dbm">{{ l.salida_dbm != null ? `${l.salida_dbm.toFixed(1)} dBm` : "Sin datos" }}</div>
+                <div class="mr-evid__meta">Salida del splitter</div>
+                <div v-if="l.diferencia_db != null" class="mr-evid__meta">
+                    Diferencia vs teórico: <b>{{ l.diferencia_db > 0 ? "+" : "" }}{{ l.diferencia_db.toFixed(1) }} dB</b>
+                    · <span :class="'mr-evid__sem--' + l.semaforo">{{ etiquetaSemaforo[l.semaforo] || "—" }}</span>
+                </div>
+                <div v-if="l.cambio_vs_antes_db != null" class="mr-evid__meta" :class="l.cambio_vs_antes_db >= 0 ? 'mr-evid__mejoro' : 'mr-evid__empeoro'">
+                    {{ l.cambio_vs_antes_db >= 0 ? "Mejoró" : "Empeoró" }} {{ Math.abs(l.cambio_vs_antes_db).toFixed(1) }} dB vs el antes
+                </div>
+                <div class="mr-evid__meta">{{ fecha(l.fecha) }} · {{ l.autor || "—" }}</div>
+            </div>
             <div v-for="e in visibles" :key="e.id" class="mr-evid__card" @click="abrir(e)">
                 <img :src="e.url_thumb" :alt="e.nota || 'Evidencia'" loading="lazy" />
                 <div class="mr-evid__titulo">{{ e.nota || "Sin nota" }}</div>
                 <div class="mr-evid__meta">{{ etiquetaTipo(e.tipo_evidencia) }} · {{ fecha(e.fecha) }} · {{ e.autor || "—" }}</div>
             </div>
         </div>
+
+        <fotos-ordenes-caja v-if="tipo !== 'site'" :key="`${tipo}-${objetoId}`" :layer-id="objetoId" />
 
         <q-dialog v-model="visor">
             <q-card v-if="sel" class="mr-evid__visor">
@@ -68,6 +86,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import axios from "axios";
 import { message } from "../../../../../helpers/toastMsg";
+import FotosOrdenesCaja from "./FotosOrdenesCaja.vue";
 
 /** Item #2360 — pestaña «Evidencias»: un solo componente para caja de empalme, caja de servicio y site. */
 const props = defineProps({
@@ -96,13 +115,20 @@ const opcionesFiltro = [{ label: "Todas", value: "todas" }, ...opcionesTipo.map(
 const etiquetaObjeto = computed(() => ({ caja_empalme: "esta caja", caja_servicio: "esta caja", site: "este site" }[props.tipo]));
 const etiquetaTipo = (v) => opcionesTipo.find((o) => o.value === v)?.label || v;
 const fecha = (f) => (f ? f.slice(0, 16).replace("T", " ") : "");
+const lecturas = ref([]);
+const etiquetaSemaforo = { verde: "En rango", ambar: "Atención", rojo: "Fuera de rango" };
+const lecturasVisibles = computed(() => (filtro.value === "todas" ? lecturas.value : lecturas.value.filter((l) => l.tipo_evidencia === filtro.value)));
 const visibles = computed(() => (filtro.value === "todas" ? items.value : items.value.filter((e) => e.tipo_evidencia === filtro.value)));
 
 async function cargar() {
     cargando.value = true;
     try {
         items.value = (await axios.get(`${base}/${props.tipo}/${props.objetoId}`)).data;
-        emit("contador", items.value.length);
+        // #3073 — lecturas «Guardar antes/después» de la caja de servicio, junto a las fotos.
+        lecturas.value = props.tipo === "caja_servicio"
+            ? (await axios.get(`${base}/caja_servicio/${props.objetoId}/lecturas`).catch(() => ({ data: [] }))).data
+            : [];
+        emit("contador", items.value.length + lecturas.value.length);
     } catch (e) {
         message("No se pudieron cargar las evidencias.", "negative");
     } finally {
@@ -167,6 +193,18 @@ watch(() => [props.tipo, props.objetoId], cargar);
 .mr-evid__card { cursor: pointer; border: 1px solid var(--border-color, rgba(128,128,128,.3)); border-radius: 8px; overflow: hidden; background: var(--bg-card, transparent); }
 .mr-evid__card img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; display: block; }
 .mr-evid__titulo { padding: 4px 8px 0; font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mr-evid__lectura { cursor: default; padding: 8px; background: #E1F2FB; border-color: #4FB3E8; color: #1b2a35; }
+.mr-evid__lectura .mr-evid__meta { padding: 0; color: #3d5566; }
+.mr-evid__lectura-cab { display: flex; gap: 6px; align-items: center; margin-bottom: 4px; }
+.mr-evid__lectura-dbm { font-size: 20px; font-weight: 700; }
+.mr-evid__chip { font-size: 11px; font-weight: 700; color: #fff; padding: 1px 8px; border-radius: 10px; }
+.mr-evid__chip--antes { background: #E65100; }
+.mr-evid__chip--despues { background: #2E7D32; }
+.mr-evid__sem--verde, .mr-evid__mejoro { color: #2E7D32; font-weight: 600; }
+.mr-evid__sem--ambar { color: #B26A00; font-weight: 600; }
+.mr-evid__sem--rojo, .mr-evid__empeoro { color: #C62828; font-weight: 600; }
+[data-layout-mode="dark"] .mr-evid .mr-evid__lectura { background: #12303f; border-color: #3a8fbf; color: #e6f3fa; }
+[data-layout-mode="dark"] .mr-evid .mr-evid__lectura .mr-evid__meta { color: #b9d4e3; }
 .mr-evid__meta { padding: 0 8px 6px; font-size: 11px; color: var(--text-secondary); }
 /* #2635: en oscuro el panel quedaba blanco (q-layout bg-white del site) con texto claro encima.
    Solo reglas bajo [data-layout-mode="dark"]: el modo claro no cambia. */

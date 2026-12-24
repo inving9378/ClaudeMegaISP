@@ -36,3 +36,19 @@
 .q-field__append.row > button.q-icon {
     padding: 0px;
 }
+
+// Las reglas de arriba cubren las piezas; faltaban sus hijos directos (#3357). A las pestañas Bootstrap les daba
+// width: 100% (una sola visible, las demás fuera de la barra) y al texto de un botón con ícono también (ícono
+// encima del texto, y 12px de relleno a cada lado del ícono). Sin !important: ganan a `.row > *` por
+// especificidad y no pisan las utilidades de ancho.
+.q-tabs__content.row > .q-tab {
+    width: auto;
+}
+
+.q-btn__content.row {
+    --bs-gutter-x: 0px;
+
+    > * {
+        width: auto;
+    }
+}

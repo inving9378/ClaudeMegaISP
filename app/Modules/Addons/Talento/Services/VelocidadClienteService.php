@@ -4,6 +4,7 @@ namespace App\Modules\Addons\Talento\Services;
 
 use App\Models\ClientInternetService;
 use App\Models\Task;
+use App\Support\Red\VelocidadCliente;
 use App\Modules\Addons\Talento\Support\Velocidad\LectorTraficoCliente;
 use App\Modules\Addons\Talento\Support\Velocidad\MikrotikLectorTrafico;
 use Illuminate\Support\Facades\DB;
@@ -53,12 +54,8 @@ class VelocidadClienteService
         $clientId = $task->client_main_information_id
             ? DB::table('client_main_information')->where('id', $task->client_main_information_id)->value('client_id')
             : null;
-        if (! $clientId) {
-            return null;
-        }
-
-        return ClientInternetService::with(['router', 'internet'])->where('client_id', $clientId)->whereNotNull('router_id')
-            ->orderByRaw("estado = 'Activo' DESC")->orderByDesc('id')->first();
+        // 16-dic-2026: la misma regla que la OLT y el Mapa de Red (App\Support\Red\VelocidadCliente).
+        return $clientId ? app(VelocidadCliente::class)->servicioDeCliente((int) $clientId) : null;
     }
 
     /**

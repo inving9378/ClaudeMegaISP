@@ -14,8 +14,10 @@ export const etiquetaEmpalme = (l) => {
     const tipos = [...new Set(uniones.map((u) => TIPOS[u.data?.type]).filter(Boolean))];
     const min = Math.min(...perdidas);
     const max = Math.max(...perdidas);
+    // #3064 — si alguna pérdida es estimada (data.estimado), se marca «~… est.» para no confundirla con una medición.
+    const est = uniones.some((u) => u.data?.estimado === true && conDato(u.data?.loss_insertion_db));
     const principal = perdidas.length
-        ? (min === max ? `${min} dB` : `${min}–${max} dB`)
+        ? `${est ? "~" : ""}${min === max ? `${min} dB` : `${min}–${max} dB`}${est ? " est." : ""}`
         : tipos.length === 1 ? tipos[0] : tipos.length > 1 ? "Varios tipos" : "";
     return {
         texto: [uniones.length > 1 ? `${uniones.length}h` : null, principal || null].filter(Boolean).join(" · "),

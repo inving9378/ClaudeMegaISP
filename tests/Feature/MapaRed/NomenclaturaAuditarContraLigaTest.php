@@ -35,7 +35,10 @@ class NomenclaturaAuditarContraLigaTest extends TestCase
         $a = ['created_by' => $u, 'updated_by' => $u, 'created_at' => now(), 'updated_at' => now()];
         $c1 = DB::table('clients')->insertGetId($a);
         $c2 = DB::table('clients')->insertGetId($a);
-        $cli = $this->port($this->dev('client', null), 'in', '', $c1);
+        // #3296: el puerto guarda la ficha, con id distinto de clients.id.
+        $f1 = DB::table('client_main_information')->insertGetId(['id' => $c1 + 50000, 'client_id' => $c1, 'name' => 'FICTICIO']);
+        DB::table('client_main_information')->insert(['id' => $c2 + 50000, 'client_id' => $c2, 'name' => 'FICTICIO']);
+        $cli = $this->port($this->dev('client', null), 'in', '', $f1);
         $nap = $this->dev('splitter', $caja, ['ports' => 8]);
         $napIn = $this->port($nap, 'in', 'IN');
         $this->con($cli, $this->port($nap, 'out', '03'));

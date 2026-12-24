@@ -32,6 +32,14 @@
                             @update-field="updateThisField"
                         />
 
+                        <!-- #3383: fuera del v-show para que se vea desde que se abre el alta, no solo tras elegir el plan. -->
+                        <NomenclaturaCajaSelect
+                            v-if="esAlta"
+                            :client-id="idClient"
+                            :error="dataForm.data.errors.get('nomenclatura_id') || ''"
+                            @update:modelValue="elegirCaja"
+                        />
+
                         <div v-show="show">
                             <template v-for="val in fieldsJson['init']">
                                 <ComponentFormDefault
@@ -45,12 +53,6 @@
                                     @clear-error="clearError"
                                 />
                             </template>
-
-                            <NomenclaturaCajaSelect
-                                v-if="esAlta"
-                                :error="dataForm.data.errors.get('nomenclatura_id') || ''"
-                                @update:modelValue="elegirCaja"
-                            />
 
                             <hr class="mb-2" />
                             <h4 class="card-title text-center">

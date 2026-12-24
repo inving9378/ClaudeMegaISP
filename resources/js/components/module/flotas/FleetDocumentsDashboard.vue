@@ -330,6 +330,7 @@
 </template>
 
 <script>
+import './flotas-tarjetas.css';
 import { ref, reactive, computed, onMounted } from 'vue';
 import axios from 'axios';
 import { useFleetFormatters } from './useFleetFormatters.js';

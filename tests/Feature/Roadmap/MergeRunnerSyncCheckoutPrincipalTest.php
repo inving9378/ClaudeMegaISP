@@ -35,6 +35,13 @@ use Tests\CreatesApplication;
 class MergeRunnerSyncCheckoutPrincipalTest extends TestCase
 {
     use CreatesApplication, DatabaseTransactions;
+    use CandadosMergeTemporales;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->usarCandadosMergeTemporales(); // #2562: nunca el merge.lock real
+    }
 
     private array $tmpDirs = [];
 
@@ -64,7 +71,7 @@ class MergeRunnerSyncCheckoutPrincipalTest extends TestCase
         ]);
 
         $runner = $this->runner($workDir, $principal);
-        $res = $runner->performMerge($item);
+        $res = $runner->performMerge($item, $this->solicitudDePersona());
 
         $this->assertTrue($res['ok'] ?? false, 'El merge debía aterrizar limpio: '.($res['salida'] ?? 'sin detalle'));
         $this->assertNotNull($res['merge_commit']);
@@ -100,7 +107,7 @@ class MergeRunnerSyncCheckoutPrincipalTest extends TestCase
         ]);
 
         $runner = $this->runner($workDir, $principal);
-        $res = $runner->performMerge($item);
+        $res = $runner->performMerge($item, $this->solicitudDePersona());
 
         $this->assertTrue($res['ok'] ?? false, 'El merge debía aterrizar limpio: '.($res['salida'] ?? 'sin detalle'));
         $this->assertNotNull($res['merge_commit']);
@@ -142,7 +149,7 @@ class MergeRunnerSyncCheckoutPrincipalTest extends TestCase
         ]);
 
         $runner = $this->runner($workDir, $principal);
-        $res = $runner->performMerge($item);
+        $res = $runner->performMerge($item, $this->solicitudDePersona());
 
         // El merge en sí debe seguir aterrizando bien en el repo compartido — el sync del checkout
         // principal es best-effort y un fallo ahí nunca debe revertir/bloquear el merge.

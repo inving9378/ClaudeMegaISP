@@ -189,7 +189,7 @@ export const aplicarConexiones = (completas, { soloLigeras = false } = {}) => {
         const nueva = porId.get(vieja.id);
         if (!nueva || (soloLigeras && !vieja._ligera)) return vieja;
         cambio = true;
-        return { ...nueva, visible: vieja.visible };
+        return { ...nueva, visible: vieja.visible, porRuta: vieja.porRuta };
     });
     if (cambio) connections.value = lista;
 };
@@ -667,6 +667,9 @@ export const redibujarCaja = (container, clave) => {
     });
 };
 
+/** #3142 — `porRuta`: oculta que se dibuja por ser parte de una ruta encendida. Solo vive en memoria, nunca se guarda. */
+const seDibuja = (c) => !!(c.visible || c.porRuta);
+
 const dibujarConexionesInterno = (container, filtro = null) => {
     const idx = indexarGeometria();
     // Con filtro (#1596, arrastre) solo se recalculan esas conexiones; las demás conservan su trazo.
@@ -679,7 +682,7 @@ const dibujarConexionesInterno = (container, filtro = null) => {
     });
     // Variante ortogonal por canaletas (la usan Site y Rack; solo dibujo)
     const puntos = lista
-        .filter((c) => c._pts && c.visible)
+        .filter((c) => c._pts && seDibuja(c))
         .map((c) => ({ id: c._k, ...c._pts }));
     const orto = rutearOrtogonal(puntos);
     // #1432: trazo del diseño. Se leen TODOS los rects antes de escribir nada (una sola pasada de layout).
@@ -693,7 +696,7 @@ const dibujarConexionesInterno = (container, filtro = null) => {
         })
         .sort((a, b) => a.left - b.left);
     const indiceRack = new Map(racksGeo.map((r, i) => [r.id, i]));
-    const visibles = lista.filter((c) => c._bajo && c.visible);
+    const visibles = lista.filter((c) => c._bajo && seDibuja(c));
     const pasillos = rutearPorPasillos(
         visibles.map((c) => ({
             id: c._k,
@@ -706,8 +709,8 @@ const dibujarConexionesInterno = (container, filtro = null) => {
         racksGeo
     );
     lista.forEach((c) => {
-        c["pathGrid"] = c._pts && c.visible ? orto[c._k] ?? null : null;
-        const t = c._bajo && c.visible ? pasillos[c._k] : null;
+        c["pathGrid"] = c._pts && seDibuja(c) ? orto[c._k] ?? null : null;
+        const t = c._bajo && seDibuja(c) ? pasillos[c._k] : null;
         c["pathPasillo"] = t ? t.d : null;
         c["largoPasilloPx"] = t ? Math.round(t.largo * 100) / 100 : null; // #2044
         c["colorTubo"] = t ? colorDeConexion(c) : null;
@@ -810,7 +813,7 @@ export const getPathFromConnection = (connection, container, idx = null) => {
     // #2161: la geometría del trazo anterior (otra vista, puerto que ya no está) nunca se reutiliza.
     if (connection._pts) delete connection._pts;
     if (connection._bajo) delete connection._bajo;
-    if (connection.visible) {
+    if (seDibuja(connection)) {
         const fromPort = connection.from;
         const toPort = connection.to;
 

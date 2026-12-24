@@ -1,32 +1,76 @@
 <template>
-    <div ref="raiz" class="mrb-raiz" :class="{ 'mrb-oscuro': dark, 'mrb-solo-iconos': activa && nivel >= 1, 'mrb-capas-icono': activa && nivel >= 2 }" @keydown.esc="cerrarMenus">
+    <div ref="raiz" class="mrb-raiz" :class="{ 'mrb-cinta': cinta, 'mrb-oscuro': dark, 'mrb-solo-iconos': activa && nivel >= 1, 'mrb-capas-icono': activa && nivel >= 2 }" @keydown.esc="cerrarMenus">
         <!-- #2510: arriba, UNA sola barra con todo (nada flotante abajo ni en la esquina de arriba a la derecha). -->
-        <div v-if="activa" ref="arriba" class="mrb-arriba" :class="{ 'mrb-arriba--rutas': rutasAbiertas }">
+        <div v-if="activa && !cinta" ref="arriba" class="mrb-arriba" :class="{ 'mrb-arriba--rutas': rutasAbiertas }">
         <!-- #2434: barra nueva (en paralelo a la actual). Cada botón le hace clic al botón real de siempre. -->
         <div ref="barra" class="mrb-barra" role="toolbar" aria-label="Herramientas del mapa" @pointerdown="presionLarga">
+            <!-- #3020: tres secciones con nombre (Moverme · Pintar en el mapa · Ver y analizar) y «Más» aparte, al final. -->
+            <div class="mrb-seccion" role="group" aria-label="Moverme">
+                <span class="mrb-seccion__nombre" aria-hidden="true">Moverme</span>
+                <div class="mrb-seccion__fila">
             <button type="button" class="mrb-btn" :class="{ 'mrb-on': arbolAbierto }" aria-label="Árbol de la red"
                 :aria-pressed="arbolAbierto ? 'true' : 'false'" title="Mostrar u ocultar el árbol de la red" @click="$emit('arbol')">
                 <q-icon name="view_sidebar" size="18px" /><span>Árbol</span>
             </button>
             <!-- #2535: chip «Dibujando en: <proyecto>» -->
             <slot name="proyecto" />
-            <buscador-unico-mapa en-barra :compacto="activa && nivel >= 3" :dark="dark" :geocodificar="geocodificar" @elegir-red="(r) => $emit('elegir-red', r)" @elegir-direccion="(d) => $emit('elegir-direccion', d)" />
+            <buscador-unico-mapa en-barra :compacto="activa && nivel >= 3" :dark="dark" :geocodificar="geocodificar" @elegir-red="(r) => $emit('elegir-red', r)" @elegir-direccion="(d) => $emit('elegir-direccion', d)" @limpiar-marca="$emit('limpiar-marca')" />
             <ruta-cliente-barra />
-            <template v-for="g in MENUS" :key="g">
+            <!-- #3020: «Zonas de cobertura» con ícono propio (antes solo en «Más»); le hace clic al mismo botón real. -->
+            <button v-if="hayCobertura" type="button" class="mrb-btn" aria-label="Zonas de cobertura" title="Administrar zonas de cobertura" @click.stop="usar(HERR_COBERTURA)">
+                <q-icon name="mdi-map-marker-radius-outline" size="18px" /><span>Zonas de cobertura</span>
+            </button>
+                </div>
+            </div>
+            <span class="mrb-sep" aria-hidden="true"></span>
+            <div class="mrb-seccion" role="group" aria-label="Pintar en el mapa">
+                <span class="mrb-seccion__nombre" aria-hidden="true">Pintar en el mapa</span>
+                <div class="mrb-seccion__fila">
+            <template v-for="g in MENUS_PINTAR" :key="g">
             <div class="mrb-menu">
-                <button type="button" class="mrb-btn" :aria-label="nombreGrupo(g)" :title="nombreGrupo(g)" :aria-expanded="abierto === g ? 'true' : 'false'"
+                <button type="button" class="mrb-btn" :class="{ 'mrb-on': g === 'dibujar' && borrando }" :aria-label="nombreGrupo(g)" :title="nombreGrupo(g)" :aria-expanded="abierto === g ? 'true' : 'false'"
                     aria-haspopup="menu" @click.stop="alternar(g)" @keydown.down.prevent="abrirYEnfocar(g)">
-                    <q-icon :name="ICONOS_MENU[g]" size="18px" class="mrb-gicono" /><span>{{ nombreGrupo(g) }}</span><span v-if="grupoActivo(g)" class="mrb-punto" title="Hay una herramienta activa en este menú"></span><q-icon name="expand_more" size="16px" class="mrb-chev" />
+                    <q-icon :name="ICONOS_MENU[g]" size="18px" class="mrb-gicono" /><span>{{ nombreGrupo(g) }}</span><span v-if="grupoActivo(g) || (g === 'dibujar' && borrando)" class="mrb-punto" title="Hay una herramienta activa en este menú"></span><q-icon name="expand_more" size="16px" class="mrb-chev" />
                 </button>
                 <div v-if="abierto === g" class="mrb-lista" role="menu" @keydown="teclasMenu">
                     <button v-for="h in itemsDe(g)" :key="h.id" type="button" role="menuitem" class="mrb-item"
-                        :class="{ 'mrb-item--on': activas.includes(h.id) }" :aria-pressed="h.activo ? (activas.includes(h.id) ? 'true' : 'false') : null"
+                        :class="{ 'mrb-item--on': activas.includes(h.id) || (h.id === 'borrar' && borrando) }" :aria-pressed="h.activo ? (activas.includes(h.id) ? 'true' : 'false') : null"
                         :title="h.texto" :aria-label="h.nombre" @click="usar(h)">
                         <q-icon :name="h.icono" size="18px" /><span>{{ h.nombre }}</span>
                         <span v-if="activas.includes(h.id)" class="mrb-activo">Activo · apagar</span>
                     </button>
                     <div v-if="g === 'alta' && !itemsDe(g).length" class="mrb-nota">No tienes permiso para agregar elementos.</div>
-                    <div v-if="g === 'ver'" class="mrb-capas" role="group" aria-label="Capas">
+                    <!-- #3020: «Trazar red» integrado en «Agregar» como bloque aparte. -->
+                    <template v-if="g === 'alta'">
+                        <div class="mrb-capas mrb-capas-tit">Trazar red</div>
+                        <button v-for="h in itemsDe('trazar')" :key="h.id" type="button" role="menuitem" class="mrb-item"
+                            :class="{ 'mrb-item--on': activas.includes(h.id) }" :title="h.texto" :aria-label="h.nombre" @click="usar(h)">
+                            <q-icon :name="h.icono" size="18px" /><span>{{ h.nombre }}</span>
+                        </button>
+                    </template>
+                </div>
+            </div>
+            </template>
+                </div>
+            </div>
+            <span class="mrb-sep" aria-hidden="true"></span>
+            <div class="mrb-seccion" role="group" aria-label="Ver y analizar">
+                <span class="mrb-seccion__nombre" aria-hidden="true">Ver y analizar</span>
+                <div class="mrb-seccion__fila">
+            <div class="mrb-menu">
+                <button type="button" class="mrb-btn" :aria-label="nombreGrupo('ver')" :title="nombreGrupo('ver')" :aria-expanded="abierto === 'ver' ? 'true' : 'false'"
+                    aria-haspopup="menu" @click.stop="alternar('ver')" @keydown.down.prevent="abrirYEnfocar('ver')">
+                    <q-icon :name="ICONOS_MENU.ver" size="18px" class="mrb-gicono" /><span>{{ nombreGrupo('ver') }}</span><span v-if="grupoActivo('ver') || capasPanelAbierto" class="mrb-punto" title="Hay una herramienta activa en este menú"></span><q-icon name="expand_more" size="16px" class="mrb-chev" />
+                </button>
+                <div v-if="abierto === 'ver'" class="mrb-lista" role="menu" @keydown="teclasMenu">
+                    <!-- #3020: «Capas» ya no tiene botón azul aparte: su única entrada es esta (abre el mismo panel). -->
+                    <button v-for="h in itemsDe('ver')" :key="h.id" type="button" role="menuitem" class="mrb-item"
+                        :class="{ 'mrb-item--on': activas.includes(h.id) || (h.id === 'capas' && capasPanelAbierto) }" :aria-pressed="h.activo ? (activas.includes(h.id) ? 'true' : 'false') : null"
+                        :title="h.texto" :aria-label="h.nombre" @click="h.id === 'capas' ? abrirCapas() : usar(h)">
+                        <q-icon :name="h.icono" size="18px" /><span>{{ h.nombre }}</span>
+                        <span v-if="activas.includes(h.id)" class="mrb-activo">Activo · apagar</span>
+                    </button>
+                    <div class="mrb-capas" role="group" aria-label="Capas">
                         <div class="mrb-capas-tit">Mapa base</div>
                         <label class="mrb-op"><input type="radio" name="mrb-base" value="calles" :checked="capas.base === 'calles'" @change="$emit('capas', { base: 'calles' })" /><span>Calles</span></label>
                         <label class="mrb-op"><input type="radio" name="mrb-base" value="satelite" :checked="capas.base === 'satelite'" @change="$emit('capas', { base: 'satelite' })" /><span>Satélite</span></label>
@@ -40,48 +84,171 @@
                             <span>Mi red (cajas, cables, rutas)</span>
                         </label>
                     </div>
-                    <button v-if="g === 'ayuda'" type="button" role="menuitem" class="mrb-item mrb-guia" aria-label="Guía de herramientas" @click="abrirGuia">
-                        <q-icon name="menu_book" size="18px" /><span>Guía de herramientas</span>
-                    </button>
                 </div>
             </div>
-            <!-- #2497: «Zonas» va entre Datos y Agregar elemento -->
-            <slot v-if="g === 'analizar'" name="zonas" />
-            </template>
-            <!-- #2657: «Borrar dibujo» fijo en la barra (también en «Más»); clic al botón real de siempre. -->
-            <button type="button" class="mrb-btn mrb-borrar" :class="{ 'mrb-on': borrando }" aria-label="Borrar dibujo"
-                :aria-pressed="borrando ? 'true' : 'false'" :title="borrando ? 'Desactivar «Borrar dibujo»' : 'Borrar dibujo: elige un elemento del mapa para eliminarlo'"
-                @click.stop="usar(HERRAMIENTAS.find((x) => x.id === 'borrar'))">
-                <q-icon name="delete_outline" size="18px" /><span>Borrar dibujo</span>
-            </button>
-            <div class="mrb-menu mrb-rutasayuda">
-                <button type="button" class="mrb-btn" :class="{ 'mrb-on': rutasAyuda || rutasAbiertas }" aria-label="Rutas" title="Rutas"
-                    :aria-expanded="rutasAyuda || rutasAbiertas ? 'true' : 'false'" @click="clicRutas">
-                    <q-icon name="alt_route" size="18px" /><span>Rutas</span>
-                </button>
-                <div v-if="rutasAyuda" class="mrb-lista mrb-ptexto">{{ AYUDA_RUTAS }}</div>
-            </div>
-            <span class="mrb-sep" aria-hidden="true"></span>
-            <!-- #2510: rutas encendidas = icono con globito; su lista es el mismo panel de siempre (conteos, Apagar, cortes, Ver lista, CSV), traído aquí. -->
-            <div v-show="hayLista || rutasAbiertas" class="mrb-menu mrb-rutasenc">
-                <button type="button" class="mrb-btn mrb-solo" :class="{ 'mrb-on': rutasAbiertas, 'mrb-lampara-gris': !rutas }" :aria-label="'Rutas encendidas: ' + rutas"
-                    title="Rutas encendidas" :aria-expanded="rutasAbiertas ? 'true' : 'false'" @click="alternarRutas">
+            <!-- #2497: «Encender en el mapa» (Proyecto/Colonia) -->
+            <slot name="zonas" />
+            <!-- #2510/#3020: rutas encendidas = ÚNICO botón de rutas (el de la «Y» hacía lo mismo: abría esta lista o, sin rutas, su ayuda). -->
+            <div class="mrb-menu mrb-rutasenc mrb-rutasayuda">
+                <button type="button" class="mrb-btn mrb-solo" :class="{ 'mrb-on': rutasAbiertas || rutasAyuda, 'mrb-lampara-gris': !rutas }" :aria-label="'Rutas encendidas: ' + rutas"
+                    title="Rutas encendidas" :aria-expanded="rutasAbiertas || rutasAyuda ? 'true' : 'false'" @click="clicRutas">
                     <q-icon :name="rutas ? 'lightbulb' : 'lightbulb_outline'" size="18px" /><span v-if="globito" class="mrb-globito" aria-hidden="true">{{ globito }}</span>
                 </button>
+                <div v-if="rutasAyuda" class="mrb-lista mrb-ptexto">{{ AYUDA_RUTAS }}</div>
                 <div v-show="rutasAbiertas" ref="listaRutas" class="mrb-lista mrb-rutasenc__lista" :class="{ 'mrb-rutasenc__lista--izq': ladoRutas === 'izq' }" :style="anchoRutas ? { width: anchoRutas + 'px' } : null" role="dialog" aria-label="Rutas encendidas">
                     <div class="mrb-rutasenc__tit"><span>Rutas encendidas</span><span class="mrb-rutasenc__resumen">{{ resumenBarra }}</span></div>
                     <div ref="ranuraRutas" class="mrb-ranura mrb-ranura--rutas"></div>
                     <div v-if="dosColores" class="mrb-nota mrb-rutasenc__ley">{{ LEYENDA_LINEA }}</div>
                 </div>
             </div>
-            <!-- #2642: sin el ícono suelto de mapa base (duplicaba «Ver > Mapa base»); «Capas» y «Rutas» siempre en el renglón. -->
-            <div class="mrb-menu mrb-capasmenu">
-                <button type="button" class="mrb-capas-btn" :aria-pressed="capasPanelAbierto ? 'true' : 'false'" aria-label="Capas" title="Capas del mapa" @click.stop="alternarCapasPanel">
-                    <q-icon name="layers" size="18px" /><span>Capas</span>
+            <div class="mrb-menu">
+                <button type="button" class="mrb-btn" :aria-label="nombreGrupo('analizar')" :title="nombreGrupo('analizar')" :aria-expanded="abierto === 'analizar' ? 'true' : 'false'"
+                    aria-haspopup="menu" @click.stop="alternar('analizar')" @keydown.down.prevent="abrirYEnfocar('analizar')">
+                    <q-icon :name="ICONOS_MENU.analizar" size="18px" class="mrb-gicono" /><span>{{ nombreGrupo('analizar') }}</span><span v-if="grupoActivo('analizar')" class="mrb-punto" title="Hay una herramienta activa en este menú"></span><q-icon name="expand_more" size="16px" class="mrb-chev" />
                 </button>
-                <div ref="ranuraCapas" class="mrb-ranura mrb-ranura--capas"></div>
+                <div v-if="abierto === 'analizar'" class="mrb-lista" role="menu" @keydown="teclasMenu">
+                    <button v-for="h in itemsDe('analizar')" :key="h.id" type="button" role="menuitem" class="mrb-item"
+                        :class="{ 'mrb-item--on': activas.includes(h.id) }" :aria-pressed="h.activo ? (activas.includes(h.id) ? 'true' : 'false') : null"
+                        :title="h.texto" :aria-label="h.nombre" @click="usar(h)">
+                        <q-icon :name="h.icono" size="18px" /><span>{{ h.nombre }}</span>
+                        <span v-if="activas.includes(h.id)" class="mrb-activo">Activo · apagar</span>
+                    </button>
+                </div>
+            </div>
+            <!-- Ancla del panel de capas (el de siempre); se abre desde «Ver > Capas del mapa». -->
+            <div class="mrb-capasmenu"><div ref="ranuraCapas" class="mrb-ranura mrb-ranura--capas"></div></div>
+                </div>
+            </div>
+            <span class="mrb-sep" aria-hidden="true"></span>
+            <div class="mrb-seccion mrb-seccion--mas">
+                <span class="mrb-seccion__nombre" aria-hidden="true">&nbsp;</span>
+                <div class="mrb-seccion__fila">
+            <div class="mrb-menu">
+                <button type="button" class="mrb-btn" :aria-label="nombreGrupo('ayuda')" :title="nombreGrupo('ayuda')" :aria-expanded="abierto === 'ayuda' ? 'true' : 'false'"
+                    aria-haspopup="menu" @click.stop="alternar('ayuda')" @keydown.down.prevent="abrirYEnfocar('ayuda')">
+                    <q-icon :name="ICONOS_MENU.ayuda" size="18px" class="mrb-gicono" /><span>{{ nombreGrupo('ayuda') }}</span><q-icon name="expand_more" size="16px" class="mrb-chev" />
+                </button>
+                <div v-if="abierto === 'ayuda'" class="mrb-lista mrb-lista--der" role="menu" @keydown="teclasMenu">
+                    <button v-for="h in itemsDe('ayuda')" :key="h.id" type="button" role="menuitem" class="mrb-item" :title="h.texto" :aria-label="h.nombre" @click="usar(h)">
+                        <q-icon :name="h.icono" size="18px" /><span>{{ h.nombre }}</span>
+                    </button>
+                    <button type="button" role="menuitem" class="mrb-item mrb-guia" aria-label="Guía de herramientas" @click="abrirGuia">
+                        <q-icon name="menu_book" size="18px" /><span>Guía de herramientas</span>
+                    </button>
+                </div>
+            </div>
+                </div>
             </div>
         </div>
+        </div>
+
+        <!-- #3088: cinta con pestañas; cada grupo se puede llevar a cualquiera de los cuatro bordes. -->
+        <div v-if="activa && cinta" class="mc" :class="{ 'mc--iconos': vista.modo === 'iconos' }">
+            <div ref="mcArriba" class="mc-top">
+                <div class="mc-cab mc-barra-viva">
+                    <div class="mc-tabs" role="tablist" aria-label="Pestañas de herramientas">
+                        <button v-for="p in PESTANAS" :key="p.id" type="button" role="tab" class="mc-tab" :class="{ 'mc-tab--on': estado.pestana === p.id }"
+                            :aria-selected="estado.pestana === p.id ? 'true' : 'false'" @click="cambiarPestana(p.id)">{{ p.nombre }}</button>
+                    </div>
+                    <buscador-unico-mapa en-barra :compacto="angosto" :dark="dark" :geocodificar="geocodificar" @elegir-red="(r) => $emit('elegir-red', r)" @elegir-direccion="(d) => $emit('elegir-direccion', d)" @limpiar-marca="$emit('limpiar-marca')" />
+                    <div class="mrb-menu mrb-rutasayuda">
+                        <button type="button" class="mrb-btn" :class="{ 'mrb-on': rutasAyuda || rutasAbiertas }" aria-label="Rutas" title="Rutas"
+                            :aria-expanded="rutasAyuda || rutasAbiertas ? 'true' : 'false'" @click="clicRutas">
+                            <q-icon name="alt_route" size="18px" /><span>Rutas</span>
+                        </button>
+                        <div v-if="rutasAyuda" class="mrb-lista mrb-ptexto">{{ AYUDA_RUTAS }}</div>
+                    </div>
+                    <div v-show="hayLista || rutasAbiertas" class="mrb-menu mrb-rutasenc">
+                        <button type="button" class="mrb-btn mrb-solo" :class="{ 'mrb-on': rutasAbiertas, 'mrb-lampara-gris': !rutas }" :aria-label="'Rutas encendidas: ' + rutas"
+                            title="Rutas encendidas" :aria-expanded="rutasAbiertas ? 'true' : 'false'" @click="alternarRutas">
+                            <q-icon :name="rutas ? 'lightbulb' : 'lightbulb_outline'" size="18px" /><span v-if="globito" class="mrb-globito" aria-hidden="true">{{ globito }}</span>
+                        </button>
+                        <div v-show="rutasAbiertas" ref="listaRutas" class="mrb-lista mrb-rutasenc__lista" :class="{ 'mrb-rutasenc__lista--izq': ladoRutas === 'izq' }" :style="anchoRutas ? { width: anchoRutas + 'px' } : null" role="dialog" aria-label="Rutas encendidas">
+                            <div class="mrb-rutasenc__tit"><span>Rutas encendidas</span><span class="mrb-rutasenc__resumen">{{ resumenBarra }}</span></div>
+                            <div ref="ranuraRutas" class="mrb-ranura mrb-ranura--rutas"></div>
+                            <div v-if="dosColores" class="mrb-nota mrb-rutasenc__ley">{{ LEYENDA_LINEA }}</div>
+                        </div>
+                    </div>
+                    <span class="mc-hueco"></span>
+                    <span v-if="sello" class="mc-sello">{{ sello }}</span>
+                    <template v-if="!angosto">
+                        <button type="button" class="mrb-btn mc-modo" :aria-label="estado.modo === 'iconos' ? 'Ver icono y nombre' : 'Ver solo iconos'"
+                            :title="estado.modo === 'iconos' ? 'Ver icono y nombre' : 'Ver solo iconos'" @click="cambiarModo">
+                            <q-icon :name="estado.modo === 'iconos' ? 'view_list' : 'apps'" size="18px" />
+                        </button>
+                        <button type="button" class="mrb-btn mc-restablecer" aria-label="Restablecer el acomodo" title="Restablecer el acomodo de fábrica" @click="restablecer">
+                            <q-icon name="restart_alt" size="18px" />
+                        </button>
+                    </template>
+                </div>
+                <div ref="zonaArriba" class="mc-zona mc-zona--arriba mc-barra-viva"></div>
+                <div v-if="vacia" class="mc-aviso mc-barra-viva">{{ vacia }}</div>
+            </div>
+            <div ref="zonaIzquierda" class="mc-zona mc-zona--lado mc-zona--izquierda mc-barra-viva"></div>
+            <div ref="zonaDerecha" class="mc-zona mc-zona--lado mc-zona--derecha mc-barra-viva"></div>
+            <div ref="zonaAbajo" class="mc-zona mc-zona--abajo mc-barra-viva"></div>
+
+            <template v-if="zonasListas">
+                <Teleport v-for="(g, i) in GRUPOS_CINTA" :key="g.id" :to="zonaDe(vista.grupos[g.id].borde)">
+                    <section v-show="visible(g)" class="mc-grupo" :class="{ 'mc-grupo--filas': vista.grupos[g.id].filas && vista.grupos[g.id].borde !== 'izquierda' && vista.grupos[g.id].borde !== 'derecha' }"
+                        :style="{ order: i }" :data-grupo="g.id" :aria-label="g.nombre">
+                        <div class="mc-items">
+                            <template v-for="id in g.items" :key="id">
+                                <button v-if="id === 'arbol'" type="button" class="mrb-btn" :class="{ 'mrb-on': arbolAbierto }" aria-label="Árbol de la red"
+                                    :aria-pressed="arbolAbierto ? 'true' : 'false'" title="Árbol de la red" @click="$emit('arbol')">
+                                    <q-icon name="view_sidebar" size="18px" /><span>Árbol</span>
+                                </button>
+                                <button v-else-if="id === 'guia'" type="button" class="mrb-btn mrb-guia-cinta" aria-label="Guía de herramientas" title="Guía de herramientas" @click="abrirGuia">
+                                    <q-icon name="menu_book" size="18px" /><span>Guía de herramientas</span>
+                                </button>
+                                <template v-else-if="id === 'base'">
+                                    <button v-for="b in BASES" :key="b.id" type="button" class="mrb-btn" :class="{ 'mrb-on': capas.base === b.id }" :aria-label="b.nombre" :title="'Mapa base: ' + b.nombre"
+                                        :aria-pressed="capas.base === b.id ? 'true' : 'false'" @click="$emit('capas', { base: b.id })">
+                                        <q-icon :name="b.icono" size="18px" /><span>{{ b.nombre }}</span>
+                                    </button>
+                                    <button v-if="capas.base === 'satelite'" type="button" class="mrb-btn" :class="{ 'mrb-on': capas.lugares || capas.nombres }" aria-label="Lugares y nombres de calles" title="Lugares y nombres de calles"
+                                        :aria-pressed="capas.lugares || capas.nombres ? 'true' : 'false'" @click="$emit('capas', { lugares: !(capas.lugares || capas.nombres), nombres: !(capas.lugares || capas.nombres) })">
+                                        <q-icon name="label" size="18px" /><span>Lugares y calles</span>
+                                    </button>
+                                    <button type="button" class="mrb-btn" :class="{ 'mrb-on': capas.red }" aria-label="Mi red (cajas, cables, rutas)" title="Mi red (cajas, cables, rutas)"
+                                        :aria-pressed="capas.red ? 'true' : 'false'" @click="$emit('capas', { red: !capas.red })">
+                                        <q-icon name="hub" size="18px" /><span>Mi red</span>
+                                    </button>
+                                    <div class="mrb-menu mrb-capasmenu">
+                                        <button type="button" class="mrb-capas-btn" :aria-pressed="capasPanelAbierto ? 'true' : 'false'" aria-label="Capas" title="Capas del mapa" @click.stop="alternarCapasPanel">
+                                            <q-icon name="layers" size="18px" /><span>Capas</span>
+                                        </button>
+                                        <div :ref="ponerRanuraCapas" class="mrb-ranura mrb-ranura--capas"></div>
+                                    </div>
+                                </template>
+                                <ruta-cliente-barra v-else-if="id === '@ruta-cliente'" />
+                                <slot v-else-if="id === '@proyecto'" name="proyecto" />
+                                <slot v-else-if="id === '@zonas'" name="zonas" />
+                                <button v-else-if="disponibles.includes(id)" type="button" class="mrb-btn" :class="{ 'mrb-on': activas.includes(id) || (id === 'borrar' && borrando) }"
+                                    :aria-label="porId(id).nombre" :title="porId(id).nombre + ': ' + porId(id).texto" :data-herramienta="id" @click="usar(porId(id))">
+                                    <q-icon :name="porId(id).icono" size="18px" /><span>{{ porId(id).nombre }}</span>
+                                </button>
+                            </template>
+                        </div>
+                        <div class="mc-pie">
+                            <span class="mc-nombre">{{ g.nombre }}</span>
+                            <button v-if="!angosto" type="button" class="mc-mover" :aria-label="'Acomodar el grupo ' + g.nombre" :title="'Acomodar el grupo ' + g.nombre">
+                                <q-icon name="open_with" size="14px" />
+                                <q-menu>
+                                    <div class="mc-menu" :class="{ 'mc-menu--oscuro': dark }">
+                                        <div class="mc-menu-tit">{{ g.nombre }}</div>
+                                        <button v-for="b in BORDES" :key="b.id" type="button" v-close-popup class="mc-op" :class="{ 'mc-op--on': estado.grupos[g.id].borde === b.id }" :data-borde="b.id" @click="mover(g.id, b.id)">
+                                            <q-icon :name="b.icono" size="18px" />{{ b.nombre }}
+                                        </button>
+                                        <button type="button" v-close-popup class="mc-op mc-op--sep" :class="{ 'mc-op--on': !estado.grupos[g.id].filas }" data-forma="columnas" @click="enFilas(g.id, false)">En columnas</button>
+                                        <button type="button" v-close-popup class="mc-op" :class="{ 'mc-op--on': estado.grupos[g.id].filas }" data-forma="filas" @click="enFilas(g.id, true)">En filas</button>
+                                    </div>
+                                </q-menu>
+                            </button>
+                        </div>
+                    </section>
+                </Teleport>
+            </template>
         </div>
 
         <!-- #2751: en modo solo icono, mantener pulsado un botón (táctil) muestra su nombre. -->
@@ -124,12 +291,16 @@
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from "vue";
 import RutaClienteBarra from "./RutaClienteBarra.vue";
 import BuscadorUnicoMapa from "./BuscadorUnicoMapa.vue";
-import { GRUPOS, HERRAMIENTAS, MENUS, porGrupo } from "../helper/guiaHerramientas";
+import { GRUPOS, HERRAMIENTAS, porGrupo } from "../helper/guiaHerramientas";
 import { siguienteNivel, ICONOS_MENU, globitoRutas, LEYENDA_LINEA, ladoListaRutas, anchoListaRutas } from "../helper/barraUnica";
 import { rutasDosColores } from "../helper/rutasEncendidasMapa";
 import { resumenRutas } from "../helper/listaRutasPanel";
 import { avisarMenu, cerrarMenus, alAbrirOtroMenu } from "../helper/menuBarra";
+import { PESTANAS, BORDES, GRUPOS_CINTA, acomodoFabrica, efectivo, esAngosto, leerCinta, guardarCinta } from "../helper/cintaMapa";
 
+// #3020: orden de los menús de «Pintar en el mapa»; «Trazar red» va dentro de «Agregar».
+const MENUS_PINTAR = ["dibujar", "alta"];
+const HERR_COBERTURA = HERRAMIENTAS.find((x) => x.id === "cobertura");
 const AYUDA_RUTAS = "No hay rutas encendidas. Enciéndelas con sus casillas en el árbol de la izquierda.";
 
 const props = defineProps({
@@ -141,8 +312,10 @@ const props = defineProps({
     arbolAbierto: { type: Boolean, default: true },
     capas: { type: Object, default: () => ({ base: "calles", lugares: false, nombres: false, red: true }) },
     geocodificar: { type: Function, default: null },
+    cinta: { type: Boolean, default: false }, // #3088
+    usuarioId: { type: [String, Number], default: null },
 });
-defineEmits(["buscar", "arbol", "capas", "elegir-red", "elegir-direccion"]);
+const emit = defineEmits(["buscar", "arbol", "capas", "elegir-red", "elegir-direccion", "limpiar-marca", "redimensionar"]);
 
 // #2478: «Capas» muestra u oculta el panel de capas de la red (el de siempre, que con la barra nueva queda recogido).
 const capasPanelAbierto = ref(false);
@@ -156,6 +329,8 @@ const alternarCapasPanel = () => {
     ponerCapasPanel(!capasPanelAbierto.value);
     if (capasPanelAbierto.value) avisarMenu("capas");
 };
+// #3020: «Ver > Capas del mapa» abre/cierra el mismo panel (antes lo hacía el botón azul aparte).
+const abrirCapas = () => { abierto.value = null; alternarCapasPanel(); };
 
 // #2657: el modo «Borrar dibujo» avisa si está encendido para pintar su botón fijo.
 const borrando = ref(false);
@@ -260,8 +435,75 @@ const refrescarActivas = () => {
     const raizMapa = document.getElementById("fullscreen-map");
     const ids = HERRAMIENTAS.filter((h) => h.activo && raizMapa?.querySelector(h.activo)).map((h) => h.id);
     if (ids.join() !== activas.value.join()) activas.value = ids;
+    hayCobertura.value = !!raizMapa?.querySelector(HERR_COBERTURA.sel);
 };
-const grupoActivo = (g) => activas.value.some((id) => porGrupo(g).some((h) => h.id === id));
+const grupoActivo = (g) => activas.value.some((id) => porGrupo(g).some((h) => h.id === id) || (g === "alta" && porGrupo("trazar").some((h) => h.id === id)));
+// #3020: «Zonas de cobertura» solo sale si el botón real existe (permiso de administrar zonas).
+const hayCobertura = ref(false);
+
+// === #3088: cinta de herramientas ===
+const BASES = [{ id: "calles", nombre: "Calles", icono: "map" }, { id: "satelite", nombre: "Satélite", icono: "satellite_alt" }];
+const porId = (id) => HERRAMIENTAS.find((h) => h.id === id);
+const estado = ref(leerCinta(props.usuarioId));
+const angosto = ref(esAngosto(window.innerWidth));
+const vista = computed(() => efectivo(estado.value, angosto.value));
+const guardar = () => guardarCinta(props.usuarioId, estado.value);
+const cambiarPestana = (id) => { cerrarMenus(); estado.value.pestana = id; guardar(); };
+const cambiarModo = () => { estado.value.modo = estado.value.modo === "iconos" ? "nombre" : "iconos"; guardar(); };
+const mover = (grupo, borde) => { cerrarMenus(); estado.value.grupos[grupo].borde = borde; guardar(); };
+const enFilas = (grupo, filas) => { estado.value.grupos[grupo].filas = filas; guardar(); };
+const restablecer = () => { cerrarMenus(); estado.value = acomodoFabrica(); guardar(); };
+// Arriba solo se ven los grupos de la pestaña activa; los de los lados y abajo quedan siempre a la vista.
+const visible = (g) => vista.value.grupos[g.id].borde !== "arriba" || g.pestana === vista.value.pestana;
+const vacia = computed(() => {
+    const suyos = GRUPOS_CINTA.filter((g) => g.pestana === vista.value.pestana);
+    if (GRUPOS_CINTA.some((g) => g.pestana === vista.value.pestana && vista.value.grupos[g.id].borde === "arriba")) return "";
+    return "A la vista en los bordes del mapa: " + suyos.map((g) => `${g.nombre} (${vista.value.grupos[g.id].borde})`).join(", ");
+});
+const zonaArriba = ref(null), zonaIzquierda = ref(null), zonaDerecha = ref(null), zonaAbajo = ref(null), mcArriba = ref(null);
+const zonasListas = ref(false);
+const zonaDe = (borde) => ({ arriba: zonaArriba, izquierda: zonaIzquierda, derecha: zonaDerecha, abajo: zonaAbajo })[borde].value;
+// «Agregar elemento» y las de permiso: solo las que el mapa de verdad dibujó (misma regla que la barra).
+const disponibles = ref([]);
+const refrescarDisponibles = () => {
+    if (!props.cinta) return;
+    const ids = GRUPOS_CINTA.flatMap((g) => g.items).filter((id) => {
+        const h = porId(id);
+        return h && ((h.grupo !== "alta" && !h.soloSiExiste) || document.getElementById("fullscreen-map")?.querySelector(h.sel));
+    });
+    if (ids.join() !== disponibles.value.join()) disponibles.value = ids;
+};
+// El sello de entorno («Producción · versión») vive en la cabecera global: en el mapa se muestra en la cinta.
+const sello = ref("");
+// El mapa ocupa lo que las barras dejan libre: sus medidas se publican como variables CSS.
+let medidas = "";
+const medirCinta = () => {
+    const cont = contenedorMapa();
+    if (!cont) return;
+    cont.classList.toggle("mapared-cinta", props.cinta && props.activa);
+    if (!props.cinta || !mcArriba.value) return;
+    angosto.value = esAngosto(window.innerWidth);
+    const v = [mcArriba.value.offsetHeight, zonaDerecha.value.offsetWidth, zonaAbajo.value.offsetHeight, zonaIzquierda.value.offsetWidth];
+    ["top", "right", "bottom", "left"].forEach((lado, i) => cont.style.setProperty("--mc-" + lado, v[i] + "px"));
+    if (v.join() !== medidas) { medidas = v.join(); emit("redimensionar"); }
+};
+let observadorCinta = null;
+onMounted(() => {
+    if (!props.cinta) return;
+    sello.value = document.querySelector(".megaisp-prod-pill")?.textContent.replace(/\s+/g, " ").trim() ?? "";
+    zonasListas.value = true;
+    refrescarDisponibles();
+    if (typeof ResizeObserver !== "undefined") {
+        observadorCinta = new ResizeObserver(medirCinta);
+        [mcArriba, zonaDerecha, zonaAbajo, zonaIzquierda].forEach((z) => z.value && observadorCinta.observe(z.value));
+    }
+    window.addEventListener("resize", medirCinta);
+    nextTick(medirCinta);
+});
+onBeforeUnmount(() => {
+    observadorCinta?.disconnect();
+    window.removeEventListener("resize", medirCinta);
+});
 
 // Le hace clic al botón real de la barra actual (sigue existiendo, solo oculto con CSS).
 const usar = (h) => {
@@ -296,7 +538,7 @@ const dentroDe = (e, sel) => (e.composedPath?.() ?? []).some((n) => n?.nodeType 
 // #2722: se escucha `pointerdown` en captura y no `click` en burbuja: Leaflet filtra/detiene parte de los clics del
 // mapa (arrastre, doble clic) y el `click` no siempre llegaba a document, así que el menú se cerraba solo a veces.
 const fueraClic = (e) => {
-    if (props.activa && !dentroDe(e, ".mrb-arriba, .q-menu, .q-dialog, .q-notification")) { cerrarMenus(); return; }
+    if (props.activa && !dentroDe(e, ".mrb-arriba, .mc-barra-viva, .q-menu, .q-dialog, .q-notification")) { cerrarMenus(); return; }
     if (abierto.value && !dentroDe(e, ".mrb-menu")) abierto.value = null;
     if (rutasAbiertas.value && !dentroDe(e, ".mrb-rutasenc, .mrb-rutasayuda")) rutasAbiertas.value = false;
     if (rutasAyuda.value && !dentroDe(e, ".mrb-rutasayuda")) rutasAyuda.value = false;
@@ -308,6 +550,7 @@ let quitarEscucha = () => {};
 // esquina al apagar la barra nueva, antes de que Vue quite las ranuras.
 const ranuraRutas = ref(null);
 const ranuraCapas = ref(null);
+const ponerRanuraCapas = (el) => { ranuraCapas.value = el; }; // #3088: dentro de un v-for, un ref por nombre daría un arreglo
 const PIEZAS = [
     { sel: ".leaflet-control.mapared-rutas-enc", ranura: ranuraRutas },
     { sel: ".capas-panel", ranura: ranuraCapas },
@@ -316,6 +559,7 @@ let traidas = [];
 const contenedorMapa = () => raiz.value?.closest(".mapared-map-container");
 const traer = () => {
     refrescarActivas();
+    refrescarDisponibles();
     const cont = contenedorMapa();
     if (!props.activa || !cont) return;
     for (const { sel, ranura } of PIEZAS) {
@@ -459,13 +703,16 @@ onBeforeUnmount(() => {
 .mrb-guia-texto { font-size: 13px; opacity: .9; }
 /* #2510: «Capas» al final de la barra (azul #1E88E5) y su panel debajo de él. */
 .mrb-capasmenu { position: relative; }
-.mrb-capas-btn { box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; height: 36px; min-width: 36px; white-space: nowrap; justify-content: center; padding: 0 12px; border: 0; border-radius: 8px; background: var(--mrb-on); color: #fff; cursor: pointer; font: inherit; font-size: 13px; }
-.mrb-capas-btn[aria-pressed="true"] { background: #1565c0; }
-.mrb-capas-btn:focus-visible { outline: 2px solid #fff; outline-offset: -4px; }
 /* #2555: el tope de ancho sale del mapa (--mrb-capas-ancho), y con el panel abierto la franja de arriba sube sobre el zoom (.mrb-zoom, 1002). */
 .mapared-barra-nueva-on.mapared-capas-abiertas .mrb-arriba { z-index: 1003; }
 .mapared-barra-nueva-on.mapared-capas-abiertas .mrb-ranura--capas .capas-panel { top: 40px; right: 0; margin: 0; float: none; width: max-content; max-width: min(480px, var(--mrb-capas-ancho, 90vw));
     max-height: calc(var(--mrb-mapa-alto, 80vh) - var(--mrb-barra-alto, 40px) - 30px); box-shadow: 0 4px 12px rgba(0,0,0,.35); }
+/* #3020: secciones con nombre pequeño arriba, separadas por una línea fina. */
+.mrb-seccion { display: flex; flex-direction: column; gap: 1px; }
+.mrb-seccion__nombre { font-size: 10px; line-height: 12px; opacity: .65; padding-left: 4px; white-space: nowrap; }
+.mrb-seccion__fila { display: flex; gap: 4px; align-items: center; }
+.mrb-seccion--mas { margin-left: auto; }
+.mrb-lista.mrb-lista--der { left: auto; right: 0; }
 .mrb-sep { width: 1px; align-self: stretch; margin: 4px 2px; background: var(--mrb-borde); }
 /* #2510: rutas encendidas = icono con globito; la lista es el panel de siempre traído a la barra (sin su título ni su leyenda: van aquí). */
 .mrb-letrero { position: fixed; z-index: 1010; max-width: 220px; padding: 4px 8px; border-radius: 6px; font-size: 12px; background: var(--mrb-fg); color: var(--mrb-bg); box-shadow: 0 2px 6px rgba(0,0,0,.3); pointer-events: none; }
@@ -493,8 +740,6 @@ onBeforeUnmount(() => {
 .mrb-solo-iconos .mrb-barra .mrb-btn > span:not(.mrb-globito), .mrb-solo-iconos .mrb-barra .mrb-btn .mrb-chev { display: none; }
 /* #2751: solo icono = botones cuadrados de 36 px; «Capas» también (sin modo mixto). */
 .mrb-solo-iconos .mrb-barra .mrb-btn { width: 36px; padding: 0; justify-content: center; }
-.mrb-solo-iconos .mrb-capas-btn, .mrb-capas-icono .mrb-capas-btn { width: 36px; padding: 0; }
-.mrb-solo-iconos .mrb-capas-btn > span, .mrb-capas-icono .mrb-capas-btn > span { display: none; }
 /* El buscador de direcciones nativo y el panel de capas de la red quedan recogidos (el panel, hasta pulsar «Capas»). */
 .mapared-barra-nueva-on .leaflet-control-geocoder { display: none; }
 .mapared-barra-nueva-on:not(.mapared-capas-abiertas) .capas-panel { display: none; }
@@ -543,4 +788,70 @@ onBeforeUnmount(() => {
 .mapared-barra-nueva-on .leaflet-bottom.leaflet-left .leaflet-control { margin-bottom: 8px; }
 /* Botones de dibujo: invisibles pero en su sitio, para que «Terminar / Cancelar» de Leaflet.draw sigan donde siempre. */
 .mapared-barra-nueva-on .leaflet-draw-toolbar:not(.leaflet-draw-actions) { opacity: 0; pointer-events: none; }
+/* === #3088: cinta de herramientas (plana, sin sombras, azul #1E88E5) === */
+.mc { position: absolute; inset: 0; z-index: 1003; pointer-events: none; color: var(--mrb-fg); }
+.mc-barra-viva { pointer-events: auto; background: var(--mrb-bg); color: var(--mrb-fg); }
+.mc-top { position: absolute; top: 0; left: 0; right: 0; z-index: 2; border-bottom: 1px solid var(--mrb-borde); pointer-events: auto; background: var(--mrb-bg); }
+.mc-cab { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 6px; border-bottom: 1px solid var(--mrb-borde); }
+.mc-tabs { display: flex; flex-wrap: wrap; gap: 2px; }
+.mc-tab { border: 0; border-bottom: 2px solid transparent; background: transparent; color: inherit; cursor: pointer; font: inherit; font-size: 13px; padding: 7px 10px; }
+.mc-tab--on { border-bottom-color: var(--mrb-on); color: var(--mrb-on); font-weight: 600; }
+.mc-hueco { flex: 1; }
+.mc-sello { font-size: 11px; font-weight: 600; opacity: .75; white-space: nowrap; }
+body:has(.mapared-cinta) .megaisp-prod-pill { display: none; }
+.mc-aviso { font-size: 12px; opacity: .75; padding: 6px 10px; }
+.mc .mrb-btn { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; min-width: 34px; padding: 0 8px; border: 0.5px solid var(--mrb-borde); border-radius: 6px; background: transparent; color: inherit; cursor: pointer; font: inherit; font-size: 12px; line-height: 1; white-space: nowrap; }
+.mc .mrb-btn:hover { background: rgba(30,136,229,.12); }
+.mc .mrb-btn.mrb-on { background: rgba(30,136,229,.16); color: var(--mrb-on); border-color: var(--mrb-on); }
+.mc .mrb-btn.mrb-solo { position: relative; width: 34px; padding: 0; }
+.mc .mrb-capas-btn { height: 34px; }
+.mc-zona--arriba { display: flex; flex-wrap: wrap; align-items: stretch; }
+.mc-zona--abajo { position: absolute; left: 0; right: 0; bottom: 0; display: flex; flex-wrap: wrap; align-items: stretch; }
+.mc-zona--abajo:not(:empty) { border-top: 1px solid var(--mrb-borde); }
+.mc-grupo { display: flex; flex-direction: column; justify-content: space-between; gap: 2px; padding: 4px 6px; border-right: 1px solid var(--mrb-borde); max-width: 100%; }
+.mc-items { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.mc-pie { display: flex; align-items: center; justify-content: center; gap: 4px; font-size: 11px; opacity: .8; }
+.mc-mover { border: 0; background: transparent; color: inherit; cursor: pointer; padding: 1px 3px; border-radius: 4px; }
+.mc-mover:hover { background: rgba(30,136,229,.16); }
+.mc-grupo--filas { flex-direction: row-reverse; align-items: center; }
+.mc-grupo--filas .mc-pie { flex-direction: column; max-width: 90px; text-align: center; }
+.mc-grupo--filas .mc-items { display: grid; grid-auto-flow: column; grid-template-rows: repeat(2, auto); justify-content: start; overflow: visible; }
+/* Lados: una columna de iconos; si no caben en el alto, siguen en otra columna. */
+.mc-zona--lado { position: absolute; top: var(--mc-top, 90px); bottom: var(--mc-bottom, 0px); display: grid; grid-auto-flow: column; grid-template-rows: repeat(auto-fill, 36px); gap: 2px; align-content: start; padding: 3px; }
+.mc-zona--lado:empty { display: none; }
+.mc-zona--izquierda { left: 0; border-right: 1px solid var(--mrb-borde); }
+.mc-zona--derecha { right: 0; border-left: 1px solid var(--mrb-borde); }
+.mc-zona--lado .mc-grupo, .mc-zona--lado .mc-items, .mc-zona--lado .mc-pie { display: contents; }
+.mc-zona--lado .mc-nombre { display: none; }
+.mc-zona--lado .mc-mover { height: 22px; align-self: center; border-bottom: 1px solid var(--mrb-borde); border-radius: 0; }
+/* Solo iconos (elegido, en los lados y en celular): el nombre queda en el globo y en aria-label. */
+.mc--iconos .mc-zona .mrb-btn, .mc-zona--lado .mrb-btn, .mc-zona--lado .mrb-capas-btn { width: 34px; padding: 0; }
+.mc--iconos .mc-zona .mrb-btn > span:not(.mrb-globito), .mc--iconos .mc-zona .mrb-btn .q-icon ~ span, .mc-zona--lado .mrb-btn > span:not(.mrb-globito), .mc-zona--lado .mrb-capas-btn > span { display: none; }
+.mc--iconos .mc-zona .mrb-btn .mrb-chev, .mc-zona--lado .mrb-btn .mrb-chev { display: none; }
+.mc--iconos .mrb-capas-btn { width: 34px; padding: 0; }
+.mc--iconos .mrb-capas-btn > span { display: none; }
+/* El selector de proyecto (componente aparte) también queda en solo icono; el nombre sigue en su globo. */
+.mc--iconos .mc-zona .mrp-chip, .mc-zona--lado .mrp-chip { width: 34px; min-width: 34px; padding: 0; justify-content: center; }
+.mc--iconos .mc-zona .mrp-chip > :not(:first-child), .mc-zona--lado .mrp-chip > :not(:first-child) { display: none; }
+/* Los desplegables se abren hacia el mapa. */
+.mc-zona--izquierda .mrb-lista { top: 0; left: 40px; }
+.mc-zona--derecha .mrb-lista { top: 0; left: auto; right: 40px; }
+.mc-zona--abajo .mrb-lista { top: auto; bottom: 40px; }
+.mc-menu { display: flex; flex-direction: column; min-width: 150px; padding: 4px; background: #fff; color: #1f2937; }
+.mc-menu--oscuro { background: #1f2937; color: #f1f5f9; }
+.mc-menu-tit { font-size: 11px; font-weight: 700; padding: 4px 8px; }
+.mc-op { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: inherit; cursor: pointer; font: inherit; text-align: left; }
+.mc-op:hover { background: rgba(30,136,229,.12); }
+.mc-op--on { color: #1e88e5; font-weight: 600; }
+.mc-op--sep { border-top: 1px solid #cbd5e1; border-radius: 0; }
+/* El mapa queda al centro, con el espacio que dejan las barras. */
+.mapared-cinta #map { position: relative; top: var(--mc-top, 0px); left: var(--mc-left, 0px); width: calc(100% - var(--mc-left, 0px) - var(--mc-right, 0px)) !important; height: calc(100% - var(--mc-top, 0px) - var(--mc-bottom, 0px)) !important; min-height: 0 !important; }
+.mapared-cinta .mrb-zoom { top: calc(var(--mc-top, 0px) + 10px); left: calc(var(--mc-left, 0px) + 10px); box-shadow: none; }
+.mapared-cinta.mapared-barra-nueva-on .leaflet-top.leaflet-left { top: 0; left: 46px; }
+.mapared-cinta .mapared-ruta-luz-leyenda { left: calc(60px + var(--mc-left, 0px)); bottom: calc(110px + var(--mc-bottom, 0px)); }
+.mapared-cinta .mapared-arbol-pestana { left: var(--mc-left, 0px); }
+.mapared-cinta .mapared-ficha-pon { margin-top: var(--mc-top, 0px); margin-right: var(--mc-right, 0px); }
+.mapared-cinta.mapared-capas-abiertas .mrb-ranura--capas .capas-panel { display: block; position: absolute; top: 40px; left: 0; right: auto; margin: 0; float: none; width: max-content; max-width: min(480px, 80vw); max-height: 60vh; overflow-y: auto; z-index: 1006; }
+.mapared-cinta.mapared-capas-abiertas .mc-zona--derecha .capas-panel { left: auto; right: 40px; top: 0; }
+.mapared-cinta.mapared-capas-abiertas .mc-zona--abajo .capas-panel { top: auto; bottom: 40px; }
 </style>

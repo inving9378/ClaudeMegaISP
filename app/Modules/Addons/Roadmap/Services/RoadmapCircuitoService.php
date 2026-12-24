@@ -2919,6 +2919,14 @@ class RoadmapCircuitoService
             return true;
         }
 
+        // #2550 — `listo-para-ver` (esperando la revisión visual en el 80) con su merge YA en main:
+        // para empezar basta. Para mezclar no cambia nada (el previo ya está en main).
+        if (($d->estado_aprobacion ?? null) === 'listo-para-ver') {
+            $sha = trim((string) ($d->merge_commit ?? ''));
+
+            return $sha !== '' && $this->git(['merge-base', '--is-ancestor', $sha, 'main'])->isSuccessful();
+        }
+
         // Estados reales de «terminado y esperando merge»: `completado`, o `aprobado_*` cuando el
         // guard del modelo (nivel C sin merge_commit) lo parquea sin cerrarlo.
         return in_array($d->estado_aprobacion ?? null, ['completado', 'aprobado_irving', 'aprobado_revisor', 'aprobado_claude'], true)
@@ -2938,7 +2946,9 @@ class RoadmapCircuitoService
         $out = [];
         foreach (DB::table('roadmap_items')->whereIn('id', $ids)
             ->get(['id', 'estado_aprobacion', 'merge_commit', 'esperando_merge_irving', 'branch']) as $d) {
-            if (! $this->estaCerradoParaDependencia($d) && $this->estaListoParaEmpezar($d)) {
+            // #2550 — un `listo-para-ver` solo libera si su merge ya está en main: no hay rama que esperar.
+            if (($d->estado_aprobacion ?? null) !== 'listo-para-ver'
+                && ! $this->estaCerradoParaDependencia($d) && $this->estaListoParaEmpezar($d)) {
                 $out[(int) $d->id] = (string) $d->branch;
             }
         }
@@ -3697,7 +3707,9 @@ class RoadmapCircuitoService
             // MergeRunner lo fusionó en paralelo antes de que se limpiara el candado). No hay
             // nada que reanudar: solo se libera el candado, sin resetear estado_aprobacion
             // (evita reabrir espúreamente un item ya completado/cancelado/rechazado).
-            if (in_array($item->estado_aprobacion, ['completado', 'cancelado', 'rechazado'], true)) {
+            // #2552 — `listo-para-ver` también es terminal aquí: el item ya está en main esperando
+            // la revisión visual; reabrirlo a `aprobado_*` lo devolvería al pool (caso #2518).
+            if (in_array($item->estado_aprobacion, ['completado', 'cancelado', 'rechazado', 'listo-para-ver'], true)) {
                 $item->colision_pausada_por = null;
                 $item->colision_pausada_at  = null;
                 $item->worker_sid           = null;

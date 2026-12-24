@@ -199,6 +199,9 @@ Route::middleware(['web', 'auth', 'check_route_permission'])
             Route::post('/ordenes',                         [TalentoWorkOrderController::class, 'store']);
             Route::post('/ordenes/asignables',              [TalentoWorkOrderController::class, 'asignables']);
             Route::get('/ordenes/carga',                    [TalentoWorkOrderController::class, 'carga']);
+            // #3255: caja del mapa trabajada en una orden de planta externa (antes de /ordenes/{id}).
+            Route::get('/ordenes/cajas',                    [TalentoWorkOrderController::class, 'cajas']);
+            Route::put('/ordenes/{id}/caja',                [TalentoWorkOrderController::class, 'caja']);
             // 18-nov-2026: medias horas libres y ocupadas de una persona en un día (antes de /ordenes/{id}).
             Route::get('/ordenes/horario',                  [TalentoWorkOrderController::class, 'horario']);
             // 18-nov-2026: a quién le toca una garantía (la del trabajo de alguien en los últimos 6 meses).

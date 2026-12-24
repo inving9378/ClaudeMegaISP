@@ -316,8 +316,9 @@ export const textoEmpalme = (f) => {
     const perdidas = f.uniones.map((u) => u.data?.loss_insertion_db).filter((v) => v !== null && v !== undefined && v !== "").map(Number);
     const min = Math.min(...perdidas);
     const max = Math.max(...perdidas);
+    const est = f.uniones.some((u) => u.data?.estimado === true); // #3064: estimada, no medida
     return [
         tipos.length === 1 ? tipos[0] : tipos.length > 1 ? "Varios tipos" : null,
-        perdidas.length ? (min === max ? `${min} dB` : `${min}–${max} dB`) : null,
+        perdidas.length ? `${est ? "~" : ""}${min === max ? `${min} dB` : `${min}–${max} dB`}${est ? " est." : ""}` : null,
     ].filter(Boolean).join(" · ");
 };

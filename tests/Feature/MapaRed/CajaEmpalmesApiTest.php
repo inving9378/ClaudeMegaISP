@@ -77,6 +77,14 @@ class CajaEmpalmesApiTest extends TestCase
         return $out;
     }
 
+    public function test_sin_datos_nuevos_la_lectura_completa_no_calcula_potencias(): void
+    {
+        // #3227: sin entradas, splitters ni empalmes la pantalla no muestra cálculos y no se recorre la ruta de luz.
+        $this->assertNotNull($this->getJson($this->url('/completa'))->assertOk()->json('calculos'));
+        DB::table('mapared_caja_entradas')->where('layer_id', $this->caja)->delete();
+        $this->getJson($this->url('/completa'))->assertOk()->assertJsonPath('calculos', null)->assertJsonPath('entradas', []);
+    }
+
     public function test_la_lectura_completa_dice_que_paneles_se_muestran(): void
     {
         // #2418: paneles «Entrada» ocultos por clave. #2460: «Equipos y puertos» se fija aquí porque el .env del 80 la

@@ -2,7 +2,9 @@
 
 namespace App\Modules\Addons\MapaRed\Services;
 
+use App\Modules\Addons\MapaRed\Support\CableDeRuta;
 use App\Modules\Addons\MapaRed\Support\TrazoCable;
+use App\Modules\Addons\MapaRed\Support\TroncalesCercanas;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
@@ -34,7 +36,7 @@ class RutaEncendidaService
 
     public static function claveCache(int $puertoId): string
     {
-        return 'mapared:ruta-encendida:v3:'.$puertoId;
+        return 'mapared:ruta-encendida:v6:'.$puertoId;
     }
 
     public function porPuerto(int $puertoId, bool $fresco = false): array
@@ -69,7 +71,9 @@ class RutaEncendidaService
 
         return $this->armar($r, $pons, 'puerto',
             fn (int $ponId, array $nodos) => $ponId === $puertoId ? ['n1'] : array_column(array_filter($nodos, fn ($nd) => isset($nd['puerto_id']) && in_array((int) $nd['puerto_id'], $mismoEquipo, true)), 'id'),
-            'El puerto llega a una OLT, pero no se encontró un camino dibujado hacia abajo desde él.');
+            'El puerto llega a una OLT, pero no se encontró un camino dibujado hacia abajo desde él.',
+            // #3153 — la ruta de UN cliente solo lo resalta a él (0 = puerto de cliente sin ficha: a nadie)
+            $d->type === 'client' ? (int) $p->client_id : null);
     }
 
     /** #2047 — ruta de un hilo (`mapared_fibers`): sube hasta la OLT y baja desde ese hilo hasta la última caja. */
@@ -83,7 +87,7 @@ class RutaEncendidaService
     {
         $ids = array_values(array_unique(array_map('intval', $ids)));
         sort($ids);
-        $k = 'mapared:ruta-encendida-hilo:v3:'.implode(',', $ids);
+        $k = 'mapared:ruta-encendida-hilo:v5:'.implode(',', $ids);
         if ($fresco) {
             Cache::forget($k);
         }
@@ -150,7 +154,7 @@ class RutaEncendidaService
      * Junta los árboles de los PON que alimentan el origen pedido: de cada uno toma los nodos objetivo, todo lo que
      * hay arriba de ellos y todo lo que cuelga de ellos.
      */
-    private function armar(array $r, array $pons, string $que, \Closure $objetivosDe, string $sinCamino): array
+    private function armar(array $r, array $pons, string $que, \Closure $objetivosDe, string $sinCamino, ?int $soloCliente = null): array
     {
         if (count($pons) > self::MAX_PON) {
             $r['truncado'] = true;
@@ -249,9 +253,10 @@ class RutaEncendidaService
         }
         $r['puertos'] = $this->puertos($puertos);
         $r['tramos'] = $this->tramos($cables, $r);
-        $r['cajas'] = $this->cajas($cajas);
+        $r['cajas'] = $this->cajas($cajas, $soloCliente);
         $r['total_clientes'] = array_sum(array_column($r['cajas'], 'clientes'));
         $r['clientes_mapa'] = $this->clientesMapa($r['cajas']);
+        $r['drops_ruta'] = app(RutaDropService::class)->deRuta($r['cajas'], $r['clientes_mapa']); // #3274
         $r['resumen'] = ['cajas' => count($r['cajas']), 'clientes' => $r['total_clientes']]; // #2477
         // #2685 — cuántas de esas cajas se alcanzaron siguiendo fusiones en cajas sin corte registrado (se dice en pantalla)
         $r['resumen']['cajas_inferidas'] = count(array_filter($r['cajas'], fn ($c) => ! empty($c['inferida'])));
@@ -453,7 +458,7 @@ class RutaEncendidaService
      */
     public function porCaja(int $layerId, bool $fresco = false): array
     {
-        $k = 'mapared:ruta-encendida-caja:v2:'.$layerId;
+        $k = 'mapared:ruta-encendida-caja:v5:'.$layerId;
         if ($fresco) {
             Cache::forget($k);
         }
@@ -494,6 +499,7 @@ class RutaEncendidaService
         $r['cajas'] = $this->cajas($cajas);
         $r['total_clientes'] = array_sum(array_column($r['cajas'], 'clientes'));
         $r['clientes_mapa'] = $this->clientesMapa($r['cajas']);
+        $r['drops_ruta'] = app(RutaDropService::class)->deRuta($r['cajas'], $r['clientes_mapa']); // #3274
 
         return $r;
     }
@@ -582,7 +588,8 @@ class RutaEncendidaService
             $r['motivo'] = 'La ruta es muy extensa; se muestran los primeros '.self::MAX_TRAMOS.' tramos.';
         }
         $out = [];
-        $capas = DB::table('mapared_layers')->whereIn('id', array_column($pedidos, 'cable_id'))->get(['id', 'text', 'coords'])->keyBy('id');
+        $capas = DB::table('mapared_layers')->whereIn('id', array_column($pedidos, 'cable_id'))->get(['id', 'text', 'coords', 'data'])->keyBy('id');
+        $tamanos = $this->tamanos($capas);
         foreach ($pedidos as $pedido) {
             if (! $l = $capas[$pedido['cable_id']] ?? null) {
                 continue;
@@ -595,15 +602,45 @@ class RutaEncendidaService
                 $pts[] = $ultimo;
             }
             if (count($pts) >= 2) {
-                $out[] = ['layer_id' => (int) $l->id, 'etiqueta' => $l->text, 'coords' => $pts, 'hilo' => $pedido['hilo'] ?? null, 'mixto' => (bool) ($pedido['mixto'] ?? false)];
+                $out[] = ['layer_id' => (int) $l->id, 'etiqueta' => $l->text, 'coords' => $pts, 'hilo' => $pedido['hilo'] ?? null, 'mixto' => (bool) ($pedido['mixto'] ?? false),
+                    'numero_hilos' => $tamanos[$l->id] ?? null];
             }
         }
 
         return $out;
     }
 
-    /** Cajas con su posición y el conteo de clientes (puertos de cliente + enlaces de servicio + nomenclatura). */
-    private function cajas(array $cajas): array
+    /**
+     * #3069 — tamaño (número de hilos) del cable de cada tramo: el del cable ligado a la capa; si no, sus hilos
+     * dibujados; si no, el «FOnn» del nombre. Dos consultas por ruta, sin importar cuántos tramos. Sin dato = no sale.
+     *
+     * @return array<int,int> capa => hilos
+     */
+    private function tamanos(\Illuminate\Support\Collection $capas): array
+    {
+        $ids = $capas->keys()->all();
+        if (! $ids) {
+            return [];
+        }
+        $cables = DB::table('mapared_cables')->whereIn('ruta_layer_id', $ids)->orderByDesc('id')->pluck('numero_hilos', 'ruta_layer_id');
+        $dibujados = DB::table('mapared_fibers')->whereIn('fiber_id', $ids)->groupBy('fiber_id')
+            ->selectRaw('fiber_id, count(*) as n')->pluck('n', 'fiber_id');
+        $out = [];
+        foreach ($capas as $id => $capa) {
+            $n = (int) ($cables[$id] ?? 0) ?: CableDeRuta::numeroHilos((int) ($dibujados[$id] ?? 0), TroncalesCercanas::nombre($capa));
+            if ($n > 0) {
+                $out[(int) $id] = $n;
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Cajas con su posición y el conteo de clientes (puertos de cliente + enlaces de servicio + nomenclatura).
+     * #3153 — una caja de paso no aporta clientes; con `$soloCliente` solo cuenta ese, en la caja de su puerto.
+     */
+    private function cajas(array $cajas, ?int $soloCliente = null): array
     {
         $ids = array_keys($cajas);
         $capas = DB::table('mapared_layers')->whereIn('id', $ids)->where('type', 'marker')->get(['id', 'text', 'dialog', 'lat', 'lng'])->keyBy('id');
@@ -632,11 +669,17 @@ class RutaEncendidaService
             // (no guarda cliente) cuentan pero no se pueden identificar.
             $quienes = (int) $c['clientes_puerto'] >= $porLiga ? array_keys($c['ids_puerto'] ?? [])
                 : $ligados->pluck('cmi')->filter()->map(fn ($i) => (int) $i)->unique()->values()->all();
+            if (! empty($c['paso'])) {
+                [$n, $quienes] = [0, []];
+            } elseif ($soloCliente !== null) {
+                $quienes = isset($c['ids_puerto'][$soloCliente]) ? [$soloCliente] : [];
+                $n = count($quienes);
+            }
             $out[] = ['id' => (int) $id, 'etiqueta' => $l->text ?: 'Caja '.$id,
                 'tipo' => $l->dialog === 'site' ? 'site' : ($l->dialog === 'junction_box' ? 'caja_empalme' : 'caja_servicio'),
                 'posicion' => ['lat' => (float) $l->lat, 'lng' => (float) $l->lng],
                 'ultima' => (bool) $c['ultima'], 'por_paso' => ! empty($c['paso']), 'inferida' => ! empty($c['inferida']), 'clientes' => $n, 'cliente_ids' => $quienes,
-                'sin_clientes_motivo' => $n === 0 && $c['ultima'] ? 'Sin enlaces de servicio ni nomenclatura ligados a esta caja todavía.' : null];
+                'sin_clientes_motivo' => $soloCliente === null && $n === 0 && $c['ultima'] ? 'Sin enlaces de servicio ni nomenclatura ligados a esta caja todavía.' : null];
         }
 
         return $out;
@@ -681,12 +724,27 @@ class RutaEncendidaService
      */
     public function sinUbicacion(array $ruta): array
     {
+        // #3033 — la caja real del cliente es la de servicio (NAP); empalmes y sites solo si no hay ninguna.
         $cajasDe = [];
+        $cajasTodas = [];
         foreach ($ruta['cajas'] ?? [] as $c) {
             foreach ($c['cliente_ids'] as $id) {
-                $cajasDe[$id][] = $c['etiqueta'];
+                $cajasTodas[$id][] = $c['etiqueta'];
+                if (($c['tipo'] ?? null) === 'caja_servicio') {
+                    $cajasDe[$id][] = $c['etiqueta'];
+                }
             }
         }
+        foreach ($cajasTodas as $id => $et) {
+            $cajasDe[$id] ??= $et;
+        }
+        // #3033 — etiqueta de esquina «OLT · PON n · zona» (la zona es el nombre que ya trae la ruta).
+        $o = $ruta['origen'] ?? null;
+        $pon = implode(' · ', array_filter([
+            $o['olt'] ?? null,
+            isset($o['puerto']) ? 'PON '.$o['puerto'] : null,
+            $ruta['zona'] ?? null,
+        ], fn ($x) => $x !== null && $x !== ''));
         $pintables = array_column($ruta['clientes_mapa'] ?? [], 'id');
         $faltan = array_values(array_diff(array_keys($cajasDe), $pintables));
         $clientes = [];
@@ -696,7 +754,8 @@ class RutaEncendidaService
             foreach ($filas as $f) {
                 $clientes[] = ['numero' => (int) $f->client_id,
                     'nombre' => trim(preg_replace('/\s+/u', ' ', $f->name.' '.$f->father_last_name.' '.$f->mother_last_name)),
-                    'caja' => implode(', ', array_unique($cajasDe[$f->id]))];
+                    'caja' => implode(', ', array_unique($cajasDe[$f->id])), 'pon' => $pon,
+                    'motivo' => 'Su ficha no tiene coordenadas'];
             }
         }
         $total = (int) ($ruta['total_clientes'] ?? 0);

@@ -88,6 +88,7 @@ class ConnectionsController extends Controller
     public function store(Request $request)
     {
         $object = $this->conRegla([$request->all()], function (ReglaClientePuerto $regla) use ($request) {
+            $regla->rechazarSfpDual($request->all());
             $regla->revisar($request->all());
             $object = $this->repository->create($request->all());
             if ($object->from_type === MapaRedFiber::class) {
@@ -121,13 +122,30 @@ class ConnectionsController extends Controller
     {
         $object = $this->repository->find($id);
         $extremos = ['from_type', 'from_id', 'from_input', 'to_type', 'to_id', 'to_input'];
+        // #3292 — `data.dual` lo pone solo el servidor: un PUT no lo inventa (saltaría la regla) ni lo borra.
+        if ($object && is_array($request->input('data'))) {
+            $data = $request->input('data');
+            unset($data['dual']);
+            if ($dual = data_get($object->data, 'dual')) {
+                $data['dual'] = $dual;
+            }
+            $request->merge(['data' => $data]);
+        }
         if ($object && $request->hasAny($extremos)) {
             // #2337 — mover una conexión pasa por la misma regla que crearla.
             $fila = array_merge($object->only([...$extremos, 'layer_id']), $request->only([...$extremos, 'layer_id']));
-            $object = $this->conRegla([$fila], function (ReglaClientePuerto $regla) use ($fila, $object, $request) {
+            // #3292 — la regla del SFP dual solo si de verdad cambia un extremo (color o etiqueta siguen libres).
+            $mueve = collect($extremos)->contains(fn ($k) => (string) ($fila[$k] ?? '') !== (string) $object->getAttribute($k));
+            $object = $this->conRegla([$fila], function (ReglaClientePuerto $regla) use ($fila, $object, $request, $mueve) {
+                $elementos = [];
+                if ($mueve && data_get($object->data, 'dual.lado')) {
+                    $elementos = (new \App\Modules\Addons\MapaRed\Services\ConexionDualService())->moverPar($object, $fila);
+                } elseif ($mueve) {
+                    $regla->rechazarSfpDual($fila);
+                }
                 $regla->revisar($fila, (int) $object->id);
 
-                return $this->repository->update($object, $request->all());
+                return $this->repository->update($object, array_merge($request->all(), $elementos));
             });
         } else {
             $object = $this->repository->update($object, $request->all());
@@ -376,6 +394,7 @@ class ConnectionsController extends Controller
             $creadas = collect();
             // create() una por una (no insert masivo) para devolver las filas con su id.
             foreach ($connections as $c) {
+                $regla->rechazarSfpDual($c);
                 $regla->revisar($c);
                 $creadas->push(MapaRedDevicePortConnection::forceCreate($c));
             }

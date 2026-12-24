@@ -123,6 +123,13 @@
                 </q-form>
             </q-card-section>
 
+            <q-banner v-if="falla" dense class="q-mx-md q-mb-sm bg-red-1 text-red-10">
+                {{ falla }}
+                <template v-slot:action>
+                    <q-btn no-caps flat label="Reintentar" style="color: #1e88e5" :disable="loading" @click="save" />
+                </template>
+            </q-banner>
+
             <q-separator />
 
             <q-card-actions align="right" style="margin: 0px !important">
@@ -131,6 +138,7 @@
                     color="primary"
                     label="Guardar"
                     :loading="loading"
+                    :disable="loading"
                     @click="save"
                 />
                 <q-btn
@@ -157,6 +165,7 @@
 <script setup>
 import { ref, watch } from "vue";
 import { saveObject } from "../helper/request";
+import { ESPERA_MAXIMA_GUARDADO_MS, mensajeFallaGuardado, nuevaClaveAlta, unaALaVez } from "../helper/altaSegura";
 import { errorValidation, message } from "../../../../helpers/toastMsg";
 import { currentNode } from "../../../../composables/useNodeMap";
 
@@ -179,6 +188,7 @@ const emits = defineEmits(["created", "updated", "cancel", "hide"]);
 
 const dialog = ref(false);
 const loading = ref(false);
+const falla = ref(null);
 const currentObject = ref(null);
 const form = ref(null);
 
@@ -202,6 +212,7 @@ const setDefaultData = () => {
         ? { ...props.object }
         : {
               ...props.layer,
+              clave_alta: nuevaClaveAlta(),
               data: {
                   name: null,
                   map_proyect_id: props.project.id,
@@ -214,6 +225,7 @@ const setDefaultData = () => {
 const onShowDialog = () => {
     setDefaultData();
     loading.value = false;
+    falla.value = null;
 };
 
 const save = () => {
@@ -226,9 +238,10 @@ const save = () => {
     });
 };
 
-const storeOrSave = async () => {
+const storeOrSave = unaALaVez(async () => {
     loading.value = true;
-    const object = await saveObject(currentObject.value);
+    falla.value = null;
+    const object = await saveObject(currentObject.value, { timeout: ESPERA_MAXIMA_GUARDADO_MS });
     loading.value = false;
     if (object !== null) {
         currentNode.value = object;
@@ -242,12 +255,9 @@ const storeOrSave = async () => {
         currentObject.value = object;
         dialog.value = false;
     } else {
-        message(
-            "Ha ocurrido un error interno. Consulte al administrador",
-            "error"
-        );
+        falla.value = mensajeFallaGuardado(saveObject.ultimaFalla);
     }
-};
+});
 </script>
 
 <style>

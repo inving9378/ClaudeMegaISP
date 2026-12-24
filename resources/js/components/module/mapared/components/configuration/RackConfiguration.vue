@@ -406,6 +406,7 @@ import {
     saveConnectionMultiple,
     saveConnectionDual,
 } from "../../helper/connections-request";
+import { pasoDualSite } from "../../helper/conexionDual";
 import {
     getFromLocalStorage,
     setToLocalStorage,
@@ -579,10 +580,8 @@ const fusionAll = async (fiber) => {
     }
 };
 
-// #2852 — SFP dual → puertos A y B del ODF: el dual se elige primero, luego dos puertos del organizador.
+// #2852 — SFP dual → puertos A y B del mismo ODF. La regla (#3181, la misma del site): pasoDualSite.
 const dualOdfA = ref(null);
-const esSfpDual = (p) => isDevicePort(p) && p.device_type !== "organizer" && p.transceiver_modo === "dual";
-const esPuertoOdf = (p) => isDevicePort(p) && p.device_type === "organizer";
 
 const limpiarDual = () => {
     if (dualOdfA.value) dualOdfA.value.selected = false;
@@ -615,18 +614,26 @@ const togglePort = async (port) => {
     if (!props.hasEdit) {
         return;
     }
-    if (!enableMultiConnections.value && fromSelected.value?.selected && esSfpDual(fromSelected.value) && esPuertoOdf(port)) {
-        if (!dualOdfA.value) {
-            port.selected = true;
-            dualOdfA.value = port;
-            message("Puerto A del ODF elegido; elige ahora el puerto B");
-        } else if (dualOdfA.value.id === port.id) {
-            limpiarDual();
-        } else {
-            port.selected = true;
-            await conectarDual(port);
+    const origen = fromSelected.value;
+    if (origen?.selected && !isLayerModel(origen) && isDevicePort(origen)) {
+        const { paso, error } = pasoDualSite(dualOdfA.value, origen, port);
+        if (paso !== "normal") {
+            if (paso === "rechazar") {
+                message(error, "error");
+            } else if (paso === "cancelarA") {
+                limpiarDual();
+            } else if (!isAvaiableConnection(port)) {
+                message("Ese puerto del ODF ya está ocupado", "error");
+            } else if (paso === "elegirA") {
+                port.selected = true;
+                dualOdfA.value = port;
+                message("Puerto A del ODF elegido; elige ahora el puerto B");
+            } else {
+                port.selected = true;
+                await conectarDual(port);
+            }
+            return;
         }
-        return;
     }
     if (dualOdfA.value) limpiarDual();
     if (enableMultiConnections.value) {
