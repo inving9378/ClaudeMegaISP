@@ -43,7 +43,8 @@ class AsignarTecnicosMostradorTest extends TestCase
         $area = TalentoArea::create(['nombre' => 'Área sintética ' . Str::random(6), 'active' => true]);
         $this->tipo = TalentoWorkOrderType::create([
             'name' => 'Tipo sintético ' . Str::random(6), 'category' => 'campo', 'area' => 'planta_externa',
-            'talento_area_id' => $area->id, 'project_id' => DB::table('projects')->whereNull('deleted_at')->value('id'),
+            'talento_area_id' => $area->id, 'project_id' => DB::table('projects')->whereNull('deleted_at')->value('id')
+                ?? DB::table('projects')->insertGetId(['title' => 'Proyecto sintético', 'project_lead' => 'Prueba', 'created_at' => now(), 'updated_at' => now()]),
             'points' => 0, 'is_billable' => false, 'requires_validation' => true, 'active' => true,
         ]);
     }
@@ -113,7 +114,7 @@ class AsignarTecnicosMostradorTest extends TestCase
 
         $this->actingAs($mostrador)->postJson('/talento/api/ordenes', [
             'colaborador_id' => $ajeno->id, 'type_id' => $this->tipo->id,
-            'scheduled_at' => now()->addDay()->toDateString() . ' 10:00', 'notes' => 'Orden sintética',
+            'scheduled_at' => now()->addDay()->toDateString() . ' 10:00', 'notes' => 'Orden sintética', 'estimado_minutos' => 60,
         ])->assertSuccessful();
         $this->assertTrue(Task::where('talento_type_id', $this->tipo->id)->whereHas('users', fn ($q) => $q->where('users.id', $ajeno->user_id))->where('id', '!=', $orden)->exists());
     }

@@ -143,7 +143,7 @@ class PinesEncargadoAppTest extends TestCase
         $taskId = (int) $this->postJson('/talento/api/pines/ordenes', [
             'type_id' => $this->tipo->id, 'template_id' => $tipo['plantillas'][0]['id'], 'colaborador_id' => $this->tecnico->id,
             'scheduled_at' => now()->toDateString(), 'notes' => 'Levantar la caja', 'priority' => 'Alta',
-            'hallazgo_ids' => [$pin], 'datos' => ['coordenadas' => '19.7301,-99.0902'],
+            'hallazgo_ids' => [$pin], 'datos' => ['coordenadas' => '19.7301,-99.0902'], 'estimado_minutos' => 60,
         ])->assertCreated()->json('id');
 
         $this->assertSame('convertido', DB::table('talento_hallazgos')->where('id', $pin)->value('estado'));
@@ -231,7 +231,7 @@ class PinesEncargadoAppTest extends TestCase
         $orden = fn (int $pin) => $this->postJson('/talento/api/pines/ordenes', [
             'type_id' => $this->tipo->id, 'template_id' => $plantilla, 'colaborador_id' => $this->tecnico->id,
             'scheduled_at' => now()->toDateString(), 'priority' => 'Alta', 'hallazgo_ids' => [$pin],
-            'datos' => ['coordenadas' => '19.7301,-99.0902'],
+            'datos' => ['coordenadas' => '19.7301,-99.0902'], 'estimado_minutos' => 60,
         ]);
         $orden($ajeno)->assertCreated();
         $orden($suyo)->assertCreated();

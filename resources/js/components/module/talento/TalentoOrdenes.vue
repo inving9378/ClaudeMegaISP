@@ -505,15 +505,15 @@
               </div>
               <!-- 2-dic-2026 (jefe de planta externa): cuánto estima que tardan; contra eso se mide lo que tardan. -->
               <div class="col-md-6">
-                <label class="form-label" for="no_estimado">Tiempo estimado</label>
+                <label class="form-label" for="no_estimado">Tiempo estimado<span v-if="esPlantaExterna" class="text-danger"> *</span></label>
                 <div class="d-flex gap-2">
                   <select id="no_estimado" v-model="createModal.estimado" class="form-select tc-select" :disabled="!!createModal.estimadoOtro">
-                    <option :value="null">Sin estimar</option>
+                    <option :value="null">{{ esPlantaExterna ? 'Elige el tiempo' : 'Sin estimar' }}</option>
                     <option v-for="e in ESTIMADOS" :key="e.valor" :value="e.valor">{{ e.texto }}</option>
                   </select>
                   <input v-model="createModal.estimadoOtro" type="number" min="0.1" step="0.5" class="form-control" style="max-width: 9rem" placeholder="Otro (horas)" aria-label="Otro tiempo estimado en horas">
                 </div>
-                <div class="form-text">Un día es una jornada de 8 h. Si tardan más, al cerrarla escriben por qué.</div>
+                <div class="form-text">Un día es una jornada de 8 h. Si tardan más, al cerrarla escriben por qué.<template v-if="esPlantaExterna"> En planta externa es obligatorio: de él salen los puntos.</template></div>
               </div>
               <div class="col-12">
                 <label class="form-label">Notas</label>
@@ -1902,6 +1902,8 @@ export default {
       };
       const estimado = this.estimadoMinutos();
       if (estimado === false) { this.createModal.error = 'Revisa el tiempo estimado: escribe las horas, p. ej. 1.5.'; return; }
+      // 24-dic-2026: en planta externa cada orden se crea con su tiempo estimado (de él salen sus puntos).
+      if (!estimado && this.esPlantaExterna) { this.createModal.error = 'Pon el tiempo estimado: en planta externa cada orden lo lleva (de él salen sus puntos).'; return; }
       if (estimado) payload.estimado_minutos = estimado;
       if (this.createModal.pin) payload.hallazgo_ids = [this.createModal.pin.hallazgo_id];
       if (this.auxiliaresActivos && this.createModal.auxiliares.length) payload.auxiliares = this.createModal.auxiliares.map(a => a.id);

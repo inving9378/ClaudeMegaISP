@@ -124,6 +124,7 @@ class AsignacionEquipoOrdenesTest extends TestCase
     {
         return $this->actingAs($quien)->postJson('/talento/api/ordenes', array_merge([
             'type_id' => $this->tipo->id, 'scheduled_at' => now()->toDateString() . ' 10:00', 'notes' => 'Orden sintética',
+            'estimado_minutos' => 60,
         ], $datos));
     }
 

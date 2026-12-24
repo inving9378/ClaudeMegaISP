@@ -1741,8 +1741,17 @@ class OrdenTrabajoUnifiedService
                 $updates['minutos_reales'] = $minutosReales;
                 $updates['motivo_excedido'] = $excedido ? mb_substr($motivoExcedido, 0, 2000) : null;
             }
+            // 24-dic-2026 (planta externa): quienes la trabajaban (y quien la cierra, si no es el jefe a nombre de otro)
+            // salen en trayecto a la siguiente orden.
+            $aTrayecto = TiemposOrdenService::disponible()
+                ? \App\Modules\Addons\Talento\Models\TalentoOrdenTiempo::where('tarea_id', $task->id)->whereNull('fin_at')->pluck('user_id')->all()
+                : [];
+            if (! $aNombreDe) {
+                $aTrayecto[] = (int) auth()->id();
+            }
             $task->update($updates);
             $tiempos->detenerOrden($task, 'cierre', $cierreAt);
+            $enTrayecto = app(TrayectosService::class)->alCerrarOrden($task, $aTrayecto, $cierreAt);
             $task->refresh();
             if ($aNombreDe) {
                 activity('talento')->performedOn($task)->causedBy(auth()->user())
@@ -1767,6 +1776,8 @@ class OrdenTrabajoUnifiedService
                 'completed_at' => $task->finish_at,
                 'dbm_tier'     => $dbm['tier'],
                 'evidencia_avisos' => $bloqueo['avisos'],
+                // 24-dic-2026: si a quien la cerró le empezó solo el trayecto a la siguiente (la app 1.65 lo dice).
+                'trayecto_iniciado' => in_array((int) auth()->id(), $enTrayecto, true),
             ];
         }
 

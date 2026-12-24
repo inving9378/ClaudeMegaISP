@@ -1047,6 +1047,8 @@ class TalentoMobileApiController extends Controller
             'status'       => $result['status'],
             'completed_at' => $result['completed_at'],
             'dbm_tier'     => $result['dbm_tier'],
+            // 24-dic-2026 (planta externa): el trayecto a la siguiente orden ya empezó solo.
+            'trayecto_iniciado' => $result['trayecto_iniciado'] ?? false,
         ]);
     }
 

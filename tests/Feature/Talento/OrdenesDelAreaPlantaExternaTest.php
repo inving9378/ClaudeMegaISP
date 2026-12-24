@@ -56,7 +56,8 @@ class OrdenesDelAreaPlantaExternaTest extends TestCase
         $this->tipo = TalentoWorkOrderType::create([
             'name' => 'Tipo sintético ' . Str::random(6), 'category' => 'campo', 'area' => TalentoWorkOrderType::AREA_PLANTA_EXTERNA,
             'talento_area_id' => $area->id, 'familia' => 'Familia sintética ' . Str::random(6),
-            'project_id' => DB::table('projects')->whereNull('deleted_at')->value('id'),
+            'project_id' => DB::table('projects')->whereNull('deleted_at')->value('id')
+                ?? DB::table('projects')->insertGetId(['title' => 'Proyecto sintético', 'project_lead' => 'Prueba', 'created_at' => now(), 'updated_at' => now()]),
             'points' => 0, 'is_billable' => false, 'requires_validation' => true, 'active' => true,
         ]);
         $this->plantilla = DB::table('talento_work_order_templates')->insertGetId([
@@ -102,7 +103,7 @@ class OrdenesDelAreaPlantaExternaTest extends TestCase
         ])->assertCreated()->json('pin_id');
         $orden = (int) $this->postJson('/talento/api/pines/ordenes', [
             'type_id' => $this->tipo->id, 'template_id' => $this->plantilla, 'colaborador_id' => $this->tecnico->id,
-            'scheduled_at' => now()->toDateString(), 'priority' => 'Media', 'hallazgo_ids' => [$pin],
+            'scheduled_at' => now()->toDateString(), 'priority' => 'Media', 'hallazgo_ids' => [$pin], 'estimado_minutos' => 60,
         ])->assertCreated()->json('id');
 
         return [$carpeta, $orden];

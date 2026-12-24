@@ -51,7 +51,8 @@ class CarpetasJefeAppTest extends TestCase
         $this->tipo = TalentoWorkOrderType::create([
             'name' => 'Tipo sintético ' . Str::random(6), 'category' => 'campo', 'area' => TalentoWorkOrderType::AREA_PLANTA_EXTERNA,
             'talento_area_id' => $area->id, 'familia' => $familia,
-            'project_id' => DB::table('projects')->whereNull('deleted_at')->value('id'),
+            'project_id' => DB::table('projects')->whereNull('deleted_at')->value('id')
+                ?? DB::table('projects')->insertGetId(['title' => 'Proyecto sintético', 'project_lead' => 'Prueba', 'created_at' => now(), 'updated_at' => now()]),
             'points' => 0, 'is_billable' => false, 'requires_validation' => true, 'active' => true,
         ]);
         // El título de la plantilla es el del tipo: sin la actividad, la orden decía «Nueva orden».
@@ -108,7 +109,7 @@ class CarpetasJefeAppTest extends TestCase
         return (int) $this->postJson('/talento/api/pines/ordenes', [
             'type_id' => $this->tipo->id, 'template_id' => $this->plantilla, 'colaborador_id' => $this->tecnico->id,
             'scheduled_at' => now()->toDateString(), 'priority' => 'Media', 'hallazgo_ids' => [$pin],
-            'datos' => ['coordenadas' => '19.7305,-99.09'],
+            'datos' => ['coordenadas' => '19.7305,-99.09'], 'estimado_minutos' => 60,
         ])->assertCreated()->json('id');
     }
 

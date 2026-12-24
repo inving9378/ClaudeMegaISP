@@ -177,4 +177,94 @@ class TrayectosPlantaExternaTest extends TestCase
         $this->actingAs(User::find($this->tecnico->user_id));
         $this->getJson('/talento/api/recorridos/productividad')->assertForbidden();
     }
+
+    /** 24-dic-2026: al cerrar, el trayecto a la siguiente empieza solo; «Iniciar» al llegar lo detiene. */
+    public function test_al_cerrar_la_orden_el_trayecto_empieza_solo_y_se_detiene_al_iniciar_la_siguiente(): void
+    {
+        [, $a] = $this->orden(60);
+        [, $b] = $this->orden(60);
+        $this->como($this->tecnico);
+        $this->diaIniciado($this->tecnico, '08:00');
+        $this->a('08:30');
+        $this->postJson("/talento/api/ots/{$a}/iniciar")->assertOk();
+        $this->a('09:20');
+        $this->postJson("/talento/api/ots/{$a}/completar")->assertOk()->assertJsonPath('trayecto_iniciado', true);
+
+        $this->a('09:30');
+        $this->getJson('/talento/api/trayectos/actual')->assertJsonPath('trayecto.desde_tarea_id', $a);
+        // «Comenzar trayecto» de las apps anteriores sigue el mismo y le pone de dónde sale.
+        $this->postJson('/talento/api/trayectos/iniciar', ['lat' => 19.7405, 'lng' => -99.09])->assertCreated();
+        $this->assertSame(1, DB::table('talento_trayectos')->where('user_id', $this->tecnico->user_id)->count());
+
+        $this->a('09:50');
+        $this->postJson("/talento/api/ots/{$b}/iniciar")->assertOk();
+        $t = DB::table('talento_trayectos')->where('user_id', $this->tecnico->user_id)->first();
+        $this->assertSame(
+            ['2026-12-02 09:20:00', '2026-12-02 09:50:00', 'orden', $b, 19.7405],
+            [(string) $t->inicio_at, (string) $t->fin_at, $t->fin_motivo, (int) $t->hasta_tarea_id, (float) $t->inicio_lat]
+        );
+    }
+
+    /** Sin su día iniciado no corre; y un cierre que llega tarde por la cola no le corta la orden que ya empezó. */
+    public function test_sin_dia_iniciado_o_ya_en_otra_orden_no_empieza_el_trayecto(): void
+    {
+        [, $a] = $this->orden(60);
+        [, $b] = $this->orden(60);
+        [, $c] = $this->orden(60);
+        $this->como($this->tecnico);
+        $this->a('08:30');
+        $this->postJson("/talento/api/ots/{$a}/iniciar")->assertOk();
+        $this->a('09:00');
+        $this->postJson("/talento/api/ots/{$a}/completar")->assertOk()->assertJsonPath('trayecto_iniciado', false);
+        $this->assertNull($this->getJson('/talento/api/trayectos/actual')->json('trayecto'));
+
+        $this->diaIniciado($this->tecnico, '09:05');
+        $this->a('09:10');
+        $this->postJson("/talento/api/ots/{$b}/iniciar")->assertOk();
+        $this->a('10:00');
+        $this->postJson("/talento/api/ots/{$c}/iniciar")->assertOk();
+        $this->a('10:05');
+        $this->withHeader('X-Hecho-En', '2026-12-02 09:40:00')
+            ->postJson("/talento/api/ots/{$b}/completar")->assertOk()->assertJsonPath('trayecto_iniciado', false);
+        $this->assertSame(0, DB::table('talento_trayectos')->where('user_id', $this->tecnico->user_id)->count());
+        $this->assertTrue(DB::table('talento_orden_tiempos')->where('tarea_id', $c)->whereNull('fin_at')->exists(), 'C sigue corriendo');
+    }
+
+    /** 24-dic-2026: la orden de planta externa se crea con tiempo estimado (el escrito o el de la plantilla) y no se le quita. */
+    public function test_planta_externa_no_crea_ni_deja_quitar_el_estimado(): void
+    {
+        DB::table('talento_work_order_templates')->where('id', $this->plantilla)->update(['estimated_minutes' => null]);
+        Sanctum::actingAs($this->jefe);
+        $carpeta = (int) $this->postJson('/talento/api/carpetas', ['titulo' => 'Troncal sintética'])->assertCreated()->json('carpeta.id');
+        $pin = (int) $this->postJson("/talento/api/carpetas/{$carpeta}/pines", [
+            'lat' => 19.7305, 'lng' => -99.0900, 'categoria_id' => $this->categoria, 'descripcion' => 'Fibra cortada en el poste', 'foto' => $this->fotoDePin(),
+        ])->assertCreated()->json('pin_id');
+        $pedido = [
+            'type_id' => $this->tipo->id, 'template_id' => $this->plantilla, 'colaborador_id' => $this->tecnico->id,
+            'scheduled_at' => now()->toDateString(), 'priority' => 'Media', 'hallazgo_ids' => [$pin],
+        ];
+        $this->postJson('/talento/api/pines/ordenes', $pedido)->assertStatus(422)->assertJsonStructure(['errors' => ['estimado_minutos']]);
+        $this->assertSame(0, Task::where('talento_type_id', $this->tipo->id)->count());
+
+        DB::table('talento_work_order_templates')->where('id', $this->plantilla)->update(['estimated_minutes' => 45]);
+        $orden = (int) $this->postJson('/talento/api/pines/ordenes', $pedido)->assertCreated()->json('id');
+        $this->assertSame(45, (int) Task::find($orden)->estimado_minutos, 'Sin escribirlo, el de la plantilla');
+
+        // Editar pide que la orden sea de su equipo.
+        $this->tecnico->update(['supervisor_id' => TalentoColaborador::where('user_id', $this->jefe->id)->value('id')]);
+        $this->jefe->givePermissionTo('talento.ordenes.editar');
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
+        $this->actingAs($this->jefe);
+        $this->putJson("/talento/api/ordenes/{$orden}", ['estimado_minutos' => null])->assertStatus(422);
+        $this->assertSame(45, (int) Task::find($orden)->estimado_minutos);
+        $this->putJson("/talento/api/ordenes/{$orden}", ['estimado_minutos' => 90])->assertOk();
+        $this->assertSame(90, (int) Task::find($orden)->estimado_minutos);
+    }
+
+    private function diaIniciado(TalentoColaborador $c, string $hora): void
+    {
+        DB::table('talento_attendances')->insert([
+            'colaborador_id' => $c->id, 'check_in_at' => "2026-12-02 {$hora}:00", 'status' => 'open', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+    }
 }

@@ -59,7 +59,7 @@ class OrdenPlantaExternaEditarTest extends TestCase
 
         $this->tipoCaja = TalentoWorkOrderType::create([
             'name' => 'PRUEBA-1225 Caja', 'category' => 'campo', 'area' => TalentoWorkOrderType::AREA_PLANTA_EXTERNA,
-            'project_id' => Project::value('id'), 'points' => 0, 'is_billable' => false, 'requires_validation' => true, 'active' => true,
+            'project_id' => Project::value('id') ?? Project::query()->insertGetId(['title' => 'Proyecto sintético', 'project_lead' => 'Prueba', 'created_at' => now(), 'updated_at' => now()]), 'points' => 0, 'is_billable' => false, 'requires_validation' => true, 'active' => true,
         ]);
         $this->tipoCliente = TalentoWorkOrderType::create([
             'name' => 'PRUEBA-1225 Soporte', 'category' => 'campo', 'points' => 3,
@@ -116,6 +116,7 @@ class OrdenPlantaExternaEditarTest extends TestCase
         $r = $this->actingAs($this->gestor)->postJson('/talento/api/ordenes', [
             'colaborador_id' => $this->col->id, 'type_id' => $this->tipoCaja->id, 'template_id' => $plantilla,
             'scheduled_at' => now()->addDay()->format('Y-m-d') . " $hora", 'datos' => $datos, 'notes' => $notas,
+            'estimado_minutos' => 60,
         ])->assertCreated();
 
         return Task::findOrFail($r->json('id'));

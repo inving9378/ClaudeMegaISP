@@ -116,7 +116,7 @@ class CuadrillaPlantaExternaTest extends TestCase
     {
         return $this->postJson('/talento/api/pines/ordenes', array_merge([
             'type_id' => $this->tipo->id, 'template_id' => $this->plantilla,
-            'scheduled_at' => now()->toDateString(), 'priority' => 'Media', 'hallazgo_ids' => [$this->pin()],
+            'scheduled_at' => now()->toDateString(), 'priority' => 'Media', 'hallazgo_ids' => [$this->pin()], 'estimado_minutos' => 60,
         ], $asignacion));
     }
 

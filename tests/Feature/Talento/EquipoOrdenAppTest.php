@@ -51,7 +51,8 @@ class EquipoOrdenAppTest extends TestCase
         $this->area = TalentoArea::create(['nombre' => 'Área sintética ' . Str::random(6), 'active' => true]);
         $this->tipo = TalentoWorkOrderType::create([
             'name' => 'Tipo sintético ' . Str::random(6), 'category' => 'campo', 'area' => 'planta_externa',
-            'talento_area_id' => $this->area->id, 'project_id' => DB::table('projects')->whereNull('deleted_at')->value('id'),
+            'talento_area_id' => $this->area->id, 'project_id' => DB::table('projects')->whereNull('deleted_at')->value('id')
+                ?? DB::table('projects')->insertGetId(['title' => 'Proyecto sintético', 'project_lead' => 'Prueba', 'created_at' => now(), 'updated_at' => now()]),
             'points' => 0, 'is_billable' => false, 'requires_validation' => true, 'active' => true,
         ]);
         $this->lider = $this->colaborador('Líder');
@@ -87,6 +88,7 @@ class EquipoOrdenAppTest extends TestCase
 
         return (int) $this->actingAs($admin)->postJson('/talento/api/ordenes', array_merge([
             'type_id' => $this->tipo->id, 'scheduled_at' => now()->toDateString() . ' 10:00', 'notes' => 'Orden sintética',
+            'estimado_minutos' => 60,
         ], $datos))->assertStatus(201)->json('id');
     }
 

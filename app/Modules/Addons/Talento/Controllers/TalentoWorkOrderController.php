@@ -601,6 +601,11 @@ class TalentoWorkOrderController extends Controller
             $descripcion = EsquemaCamposOrden::descripcion($esquema, $valores, $plantilla->description, $checklist, $data['notes'] ?? null);
             $prioridad = $plantilla->priority ?: 'Media';
         }
+        // 24-dic-2026 (planta externa): toda orden de planta externa se crea con su tiempo estimado (el escrito o el de
+        // la plantilla). De él salen sus puntos y contra él se mide lo que tardan.
+        if ($type->esPlantaExterna() && ! $estimado) {
+            return $this->rechazo(['estimado_minutos' => 'Pon el tiempo estimado: en planta externa cada orden lo lleva (de él salen sus puntos).']);
+        }
         $prioridad = $data['priority'] ?? $prioridad;
         // La orden que sale de un pin queda en el lugar del pin (la app la pinta ahí).
         $pin = $pines->first(fn ($h) => $h->lat !== null);

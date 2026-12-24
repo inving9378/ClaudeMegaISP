@@ -292,6 +292,10 @@ class OrdenPendienteService
             // ── Tiempo estimado (2-dic-2026, jefe de planta externa) ──
             if (array_key_exists('estimado_minutos', $data) && \Illuminate\Support\Facades\Schema::hasColumn('tasks', 'estimado_minutos')) {
                 $nuevo = $data['estimado_minutos'] !== null ? (int) $data['estimado_minutos'] : null;
+                // 24-dic-2026: en planta externa se puede cambiar, pero no quitar (de él salen los puntos).
+                if ($nuevo === null && $task->estimado_minutos !== null && $tipoFinal?->esPlantaExterna()) {
+                    return $this->falla(422, 'Las órdenes de planta externa llevan tiempo estimado: puedes cambiarlo, pero no quitarlo.');
+                }
                 if ($nuevo !== ($task->estimado_minutos !== null ? (int) $task->estimado_minutos : null)) {
                     $updates['estimado_minutos'] = $nuevo;
                     $cambios['tiempo estimado'] = [$task->estimado_minutos, $nuevo];
