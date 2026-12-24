@@ -8,6 +8,7 @@ use App\Modules\Addons\Talento\Support\Actor;
 use App\Modules\Addons\Talento\Support\HechoEn;
 use App\Modules\Addons\Talento\Support\PermisosApp;
 use App\Modules\Addons\Talento\Support\SeccionesApp;
+use App\Modules\Addons\Talento\Models\TalentoWorkSite;
 use App\Modules\Addons\Talento\Services\AttendanceService;
 use App\Modules\Addons\Talento\Services\CorreccionEvidenciasService;
 use App\Modules\Addons\Talento\Models\TalentoCompensationRule;
@@ -18,6 +19,7 @@ use App\Modules\Addons\Talento\Services\FieldMediaService;
 use App\Modules\Addons\Talento\Services\GeocodingService;
 use App\Modules\Addons\Talento\Services\IncidenciasOrdenService;
 use App\Modules\Addons\Talento\Services\OrdenTrabajoUnifiedService;
+use App\Modules\Addons\Talento\Services\OrigenDeMarcaService;
 use App\Modules\Addons\Talento\Services\RevisionOrdenesAppService;
 use App\Modules\Addons\Talento\Services\MapaCampoService;
 use App\Modules\Addons\Talento\Services\EvaluacionHallazgosService;
@@ -285,7 +287,8 @@ class TalentoMobileApiController extends Controller
                 (float) $request->lng,
                 $request->filled('accuracy') ? (float) $request->accuracy : null,
                 null,
-                $request->input('location_source', 'gps')
+                $request->input('location_source', 'gps'),
+                app(OrigenDeMarcaService::class)->de($request)
             );
             if ($res['status'] === 'already_open') {
                 return response()->json(['message' => 'Ya tienes un check-in activo hoy.'], 422);
@@ -316,22 +319,34 @@ class TalentoMobileApiController extends Controller
         $site       = $this->nearestWorkSite($request->lat, $request->lng);
         $withinSite = $site !== null;
 
+        // 24-dic-2026: mismo criterio que AttendanceService para la red y la ubicación escrita a mano.
+        $origen = app(OrigenDeMarcaService::class);
+        $desde = $origen->de($request);
+        $marca = $origen->revisar(
+            ['site_id' => $site?->id, 'within' => $withinSite, 'flagged' => ! $withinSite, 'reason' => $withinSite ? null : 'Fuera de geocerca (app móvil)'],
+            (float) $request->lat, (float) $request->lng, $request->filled('accuracy') ? (float) $request->accuracy : null,
+            $request->input('location_source', 'gps') !== 'gps', $desde['check_in_network_site_id'] ?? null
+        );
+        if ($marca['site_id'] !== $site?->id) {
+            $site = TalentoWorkSite::find($marca['site_id']);
+        }
+
         $id = DB::table('talento_attendances')->insertGetId([
             'client_uuid'              => $request->client_uuid,
             'colaborador_id'           => $colaborador->id,
             'check_in_at'              => now(),
             'check_in_lat'             => $request->lat,
             'check_in_lng'             => $request->lng,
-            'check_in_site_id'         => $site?->id,
-            'check_in_within_geofence' => $withinSite,
-            'check_in_flagged'         => ! $withinSite,
-            'check_in_flag_reason'     => $withinSite ? null : 'Fuera de geocerca (app móvil)',
+            'check_in_site_id'         => $marca['site_id'],
+            'check_in_within_geofence' => $marca['within'],
+            'check_in_flagged'         => $marca['flagged'],
+            'check_in_flag_reason'     => $marca['reason'],
             'check_in_location_source' => $request->input('location_source', 'gps'),
             'day_type'                 => 'worked',
             'status'                   => 'open',
             'created_at'               => now(),
             'updated_at'               => now(),
-        ]);
+        ] + $desde);
 
         $entrada = $this->horaSinSenal($request, $id, 'check_in');
 
@@ -339,7 +354,7 @@ class TalentoMobileApiController extends Controller
             'id'          => $id,
             'check_in_at' => $entrada->toISOString(),
             'geocerca'    => $site?->name,
-            'flagged'     => ! $withinSite,
+            'flagged'     => $marca['flagged'],
         ], 201);
     }
 

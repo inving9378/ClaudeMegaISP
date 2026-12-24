@@ -4,6 +4,8 @@ namespace App\Modules\Addons\Talento\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Modules\Addons\Talento\Models\TalentoWorkSite;
+use App\Modules\Addons\Talento\Services\OrigenDeMarcaService;
+use App\Modules\Addons\Talento\Support\Actor;
 use Illuminate\Http\Request;
 
 class TalentoWorkSiteController extends Controller
@@ -17,6 +19,9 @@ class TalentoWorkSiteController extends Controller
             ->when($request->search, fn($q, $s) => $q->where('name', 'like', "%$s%"))
             ->orderBy('name')
             ->get();
+        if ($this->administraRedes()) {
+            $q->makeVisible('networks');
+        }
 
         return response()->json($q);
     }
@@ -24,6 +29,7 @@ class TalentoWorkSiteController extends Controller
     public function store(Request $request)
     {
         $this->authorize('talento.work_sites.manage');
+        $redes = $this->redes($request);
 
         $data = $request->validate([
             'name'      => 'required|string|max:120',
@@ -34,7 +40,7 @@ class TalentoWorkSiteController extends Controller
             'active'    => 'boolean',
         ]);
 
-        return response()->json(TalentoWorkSite::create($data), 201);
+        return response()->json(TalentoWorkSite::create($data + $redes), 201);
     }
 
     public function update(Request $request, $id)
@@ -42,6 +48,7 @@ class TalentoWorkSiteController extends Controller
         $this->authorize('talento.work_sites.manage');
 
         $site = TalentoWorkSite::findOrFail($id);
+        $redes = $this->redes($request);
 
         $data = $request->validate([
             'name'      => 'sometimes|string|max:120',
@@ -52,7 +59,7 @@ class TalentoWorkSiteController extends Controller
             'active'    => 'sometimes|boolean',
         ]);
 
-        $site->update($data);
+        $site->update($data + $redes);
         return response()->json($site);
     }
 
@@ -64,6 +71,40 @@ class TalentoWorkSiteController extends Controller
         $site->delete();
 
         return response()->json(['ok' => true]);
+    }
+
+    /** La red de quien pide, para registrarla como la de un sitio sin escribirla. */
+    public function miRed(Request $request, OrigenDeMarcaService $origen)
+    {
+        abort_unless($this->administraRedes(), 403);
+
+        return response()->json($origen->redDe($request));
+    }
+
+    /**
+     * Las redes de un sitio deciden quién cuenta como «en la oficina»: solo las toca un administrador del sistema.
+     * talento.work_sites.manage no basta: lo pueden tener puestos que también marcan su entrada.
+     */
+    private function administraRedes(): bool
+    {
+        return Actor::for(auth()->user())->esSuperAdminTalento();
+    }
+
+    /** @return array{networks?: ?array} las redes que vienen en la petición, ya revisadas */
+    private function redes(Request $request): array
+    {
+        if (! $request->has('networks')) {
+            return [];
+        }
+        abort_unless($this->administraRedes(), 403, 'Solo un administrador puede cambiar las redes de un sitio.');
+        $request->validate([
+            'networks'   => 'nullable|array|max:20',
+            'networks.*' => [fn ($campo, $red, $falla) => OrigenDeMarcaService::redValida($red)
+                || $falla(is_string($red) ? "«{$red}» no es una red válida, o abarca demasiados equipos." : 'Hay una red que no es válida.')],
+        ]);
+        $redes = array_values(array_unique($request->input('networks') ?? []));
+
+        return ['networks' => $redes ?: null];
     }
 
     public function defaultRadius()

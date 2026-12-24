@@ -132,7 +132,8 @@
 </template>
 
 <script>
-const hoy = () => new Date().toISOString().substring(0, 10);
+import { fechaLocal } from "../../../helpers/fechaLocal.js";
+const hoy = () => fechaLocal();
 const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 
 export default {

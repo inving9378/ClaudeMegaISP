@@ -194,7 +194,7 @@ class GrupoEntradaTroncalTest extends TestCase
             $this->assertStringContainsString(" same = n,Goto(grupo-{$primero},s,1)\n", $contextos[$nombre][0], "[{$nombre}] pasa al primer grupo activo");
         }
         $this->assertStringNotContainsString('grupo-999999', $plan);
-        $this->assertStringContainsString("\${QUEUE_MEMBER(cola_{$cola->id},ready)} < 1]?nadie)", $plan, 'el conmutador revisa la cola');
+        $this->assertStringContainsString("?Set(COB_COLA=cola_{$cola->id}))", $plan, 'el conmutador revisa la cola');
         $this->assertStringNotContainsString("cola_{$normal->id},", $plan);
     }
 }

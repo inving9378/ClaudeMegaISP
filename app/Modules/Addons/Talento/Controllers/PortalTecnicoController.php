@@ -16,6 +16,7 @@ use App\Modules\Addons\Talento\Services\AttendanceService;
 use App\Modules\Addons\Talento\Services\CompensacionService;
 use App\Modules\Addons\Talento\Services\LiquidationService;
 use App\Modules\Addons\Talento\Services\OrdenTrabajoUnifiedService;
+use App\Modules\Addons\Talento\Services\OrigenDeMarcaService;
 use App\Modules\Addons\Talento\Services\SignatureService;
 use App\Modules\Addons\Talento\Services\TemplateRenderService;
 use App\Modules\Addons\Talento\Support\Actor;
@@ -153,7 +154,8 @@ JS;
             (float) $data['lng'],
             isset($data['accuracy']) ? (float) $data['accuracy'] : null,
             $data['wo_id'] ?? null,
-            $data['location_source'] ?? 'gps'
+            $data['location_source'] ?? 'gps',
+            app(OrigenDeMarcaService::class)->de($request)
         );
 
         $att = $res['attendance'] ?? null;

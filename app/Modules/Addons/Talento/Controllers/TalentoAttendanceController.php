@@ -9,6 +9,7 @@ use App\Modules\Addons\Talento\Models\TalentoAusencia;
 use App\Modules\Addons\Talento\Models\TalentoColaborador;
 use App\Modules\Addons\Talento\Models\TalentoShiftExtension;
 use App\Modules\Addons\Talento\Services\AttendanceService;
+use App\Modules\Addons\Talento\Services\OrigenDeMarcaService;
 use App\Modules\Addons\Talento\Support\Actor;
 use Illuminate\Http\Request;
 
@@ -23,10 +24,9 @@ class TalentoAttendanceController extends Controller
     }
 
     /**
-     * Qué asistencia y ubicación puede ver quien pregunta. null = todo (sin filtro).
+     * Qué asistencia puede ver quien pregunta. null = todo (sin filtro).
      *
-     * Ve todo solo el staff que gestiona personal: talento.employees.view,
-     * talento.attendance.manage o super admin de Talento. talento.attendance.view NO basta:
+     * Ve todo solo quien gestiona asistencias (Actor::gestionaAsistencias). talento.attendance.view NO basta:
      * el rol TECNICO lo tiene para abrir SU propio historial, y con él veía la entrada y la
      * ubicación de todos (2026-10-20: "el técnico debe ver únicamente lo de su usuario";
      * mismo motivo ya anotado en TalentoMobileEquipoController::asistencia()). El resto ve lo
@@ -34,15 +34,20 @@ class TalentoAttendanceController extends Controller
      */
     private function colaboradoresVisibles(): ?\Illuminate\Support\Collection
     {
-        $user = auth()->user();
-        if ($user->can('talento.employees.view') || $user->can('talento.attendance.manage')
-            || Actor::for($user)->esSuperAdminTalento()) {
+        $actor = Actor::for(auth()->user());
+        if ($actor->gestionaAsistencias()) {
             return null;
         }
-        $col = Actor::for(auth()->user())->talento();
+        $col = $actor->talento();
         abort_unless($col, 403);
 
         return $col->subordinados()->pluck('id')->push($col->id);
+    }
+
+    /** El mapa en vivo sí lo ve completo quien ve la lista de personal: Mostrador lo usa para ubicar a los técnicos. */
+    private function colaboradoresEnMapa(): ?\Illuminate\Support\Collection
+    {
+        return auth()->user()->can('talento.employees.view') ? null : $this->colaboradoresVisibles();
     }
 
     public function data(Request $request)
@@ -52,12 +57,23 @@ class TalentoAttendanceController extends Controller
         $q = TalentoAttendance::with(['colaborador.user', 'site'])
             ->when($visibles, fn($q, $ids) => $q->whereIn('colaborador_id', $ids))
             ->when($request->colaborador_id, fn($q, $v) => $q->where('colaborador_id', $v))
+            ->when($request->search, function ($q, $v) {
+                // Cada palabra debe estar en el nombre, los apellidos o el usuario.
+                foreach (array_filter(explode(' ', trim((string) $v))) as $palabra) {
+                    $como = '%' . addcslashes($palabra, '%_\\') . '%';
+                    $q->whereHas('colaborador.user', fn ($u) => $u->where(fn ($w) => $w->where('name', 'like', $como)
+                        ->orWhere('father_last_name', 'like', $como)->orWhere('mother_last_name', 'like', $como)->orWhere('login_user', 'like', $como)));
+                }
+            })
             ->when($request->status,         fn($q, $v) => $q->where('status', $v))
             ->when($request->flagged,        fn($q) => $q->where('check_in_flagged', true))
             ->when($request->from,           fn($q, $v) => $q->where('check_in_at', '>=', $v))
             ->when($request->to,             fn($q, $v) => $q->where('check_in_at', '<=', $v . ' 23:59:59'))
             ->orderBy('check_in_at', 'desc')
             ->paginate($request->per_page ?? 30);
+        $origen = app(OrigenDeMarcaService::class);
+        $sitios = $origen->sitios();
+        $q->getCollection()->each(fn ($a) => $a->setAttribute('desde_donde', $origen->describir($a, $sitios)));
 
         return response()->json($q);
     }
@@ -72,6 +88,8 @@ class TalentoAttendanceController extends Controller
         // Last known ping
         $lastPing = $att->pings()->latest('recorded_at')->first();
         $att->last_ping = $lastPing;
+        $origen = app(OrigenDeMarcaService::class);
+        $att->setAttribute('desde_donde', $origen->describir($att, $origen->sitios()));
 
         return response()->json($att);
     }
@@ -99,7 +117,9 @@ class TalentoAttendanceController extends Controller
             (float)$data['latitude'],
             (float)$data['longitude'],
             isset($data['accuracy_m']) ? (float)$data['accuracy_m'] : null,
-            $data['work_order_id'] ?? null
+            $data['work_order_id'] ?? null,
+            'gps',
+            app(OrigenDeMarcaService::class)->de($request)
         );
 
         $code = $result['status'] === 'already_open' ? 200 : 201;
@@ -144,6 +164,12 @@ class TalentoAttendanceController extends Controller
             'battery'        => 'nullable|integer|between:0,100',
             'recorded_at'    => 'nullable|date',
         ]);
+
+        // Cada quien manda su ubicación; la de otra persona, solo quien gestiona asistencias.
+        abort_unless(
+            Actor::for(auth()->user())->talento()?->id === (int) $data['colaborador_id'] || auth()->user()->can('talento.attendance.manage'),
+            403, 'Solo puedes enviar tu propia ubicación.'
+        );
 
         $ping = $this->service->storePing(
             $data['colaborador_id'],
@@ -218,7 +244,7 @@ class TalentoAttendanceController extends Controller
         $this->authorize('talento.location.view');
 
         TalentoColaborador::findOrFail($colaboradorId);
-        $visibles = $this->colaboradoresVisibles();
+        $visibles = $this->colaboradoresEnMapa();
         abort_if($visibles && ! $visibles->contains((int) $colaboradorId), 403);
 
         $attendance = TalentoAttendance::where('colaborador_id', $colaboradorId)
@@ -273,7 +299,7 @@ class TalentoAttendanceController extends Controller
     public function liveAll()
     {
         $this->authorize('talento.location.view');
-        $visibles = $this->colaboradoresVisibles();
+        $visibles = $this->colaboradoresEnMapa();
 
         $openAttendances = TalentoAttendance::with('colaborador.user')
             ->whereIn('status', ['open', 'flagged'])
@@ -300,7 +326,7 @@ class TalentoAttendanceController extends Controller
 
     /**
      * Ausencias de una persona (colaborador_id) o los días no laborables de la empresa (empresa=1).
-     * Mismo alcance que la lista de asistencia: el personal ve todo; los demás, lo suyo y lo de su equipo.
+     * Mismo alcance que la lista de asistencia: quien la gestiona ve todo; los demás, lo suyo y lo de su equipo.
      * Los días de la empresa los ve cualquiera que llegue aquí.
      */
     public function ausencias(Request $request)

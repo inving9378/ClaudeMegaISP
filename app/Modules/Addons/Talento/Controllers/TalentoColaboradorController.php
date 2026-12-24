@@ -140,7 +140,8 @@ class TalentoColaboradorController extends Controller
             // calcularla/cerrarla es una acción de nómina — a propósito SIN
             // $tieneAccesoAmplio, nadie se auto-calcula/auto-cierra su pago.
             'liquidaciones_manage' => auth()->user()->can('talento.liquidation.manage') || $esSuSupervisor,
-            'asistencia'      => auth()->user()->can('talento.attendance.view') || $tieneAccesoAmplio,
+            // Sin $tieneAccesoAmplio (24-dic-2026): la de otra persona solo la ve quien gestiona asistencias.
+            'asistencia'      => $esPropia || $esSuSupervisor || Actor::for(auth()->user())->gestionaAsistencias(),
             // Las 4 "técnicas" también llevan $tieneAccesoAmplio — el filtro
             // real de "solo técnicos" ya lo impone esTecnico() en el
             // frontend (depende del colaborador VISTO, no de quién mira), no

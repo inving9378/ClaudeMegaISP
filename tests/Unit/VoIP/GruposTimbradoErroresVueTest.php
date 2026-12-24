@@ -34,7 +34,7 @@ class GruposTimbradoErroresVueTest extends TestCase
             $this->markTestSkipped('Node no está instalado.');
         }
         $vue = file_get_contents(dirname(__DIR__, 3) . '/' . self::VUE);
-        $al422 = self::bloque($vue, 'if (r.status === 422) {');
+        $al422 = self::bloque($vue, 'if (r?.status === 422) {');
         $otros = self::bloque($vue, 'otrosErrores() {');
         $this->assertNotSame('', $al422, 'el formulario atiende el 422');
 

@@ -250,6 +250,7 @@ Route::middleware(['web', 'auth', 'check_route_permission'])
             Route::delete('/sitios/{id}',     [TalentoWorkSiteController::class, 'destroy']);
             Route::get('/sitios/config/radio',  [TalentoWorkSiteController::class, 'defaultRadius']);
             Route::put('/sitios/config/radio',  [TalentoWorkSiteController::class, 'updateDefaultRadius']);
+            Route::get('/sitios/config/mi-red', [TalentoWorkSiteController::class, 'miRed']);
 
             // ── Asistencia — App endpoints ────────────────────────────────────
             Route::post('/asistencia/check-in',  [TalentoAttendanceController::class, 'checkIn'])->name('talento.asistencia.checkin');

@@ -214,7 +214,11 @@ class ExtensionController extends Controller
         }
         $data['voip_rango_numeracion_id'] = SegmentosTelefono::rangoDe($data['numero'])?->id;
 
-        $ext = Extension::create($data);
+        $ext = Extension::create(self::sinVacios($data));
+        // 24-dic: lo que no llegó en la petición (contexto, codecs, transporte) lo pone la base por
+        // omisión, pero el modelo recién creado no lo trae. Sin releerlo, la central recibía esos campos
+        // vacíos: la extensión se registraba pero quedaba sin plan de marcado y no podía llamar a nadie.
+        $ext->refresh();
 
         try {
             $this->provisioner->provisionarExtension($ext);
@@ -223,6 +227,21 @@ class ExtensionController extends Controller
         }
 
         return response()->json(['id' => $ext->id, 'numero' => $ext->numero, 'endpoint_id' => $ext->endpointId()], 201);
+    }
+
+    /**
+     * Contexto, codecs y transporte vacíos no se guardan: al crear queda el valor por omisión de la base
+     * y al editar el que ya tenía. (Las columnas no admiten nulo: mandarlas vacías daba error 500.)
+     */
+    private static function sinVacios(array $data): array
+    {
+        foreach (['contexto', 'codecs', 'transporte'] as $campo) {
+            if (array_key_exists($campo, $data) && trim((string) $data[$campo]) === '') {
+                unset($data[$campo]);
+            }
+        }
+
+        return $data;
     }
 
     /** Primer número web disponible en el área de la persona (por su rol; si no, oficinas). */
@@ -270,6 +289,7 @@ class ExtensionController extends Controller
         if (empty($data['secret'])) {
             unset($data['secret']);
         }
+        $data = self::sinVacios($data);   // vacío = se queda como estaba
         if ($esWeb) {
             $data = array_merge($data, SegmentosTelefono::DATOS_WEB);
         }

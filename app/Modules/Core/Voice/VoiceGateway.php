@@ -2,6 +2,7 @@
 
 namespace App\Modules\Core\Voice;
 
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -422,7 +423,11 @@ class VoiceGateway
 
     private function upsert(string $table, array $data): void
     {
-        $this->db()->table($table)->updateOrInsert(['id' => $data['id']], $data);
+        try {
+            $this->db()->table($table)->updateOrInsert(['id' => $data['id']], $data);
+        } catch (QueryException $e) {
+            throw FallaBaseAsterisk::de($e);
+        }
     }
 
     /**

@@ -187,6 +187,7 @@
 </template>
 
 <script>
+import { fechaLocal } from "../../../helpers/fechaLocal.js";
 import L from 'leaflet';
 import { darkMode } from "../../../hook/appConfig.js";
 import Permission from "../../../helpers/Permission.js";
@@ -216,7 +217,7 @@ export default {
     },
   },
   data() {
-    const today = new Date().toISOString().substring(0, 10);
+    const today = fechaLocal();
     return {
       routes: [],
       loading: true,

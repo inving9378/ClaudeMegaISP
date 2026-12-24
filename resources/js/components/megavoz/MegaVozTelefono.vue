@@ -40,6 +40,21 @@
                     </button>
                 </div>
                 <template v-else>
+                <!-- Sin permiso de micrófono la llamada no conecta: se dice antes de que suene. -->
+                <div v-if="permisoMicro === 'prompt' || permisoMicro === 'denied'" class="mv-micro">
+                    <template v-if="permisoMicro === 'prompt'">
+                        <p class="mv-otra-txt mv-otra-txt--mal">
+                            Falta permitir el micrófono en este navegador. Mientras falte, al contestar o marcar la llamada se queda esperando ese permiso.
+                            Cuando el navegador pregunte, elige la opción que lo permite siempre (no «solo esta vez»).
+                        </p>
+                        <button class="mv-boton mv-boton--bloque" @click="permitirMicrofono">
+                            <i class="fa fa-microphone"></i> Permitir micrófono
+                        </button>
+                    </template>
+                    <p v-else class="mv-otra-txt mv-otra-txt--mal">
+                        El micrófono está bloqueado para este sitio: las llamadas no van a conectar. Permítelo en el candado que está junto a la dirección de la página y recarga.
+                    </p>
+                </div>
                 <div class="mv-marcar">
                     <input class="mv-input" v-model="destino" placeholder="Número a marcar…"
                            @input="consultarDisponibilidad" @keyup.enter="llamar"
@@ -52,6 +67,14 @@
                 <div v-if="destino" class="mv-disponibilidad" :class="'mv-disponibilidad--' + claseDisponibilidad">
                     <span class="mv-disp-dot"></span>{{ textoDisponibilidad }}
                 </div>
+                <!-- Una página que nadie ha tocado desde que cargó no puede sonar (regla del navegador):
+                     el aviso del sistema sí sale, aunque se esté en otra ventana. -->
+                <div v-if="permisoAvisos === 'default'" class="mv-avisos">
+                    <p class="mv-otra-txt">Para que una llamada te avise aunque estés en otra ventana, activa los avisos.</p>
+                    <button class="mv-boton mv-boton--bloque" @click="activarAvisos">
+                        <i class="fa fa-bell"></i> Activar avisos de llamada
+                    </button>
+                </div>
                 </template>
             </div>
         </transition>
@@ -62,6 +85,8 @@
                 :title="sinHttps ? 'Requiere HTTPS' : (estadoLlamada ? 'Ver la llamada' : etiquetaEstado)">
             <i class="fa fa-phone"></i>
             <span v-if="estadoLlamada || llamadaEnOtra" class="mv-badge"></span>
+            <!-- Sin permiso de micrófono las llamadas no conectan: se ve sin abrir el panel. -->
+            <span v-else-if="faltaMicro" class="mv-badge mv-badge--micro"><i class="fa fa-microphone-slash"></i></span>
         </button>
 
         <!-- Ventana de llamada, estilo teléfono: flota sin tapar la pantalla, se arrastra a
@@ -86,8 +111,9 @@
                             <button class="mv-redondo mv-redondo--chico mv-redondo--colgar" @click="colgar" title="Rechazar">
                                 <i class="fa fa-phone-slash"></i>
                             </button>
-                            <button class="mv-redondo mv-redondo--chico mv-redondo--contestar" @click="contestar" title="Contestar">
-                                <i class="fa fa-phone"></i>
+                            <button class="mv-redondo mv-redondo--chico mv-redondo--contestar" @click="contestar"
+                                    :disabled="contestando" :title="contestando ? 'Contestando…' : 'Contestar'">
+                                <i :class="contestando ? 'fa fa-spinner fa-spin' : 'fa fa-phone'"></i>
                             </button>
                         </template>
                         <template v-else-if="faseVentana !== 'fin'">
@@ -130,6 +156,7 @@
                             <div class="mv-nombre">{{ nombreRemoto }}</div>
                             <div v-if="subRemoto" class="mv-sub">{{ subRemoto }}</div>
                             <div class="mv-estado" :class="{ 'mv-estado--reloj': faseVentana === 'activa' }">{{ textoEstado }}</div>
+                            <div v-if="avisoLlamada" class="mv-aviso-llamada">{{ avisoLlamada }}</div>
                         </div>
 
                         <!-- MegaVoz Fase 4 — ficha del cliente que llama, si se identificó -->
@@ -202,10 +229,11 @@
                                 <span>Rechazar</span>
                             </div>
                             <div class="mv-control">
-                                <button class="mv-redondo mv-redondo--contestar mv-redondo--brinca" @click="contestar" title="Contestar">
-                                    <i class="fa fa-phone"></i>
+                                <button class="mv-redondo mv-redondo--contestar" :class="{ 'mv-redondo--brinca': ! contestando }"
+                                        @click="contestar" :disabled="contestando" :title="contestando ? 'Contestando…' : 'Contestar'">
+                                    <i :class="contestando ? 'fa fa-spinner fa-spin' : 'fa fa-phone'"></i>
                                 </button>
-                                <span>Contestar</span>
+                                <span>{{ contestando ? 'Contestando…' : 'Contestar' }}</span>
                             </div>
                         </div>
                         <div v-else-if="faseVentana === 'saliente'" class="mv-controles">
@@ -255,6 +283,19 @@ import { markRaw, nextTick } from 'vue';
 import { revisarNumero } from './numeroMarcado.js';
 import { avisarRegistro } from '../module/voip/estadoTelefonos.js';
 import { turnoTelefono } from './turnoTelefono.js';
+
+// La conexión con la central se vigila desde aquí (ver vigilarConexion): cada cuánto se pregunta «¿sigues
+// ahí?», cuánto se espera la respuesta y cada cuánto se renueva el registro (la central lo da por 10 min; en
+// una pestaña de fondo el navegador atrasa los relojes hasta un minuto, así que se renueva con mucho margen).
+const LATIDO_MS = 30000;
+const LATIDO_ESPERA_MS = 10000;
+const RENOVAR_REGISTRO_MS = 240000;
+// Segundos entre reintentos de registro cuando la central lo rechaza o no contesta; después, cada minuto.
+const ESPERAS_REINTENTO = [2, 5, 10, 20, 30];
+// Segundos que deben pasar desde la última vez que el latido armó el teléfono de nuevo para volver a hacerlo
+// (la primera vez, de inmediato). Una central que contesta pero tarda no está muerta: armar el teléfono cada
+// 40 s le sumaba conexiones y registros justo cuando más cargada está. Un latido con respuesta lo reinicia.
+const ESPERAS_LATIDO = [0, 60, 120, 300];
 
 export default {
     name: 'MegaVozTelefono',
@@ -315,6 +356,42 @@ export default {
             _ringInterval: null,
             // Blindaje contra doble clic en "Contestar" — ver contestar().
             _contestando: false,
+            // El mensaje final de una llamada («Llamada cancelada», 2 s) — ver terminarConMensaje().
+            _finTimer: null,
+            // La pantalla dice lo que de verdad pasa (24-dic). Antes, tras el clic en «Contestar» seguía en
+            // «Llamada entrante…» sin timbre hasta que el navegador entregaba el micrófono (segundos, o lo
+            // que tardara la persona en ver el aviso de permiso), y al marcar sonaba el tono de «timbrando»
+            // desde el clic aunque la llamada todavía no hubiera salido de aquí.
+            contestando: false,           // clic en «Contestar» hecho; a la central aún no se le responde
+            pasoSaliente: null,           // 'preparando' (no ha salido) | 'enviada' | 'timbrando' (allá ya suena)
+            avisoLlamada: '',             // por qué tarda, si tarda
+            permisoMicro: 'desconocido',  // granted | prompt | denied | desconocido (el navegador no lo dice)
+            _intento: 0,                  // cada contestar/marcar lleva su número: si cambió, ese intento ya no cuenta
+            _avisoTimer: null,
+            _micro: null,                 // el micrófono abierto para la llamada en curso
+            // El servidor de audio (TURN) no contestó la última vez desde esta red: la siguiente no lo espera 3 s.
+            _turnMudo: false,
+            // Avisos de una llamada entrante fuera de la página — ver avisarFueraDeLaPagina().
+            permisoAvisos: 'sin_soporte',  // default | granted | denied | sin_soporte
+            _tituloTimer: null,
+            _tituloLlamada: '',
+            _tituloAntes: '',
+            _avisoFueraTimer: null,
+            _notificacion: null,
+            // Vigilancia de la conexión con la central — ver vigilarConexion().
+            _latidoId: null,
+            _alVolver: null,
+            // La pregunta «¿sigues ahí?» que espera respuesta: su reloj y su número. Van como números a
+            // propósito: un objeto guardado aquí se lee envuelto por Vue y ya no es «el mismo» al compararlo
+            // (así falló la primera versión: la respuesta que no llegaba nunca se daba por perdida).
+            _latidoTimer: null,
+            _latidoTurno: 0,
+            _latidoRearmados: 0,          // veces seguidas que el latido armó el teléfono de nuevo
+            _ultimoRearmado: 0,
+            _ultimoRegistro: 0,           // cuándo se registró o renovó por última vez
+            _fallosRegistro: 0,           // registros fallidos seguidos
+            _reintentoTimer: null,
+            _reconectando: false,
             // Al colgar una llamada contestada con un número externo, quien
             // atiende clientes (MiTelefonoController::atiendeClientes) va a Tickets.
             ticketAlColgar: false,
@@ -341,11 +418,17 @@ export default {
             const mapa = {
                 inactivo:   'Sin conexión',
                 registrando:'Conectando…',
-                registrado: 'En línea — listo para llamar',
+                registrado: { prompt: 'En línea — falta permitir el micrófono', denied: 'En línea — micrófono bloqueado' }[this.permisoMicro]
+                    || 'En línea — listo para llamar',
                 error:      'No se pudo conectar',
                 otra_pestana: 'Abierto en otra pestaña',
             };
             return mapa[this.estado] || this.estado;
+        },
+        // El teléfono está en línea pero el navegador no ha dado (o tiene bloqueado) el micrófono.
+        faltaMicro() {
+            return ! this.sinHttps && ! this.enOtraPestana && this.estado === 'registrado'
+                && (this.permisoMicro === 'prompt' || this.permisoMicro === 'denied');
         },
         // Lo escrito en «Número a marcar», ya limpio: sin espacios ni guiones y con +52/044 de
         // México reducidos a 10 dígitos. Ver numeroMarcado.js.
@@ -371,7 +454,9 @@ export default {
             return this.minimizada && this.faseVentana !== 'post';
         },
         sonando() {
-            return ! this.finalizando && (this.estadoLlamada === 'entrante' || this.estadoLlamada === 'saliente');
+            if (this.finalizando) return false;
+            if (this.estadoLlamada === 'entrante') return ! this.contestando;
+            return this.estadoLlamada === 'saliente' && this.pasoSaliente === 'timbrando';
         },
         esMovil() {
             return this.anchoPantalla < 576;
@@ -403,8 +488,9 @@ export default {
         },
         textoEstado() {
             switch (this.faseVentana) {
-                case 'entrante': return 'Llamada entrante…';
-                case 'saliente': return 'Llamando…';
+                case 'entrante': return this.contestando ? 'Contestando…' : 'Llamada entrante…';
+                // «Timbrando…» solo cuando la central avisa que allá está sonando.
+                case 'saliente': return { preparando: 'Conectando…', timbrando: 'Timbrando…' }[this.pasoSaliente] || 'Llamando…';
                 case 'activa':   return this.duracionTexto;
                 case 'fin':      return this.mensajeFinal;
                 case 'post':     return 'Llamada terminada' + (this.postLlamada?.duracion ? ` · ${this.postLlamada.duracion}` : '');
@@ -496,6 +582,11 @@ export default {
             window.addEventListener('resize', this.alRedimensionar);
             window.addEventListener('pagehide', this.alOcultarPagina);
             window.addEventListener('pageshow', this.alMostrarPagina);
+            // El timbre que el navegador no dejó sonar arranca con el primer clic o tecla en la página.
+            document.addEventListener('pointerdown', this.despertarTimbre, true);
+            document.addEventListener('keydown', this.despertarTimbre, true);
+            if (typeof Notification !== 'undefined') this.permisoAvisos = Notification.permission;
+            this.revisarMicrofono();
             this.tomarTurno(body);
         } catch (e) {
             // Sin teléfono asignado o error de red — el widget simplemente no aparece.
@@ -508,8 +599,14 @@ export default {
         window.removeEventListener('resize', this.alRedimensionar);
         window.removeEventListener('pagehide', this.alOcultarPagina);
         window.removeEventListener('pageshow', this.alMostrarPagina);
+        document.removeEventListener('pointerdown', this.despertarTimbre, true);
+        document.removeEventListener('keydown', this.despertarTimbre, true);
         this.soltarArrastre();
         clearInterval(this._timerId);
+        clearTimeout(this._finTimer);
+        clearTimeout(this._avisoTimer);
+        this.soltarMicrofono();
+        this.dejarDeVigilar();
         clearTimeout(this._dispDebounce);
         clearInterval(this._postIntervalo);
         this.detenerTonoLlamando();
@@ -523,7 +620,7 @@ export default {
             this.estado = 'otra_pestana';
             this._turno = turnoTelefono({
                 numero: cred.numero,
-                alTomar: () => { this.enOtraPestana = false; this.llamadaEnOtra = null; this.registroEnOtra = null; this.iniciarUA(cred); },
+                alTomar: () => { this.enOtraPestana = false; this.llamadaEnOtra = null; this.registroEnOtra = null; this._fallosRegistro = 0; this.iniciarUA(this._cred); },
                 alPerder: () => this.soltarUA(),
                 alCambiarOtra: (otra) => {
                     this.llamadaEnOtra = otra?.fase ? { fase: otra.fase, remoto: otra.remoto } : null;
@@ -536,6 +633,7 @@ export default {
         soltarUA() {
             const ua = this.ua;
             this.ua = null;
+            this.dejarDeVigilar();
             if (this.sesion || this.estadoLlamada) this.limpiarSesion();
             if (ua) {
                 try { ua.stop(); } catch (e) { /* ya detenido */ }
@@ -617,17 +715,9 @@ export default {
                 display_name: cred.nombre,
                 register: true,
                 session_timers: false,
-                // Sin esto, JsSIP nunca manda tráfico de mantenimiento sobre
-                // el websocket — encontrado en vivo 24-sep-2026 (Irving↔Diana
-                // probando llamadas reales): "Web socket closed abruptly" se
-                // repite cada 1-2 minutos en el log de Asterisk durante TODA
-                // la sesión, no solo durante llamadas. Si la desconexión cae
-                // justo mientras una llamada está timbrando/conectando, la
-                // llamada se muere con la conexión — coincide exacto con "se
-                // cae a los 2 tonos". 30s mantiene el socket con actividad
-                // regular, muy por debajo de cualquier timeout de inactividad
-                // razonable (el de nginx para /ws es de 3600s).
-                keepalive_interval: 30,
+                // Aquí iba «keepalive_interval: 30», pero esa opción no existe en JsSIP: no hacía nada. El
+                // websocket lo mantiene vivo la central (manda su propio latido y JsSIP lo contesta); que
+                // de este lado se note cuando se cae lo hace vigilarConexion().
             }));
 
             const ua = this.ua;
@@ -636,9 +726,18 @@ export default {
             // avisarRegistro: Extensiones y Grupos de timbrado abiertos en esta pestaña vuelven a consultar
             // quién está conectado en cuanto cambia el registro (18-dic), en vez de esperar su siguiente vuelta.
             // Los de un teléfono que ya se soltó (otra pestaña lo tomó) no cuentan: no pisan «en otra pestaña».
-            this.ua.on('registered', () => { if (this.ua !== ua) return; this.estado = 'registrado'; avisarRegistro(cred.numero, true); });
+            this.ua.on('registered', () => {
+                if (this.ua !== ua) return;
+                this.estado = 'registrado';
+                this._ultimoRegistro = Date.now();
+                this._fallosRegistro = 0;
+                clearTimeout(this._reintentoTimer);
+                this._reintentoTimer = null;   // si no, revisarConexion() creería que hay un reintento pendiente
+                avisarRegistro(cred.numero, true);
+            });
             this.ua.on('unregistered', () => { if (this.ua !== ua) return; this.estado = 'inactivo'; avisarRegistro(cred.numero, false); });
-            this.ua.on('registrationFailed', () => { if (this.ua !== ua) return; this.estado = 'error'; avisarRegistro(cred.numero, false); });
+            // JsSIP no reintenta un registro fallido: sin alFallarRegistro() el teléfono se quedaba fuera hasta recargar.
+            this.ua.on('registrationFailed', () => { if (this.ua !== ua) return; this.estado = 'error'; avisarRegistro(cred.numero, false); this.alFallarRegistro(ua); });
             // Si no se puede conectar con la central (o se cae la conexión), JsSIP no avisa «registrationFailed»: lo
             // dice «disconnected» y vuelve a intentar solo; al reconectar, «registered» lo pone en línea otra vez.
             this.ua.on('disconnected', () => {
@@ -658,43 +757,200 @@ export default {
             // dueño del estado para las dos direcciones, diferenciado por
             // `data.originator`, en vez de que `llamar()` y este handler se
             // pisen entre sí.
-            this.ua.on('newRTCSession', (data) => {
-                // De un teléfono ya soltado no se toma ninguna llamada.
-                if (this.ua !== ua) {
-                    data.session.terminate();
-                    return;
-                }
-                // Ya hay una sesión activa — no se apilan llamadas en este mini-teléfono.
-                if (this.sesion) {
-                    data.session.terminate();
-                    return;
-                }
-                this.sesion = markRaw(data.session);
-                this.remotoId = data.session.remote_identity?.uri?.user
-                    || data.session.remote_identity?.display_name
-                    || '—';
-                this.cerrarPostLlamada();
-                this.estadoLlamada = data.originator === 'local' ? 'saliente' : 'entrante';
-                this.abierto = true;
-                this.minimizada = false;
-                this.engancharSesion();
-                this.cargarFicha(this.remotoId);
-                // Saliente: tono de "está timbrando" (ver iniciarTonoLlamando).
-                // Entrante: hasta hoy NO sonaba NADA — el modal se abría en
-                // silencio total. Si quien recibe la llamada no está viendo
-                // la pantalla en ese instante exacto, nunca se entera — esto
-                // es lo que David describió como "Irving llama y a Diana no
-                // le suena nada, solo se le abre el modal" (24-sep-2026). Un
-                // teléfono real SIEMPRE suena para avisar una llamada
-                // entrante; aquí faltaba esa pieza por completo.
-                if (data.originator === 'local') {
-                    this.iniciarTonoLlamando();
-                } else {
-                    this.iniciarTimbreEntrante();
-                }
-            });
+            this.ua.on('newRTCSession', (data) => this.alLlegarSesion(data, ua));
 
             this.ua.start();
+            this.vigilarConexion();
+        },
+
+        // Que el teléfono no se quede fuera sin que nadie lo note (24-dic). JsSIP solo vuelve a hablar con la
+        // central cuando le toca renovar el registro (entre 5 y 9 minutos) y, si esa renovación falla, no lo
+        // intenta más. Con la red caída «en silencio» (equipo suspendido, cambio de wifi, un corte) el
+        // teléfono seguía diciendo «En línea» y no le sonaba nada. Cada 30 s —y al volver a la pestaña o
+        // regresar la red— se le pregunta a la central si sigue ahí; si no contesta, se arma el teléfono de nuevo.
+        vigilarConexion() {
+            if (this._latidoId) return;
+            this._latidoId = setInterval(() => this.latido(), LATIDO_MS);
+            this._alVolver = () => { if (document.visibilityState === 'visible') this.revisarConexion(); };
+            document.addEventListener('visibilitychange', this._alVolver);
+            window.addEventListener('online', this._alVolver);
+        },
+
+        dejarDeVigilar() {
+            clearInterval(this._latidoId);
+            this._latidoId = null;
+            if (this._alVolver) {
+                document.removeEventListener('visibilitychange', this._alVolver);
+                window.removeEventListener('online', this._alVolver);
+                this._alVolver = null;
+            }
+            clearTimeout(this._reintentoTimer);
+            this._reintentoTimer = null;
+            clearTimeout(this._latidoTimer);
+            this._latidoTimer = null;
+            this._latidoTurno++;          // la respuesta que llegue tarde ya no cuenta
+        },
+
+        // Al volver a la pestaña o regresar la red: no se espera al siguiente latido ni al siguiente reintento.
+        revisarConexion() {
+            if (this.estado === 'registrado') {
+                this.latido();
+            } else if (this._reintentoTimer && this.ua) {
+                this.reintentarRegistro(this.ua);
+            }
+        },
+
+        latido() {
+            const ua = this.ua;
+            // En otra pestaña, a media llamada, o conectando/reintentando (eso ya lo mueve alguien más).
+            if (! ua || this.sesion || this.estadoLlamada || this.estado !== 'registrado' || this._latidoTimer) return;
+            const turno = ++this._latidoTurno;
+            const fin = (contesto) => {
+                if (this._latidoTurno !== turno || ! this._latidoTimer) return;
+                clearTimeout(this._latidoTimer);
+                this._latidoTimer = null;
+                if (this.ua !== ua || this.sesion || this.estadoLlamada) return;
+                if (contesto) {
+                    this._latidoRearmados = 0;
+                    // La conexión sirve: se renueva el registro con tiempo, sin esperar al reloj de JsSIP.
+                    if (Date.now() - this._ultimoRegistro > RENOVAR_REGISTRO_MS) {
+                        this._ultimoRegistro = Date.now();
+                        ua.register();
+                    }
+                    return;
+                }
+                // Si JsSIP ya notó que se cayó la conexión, él mismo la recupera y se registra al volver.
+                if (! ua.isConnected()) return;
+                // Con freno (ESPERAS_LATIDO): si ya se armó de nuevo hace poco y sigue sin contestar a tiempo,
+                // la central está lenta; se espera cada vez más antes de volver a armarlo.
+                const espera = (ESPERAS_LATIDO[this._latidoRearmados] ?? ESPERAS_LATIDO[ESPERAS_LATIDO.length - 1]) * 1000;
+                if (Date.now() - this._ultimoRearmado < espera) return;
+                this._latidoRearmados++;
+                this._ultimoRearmado = Date.now();
+                this.reconectar('la central no contesta');
+            };
+            this._latidoTimer = setTimeout(() => fin(false), LATIDO_ESPERA_MS);
+            try {
+                ua.sendOptions(`sip:${this._cred.numero}@${this._cred.realm}`, null, {
+                    eventHandlers: {
+                        succeeded: () => fin(true),
+                        // Con respuesta —aunque sea un «no»— la conexión sirve; sin respuesta, está muerta.
+                        failed: (e) => fin(!! e?.response),
+                    },
+                });
+            } catch (e) {
+                fin(false);
+            }
+        },
+
+        // El registro falló (la central lo rechazó o no contestó): se reintenta solo, cada vez más espaciado.
+        alFallarRegistro(ua) {
+            clearTimeout(this._reintentoTimer);
+            const espera = ESPERAS_REINTENTO[this._fallosRegistro] ?? 60;
+            this._fallosRegistro++;
+            this._reintentoTimer = setTimeout(() => this.reintentarRegistro(ua), espera * 1000);
+        },
+
+        reintentarRegistro(ua) {
+            clearTimeout(this._reintentoTimer);
+            this._reintentoTimer = null;
+            if (this.ua !== ua) return;
+            // Sin conexión, JsSIP la recupera solo y se registra al volver; si ese registro falla, avisa otra vez.
+            if (! ua.isConnected()) return;
+            // Cada tercer fallo seguido: teléfono nuevo, con conexión y contraseña recién pedidas (pudo cambiar).
+            if (this._fallosRegistro > 0 && this._fallosRegistro % 3 === 0 && ! this.sesion && ! this.estadoLlamada) {
+                this.reconectar('el registro falló varias veces');
+                return;
+            }
+            this.estado = 'registrando';
+            ua.register();
+        },
+
+        // Arma el teléfono de nuevo (conexión nueva con la central) con las credenciales recién pedidas.
+        async reconectar(motivo) {
+            const ua = this.ua;
+            if (! ua || this._reconectando) return;
+            this._reconectando = true;
+            console.warn('MegaVoz: se vuelve a conectar el teléfono —', motivo);
+            try {
+                let cred = this._cred;
+                try {
+                    const r = await fetch('/voip/mi-telefono/credenciales', { headers: { 'Accept': 'application/json' } });
+                    const body = await r.json();
+                    if (r.ok && body.tiene_telefono === false) {
+                        // Le quitaron la extensión: no hay con qué conectarse (al recargar la página desaparece).
+                        if (this.ua === ua) {
+                            this.dejarDeVigilar();
+                            try { ua.stop(); } catch (e) { /* ya detenido */ }
+                            this.estado = 'inactivo';
+                        }
+                        return;
+                    }
+                    if (r.ok && body.tiene_telefono && String(body.numero) === String(cred.numero)) cred = this._cred = body;
+                } catch (e) { /* sin red o sesión vencida: se intenta con las que hay */ }
+                // Mientras tanto el teléfono pasó a otra pestaña…
+                if (this.ua !== ua) return;
+                // …o se empezó una llamada: no se arma ahora. Si estaba sin registro, que el reintento siga
+                // en pie (si no, al colgar se quedaba fuera hasta recargar la página).
+                if (this.sesion || this.estadoLlamada) {
+                    if (this.estado !== 'registrado' && ! this._reintentoTimer) this.alFallarRegistro(ua);
+                    return;
+                }
+                this.iniciarUA(cred);
+            } finally {
+                this._reconectando = false;
+            }
+        },
+
+        // Cada llamada nueva, entrante o saliente (JsSIP avisa igual de las dos; ver el comentario en iniciarUA).
+        alLlegarSesion(data, ua) {
+            // De un teléfono ya soltado no se toma ninguna llamada.
+            if (this.ua !== ua) {
+                data.session.terminate();
+                return;
+            }
+            const propia = data.originator === 'local';
+            // Ya hay una llamada viva (timbrando, hablando o saliendo) — no se apilan llamadas en este mini-teléfono.
+            if (this.sesion || (! propia && this.estadoLlamada && ! this.finalizando)) {
+                data.session.terminate();
+                return;
+            }
+            // De la anterior solo quedaba el mensaje final en pantalla («Llamada cancelada», 2 s): se quita ya.
+            // Antes esos 2 s contaban como llamada viva y la que llegara en ese rato se rechazaba sola (480):
+            // un grupo que vuelve a timbrar lo hace en el mismo segundo, así que el teléfono web sonaba una
+            // vuelta sí y otra no (24-dic).
+            if (this.finalizando) this.limpiarSesion();
+            this.sesion = markRaw(data.session);
+            // La que sale de aquí ya tiene la ventana puesta desde el clic (llamar()): solo falta su sesión.
+            if (propia && this.estadoLlamada === 'saliente') {
+                this.engancharSesion();
+                return;
+            }
+            this.remotoId = data.session.remote_identity?.uri?.user
+                || data.session.remote_identity?.display_name
+                || '—';
+            this.cerrarPostLlamada();
+            this.estadoLlamada = propia ? 'saliente' : 'entrante';
+            this.pasoSaliente = propia ? 'preparando' : null;
+            this.abierto = true;
+            this.minimizada = false;
+            // Si llegó pegada a otra entrante, la fase no «cambia» (entrante → entrante) y el aviso de arriba
+            // (watch) no sale: las demás pestañas se quedaban con el número de la anterior.
+            this._turno?.avisarLlamada(this.estadoLlamada, this.remotoId);
+            this.engancharSesion();
+            this.cargarFicha(this.remotoId);
+            // Entrante: timbre de aviso (antes del 24-sep-2026 el modal se abría en silencio y quien no
+            // estuviera viendo la pantalla no se enteraba). La saliente ya no suena desde aquí: su tono de
+            // «está timbrando» arranca cuando la central avisa que allá suena (engancharSesion, 'progress').
+            if (! propia) {
+                this.iniciarTimbreEntrante();
+                this.avisarFueraDeLaPagina();
+                // Se avisa mientras suena, no cuando ya se está hablando sola la persona.
+                this.avisoLlamada = {
+                    prompt: 'Al contestar, el navegador va a pedir permiso para el micrófono: acéptalo.',
+                    denied: 'El micrófono está bloqueado en este navegador: aquí no se va a poder contestar.',
+                }[this.permisoMicro] || '';
+            }
         },
 
         engancharSesion() {
@@ -704,11 +960,17 @@ export default {
             // en accepted/confirmed se perdía el audio si el track llegaba
             // después de ese instante (el bug real: la llamada conectaba, pero
             // nunca sonaba).
-            if (this.sesion.connection) {
-                this.sesion.connection.addEventListener('track', this.onRemoteTrack);
+            // Lo que avise esta sesión solo cuenta mientras sea la llamada en curso: al terminar se suelta en
+            // el acto (terminarConMensaje) y puede llegar otra enseguida; un aviso tardío de la anterior no
+            // debe tocar la nueva.
+            const sesion = this.sesion;
+            const esLaActual = () => this.sesion === sesion;
+            const alLlegarAudio = (event) => { if (esLaActual()) this.onRemoteTrack(event); };
+            if (sesion.connection) {
+                sesion.connection.addEventListener('track', alLlegarAudio);
             } else {
-                this.sesion.on('peerconnection', (data) => {
-                    data.peerconnection.addEventListener('track', this.onRemoteTrack);
+                sesion.on('peerconnection', (data) => {
+                    data.peerconnection.addEventListener('track', alLlegarAudio);
                 });
             }
 
@@ -727,14 +989,17 @@ export default {
             // fuera de la LAN), y como respaldo, se apura de todos modos a
             // los 3s con lo que haya — mejor una llamada con lo que se tenga
             // que una que nunca llega a mandarse.
+            // Si la última vez el servidor de audio (TURN) no dio ninguna ruta en esos 3 s —no se alcanza
+            // desde esta red—, la siguiente llamada no vuelve a esperarlo entero: eran 3 s muertos en cada
+            // «Contestar» (24-dic). En cuanto vuelve a dar una ruta, se le vuelve a esperar.
             let iceResuelto = false;
             let iceTimer = null;
-            this.sesion.on('icecandidate', (event) => {
+            const esUtil = (cand) => !! (cand && cand.candidate && /\btyp (srflx|relay)\b/.test(cand.candidate));
+            sesion.on('icecandidate', (event) => {
                 if (iceResuelto) return;
-                const cand = event.candidate;
-                const util = cand && cand.candidate && /\btyp (srflx|relay)\b/.test(cand.candidate);
-                if (util) {
+                if (esUtil(event.candidate)) {
                     iceResuelto = true;
+                    this._turnMudo = false;
                     if (iceTimer) clearTimeout(iceTimer);
                     event.ready();
                     return;
@@ -743,9 +1008,34 @@ export default {
                     iceTimer = setTimeout(() => {
                         if (iceResuelto) return;
                         iceResuelto = true;
+                        // Una llamada que ya terminó no dice nada del servidor de audio (se colgó antes).
+                        if (! sesion.isEnded()) this._turnMudo = true;
+                        // Tras ready() JsSIP deja de avisar de las rutas: se sigue escuchando directo. Si la
+                        // ruta útil llega tarde, el servidor sí contesta (solo que lento) y la siguiente
+                        // llamada lo vuelve a esperar entero; si no, se quedaba en 700 ms hasta recargar.
+                        const pc = sesion.connection;
+                        if (pc && pc.addEventListener) {
+                            const tarde = (e) => {
+                                if (! esUtil(e.candidate)) return;
+                                this._turnMudo = false;
+                                pc.removeEventListener('icecandidate', tarde);
+                            };
+                            pc.addEventListener('icecandidate', tarde);
+                        }
                         event.ready();
-                    }, 3000);
+                    }, this._turnMudo ? 700 : 3000);
                 }
+            });
+
+            // Saliente: cuándo sale de aquí y cuándo suena allá.
+            sesion.on('sending', () => {
+                if (esLaActual() && this.estadoLlamada === 'saliente' && this.pasoSaliente === 'preparando') this.pasoSaliente = 'enviada';
+            });
+            sesion.on('progress', (data) => {
+                if (! esLaActual() || this.estadoLlamada !== 'saliente' || data?.originator !== 'remote') return;
+                if (this.pasoSaliente === 'timbrando') return;   // la central puede avisarlo más de una vez
+                this.pasoSaliente = 'timbrando';
+                this.iniciarTonoLlamando();
             });
 
             // 'accepted'/'confirmed': el momento exacto en que cada uno dispara
@@ -753,15 +1043,19 @@ export default {
             // y se marca "activa" una sola vez (idempotente) con lo que llegue
             // primero, en vez de apostarle a uno solo de los dos eventos.
             const marcarActiva = () => {
+                if (! esLaActual()) return;
                 this.detenerTonoLlamando();
                 if (this.estadoLlamada === 'activa') return;
+                this.contestando = false;
+                this.pasoSaliente = null;
+                this.avisoLlamada = '';
                 this.estadoLlamada = 'activa';
                 this.inicioLlamada = Date.now();
                 this._timerId = setInterval(this.tick, 1000);
                 this.reintentarFicha();
             };
-            this.sesion.on('accepted', marcarActiva);
-            this.sesion.on('confirmed', marcarActiva);
+            sesion.on('accepted', marcarActiva);
+            sesion.on('confirmed', marcarActiva);
             // Contestar pide el micrófono en ese momento (contestar() ->
             // session.answer({mediaConstraints:{audio:true}})) — si el
             // navegador no tiene permiso (nunca se concedió, se negó, o el
@@ -773,13 +1067,16 @@ export default {
             // por falta de navegador, este es el hueco más probable
             // encontrado revisando el código: el mismo síntoma exacto que
             // produciría un permiso de micrófono denegado/ignorado).
-            this.sesion.on('getusermediafailed', () => this.terminarConMensaje('No se pudo acceder al micrófono — revisa el permiso en el navegador'));
-            this.sesion.on('ended', () => {
+            sesion.on('getusermediafailed', () => {
+                if (esLaActual()) this.terminarConMensaje('No se pudo acceder al micrófono — revisa el permiso en el navegador');
+            });
+            sesion.on('ended', () => {
+                if (! esLaActual()) return;
                 // Se lee ANTES de limpiar la sesión (limpiarSesion borra número y ficha).
                 const post = this.datosPostLlamada();
                 this.terminarConMensaje('Llamada finalizada', post ? () => this.iniciarPostLlamada(post) : null);
             });
-            this.sesion.on('failed', (data) => this.terminarConMensaje(this.mensajeDeFallo(data)));
+            sesion.on('failed', (data) => { if (esLaActual()) this.terminarConMensaje(this.mensajeDeFallo(data)); });
         },
 
         onRemoteTrack(event) {
@@ -802,26 +1099,98 @@ export default {
         },
 
         llamar() {
-            if (! this.ua || ! this.puedeMarcar) return;
+            if (! this.ua || ! this.puedeMarcar || this.estadoLlamada) return;
             const numero = this.marcado.numero;
-            // Todo lo demás (asignar this.sesion, estadoLlamada='saliente',
-            // remotoId, engancharSesion, la ficha) lo hace el handler de
-            // 'newRTCSession' de arriba — dispara síncrono dentro de
-            // ua.call(), así que duplicarlo aquí es justo lo que causaba el
-            // bug del estado pisado.
+            const ua = this.ua;
+            const intento = ++this._intento;
+            // La ventana sale desde el clic y dice la verdad: «Conectando…» mientras la llamada no ha salido
+            // de aquí (micrófono, rutas de red), «Llamando…» cuando ya la tiene la central y «Timbrando…»
+            // (con su tono) solo cuando allá está sonando. Antes el tono sonaba desde el clic, saliera o no.
+            this.cerrarPostLlamada();
+            this.remotoId = numero;
+            this.estadoLlamada = 'saliente';
+            this.pasoSaliente = 'preparando';
+            this.abierto = true;
+            this.minimizada = false;
+            this.cargarFicha(numero);
+            this.abrirMicrofono(intento).then((micro) => {
+                // Colgó antes de que abriera el micrófono, o el teléfono pasó a otra pestaña.
+                if (this._intento !== intento || this.ua !== ua) {
+                    micro.getTracks().forEach((pista) => pista.stop());
+                    return;
+                }
+                this._micro = micro;
+                try {
+                    // La sesión la toma alLlegarSesion (dispara dentro de ua.call(), antes de que regrese).
+                    ua.call(`sip:${numero}@${location.hostname}`, { mediaStream: micro, pcConfig: this.pcConfig });
+                } catch (err) {
+                    console.error('MegaVoz: llamar() falló', err);
+                    this.terminarConMensaje('No se pudo iniciar la llamada');
+                }
+            }, (error) => {
+                if (this._intento !== intento) return;
+                console.error('MegaVoz: sin micrófono al marcar', error);
+                this.terminarConMensaje(this.mensajeMicrofono(error));
+                this.revisarMicrofono();
+            });
+        },
+
+        // ¿El navegador ya tiene permiso para el micrófono? Si falta, se avisa en el panel antes de que suene
+        // una llamada (con «Permitir esta vez» el navegador vuelve a preguntar en cada visita).
+        async revisarMicrofono() {
             try {
-                this.ua.call(`sip:${numero}@${location.hostname}`, {
-                    mediaConstraints: { audio: true, video: false },
-                    pcConfig: this.pcConfig,
-                });
-            } catch (err) {
-                // Antes esto podía fallar en silencio (ej. RTCPeerConnection
-                // rechazando un pcConfig mal formado) — el tono local de
-                // "está timbrando" ni se entera, así que parecía que la
-                // llamada salió cuando en realidad nunca llegó al servidor.
-                console.error('MegaVoz: llamar() falló', err);
-                alert('No se pudo iniciar la llamada: ' + err.message);
+                const permiso = await navigator.permissions.query({ name: 'microphone' });
+                this.permisoMicro = permiso.state;
+                permiso.onchange = () => { this.permisoMicro = permiso.state; };
+            } catch (e) {
+                this.permisoMicro = 'desconocido';
             }
+        },
+
+        // «Permitir micrófono» del panel: el navegador pregunta ahora, no a media llamada.
+        async permitirMicrofono() {
+            try {
+                const micro = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+                micro.getTracks().forEach((pista) => pista.stop());
+            } catch (e) {
+                console.error('MegaVoz: no se pudo abrir el micrófono', e);
+            }
+            await this.revisarMicrofono();
+        },
+
+        // Abre el micrófono para la llamada; si tarda, la pantalla dice por qué.
+        abrirMicrofono(intento) {
+            clearTimeout(this._avisoTimer);
+            this._avisoTimer = setTimeout(() => {
+                if (this._intento !== intento) return;
+                this.avisoLlamada = this.permisoMicro === 'granted'
+                    ? 'El micrófono está tardando en abrir…'
+                    : 'El navegador está pidiendo permiso para el micrófono: acéptalo en el aviso junto a la dirección de la página.';
+            }, 1500);
+            const listo = () => {
+                clearTimeout(this._avisoTimer);
+                if (this._intento === intento) this.avisoLlamada = '';
+            };
+
+            return navigator.mediaDevices.getUserMedia({ audio: true, video: false })
+                .then((micro) => { listo(); return micro; }, (error) => { listo(); throw error; });
+        },
+
+        soltarMicrofono() {
+            if (! this._micro) return;
+            this._micro.getTracks().forEach((pista) => pista.stop());
+            this._micro = null;
+        },
+
+        mensajeMicrofono(error) {
+            const mapa = {
+                NotAllowedError:  'El micrófono está bloqueado en el navegador — permítelo para este sitio',
+                SecurityError:    'El micrófono está bloqueado en el navegador — permítelo para este sitio',
+                NotFoundError:    'No se encontró ningún micrófono en este equipo',
+                NotReadableError: 'El micrófono está ocupado o no responde',
+                AbortError:       'El micrófono está ocupado o no responde',
+            };
+            return mapa[error?.name] || 'No se pudo acceder al micrófono — revisa el permiso en el navegador';
         },
 
         // MegaVoz Fase 4 — solo se busca si el remoto PARECE un número externo
@@ -904,37 +1273,49 @@ export default {
         },
 
         contestar() {
-            if (! this.sesion) return;
-            // Blindaje contra doble clic — encontrado en vivo 25-sep-2026:
-            // "Invalid status: 5" de JsSIP (RTCSession ya estaba en
-            // STATUS_ANSWERED cuando se llamó answer() otra vez) — un
-            // segundo clic mientras la primera llamada a answer() seguía en
-            // curso (pidiendo el micrófono, armando el SDP) reintentaba
-            // sobre una sesión que ya iba a medias. Sin el guard, ese
-            // segundo intento tronaba y colgaba la llamada real.
+            if (! this.sesion || this.estadoLlamada !== 'entrante') return;
+            // Blindaje contra doble clic — encontrado en vivo 25-sep-2026: un segundo clic mientras el primero
+            // seguía en curso reintentaba sobre una sesión que ya iba a medias y colgaba la llamada real.
             if (this._contestando) return;
             this._contestando = true;
-
-            // Corta el timbre de aviso AQUÍ, en el clic mismo — no esperar a
-            // los eventos 'accepted'/'confirmed' de la sesión (que ya lo
-            // hacían vía marcarActiva(), pero con margen para que quede
-            // sonando de más mientras la llamada termina de conectar).
-            // Encontrado en vivo 24-sep-2026: David probando el timbre
-            // entrante nuevo reportó que al contestar se escuchaba algo
-            // "estilo música de espera" — coincide con el propio timbre
-            // (dos ráfagas repetidas cada 3s) quedándose sonando de más.
+            // Desde el clic la pantalla dice «Contestando…» y el timbre calla. A la central todavía no se le
+            // contesta: falta el micrófono y armar el audio. Si eso tarda, se dice por qué (abrirMicrofono);
+            // antes se quedaba en «Llamada entrante…», sin timbre, y quien llamaba seguía oyendo que timbraba.
+            this.contestando = true;
             this.detenerTonoLlamando();
-            try {
-                this.sesion.answer({ mediaConstraints: { audio: true, video: false }, pcConfig: this.pcConfig });
-            } catch (err) {
-                console.error('MegaVoz: contestar() falló', err);
-                alert('No se pudo contestar la llamada: ' + err.message);
-                this._contestando = false;
-            }
+            const sesion = this.sesion;
+            const intento = ++this._intento;
+            this.abrirMicrofono(intento).then((micro) => {
+                // Mientras abría, quien llamaba colgó, se acabó la vuelta o se rechazó aquí.
+                if (this.sesion !== sesion || this._intento !== intento) {
+                    micro.getTracks().forEach((pista) => pista.stop());
+                    return;
+                }
+                this._micro = micro;
+                try {
+                    sesion.answer({ mediaStream: micro, pcConfig: this.pcConfig });
+                } catch (err) {
+                    console.error('MegaVoz: contestar() falló', err);
+                    this.terminarConMensaje('No se pudo contestar la llamada');
+                    try { sesion.terminate(); } catch (e) { /* ya terminada */ }
+                }
+            }, (error) => {
+                if (this.sesion !== sesion || this._intento !== intento) return;
+                console.error('MegaVoz: sin micrófono al contestar', error);
+                this.terminarConMensaje(this.mensajeMicrofono(error));
+                // Que la central sepa que aquí no se pudo y siga con los demás del grupo.
+                try { sesion.terminate(); } catch (e) { /* ya terminada */ }
+                this.revisarMicrofono();
+            });
         },
 
         colgar() {
-            if (this.sesion) this.sesion.terminate();
+            if (this.sesion) {
+                this.sesion.terminate();
+                return;
+            }
+            // Marcando, sin haber salido todavía de aquí (abriendo el micrófono): no hay nada que colgar allá.
+            if (this.estadoLlamada === 'saliente' && ! this.finalizando) this.limpiarSesion();
         },
 
         toggleMute() {
@@ -956,9 +1337,21 @@ export default {
             clearInterval(this._timerId);
             this._timerId = null;
             this.detenerTonoLlamando();
+            // La llamada ya terminó: el teléfono queda libre en este instante. Lo que se queda 2 s es solo el
+            // mensaje en pantalla; si en ese rato llega otra llamada, alLlegarSesion lo quita y la toma.
+            this.sesion = null;
+            this._contestando = false;
+            this.contestando = false;
+            this.pasoSaliente = null;
+            this.avisoLlamada = '';
+            this._intento++;            // lo que siguiera abriendo el micrófono para esta llamada ya no cuenta
+            clearTimeout(this._avisoTimer);
+            this.soltarMicrofono();
             this.mensajeFinal = mensaje;
             this.finalizando = true;
-            setTimeout(() => {
+            clearTimeout(this._finTimer);
+            this._finTimer = setTimeout(() => {
+                this._finTimer = null;
                 this.limpiarSesion();
                 if (despues) despues();
             }, 2000);
@@ -1060,6 +1453,75 @@ export default {
                 this._audioCtx.close().catch(() => {});
                 this._audioCtx = null;
             }
+            this.quitarAvisoFuera();
+        },
+
+        // Una llamada entrante también se avisa fuera de la página (24-dic). El navegador no deja sonar a una
+        // página que nadie ha tocado desde que cargó (recién abierta, recargada o restaurada al abrir el
+        // navegador): el timbre quedaba armado pero mudo y, con la pestaña al fondo, nadie se enteraba.
+        //  · El título de la pestaña parpadea con quién llama.
+        //  · Si la pestaña no se ve o el timbre no pudo sonar, sale el aviso del sistema (si se activaron).
+        avisarFueraDeLaPagina() {
+            this.quitarAvisoFuera();
+            const quien = this.nombreRemoto;
+            this._tituloLlamada = `📞 Llamada de ${quien}`;
+            this._tituloAntes = document.title;
+            const parpadeo = () => {
+                // Si la página cambió de título mientras suena (se navegó), ese es el que se devuelve al final.
+                if (document.title !== this._tituloLlamada) {
+                    this._tituloAntes = document.title;
+                    document.title = this._tituloLlamada;
+                } else {
+                    document.title = this._tituloAntes;
+                }
+            };
+            parpadeo();
+            this._tituloTimer = setInterval(parpadeo, 1000);
+            // Medio segundo para saber si el timbre de verdad arrancó.
+            this._avisoFueraTimer = setTimeout(() => {
+                this._avisoFueraTimer = null;
+                const mudo = ! this._audioCtx || this._audioCtx.state !== 'running';
+                if (! (document.hidden || mudo)) return;
+                if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+                try {
+                    const aviso = new Notification('Llamada entrante', {
+                        body: `Te llama ${this.nombreRemoto}. Toca aquí para ir al teléfono.`,
+                        tag: 'megavoz-llamada',
+                        renotify: true,
+                        requireInteraction: true,
+                    });
+                    aviso.onclick = () => { window.focus(); aviso.close(); };
+                    this._notificacion = aviso;
+                } catch (e) { /* el navegador no lo permite aquí: quedan el título y la ventana */ }
+            }, 500);
+        },
+
+        quitarAvisoFuera() {
+            clearInterval(this._tituloTimer);
+            this._tituloTimer = null;
+            clearTimeout(this._avisoFueraTimer);
+            this._avisoFueraTimer = null;
+            if (this._tituloLlamada && document.title === this._tituloLlamada) document.title = this._tituloAntes;
+            this._tituloLlamada = '';
+            if (this._notificacion) {
+                try { this._notificacion.close(); } catch (e) { /* ya cerrada */ }
+                this._notificacion = null;
+            }
+        },
+
+        // Primer clic o tecla en la página con un timbre que el navegador dejó mudo: ahora sí puede sonar.
+        despertarTimbre() {
+            if (this._audioCtx && this._audioCtx.state === 'suspended') this._audioCtx.resume().catch(() => {});
+        },
+
+        // «Activar avisos de llamada» del panel: el navegador pregunta una sola vez.
+        async activarAvisos() {
+            if (typeof Notification === 'undefined') return;
+            try {
+                this.permisoAvisos = await Notification.requestPermission();
+            } catch (e) {
+                this.permisoAvisos = Notification.permission;
+            }
         },
 
         mensajeDeFallo(data) {
@@ -1073,8 +1535,10 @@ export default {
                 // JsSIP también puede reportar el fallo de micrófono aquí
                 // (aparte del evento dedicado 'getusermediafailed' de
                 // arriba) — mismo mensaje en los dos casos.
-                'USER_DENIED_MEDIA_ACCESS': 'No se pudo acceder al micrófono — revisa el permiso en el navegador',
-                'RTP_TIMEOUT':      'Se perdió la conexión de audio (red inestable)',
+                // Con el texto que de verdad manda JsSIP (Constants.js); con el nombre de la constante nunca
+                // coincidían y salía el mensaje genérico.
+                'User Denied Media Access': 'No se pudo acceder al micrófono — revisa el permiso en el navegador',
+                'RTP Timeout':      'Se perdió la conexión de audio (red inestable)',
             };
             return mapa[data?.cause] || 'No se pudo completar la llamada';
         },
@@ -1256,6 +1720,10 @@ export default {
         limpiarSesion() {
             clearInterval(this._timerId);
             this._timerId = null;
+            // El mensaje final que estuviera esperando ya no limpia nada después (ni abre lo de Tickets de
+            // una llamada anterior encima de la nueva).
+            clearTimeout(this._finTimer);
+            this._finTimer = null;
             this.detenerTonoLlamando();
             this.inicioLlamada = null;
             this.duracionTexto = '00:00';
@@ -1271,6 +1739,12 @@ export default {
             this._pedidoFicha = (this._pedidoFicha || 0) + 1; // la ficha que siga en camino ya no es de esta llamada
             this.finalizando = false;
             this._contestando = false;
+            this.contestando = false;
+            this.pasoSaliente = null;
+            this.avisoLlamada = '';
+            this._intento++;
+            clearTimeout(this._avisoTimer);
+            this.soltarMicrofono();
             this.mensajeFinal = '';
             if (this.$refs.audioRemoto) this.$refs.audioRemoto.srcObject = null;
         },
@@ -1308,6 +1782,10 @@ export default {
     position: absolute; top: -2px; right: -2px; width: 14px; height: 14px;
     border-radius: 50%; background: #ef4444; border: 2px solid #fff;
     animation: mv-pulse 1s infinite;
+}
+.mv-badge--micro {
+    top: -5px; right: -5px; width: 22px; height: 22px; background: #d97706; color: #fff;
+    display: flex; align-items: center; justify-content: center; font-size: 10px; animation: none;
 }
 @keyframes mv-pulse {
     0%, 100% { transform: scale(1); }
@@ -1362,6 +1840,10 @@ export default {
 .mv-otra-txt { margin: 0 0 12px; color: #374151; line-height: 1.45; }
 .mv-otra-txt .fa { color: #16a34a; margin-right: 4px; }
 .mv-otra-txt--mal { color: #b91c1c; }
+.mv-micro { margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid #e5e7eb; }
+.mv-avisos { margin-top: 12px; padding-top: 12px; border-top: 1px solid #e5e7eb; }
+.mv-avisos .mv-otra-txt { margin-bottom: 8px; color: #6b7280; font-size: 12.5px; }
+.mv-micro .mv-otra-txt:last-child { margin-bottom: 0; }
 .mv-boton--bloque { display: block; width: 100%; }
 .mv-boton:disabled { opacity: .45; cursor: not-allowed; transform: none; }
 
@@ -1445,6 +1927,7 @@ export default {
 .mv-sub { font-size: 14px; color: rgba(233,237,239,.7); margin-top: 3px; }
 .mv-estado { margin-top: 10px; font-size: 14px; color: rgba(233,237,239,.8); }
 .mv-estado--reloj { font-variant-numeric: tabular-nums; font-size: 17px; color: #25d366; letter-spacing: .03em; }
+.mv-aviso-llamada { margin-top: 8px; padding: 0 14px; font-size: 12.5px; line-height: 1.4; color: #fcd34d; }
 
 .mv-info {
     margin: 14px 16px 0; padding: 12px 14px; border-radius: 16px;
@@ -1509,6 +1992,7 @@ export default {
 .mv-redondo--colgar:hover { background: #d93025; }
 .mv-redondo--contestar { background: #25d366; box-shadow: 0 8px 20px rgba(37,211,102,.4); }
 .mv-redondo--contestar:hover { background: #1ebe5a; }
+.mv-redondo:disabled { opacity: .75; cursor: default; }
 .mv-redondo--brinca { animation: mv-brinca 1.6s ease-in-out infinite; }
 .mv-redondo--brinca:hover { animation-play-state: paused; }
 @keyframes mv-brinca {

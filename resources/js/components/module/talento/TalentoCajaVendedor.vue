@@ -417,6 +417,7 @@
 </template>
 
 <script>
+import { fechaLocal } from "../../../helpers/fechaLocal.js";
 import axios from "axios";
 import { darkMode } from "../../../hook/appConfig.js";
 import Swal from "sweetalert2";
@@ -461,7 +462,7 @@ export default {
         amount: null,
         payment_method_id: 1,
         invoice_number: "",
-        payment_date: new Date().toISOString().substring(0, 10),
+        payment_date: fechaLocal(),
         comments: "",
       };
     },

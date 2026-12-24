@@ -36,7 +36,7 @@
           <button class="tc-btn tc-btn-ok" :disabled="accion" @click="registrarEntrada">
             <span v-if="accion" class="spinner-border spinner-border-sm me-1"></span><i v-else class="fa fa-map-marker-alt me-1"></i>Registrar entrada
           </button>
-          <div class="tc-muted-txt mt-2">Se usa tu ubicación para revisar que estés en tu lugar de trabajo.</div>
+          <div class="tc-muted-txt mt-2">Se guarda la hora, tu ubicación y el aparato desde el que marcas, para revisar que estés en tu lugar de trabajo.</div>
 
           <!-- Sin ubicación del navegador (2026-10-29): se escribe dónde está y se elige de la lista. -->
           <div v-if="manual.visible" class="mt-3">

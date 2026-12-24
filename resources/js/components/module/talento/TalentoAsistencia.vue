@@ -57,7 +57,7 @@
                 <th>Entrada</th>
                 <th>Salida esp.</th>
                 <th>Salida real</th>
-                <th>Sitio</th>
+                <th>Desde dónde marcó</th>
                 <th class="text-center">Revisión</th>
                 <th class="text-center">Día</th>
                 <th></th>
@@ -73,9 +73,13 @@
                   <span v-else class="tc-status" :class="openStatusVariant(att.status)">{{ openStatusLabel(att.status) }}</span>
                 </td>
                 <td class="small">
-                  {{ att.site?.name ?? '—' }}
-                  <!-- El GPS falló y la persona escribió dónde estaba (2026-10-29). -->
-                  <div v-if="att.check_in_location_source && att.check_in_location_source !== 'gps'" class="tc-muted-txt">Ubicación escrita</div>
+                  <!-- 24-dic-2026: lugar y aparato del inicio del día (OrigenDeMarcaService::describir). -->
+                  <span class="tc-status" :class="lugarBadge(att.desde_donde)">
+                    <i class="fa me-1" :class="lugarIcono(att.desde_donde)"></i>{{ att.desde_donde?.lugar ?? '—' }}
+                  </span>
+                  <div class="tc-muted-txt mt-1">
+                    <i class="fa fa-fw me-1" :class="aparatoIcono(att.desde_donde)"></i>{{ att.desde_donde?.dispositivo ?? 'Aparato sin registrar' }}
+                  </div>
                 </td>
                 <td class="text-center">
                   <span v-if="att.check_in_flagged" class="tc-status is-warn" :title="att.check_in_flag_reason">
@@ -128,21 +132,28 @@
               <div class="col-md-4"><strong>Salida esperada:</strong> {{ detail.att.expected_end_at ? fmt(detail.att.expected_end_at) : '—' }}</div>
               <div class="col-md-4"><strong>Check-out:</strong> {{ detail.att.check_out_at ? fmt(detail.att.check_out_at) : '—' }}</div>
               <div class="col-md-6">
-                <strong>Sitio:</strong> {{ detail.att.site?.name ?? '—' }}
-                <span class="ms-2 tc-status" :class="detail.att.check_in_within_geofence ? 'is-ok' : 'is-slate'">
-                  {{ detail.att.check_in_within_geofence ? 'Dentro de geocerca' : 'Fuera de geocerca' }}
+                <strong>Lugar:</strong>
+                <span class="ms-1 tc-status" :class="lugarBadge(detail.att.desde_donde)">
+                  <i class="fa me-1" :class="lugarIcono(detail.att.desde_donde)"></i>{{ detail.att.desde_donde?.lugar ?? '—' }}
                 </span>
-                <span v-if="detail.att.check_in_location_source && detail.att.check_in_location_source !== 'gps'" class="ms-1 tc-status is-slate">
-                  Ubicación escrita, sin GPS
-                </span>
+                <a v-if="detail.att.check_in_lat" class="ms-2 small text-nowrap text-decoration-underline" target="_blank" rel="noopener noreferrer"
+                   :href="`https://www.google.com/maps?q=${detail.att.check_in_lat},${detail.att.check_in_lng}`">Ver en el mapa</a>
               </div>
-              <div class="col-md-6" v-if="detail.att.check_in_flagged">
+              <div class="col-md-6">
+                <strong>Aparato:</strong>
+                <i class="fa fa-fw mx-1" :class="aparatoIcono(detail.att.desde_donde)"></i>{{ detail.att.desde_donde?.dispositivo ?? 'Sin registrar' }}
+              </div>
+              <div class="col-md-6">
+                <strong>Internet:</strong> {{ detail.att.desde_donde?.red ?? 'Sin registrar' }}
+                <span v-if="detail.att.check_in_ip" class="tc-muted-txt">({{ detail.att.check_in_ip }})</span>
+              </div>
+              <div class="col-12" v-if="detail.att.check_in_flagged">
                 <span class="tc-status is-warn"><i class="fa fa-flag me-1"></i>{{ detail.att.check_in_flag_reason }}</span>
               </div>
             </div>
 
             <!-- Clasificación del día (supervisor) -->
-            <div class="row g-2 align-items-center mb-3">
+            <div v-hasPermission="'talento.attendance.manage'" class="row g-2 align-items-center mb-3">
               <div class="col-md-4">
                 <label class="form-label form-label-sm mb-1">Tipo de día</label>
                 <select v-model="detail.dayType" class="form-select form-select-sm tc-select">
@@ -176,7 +187,7 @@
             </ul>
 
             <!-- Agregar extensión -->
-            <div class="asis-subpanel p-3">
+            <div v-hasPermission="'talento.attendance.manage'" class="asis-subpanel p-3">
               <div class="row g-2 align-items-end">
                 <div class="col-md-2">
                   <label class="form-label form-label-sm mb-1">Minutos</label>
@@ -220,6 +231,7 @@
 import { darkMode } from "../../../hook/appConfig.js";
 import TalentoMarcarAsistencia from "./TalentoMarcarAsistencia.vue";
 import TalentoAusencias from "./TalentoAusencias.vue";
+import { fechaLocal, semanaLocal } from "../../../helpers/fechaLocal.js";
 
 export default {
   name: 'TalentoAsistencia',
@@ -256,17 +268,13 @@ export default {
   methods: {
     setRange(r) {
       this.range = r;
-      const today = new Date();
       if (r === 'all') {
         this.filters.from = ''; this.filters.to = '';
       } else if (r === 'today') {
-        const d = today.toISOString().substring(0, 10);
-        this.filters.from = d; this.filters.to = d;
+        this.filters.from = this.filters.to = fechaLocal();
       } else {
-        const mon = new Date(today); mon.setDate(today.getDate() - today.getDay() + 1);
-        const sun = new Date(mon); sun.setDate(mon.getDate() + 6);
-        this.filters.from = mon.toISOString().substring(0, 10);
-        this.filters.to   = sun.toISOString().substring(0, 10);
+        const { desde, hasta } = semanaLocal();
+        this.filters.from = desde; this.filters.to = hasta;
       }
       this.load();
     },
@@ -334,6 +342,9 @@ export default {
       return [user?.name, user?.father_last_name, user?.mother_last_name]
         .filter(Boolean).join(' ');
     },
+    lugarBadge(o) { return { dentro: 'is-ok', orden: 'is-ok', fuera: 'is-warn', escrita: 'is-warn' }[o?.estado] ?? 'is-slate'; },
+    lugarIcono(o) { return { dentro: 'fa-building', orden: 'fa-tools', escrita: 'fa-pencil-alt' }[o?.estado] ?? 'fa-map-marker-alt'; },
+    aparatoIcono(o) { return { pc: 'fa-desktop', celular: 'fa-mobile-alt', tablet: 'fa-tablet-alt' }[o?.tipo] ?? 'fa-question-circle'; },
     dayBadge(d) { return { worked: 'is-ok', no_work_company: 'is-info', absent: 'is-bad' }[d] ?? 'is-slate'; },
     dayLabel(d) { return { worked: 'Trabajado', no_work_company: 'No laborable', absent: 'Falta' }[d] ?? d; },
     extLabel(c) { return { overtime: 'Tiempo extra', emergency: 'Emergencia', client_request: 'Solicitud cliente', other: 'Otro' }[c] ?? c; },

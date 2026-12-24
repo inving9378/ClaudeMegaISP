@@ -12,6 +12,8 @@ use Illuminate\Support\Facades\DB;
 
 class AttendanceService
 {
+    public function __construct(private OrigenDeMarcaService $origen) {}
+
     /** Default radius when neither site nor order provides one */
     private const DEFAULT_RADIUS_M = 300;
 
@@ -38,6 +40,8 @@ class AttendanceService
      * - If outside radius OR accuracy_m > 100: allows check-in but marks flagged=true.
      * - expected_end_at computed from shift_end (today) or NULL if shift not configured.
      * - $fuenteUbicacion: 'gps', o 'manual_address' si el GPS falló y la persona escribió dónde está.
+     * - $origen: desde qué aparato y red marcó (OrigenDeMarcaService::de()). La red de un sitio cuenta como estar ahí;
+     *   una ubicación escrita a mano queda para revisión.
      */
     public function checkIn(
         int    $colaboradorId,
@@ -45,7 +49,8 @@ class AttendanceService
         float  $lng,
         ?float $accuracyM      = null,
         ?int   $workOrderId    = null,
-        string $fuenteUbicacion = 'gps'
+        string $fuenteUbicacion = 'gps',
+        array  $origen         = []
     ): array {
         $colaborador = TalentoColaborador::findOrFail($colaboradorId);
 
@@ -98,6 +103,11 @@ class AttendanceService
             $flagReason = "Fuera de rango de ubicaciones válidas";
         }
 
+        ['site_id' => $matchedSiteId, 'within' => $withinGeofence, 'flagged' => $flagged, 'reason' => $flagReason] = $this->origen->revisar(
+            ['site_id' => $matchedSiteId, 'within' => $withinGeofence, 'flagged' => $flagged, 'reason' => $flagReason],
+            $lat, $lng, $accuracyM, $fuenteUbicacion !== 'gps', $origen['check_in_network_site_id'] ?? null
+        );
+
         // Compute expected_end_at from shift
         $expectedEnd = null;
         if ($colaborador->shift_end) {
@@ -118,7 +128,7 @@ class AttendanceService
             'expected_end_at'          => $expectedEnd,
             'status'                   => $flagged ? 'flagged' : 'open',
             'day_type'                 => 'worked',
-        ]);
+        ] + $origen);
 
         return [
             'status'     => $flagged ? 'flagged' : 'ok',

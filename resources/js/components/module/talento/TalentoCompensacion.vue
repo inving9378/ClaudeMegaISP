@@ -174,9 +174,10 @@
 </template>
 
 <script>
+import { fechaLocal } from "../../../helpers/fechaLocal.js";
 import { darkMode } from "../../../hook/appConfig.js";
 
-const hoy = () => new Date().toISOString().substring(0, 10);
+const hoy = () => fechaLocal();
 
 export default {
   name: 'TalentoCompensacion',

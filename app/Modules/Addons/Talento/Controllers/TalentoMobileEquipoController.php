@@ -399,8 +399,9 @@ class TalentoMobileEquipoController extends Controller
     {
         // talento.attendance.view lo tiene TECNICO directo (para SU PROPIO historial) —
         // no sirve para distinguir staff, mismo motivo que talento.embajadores.view/
-        // talento.custody.view/talento.devices.view más abajo. Solo talento.employees.view.
-        $col = $this->resolverObjetivo($request, 'talento.employees.view');
+        // talento.custody.view/talento.devices.view más abajo. Tampoco talento.employees.view
+        // (24-dic-2026): lo tiene Mostrador. Mismo criterio que la web (Actor::gestionaAsistencias).
+        $col = $this->resolverObjetivo($request, 'talento.attendance.manage');
         if (! $col) return $this->noPerfil();
 
         $historial = TalentoAttendance::where('colaborador_id', $col->id)

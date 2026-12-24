@@ -485,6 +485,7 @@
 </template>
 
 <script>
+import { fechaLocal } from "../../../helpers/fechaLocal.js";
 import L from 'leaflet';
 import { darkMode } from "../../../hook/appConfig.js";
 import Permission from "../../../helpers/Permission.js";
@@ -527,7 +528,7 @@ export default {
     },
   },
   data() {
-    const today = new Date().toISOString().substring(0, 10);
+    const today = fechaLocal();
     return {
       projects: [],
       loading: true,
@@ -621,7 +622,7 @@ export default {
       this._deviationMarkers = [];
     },
     openCreate() {
-      const today = new Date().toISOString().substring(0,10);
+      const today = fechaLocal();
       this.projectModal = { show:true, id:null, name:'', description:'', status:'planning',
                             start_date:today, end_date:'', bonus_amount:'', bonus_scale:[],
                             saving:false, error:'' };

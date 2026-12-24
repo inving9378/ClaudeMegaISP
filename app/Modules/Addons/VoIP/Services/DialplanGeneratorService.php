@@ -326,6 +326,50 @@ class DialplanGeneratorService
      * no — es el mismo "algo está pasando" para el que llama en los dos
      * casos, no dos contestadores distintos.
      */
+    /**
+     * La puerta de la cola: entra si hay alguien libre; si no, va al respaldo sin encolar (así estaba).
+     *
+     * 24-dic (auditoría de extensiones que no suenan): «libre» no cuenta a quien tiene el teléfono
+     * timbrando. Mientras una primera llamada les timbraba a todos, la segunda encontraba «cero libres»
+     * y se iba al respaldo (colgar, mensaje…) aunque todo el grupo estuviera sentado sin atender a nadie.
+     * Ahora, si nadie está libre pero alguno está timbrando —en segundos queda libre: o contesta uno y
+     * los demás se sueltan, o se acaba el timbre— la llamada entra a la cola y espera su turno, como
+     * mucho el tiempo de timbre del grupo; después sigue al respaldo de siempre. Con todos en llamada
+     * o desconectados no cambia nada: respaldo directo.
+     *
+     * Los miembros se leen de la cola en el momento (QUEUE_MEMBER_LIST), no al generar el plan: agregar o
+     * quitar a alguien no obliga a regenerarlo. Sin la función DEVICE_STATE el estado sale vacío y se
+     * comporta como antes.
+     *
+     * @return string[]
+     */
+    public static function lineasPuertaCola(string $nombreCola, int $ringTime): array
+    {
+        return [
+            ...self::lineasHayQuienAtienda($nombreCola, 'con_agente', 'sin_agente'),
+            " same = n(con_agente),Queue({$nombreCola},t,,,{$ringTime})",
+        ];
+    }
+
+    /**
+     * ¿Hay en la cola alguien libre, o timbrando (a punto de quedar libre)? Salta a `$si` o a `$no`.
+     * La usan la puerta del grupo y el conmutador de Campañas: la misma regla en los dos lados.
+     * `$cola` puede ser un nombre fijo (cola_7) o una variable del canal (${COB_COLA}).
+     *
+     * @return string[]
+     */
+    private static function lineasHayQuienAtienda(string $cola, string $si, string $no): array
+    {
+        return [
+            " same = n,GotoIf(\$[\${QUEUE_MEMBER({$cola},ready)} > 0]?{$si})",
+            " same = n,Set(COLA_MIEMBROS=\${QUEUE_MEMBER_LIST({$cola})})",
+            " same = n(otro_miembro),GotoIf(\$[\"\${COLA_MIEMBROS}\" = \"\"]?{$no})",
+            " same = n,Set(COLA_MIEMBRO=\${CUT(COLA_MIEMBROS,\\,,1)})",
+            " same = n,Set(COLA_MIEMBROS=\${CUT(COLA_MIEMBROS,\\,,2-)})",
+            " same = n,GotoIf(\$[\"\${DEVICE_STATE(\${COLA_MIEMBRO})}\" = \"RINGING\"]?{$si}:otro_miembro)",
+        ];
+    }
+
     private function buildColaExten(GrupoTimbrado $grupo, int $ringTime): array
     {
         $nombreCola = $grupo->nombreCola();
@@ -361,8 +405,7 @@ class DialplanGeneratorService
                 " same = n,AudioSocket(\${BOT_UUID},{$botHostPuerto})  ; el daemon decide en vivo si atiende (piloto/horario)",
                 " same = n(sigue_bot),NoOp(Fase 6 — fin del intento de bot)",
             ] : []),
-            " same = n,GotoIf(\$[\${QUEUE_MEMBER({$nombreCola},ready)} > 0]?con_agente:sin_agente)",
-            " same = n(con_agente),Queue({$nombreCola},t,,,{$ringTime})",
+            ...self::lineasPuertaCola($nombreCola, $ringTime),
             " same = n,Goto(s,fallback)",
             " same = n(sin_agente),NoOp(Sin agentes libres en {$nombreCola} — no se intenta encolar)",
             ...$this->lineasRespaldo($grupo, false, 'fallback'),
@@ -477,7 +520,7 @@ class DialplanGeneratorService
      * Marca del plan de Campañas con conmutador. Si el archivo generado no la tiene (una central que no
      * se ha vuelto a generar desde que se publicó), planCampanasAlDia() lo vuelve a generar.
      */
-    public const MARCA_CONMUTADOR = 'plan-campanas: conmutador v3';
+    public const MARCA_CONMUTADOR = 'plan-campanas: conmutador v4';
 
     /**
      * La llamada de campaña (6-dic, pedido de Irving: conmutador por campaña). Lee el mensaje y, si la
@@ -500,15 +543,28 @@ class DialplanGeneratorService
      * colgaba tras un pitido sin decirle nada. Una línea por cola activa: el plan sabe cuáles son al
      * generarse (cambiar «Es cola» vuelve a generar el plan). Los grupos que no son cola, igual que antes.
      *
+     * 24-dic (auditoría de extensiones que no suenan): «nadie libre» contaba como ocupados a quienes solo
+     * tenían el teléfono timbrando con otra llamada, y el cliente oía «nadie puede atenderle» con todo el
+     * grupo sentado. Ahora, si alguno está timbrando, la llamada pasa al grupo y espera su turno en la cola
+     * (lineasHayQuienAtienda, la misma regla de la puerta del grupo). Con todos en llamada o desconectados
+     * sigue yendo a «nadie», como se decidió el 12-dic.
+     *
      * @param array<int, string> $colas id del grupo => nombre de su cola
      * @return string[]
      */
     private function planConmutador(array $colas = []): array
     {
         $sinMenu = '$["${COB_MENU}" = ""]';
+        // Qué cola es la del grupo que marcó (una línea por cola activa) y, si es cola, la misma revisión
+        // que hace el grupo. COB_COLA se limpia cada vez: en la misma llamada puede marcar otra tecla.
         $colaSinNadie = [];
-        foreach ($colas as $id => $cola) {
-            $colaSinNadie[] = ' same = n,GotoIf($["${COB_DESTINO}" = "' . (int) $id . '" & ${QUEUE_MEMBER(' . $cola . ',ready)} < 1]?nadie)';
+        if ($colas !== []) {
+            $colaSinNadie[] = ' same = n,Set(COB_COLA=)';
+            foreach ($colas as $id => $cola) {
+                $colaSinNadie[] = ' same = n,ExecIf($["${COB_DESTINO}" = "' . (int) $id . '"]?Set(COB_COLA=' . $cola . '))';
+            }
+            $colaSinNadie[] = ' same = n,GotoIf($["${COB_COLA}" = ""]?pasa)';
+            array_push($colaSinNadie, ...self::lineasHayQuienAtienda('${COB_COLA}', 'pasa', 'nadie'));
         }
 
         return [
@@ -538,7 +594,7 @@ class DialplanGeneratorService
             ' same = n,Goto(t,1)',
             ' same = n(grupo),GotoIf($[${DIALPLAN_EXISTS(grupo-${COB_DESTINO},s,1)} = 0]?nadie)',
             ...$colaSinNadie,
-            ' same = n,Set(CALLERID(num)=${IF($["${COBRANZA_TELEFONO}" != ""]?${COBRANZA_TELEFONO}:${CALLERID(num)})})',
+            ' same = n(pasa),Set(CALLERID(num)=${IF($["${COBRANZA_TELEFONO}" != ""]?${COBRANZA_TELEFONO}:${CALLERID(num)})})',
             ' same = n,Set(CALLERID(name)=${COBRANZA_NOMBRE})',
             ' same = n,Goto(grupo-${COB_DESTINO},s,1)',
             ' same = n(extension),Set(CALLERID(num)=${IF($["${COBRANZA_TELEFONO}" != ""]?${COBRANZA_TELEFONO}:${CALLERID(num)})})',

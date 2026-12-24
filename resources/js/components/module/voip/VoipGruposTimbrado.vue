@@ -230,31 +230,20 @@
             </div>
         </div>
 
-        <!-- Toast. pointer-events:none en el contenedor: vacío/inactivo (fuera de los ~3.5s
-             que dura mostrado) NO debe bloquear clics de nada que ande cerca en esa esquina —
-             pasó con la burbuja del mini-teléfono de MegaVoz, tapada por esta misma caja aun
-             sin ningún mensaje visible. auto en el .toast mismo para que, cuando sí se muestra,
-             su botón de cerrar siga siendo clickeable. -->
-        <div class="position-fixed bottom-0 end-0 p-3" style="z-index:11000; pointer-events:none">
-            <div ref="toastEl" class="toast align-items-center border-0" role="alert"
-                 style="pointer-events:auto"
-                 :class="toastTipo === 'error' ? 'text-bg-danger' : 'text-bg-success'">
-                <div class="d-flex">
-                    <div class="toast-body">{{ toastMsg }}</div>
-                    <button type="button" class="btn-close btn-close-white me-2 m-auto"
-                            data-bs-dismiss="toast"></button>
-                </div>
-            </div>
-        </div>
+        <aviso-voip :aviso="aviso" @cerrar="aviso = null" />
     </div>
 </template>
 
 <script>
 import { darkMode } from '../../../hook/appConfig.js';
 import { vigilarEstados } from './estadoTelefonos.js';
+import { porQueFallo } from './porQueFallo.js';
+import AvisoVoip from './AvisoVoip.vue';
 
 export default {
     name: 'VoipGruposTimbrado',
+
+    components: { AvisoVoip },
 
     props: {
         csrfToken: { type: String, required: true },
@@ -274,8 +263,7 @@ export default {
             eliminando:       false,
             editando:         null,
             grupoAEliminar:   null,
-            toastMsg:         '',
-            toastTipo:        'success',
+            aviso:           null,   // lo que se le dice a la persona al terminar una acción
             form:             this.formVacio(),
             errores:          {},
             // Extensiones con teléfono conectado ahora (Asterisk), se refresca cada 30 s.
@@ -409,17 +397,17 @@ export default {
                     method,
                     headers: { ...this.headers(), 'Content-Type': 'application/json' },
                     body: JSON.stringify(this.form),
-                });
-                const body = await r.json();
+                }).catch(() => null);
+                const body = await r?.json().catch(() => ({}));
 
                 // Laravel manda una lista por campo; en pantalla, el primer mensaje como texto (12-dic).
-                if (r.status === 422) {
+                if (r?.status === 422) {
                     this.errores = Object.fromEntries(Object.entries(body.errors ?? {})
                         .map(([campo, v]) => [campo, Array.isArray(v) ? v[0] : v]));
                     if (! Object.keys(this.errores).length) this.errores = { general: body.message ?? 'Revisa los datos.' };
                     return;
                 }
-                if (!r.ok)           { this.toast('Error: ' + (body.error ?? r.statusText), 'error'); return; }
+                if (!r?.ok) { this.toast('No se pudo guardar el grupo', 'error', porQueFallo(r, body)); return; }
 
                 bootstrap.Modal.getOrCreateInstance(this.$refs.modalEl).hide();
                 this.toast(this.editando ? 'Grupo actualizado' : 'Grupo creado');
@@ -440,13 +428,12 @@ export default {
             try {
                 const r = await fetch(`${this.baseUrl}/grupos-timbrado/${this.grupoAEliminar.id}`, {
                     method: 'DELETE', headers: this.headers(),
-                });
+                }).catch(() => null);
                 bootstrap.Modal.getOrCreateInstance(this.$refs.modalEliminarEl).hide();
-                if (r.ok) { this.toast('Grupo eliminado'); await this.cargar(); }
+                if (r?.ok) { this.toast('Grupo eliminado'); await this.cargar(); }
                 else {
                     // 422: el grupo recibe las llamadas de una troncal; el servidor dice cuál.
-                    const body = await r.json().catch(() => ({}));
-                    this.toast(body.error ?? 'Error al eliminar', 'error');
+                    this.toast('No se pudo eliminar el grupo', 'error', porQueFallo(r, await r?.json().catch(() => ({}))));
                 }
             } finally {
                 this.eliminando = false;
@@ -457,10 +444,8 @@ export default {
             return { 'X-CSRF-TOKEN': this.csrfToken, 'Accept': 'application/json' };
         },
 
-        toast(msg, tipo = 'success') {
-            this.toastMsg  = msg;
-            this.toastTipo = tipo;
-            bootstrap.Toast.getOrCreateInstance(this.$refs.toastEl, { delay: 3500 }).show();
+        toast(texto, tipo = 'success', detalle = '') {
+            this.aviso = { texto, tipo, detalle };
         },
     },
 };

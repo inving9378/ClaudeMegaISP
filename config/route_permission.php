@@ -3174,6 +3174,7 @@ return [
     'talento.work_sites.manage' => [
         '/talento/api/sitios',
         '/talento/api/sitios/config/radio',
+        '/talento/api/sitios/config/mi-red',
         '/talento/api/sitios/{id}',
     ],
     'talento.credentials.view' => [

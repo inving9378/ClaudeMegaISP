@@ -15,7 +15,11 @@ class TalentoAttendance extends BaseModel
         'check_in_within_geofence', 'check_in_flagged', 'check_in_flag_reason', 'check_in_location_source',
         'expected_end_at', 'comida_inicio_at', 'comida_fin_at', 'check_out_at', 'check_out_lat', 'check_out_lng',
         'day_type', 'status', 'notes',
+        // Desde qué aparato y red se marcó el inicio del día (24-dic-2026, OrigenDeMarcaService).
+        'check_in_device', 'check_in_os', 'check_in_via', 'check_in_ip', 'check_in_user_agent', 'check_in_network_site_id',
     ];
+
+    protected $hidden = ['check_in_user_agent'];
 
     protected $casts = [
         'check_in_at'              => 'datetime',
@@ -29,6 +33,7 @@ class TalentoAttendance extends BaseModel
         'check_out_at'             => 'datetime',
         'check_out_lat'            => 'decimal:7',
         'check_out_lng'            => 'decimal:7',
+        'check_in_network_site_id' => 'integer',
     ];
 
     public function colaborador()

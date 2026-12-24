@@ -161,6 +161,15 @@ class HistorialLlamadasService
         $campana = self::llamadaDeCampana($id);
         if ($campana !== null || ($contextoCampanas && collect($filas)->contains('dcontext', $contextoCampanas))) {
             $contestada = collect($filas)->first(fn ($f) => $f['disposition'] === 'ANSWERED');
+            // 24-dic: quién de la casa la atendió. Con el conmutador (6-dic) el cliente marca una tecla y pasa
+            // a un grupo o a una extensión; la llamada quedaba sin extensión ni grupo, y en el historial no se
+            // veía quién había platicado con el cliente. Igual que en las entrantes: la primera fila
+            // contestada hacia una extensión (la troncal no cuenta).
+            $atendio = collect($filas)->first(function ($f) use ($troncalCampanas) {
+                $destino = self::endpointDe($f['dstchannel'] ?? null);
+
+                return $f['disposition'] === 'ANSWERED' && $destino !== null && ! self::esTroncal($destino, $troncalCampanas);
+            });
 
             return [
                 'id'                 => $id,
@@ -170,14 +179,15 @@ class HistorialLlamadasService
                 'origen'             => null,
                 'numero'             => null,   // lo pone conDatosDeCampana() desde cobranza_llamadas
                 'estado'             => $contestada ? 'contestada' : 'sin_respuesta',
-                'extension'          => null,
+                'extension'          => $atendio ? self::endpointDe($atendio['dstchannel']) : null,
                 'segundos'           => $contestada ? self::segundosContestada($filas) : 0,
                 'espera'             => null,
                 'timbro_a'           => [],
                 'grabacion'          => $conGrabacion['uniqueid'] ?? null,
                 'mensaje'            => $mensaje,
                 'campana_llamada_id' => $campana,
-                'grupo_id'           => null,
+                // El grupo al que pasó (lo haya contestado alguien o no).
+                'grupo_id'           => self::grupoDe($atendio, $filas),
             ];
         }
         $esTroncal = fn (?string $endpoint) => self::esTroncal($endpoint, $troncalCampanas);

@@ -501,6 +501,7 @@ const telefono = (nombre) => ({
     enOtraPestana: false, llamadaEnOtra: null, registroEnOtra: null, limpias: 0,
     iniciarUA(cred) { this.ua = { stop: () => detenidos.push(this.nombre) }; this.estado = 'registrando'; },
     limpiarSesion() { this.limpias++; this.sesion = null; this.estadoLlamada = null; },
+    dejarDeVigilar() {},
     tomarTurno(cred) { {$tomar} },
     soltarUA() { {$soltar} },
     usarAqui() { {$usar} },
@@ -630,14 +631,15 @@ JS);
         $this->assertStringContainsString('this._turno?.avisarLlamada(fase, this.remotoId);', self::bloque($vue, 'estadoLlamada(fase) {'));
         // Los avisos de un registro ya soltado no pisan «en otra pestaña».
         foreach (['registered', 'unregistered', 'registrationFailed'] as $evento) {
-            $this->assertMatchesRegularExpression("/this\.ua\.on\('{$evento}', \(\) => \{ if \(this\.ua !== ua\) return;/", $vue);
+            $this->assertMatchesRegularExpression("/this\.ua\.on\('{$evento}', \(\) => \{\s*if \(this\.ua !== ua\) return;/", $vue);
         }
         $this->assertMatchesRegularExpression('/<div v-if="enOtraPestana" class="mv-otra">.*?@click="usarAqui" :disabled="!! llamadaEnOtra"/s', $vue);
         $this->assertStringContainsString('this._turno?.avisarConexion(e);', self::bloque($vue, 'estado(e) {'));
         $this->assertStringContainsString("'mv-bubble--' + estadoBurbuja", $vue);
         $this->assertStringContainsString("<span class=\"mv-dot\" :class=\"'mv-dot--' + estadoBurbuja\"></span>", $vue);
         $this->assertMatchesRegularExpression("/this\.ua\.on\('disconnected', \(\) => \{\s*if \(this\.ua !== ua\) return;\s*const estaba = this\.estado;\s*this\.estado = 'error';\s*if \(estaba === 'registrado'\) avisarRegistro\(cred\.numero, false\);/", $vue);
-        $this->assertStringContainsString('this.registroEnOtra = null; this.iniciarUA(cred);', self::bloque($vue, 'tomarTurno(cred) {'));
+        // (24-dic: se arma con las credenciales más recientes; ver TelefonoWebConexionJsTest.)
+        $this->assertStringContainsString('this.registroEnOtra = null; this._fallosRegistro = 0; this.iniciarUA(this._cred);', self::bloque($vue, 'tomarTurno(cred) {'));
         foreach (['pagehide' => 'alOcultarPagina', 'pageshow' => 'alMostrarPagina'] as $evento => $metodo) {
             $this->assertStringContainsString("window.addEventListener('{$evento}', this.{$metodo});", self::bloque($vue, 'async mounted() {'));
             $this->assertStringContainsString("window.removeEventListener('{$evento}', this.{$metodo});", self::bloque($vue, 'beforeUnmount() {'));
@@ -645,7 +647,9 @@ JS);
         // Nunca dos teléfonos en la misma pestaña, y uno ya soltado no toma llamadas.
         $iniciar = self::bloque($vue, 'iniciarUA(cred) {');
         $this->assertMatchesRegularExpression('/^\s*\/\/[^\n]*\n\s*if \(this\.ua\) \{\s*const viejo = this\.ua;\s*this\.ua = null;\s*try \{ viejo\.stop\(\); \}/', $iniciar);
-        $this->assertMatchesRegularExpression("/this\.ua\.on\('newRTCSession', \(data\) => \{\s*\/\/[^\n]*\n\s*if \(this\.ua !== ua\) \{\s*data\.session\.terminate\(\);\s*return;/", $iniciar);
+        // (24-dic: el manejador de llamadas nuevas pasó a alLlegarSesion; ver TelefonoWebLlamadasJsTest.)
+        $this->assertStringContainsString("this.ua.on('newRTCSession', (data) => this.alLlegarSesion(data, ua));", $iniciar);
+        $this->assertMatchesRegularExpression("/^\s*\/\/[^\n]*\n\s*if \(this\.ua !== ua\) \{\s*data\.session\.terminate\(\);\s*return;/", self::bloque($vue, 'alLlegarSesion(data, ua) {'));
         $this->assertStringContainsString('<p v-else-if="[\'error\', \'inactivo\'].includes(registroEnOtra)" class="mv-otra-txt mv-otra-txt--mal">', $vue);
     }
 }

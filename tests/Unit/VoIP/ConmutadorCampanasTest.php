@@ -207,7 +207,7 @@ class ConmutadorCampanasTest extends TestCase
         foreach ($waits as $i) {
             $this->assertSame('same = n,Goto(t,1)', $lineas[$i + 1], 'lo que sigue a WaitExten es ir a «t»');
         }
-        $this->assertSame(DialplanGeneratorService::MARCA_CONMUTADOR, 'plan-campanas: conmutador v3', 'otra versión del plan: la central lo regenera sola');
+        $this->assertSame(DialplanGeneratorService::MARCA_CONMUTADOR, 'plan-campanas: conmutador v4', 'otra versión del plan: la central lo regenera sola');
     }
 
     /**
@@ -215,6 +215,10 @@ class ConmutadorCampanasTest extends TestCase
      * la llamada (entraba y, con «colgar», se colgaba tras un pitido): «nadie puede atenderle» y de
      * vuelta a las opciones. La misma revisión que hace el grupo (QUEUE_MEMBER(…,ready)). Los grupos que
      * no son cola, igual que antes.
+     *
+     * 24-dic: «nadie libre» contaba como ocupados a los que solo tenían el teléfono timbrando con otra
+     * llamada. Si alguno está timbrando, la llamada pasa al grupo y espera en la cola; con todos en llamada
+     * o desconectados sigue siendo «nadie». Probado en un Asterisk aparte con colas de 1 y 3 miembros.
      */
     public function test_un_grupo_cola_sin_nadie_libre_no_recibe_la_llamada(): void
     {
@@ -225,11 +229,22 @@ class ConmutadorCampanasTest extends TestCase
         $grupo = array_search('same = n(grupo),GotoIf($[${DIALPLAN_EXISTS(grupo-${COB_DESTINO},s,1)} = 0]?nadie)', $lineas, true);
         $this->assertNotFalse($grupo);
         $this->assertSame([
-            'same = n,GotoIf($["${COB_DESTINO}" = "3" & ${QUEUE_MEMBER(cola_3,ready)} < 1]?nadie)',
-            'same = n,GotoIf($["${COB_DESTINO}" = "8" & ${QUEUE_MEMBER(cola_8,ready)} < 1]?nadie)',
-        ], array_slice($lineas, $grupo + 1, 2), 'antes de pasarle la llamada');
+            // Cuál es la cola del grupo que marcó; se limpia cada vez (puede marcar otra tecla después).
+            'same = n,Set(COB_COLA=)',
+            'same = n,ExecIf($["${COB_DESTINO}" = "3"]?Set(COB_COLA=cola_3))',
+            'same = n,ExecIf($["${COB_DESTINO}" = "8"]?Set(COB_COLA=cola_8))',
+            'same = n,GotoIf($["${COB_COLA}" = ""]?pasa)',
+            // Alguien libre → pasa. Si no, uno por uno: el que esté timbrando también cuenta.
+            'same = n,GotoIf($[${QUEUE_MEMBER(${COB_COLA},ready)} > 0]?pasa)',
+            'same = n,Set(COLA_MIEMBROS=${QUEUE_MEMBER_LIST(${COB_COLA})})',
+            'same = n(otro_miembro),GotoIf($["${COLA_MIEMBROS}" = ""]?nadie)',
+            'same = n,Set(COLA_MIEMBRO=${CUT(COLA_MIEMBROS,\,,1)})',
+            'same = n,Set(COLA_MIEMBROS=${CUT(COLA_MIEMBROS,\,,2-)})',
+            'same = n,GotoIf($["${DEVICE_STATE(${COLA_MIEMBRO})}" = "RINGING"]?pasa:otro_miembro)',
+            'same = n(pasa),Set(CALLERID(num)=${IF($["${COBRANZA_TELEFONO}" != ""]?${COBRANZA_TELEFONO}:${CALLERID(num)})})',
+        ], array_slice($lineas, $grupo + 1, 11), 'antes de pasarle la llamada');
         $pasa = array_search('same = n,Goto(grupo-${COB_DESTINO},s,1)', $lineas, true);
-        $this->assertGreaterThan($grupo + 2, $pasa);
+        $this->assertGreaterThan($grupo + 11, $pasa);
         $this->assertContains('same = n(nadie),GotoIf($["${COB_NADIE}" = ""]?s,menu)', $lineas, '«nadie» dice el aviso y vuelve a las opciones');
 
         // Sin colas (o grupos que no son cola), como antes.

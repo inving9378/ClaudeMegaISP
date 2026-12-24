@@ -223,6 +223,15 @@ final class Actor
     }
 
     /**
+     * Ve la asistencia de todos (24-dic-2026, Romelio): solo quien la gestiona. talento.employees.view no basta: lo
+     * tiene Mostrador para la lista de personal, y con él veía a qué hora y desde dónde marcó cada quien.
+     */
+    public function gestionaAsistencias(): bool
+    {
+        return $this->user->can('talento.attendance.manage') || $this->esSuperAdminTalento();
+    }
+
+    /**
      * Tiene gente a su cargo (talento_colaboradores.supervisor_id apunta a
      * él) — mismo candado ya usado por TalentoColaboradorController::
      * miEquipo() (David, 28-sep): "el supervisor debe poder controlar lo

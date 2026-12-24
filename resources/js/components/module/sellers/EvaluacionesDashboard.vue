@@ -117,7 +117,7 @@
                                 {{ ev.nombre_contacto }}
                                 <br><small class="text-muted">{{ ev.email_contacto }}</small>
                             </td>
-                            <td><span class="badge text-bg-info">{{ ev.categoria }}</span></td>
+                            <td><span class="badge bg-info">{{ ev.categoria }}</span></td>
                             <td class="text-end">{{ ev.puntaje_total }}</td>
                             <td>{{ ev.canal_origen }}</td>
                             <td>{{ ev.vendedor?.name || '—' }}</td>

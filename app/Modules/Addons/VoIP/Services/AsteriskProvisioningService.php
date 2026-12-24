@@ -2,10 +2,12 @@
 
 namespace App\Modules\Addons\VoIP\Services;
 
+use App\Modules\Core\Voice\FallaBaseAsterisk;
 use App\Modules\Core\Voice\TextoAsterisk;
 use App\Modules\Addons\VoIP\Models\Extension;
 use App\Modules\Addons\VoIP\Models\GrupoTimbrado;
 use App\Modules\Addons\VoIP\Models\Troncal;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Cache;
@@ -177,11 +179,76 @@ class AsteriskProvisioningService
     {
         $contactos = $this->db()->table('ps_contacts')
             ->where('expiration_time', '>', time())
-            ->get(['endpoint', 'user_agent']);
+            ->get(['id', 'endpoint', 'user_agent']);
+
+        // 24-dic: un registro vigente no es un teléfono que contesta. Si a un teléfono se le cae la red en
+        // silencio (equipo suspendido, cambio de wifi), su registro sigue «vigente» hasta que vence —10
+        // minutos en el teléfono web— y aquí salía «Conectada» mientras a la persona no le sonaba nada.
+        // Asterisk le pregunta a cada teléfono cada minuto y sabe cuáles no responden: esos no cuentan.
+        // Se descarta el contacto, no la extensión: el teléfono que se vuelve a conectar trae un contacto
+        // nuevo y sale «Conectada» al momento, aunque el anterior siga anotado como mudo.
+        if ($contactos->isNotEmpty() && ($mudos = $this->sinRespuesta()) !== []) {
+            $contactos = $contactos->reject(fn ($c) => isset($mudos[self::huellaContacto((string) $c->endpoint, (string) $c->id)]));
+        }
 
         $porEndpoint = $contactos->keyBy(fn ($c) => explode('/', (string) $c->endpoint)[0]);
 
         return [array_map('strval', $porEndpoint->keys()->all()), $porEndpoint->map(fn ($c) => $c->user_agent)->all()];
+    }
+
+    /** Lo que se guarda de sinRespuesta() entre consultas (ver ahí). */
+    public const CACHE_SIN_RESPUESTA = 'voip:contactos-sin-respuesta';
+
+    /**
+     * «extensión/huella» de un contacto, como lo nombra la consola de Asterisk: la huella son los 10 primeros
+     * caracteres de lo que sigue a la arroba en su id (`2001^3B@1fe5625200…`).
+     */
+    private static function huellaContacto(string $endpoint, string $id): string
+    {
+        $arroba = strrpos($id, '@');
+
+        return explode('/', $endpoint)[0] . '/' . ($arroba === false ? '' : substr($id, $arroba + 1, 10));
+    }
+
+    /**
+     * Contactos registrados que no le responden a Asterisk («Unavail» en «pjsip show contacts»): a esos ni
+     * siquiera les manda la llamada. Solo cuenta el «no responde» dicho por Asterisk: un contacto recién
+     * creado, sin revisar o que Asterisk no lista se queda como conectado, y si la consola no contesta no se
+     * descarta a nadie (se queda la lista por registro, como antes).
+     *
+     * Extensiones y Grupos de timbrado consultan cada 10 s desde cada pantalla abierta: la respuesta se guarda
+     * 5 s para que todas compartan una sola pregunta a la consola. Si la consola no contesta, medio minuto sin
+     * insistir: cada intento puede tardar segundos (dejaría lentas esas pantallas) y anotaría un aviso por
+     * consulta en el registro.
+     *
+     * @return array<string, true> «extensión/huella» de cada contacto que no responde
+     */
+    private function sinRespuesta(): array
+    {
+        $guardado = Cache::get(self::CACHE_SIN_RESPUESTA);
+        if (is_array($guardado)) {
+            return $guardado;
+        }
+
+        try {
+            $salida = app(\App\Modules\Core\Voice\AmiClient::class)->comando('pjsip show contacts');
+        } catch (\Throwable $e) {
+            Log::warning("VoIP: no se pudo preguntar a Asterisk qué teléfonos responden — {$e->getMessage()}");
+            Cache::put(self::CACHE_SIN_RESPUESTA, [], 30);
+
+            return [];
+        }
+
+        $mudos = [];
+        foreach (preg_split('/\r?\n/', $salida) as $linea) {
+            // «  Contact:  2001/sip:abc@192.0.2.10:5060;transport=ws   1fe5625200 Unavail   nan»
+            if (preg_match('/^\s*Contact:\s+([^\/\s<]+)\/\S+\s+(\S+)\s+(\S+)/', $linea, $m) && $m[3] === 'Unavail') {
+                $mudos["{$m[1]}/{$m[2]}"] = true;
+            }
+        }
+        Cache::put(self::CACHE_SIN_RESPUESTA, $mudos, 5);
+
+        return $mudos;
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -821,12 +888,16 @@ class AsteriskProvisioningService
      */
     private function upsertBy(string $table, string $keyColumn, array $data): void
     {
-        $valor  = $data[$keyColumn];
-        $exists = $this->db()->table($table)->where($keyColumn, $valor)->exists();
-        if ($exists) {
-            $this->db()->table($table)->where($keyColumn, $valor)->update($data);
-        } else {
-            $this->db()->table($table)->insert($data);
+        $valor = $data[$keyColumn];
+        try {
+            $exists = $this->db()->table($table)->where($keyColumn, $valor)->exists();
+            if ($exists) {
+                $this->db()->table($table)->where($keyColumn, $valor)->update($data);
+            } else {
+                $this->db()->table($table)->insert($data);
+            }
+        } catch (QueryException $e) {
+            throw FallaBaseAsterisk::de($e);
         }
     }
 }

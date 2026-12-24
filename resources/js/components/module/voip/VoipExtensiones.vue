@@ -1,16 +1,16 @@
 <template>
     <div class="voip-extensiones tc-wrap" :class="{ 'tc-dark': darkMode }">
         <!-- Header -->
-        <div class="d-flex justify-content-between align-items-center mb-3">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
             <h4 class="mb-0">
                 <i class="fa fa-phone me-2 text-primary"></i>Extensiones VoIP (PJSIP)
             </h4>
-            <div class="d-flex gap-2">
-                <button v-if="canSync" class="btn btn-outline-secondary btn-sm" @click="abrirSincronizacion()"
+            <div class="d-flex flex-wrap gap-2">
+                <button v-if="canSync" class="btn btn-outline-secondary btn-sm text-nowrap" @click="abrirSincronizacion()"
                         title="Compara MegaISP con Asterisk y corrige lo que no coincida">
                     <i class="fa fa-sync-alt me-1"></i> Sincronizar con Asterisk
                 </button>
-                <button v-if="canCreate" class="btn btn-primary btn-sm" @click="abrirModal()">
+                <button v-if="canCreate" class="btn btn-primary btn-sm text-nowrap" @click="abrirModal()">
                     <i class="fa fa-plus me-1"></i> Nueva extensión
                 </button>
             </div>
@@ -22,15 +22,63 @@
         </div>
 
         <!-- Tabla -->
-        <div class="card">
+        <div class="card ve-listado" ref="listado">
+            <!-- Buscar y filtrar (24-dic). Todo se resuelve aquí, con la lista que ya está cargada. -->
+            <div v-if="extensiones.length" class="ve-barra" role="search" aria-label="Buscar y filtrar extensiones">
+                <div class="ve-buscar">
+                    <i class="fa fa-search" aria-hidden="true"></i>
+                    <input type="search" class="form-control" v-model="filtros.buscar" ref="buscar"
+                           placeholder="Número, nombre, agente o equipo"
+                           aria-label="Buscar por número, nombre, agente o equipo"
+                           autocomplete="off" spellcheck="false">
+                </div>
+                <select class="form-select tc-select" v-model="filtros.tipo" aria-label="Filtrar por tipo de teléfono">
+                    <option value="">Tipo: todos</option>
+                    <option value="web">Teléfono web</option>
+                    <option value="ip">Teléfono IP</option>
+                    <option value="softphone">Softphone</option>
+                </select>
+                <select class="form-select tc-select" v-model="filtros.conexion" aria-label="Filtrar por conexión"
+                        :disabled="!estadosCargados"
+                        :title="estadosCargados ? null : 'Todavía no se sabe qué teléfonos están conectados'">
+                    <option value="">Conexión: todas</option>
+                    <option value="si">Conectadas</option>
+                    <option value="no">Desconectadas</option>
+                </select>
+                <select class="form-select tc-select" v-model="filtros.agente" aria-label="Filtrar por agente">
+                    <option value="">Agente: todos</option>
+                    <option value="con">Con agente</option>
+                    <option value="libre">Libres</option>
+                </select>
+                <select class="form-select tc-select" v-model="filtros.estado" aria-label="Filtrar por estado">
+                    <option value="">Estado: todos</option>
+                    <option value="activa">Activas</option>
+                    <option value="inactiva">Desactivadas</option>
+                    <option value="falta">No están en Asterisk</option>
+                    <option value="sin_provisionar">Sin provisionar</option>
+                </select>
+                <button v-if="hayFiltros" type="button" class="tc-btn" @click="quitarFiltros()">
+                    <i class="fa fa-times" aria-hidden="true"></i> Quitar filtros
+                </button>
+            </div>
+            <!-- Para el lector de pantalla: cuántas quedan al buscar o filtrar, también cuando no queda ninguna. -->
+            <div v-if="extensiones.length" class="visually-hidden" role="status" data-anuncio>{{ anuncio }}</div>
             <div class="card-body p-0">
-                <div v-if="cargando" class="text-center py-5 text-muted">
+                <!-- Al recargar (guardar, eliminar, provisionar) la lista se queda a la vista: solo la primera carga espera. -->
+                <div v-if="cargando && extensiones.length === 0" class="text-center py-5 text-muted">
                     <i class="fa fa-spinner fa-spin me-1"></i> Cargando…
                 </div>
                 <div v-else-if="extensiones.length === 0" class="text-center py-5 text-muted">
                     <i class="fa fa-phone-slash fa-2x mb-2 d-block"></i>
                     Aún no hay extensiones.<br>
                     <small>Crea la primera con el botón <strong>Nueva extensión</strong>.</small>
+                </div>
+                <div v-else-if="filtradas.length === 0" class="text-center py-5 text-muted" data-sin-resultados>
+                    <i class="fa fa-search fa-2x mb-2 d-block" aria-hidden="true"></i>
+                    Ninguna extensión coincide con lo que buscas.<br>
+                    <button type="button" class="tc-btn mt-3" @click="quitarFiltros()">
+                        <i class="fa fa-times" aria-hidden="true"></i> Quitar filtros
+                    </button>
                 </div>
                 <div v-else class="table-responsive">
                     <table class="table table-hover mb-0 small">
@@ -47,7 +95,7 @@
                             </tr>
                         </thead>
                         <tbody>
-                            <tr v-for="e in extensiones" :key="e.id">
+                            <tr v-for="e in visibles" :key="e.id">
                                 <td class="fw-medium"><code>{{ e.numero }}</code></td>
                                 <td>{{ e.nombre }}</td>
                                 <!-- Sin dueño = libre para asignarla (28-nov: también al bloquear o dar de baja a su usuario). -->
@@ -65,7 +113,7 @@
                                     </span>
                                 </td>
                                 <td style="white-space:nowrap">
-                                    <span v-if="!estadosCargados" class="text-muted small">—</span>
+                                    <small v-if="!estadosCargados" class="text-muted">—</small>
                                     <template v-else-if="equipos[e.numero]">
                                         <template v-if="equipos[e.numero].tipo === 'fisico'">
                                             <i class="fa fa-phone text-secondary me-1"
@@ -98,43 +146,47 @@
                                             </span>
                                         </template>
                                     </template>
-                                    <span v-else class="text-muted small">
-                                        <i class="fa fa-times-circle me-1"></i>Sin registrar
-                                    </span>
+                                    <small v-else class="text-muted">
+                                        <i class="fa fa-times-circle me-1" aria-hidden="true"></i>Sin registrar
+                                    </small>
                                 </td>
+                                <!-- El estado va en <strong>: en oscuro todo <span> sale blanco y «No está en Asterisk» se veía igual que «Provisionada». -->
                                 <td>
-                                    <span v-if="e.en_asterisk === false" class="text-danger"
-                                          title="MegaISP la tiene pero Asterisk no: ningún teléfono puede usarla. Usa «Sincronizar con Asterisk».">
-                                        <i class="fa fa-exclamation-triangle me-1"></i>No está en Asterisk
-                                    </span>
-                                    <span v-else-if="e.provisionado_at || e.en_asterisk" class="text-success">
-                                        <i class="fa fa-dot-circle me-1"></i>Provisionada
-                                    </span>
-                                    <span v-else class="text-warning">
-                                        <i class="fa fa-circle-notch me-1"></i>Sin provisionar
-                                    </span>
-                                    <span v-if="e.en_asterisk !== false && (e.provisionado_at || e.en_asterisk)" class="ms-2">
-                                        <span v-if="!estadosCargados" class="tc-status is-slate">
-                                            {{ estadosCargados === null ? 'Consultando…' : 'Sin dato' }}
-                                        </span>
-                                        <span v-else-if="conectadas.includes(e.numero)" class="tc-status is-ok">
-                                            <i class="fa fa-wifi me-1"></i>Conectada
-                                        </span>
-                                        <span v-else class="tc-status is-slate">
-                                            Desconectada
-                                        </span>
-                                    </span>
-                                    <span v-if="verificado(e)" class="ms-2">
-                                        <span class="tc-status" :class="verificado(e).tono" :title="verificado(e).detalle" data-verificacion>{{ verificado(e).texto }}</span>
-                                    </span>
+                                    <div class="ve-estado">
+                                        <strong v-if="situacion(e) === 'falta'" class="ve-situacion is-bad"
+                                                title="MegaISP la tiene pero Asterisk no: ningún teléfono puede usarla. Usa «Sincronizar con Asterisk».">
+                                            <i class="fa fa-exclamation-triangle me-1" aria-hidden="true"></i>No está en Asterisk
+                                        </strong>
+                                        <strong v-else-if="situacion(e) === 'provisionada'" class="ve-situacion is-ok">
+                                            <i class="fa fa-dot-circle me-1" aria-hidden="true"></i>Provisionada
+                                        </strong>
+                                        <strong v-else class="ve-situacion is-warn">
+                                            <i class="fa fa-circle-notch me-1" aria-hidden="true"></i>Sin provisionar
+                                        </strong>
+                                        <template v-if="situacion(e) === 'provisionada'">
+                                            <span v-if="!estadosCargados" class="tc-status is-slate">
+                                                {{ estadosCargados === null ? 'Consultando…' : 'Sin dato' }}
+                                            </span>
+                                            <span v-else-if="conectadas.includes(e.numero)" class="tc-status is-ok">
+                                                <i class="fa fa-wifi me-1" aria-hidden="true"></i>Conectada
+                                            </span>
+                                            <span v-else class="tc-status is-slate">
+                                                Desconectada
+                                            </span>
+                                        </template>
+                                        <span v-if="verificado(e)" class="tc-status" :class="verificado(e).tono" :title="verificado(e).detalle" data-verificacion>{{ verificado(e).texto }}</span>
+                                    </div>
                                 </td>
                                 <td class="text-center">
-                                    <i v-if="canEdit"
-                                       :class="e.activo ? 'fa fa-toggle-on text-success' : 'fa fa-toggle-off text-secondary'"
-                                       class="fa-lg"
-                                       style="cursor:pointer"
-                                       :title="e.activo ? 'Desactivar' : 'Activar'"
-                                       @click="toggleActiva(e)"></i>
+                                    <button v-if="canEdit" type="button" class="ve-interruptor" role="switch"
+                                            :aria-checked="e.activo ? 'true' : 'false'"
+                                            :aria-label="`Extensión ${e.numero} activa`"
+                                            :title="e.activo ? 'Desactivar' : 'Activar'"
+                                            :disabled="cambiando.includes(e.id)"
+                                            @click="toggleActiva(e)">
+                                        <i :class="e.activo ? 'fa fa-toggle-on text-success' : 'fa fa-toggle-off text-secondary'"
+                                           class="fa-lg" aria-hidden="true"></i>
+                                    </button>
                                     <i v-else
                                        :class="e.activo ? 'fa fa-toggle-on text-success' : 'fa fa-toggle-off text-secondary'"
                                        class="fa-lg"></i>
@@ -145,26 +197,26 @@
                                                 class="btn btn-outline-primary"
                                                 :disabled="provisionando === e.id"
                                                 @click="provisionar(e)"
-                                                title="Provisionar en Asterisk">
+                                                title="Provisionar en Asterisk" :aria-label="`Provisionar en Asterisk la extensión ${e.numero}`">
                                             <i class="fa fa-upload"></i>
                                         </button>
                                         <button v-if="canTest"
                                                 class="btn btn-outline-secondary"
                                                 :disabled="verificando === e.id"
                                                 @click="verificar(e)"
-                                                title="Verificar en Asterisk">
+                                                title="Verificar en Asterisk" :aria-label="`Verificar en Asterisk la extensión ${e.numero}`">
                                             <i class="fa fa-search"></i>
                                         </button>
                                         <button v-if="canEdit"
                                                 class="btn btn-outline-secondary"
                                                 @click="abrirModal(e)"
-                                                title="Editar">
+                                                title="Editar" :aria-label="`Editar la extensión ${e.numero}`">
                                             <i class="fa fa-pen"></i>
                                         </button>
                                         <button v-if="canDelete"
                                                 class="btn btn-outline-danger"
                                                 @click="confirmarEliminar(e)"
-                                                title="Eliminar">
+                                                title="Eliminar" :aria-label="`Eliminar la extensión ${e.numero}`">
                                             <i class="fa fa-trash"></i>
                                         </button>
                                     </div>
@@ -172,6 +224,26 @@
                             </tr>
                         </tbody>
                     </table>
+                </div>
+            </div>
+            <div v-if="filtradas.length" class="ve-pie">
+                <div class="ve-resumen" data-resumen>{{ resumen }}</div>
+                <div v-if="filtradas.length > tamanos[0]" class="ve-paginacion">
+                    <label class="ve-por-pagina">
+                        Por página
+                        <select class="form-select tc-select" v-model.number="porPagina">
+                            <option v-for="t in tamanos" :key="t" :value="t">{{ t }}</option>
+                        </select>
+                    </label>
+                    <nav v-if="paginas > 1" class="ve-paginas" aria-label="Páginas de la lista de extensiones">
+                        <button type="button" class="tc-btn" :disabled="paginaActual <= 1" @click="irAPagina(paginaActual - 1)">
+                            <i class="fa fa-chevron-left" aria-hidden="true"></i> Anterior
+                        </button>
+                        <div class="ve-pagina-actual" data-pagina>Página {{ paginaActual }} de {{ paginas }}</div>
+                        <button type="button" class="tc-btn" :disabled="paginaActual >= paginas" @click="irAPagina(paginaActual + 1)">
+                            Siguiente <i class="fa fa-chevron-right" aria-hidden="true"></i>
+                        </button>
+                    </nav>
                 </div>
             </div>
         </div>
@@ -235,8 +307,8 @@
                                     </button>
                                     <button class="btn btn-outline-secondary" type="button"
                                             @click="generarSecret"
-                                            title="Generar automáticamente">
-                                        <i class="fa fa-rotate-right"></i>
+                                            title="Generar automáticamente" aria-label="Generar una contraseña automáticamente">
+                                        <i class="fa fa-redo" aria-hidden="true"></i>
                                     </button>
                                     <div class="invalid-feedback">{{ errores.secret }}</div>
                                 </div>
@@ -384,34 +456,39 @@
             </div>
         </div>
 
-        <!-- Toast. pointer-events:none en el contenedor: vacío/inactivo (fuera de los ~3.5s
-             que dura mostrado) NO debe bloquear clics de nada que ande cerca en esa esquina —
-             pasó con la burbuja del mini-teléfono de MegaVoz, tapada por esta misma caja aun
-             sin ningún mensaje visible. auto en el .toast mismo para que, cuando sí se muestra,
-             su botón de cerrar siga siendo clickeable. -->
-        <div class="position-fixed bottom-0 end-0 p-3" style="z-index:11000; pointer-events:none">
-            <div ref="toastEl" class="toast align-items-center border-0" role="alert"
-                 style="pointer-events:auto"
-                 :class="toastTipo === 'error' ? 'text-bg-danger' : 'text-bg-success'">
-                <div class="d-flex">
-                    <div class="toast-body">{{ toastMsg }}</div>
-                    <button type="button" class="btn-close btn-close-white me-2 m-auto"
-                            data-bs-dismiss="toast"></button>
-                </div>
-            </div>
-        </div>
+        <aviso-voip :aviso="aviso" @cerrar="aviso = null" />
     </div>
 </template>
 
 <script>
 import { darkMode } from '../../../hook/appConfig.js';
 import { vigilarEstados } from './estadoTelefonos.js';
+import { porQueFallo } from './porQueFallo.js';
+import AvisoVoip from './AvisoVoip.vue';
 
 // «Verificar» es una foto de ese momento: pasado este rato se quita de la fila.
 const VERIFICACION_MS = 30 * 1000;
 
+// Lista: cuántas por página se pueden elegir, y la búsqueda sin distinguir mayúsculas ni acentos.
+const TAMANOS = [10, 25, 50, 100];
+const POR_PAGINA = 25;
+const sinAcentos = (t) => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+const tipoDe = (e) => (e.es_webrtc ? 'web' : (e.tipo_dispositivo === 'softphone' ? 'softphone' : 'ip'));
+// Lo que dice la columna «Estado» de cada fila; los filtros «Estado» y «Conexión» usan esta misma regla.
+const situacionDe = (e) => (e.en_asterisk === false ? 'falta' : ((e.provisionado_at || e.en_asterisk) ? 'provisionada' : 'sin_provisionar'));
+const ESTADOS = {
+    activa:          (e) => !! e.activo,
+    inactiva:        (e) => ! e.activo,
+    falta:           (e) => situacionDe(e) === 'falta',
+    sin_provisionar: (e) => situacionDe(e) === 'sin_provisionar',
+};
+// Al cambiar de página desde el pie, la lista sube hasta quedar bajo la barra fija de arriba (scroll-margin-top del CSS).
+const BAJO_LA_BARRA = 84;
+
 export default {
     name: 'VoipExtensiones',
+
+    components: { AvisoVoip },
 
     props: {
         csrfToken: { type: String, required: true },
@@ -439,11 +516,17 @@ export default {
             estadosCargados: null,   // null: aún no contesta la primera consulta; false: falló la última
             equipos:         {},
             dejarDeVigilar:  null,
-            toastMsg:        '',
-            toastTipo:      'success',
+            aviso:           null,   // lo que se le dice a la persona al terminar una acción
             form:           this.formVacio(),
             errores:        {},
             sync:           { cargando: false, resultado: null, error: '' },
+            filtros:        { buscar: '', tipo: '', conexion: '', agente: '', estado: '' },
+            pagina:         1,
+            paginaDe:       '',      // con qué búsqueda y filtros se eligió esa página (firmaLista)
+            fijas:          { de: '', ids: [] },   // filas que se quedan a la vista aunque dejen de pasar el filtro de estado
+            cambiando:      [],      // extensiones con el interruptor «Activa» esperando respuesta
+            porPagina:      POR_PAGINA,
+            tamanos:        TAMANOS,
         };
     },
 
@@ -458,7 +541,63 @@ export default {
             const g = this.$store?.getters;
             return !!(g?.hasPermission?.('voip.extensiones.provision') && g?.hasPermission?.('voip.troncales.provision'));
         },
+
+        hayFiltros() { return Object.values(this.filtros).some((v) => String(v).trim() !== ''); },
+
+        // Las que pasan la búsqueda y los filtros, en el orden en que llegaron (por número).
+        filtradas() {
+            const palabras = sinAcentos(this.filtros.buscar).split(/\s+/).filter(Boolean);
+            const { tipo, agente, estado } = this.filtros;
+            // Sin saber quién está conectado no se filtra por conexión (saldría vacía una lista que no lo está) ni se
+            // busca por equipo (la columna tampoco lo muestra).
+            const conexion = this.estadosCargados ? this.filtros.conexion : '';
+            const fijas = this.fijas.de === this.firmaLista() ? this.fijas.ids : [];
+            return this.extensiones.filter((e) => {
+                if (tipo && tipoDe(e) !== tipo) return false;
+                // «Conectada» y «Desconectada» solo lo dicen las provisionadas: las demás no entran en ninguno de los dos.
+                if (conexion && (situacionDe(e) !== 'provisionada'
+                    || this.conectadas.includes(e.numero) !== (conexion === 'si'))) return false;
+                if (agente && !! e.agente_nombre !== (agente === 'con')) return false;
+                if (estado && ! ESTADOS[estado]?.(e) && ! fijas.includes(e.id)) return false;
+                if (! palabras.length) return true;
+                const texto = sinAcentos([e.numero, e.nombre, e.agente_nombre, e.numero_anterior,
+                    this.estadosCargados ? this.equipos[e.numero]?.modelo : null].filter(Boolean).join(' '));
+                return palabras.every((p) => texto.includes(p));
+            });
+        },
+
+        tamano()       { return Number(this.porPagina) || POR_PAGINA; },
+        paginas()      { return Math.max(1, Math.ceil(this.filtradas.length / this.tamano)); },
+        // La página elegida vale para la búsqueda y los filtros con que se eligió: al cambiarlos se empieza por la
+        // primera. Y si la lista se acorta (una extensión eliminada) no se queda fuera de rango.
+        paginaActual() {
+            return this.paginaDe === this.firmaLista() ? Math.min(Math.max(1, this.pagina), this.paginas) : 1;
+        },
+        visibles() {
+            const desde = (this.paginaActual - 1) * this.tamano;
+            return this.filtradas.slice(desde, desde + this.tamano);
+        },
+
+        resumen() {
+            const n = this.filtradas.length;
+            const total = this.extensiones.length;
+            const desde = (this.paginaActual - 1) * this.tamano + 1;
+            const rango = `${desde}–${desde + this.visibles.length - 1}`;
+            if (! this.hayFiltros) return `${rango} de ${total} ${total === 1 ? 'extensión' : 'extensiones'}`;
+            return `${rango} de ${n} ${n === 1 ? 'encontrada' : 'encontradas'} · ${total} en total`;
+        },
+
+        anuncio() {
+            if (this.filtradas.length) return this.resumen;
+            return this.hayFiltros ? 'Ninguna extensión coincide con lo que buscas.' : '';
+        },
     },
+
+    watch: {
+        filtros:   { deep: true, handler: 'alCambiarLaLista' },
+        porPagina: 'alCambiarLaLista',
+    },
+
 
     mounted() {
         this.cargar();
@@ -498,12 +637,50 @@ export default {
             };
         },
 
+        situacion(e) { return situacionDe(e); },
+
+        // Cambió la búsqueda, un filtro o cuántas se ven: la página elegida y las filas retenidas se olvidan. Deshacer
+        // el cambio no regresa a ellas: se empieza otra vez por la primera página, con el filtro valiendo para todas.
+        alCambiarLaLista() {
+            this.paginaDe = '';
+            this.fijas = { de: '', ids: [] };
+        },
+
+        quitarFiltros() {
+            this.filtros = { buscar: '', tipo: '', conexion: '', agente: '', estado: '' };
+            this.alCambiarLaLista();
+            // El botón desaparece al quitarlos: el foco pasa al buscador en vez de perderse.
+            this.$nextTick(() => this.$refs.buscar?.focus());
+        },
+
+        // Con un filtro de estado puesto, la fila que se acaba de cambiar se queda donde está (hasta cambiar de filtro
+        // o recargar): si desapareciera, la de abajo subiría bajo el cursor y un segundo clic la cambiaría también.
+        fijar(id) {
+            const de = this.firmaLista();
+            this.fijas = { de, ids: this.fijas.de === de ? [...this.fijas.ids, id] : [id] };
+        },
+
+        firmaLista() { return JSON.stringify([this.filtros, this.porPagina]); },
+
+        irAPagina(n) {
+            this.pagina = n;
+            this.paginaDe = this.firmaLista();
+            // Los botones están al pie: la página nueva se lee desde arriba de la lista.
+            this.$nextTick(() => {
+                const lista = this.$refs.listado;
+                if (lista && lista.getBoundingClientRect().top < BAJO_LA_BARRA) lista.scrollIntoView({ block: 'start', behavior: 'instant' });
+            });
+        },
+
         async cargar() {
             this.cargando = true;
             this.verificaciones = {};   // provisionar, sincronizar o editar cambian lo que se había verificado
             try {
                 const r = await fetch(`${this.baseUrl}/extensiones/data`, { headers: this.headers() });
-                if (r.ok) this.extensiones = await r.json();
+                if (r.ok) {
+                    this.extensiones = await r.json();
+                    this.fijas = { de: '', ids: [] };   // lista nueva: los filtros vuelven a valer para todas
+                }
             } finally {
                 this.cargando = false;
             }
@@ -532,7 +709,7 @@ export default {
                 if (!r.ok) throw new Error(body.error ?? r.statusText);
                 this.sync.resultado = body;
                 this.toast(body.fallas?.length ? 'Sincronizado con fallas: revisa la lista' : 'Sincronizado con Asterisk',
-                           body.fallas?.length ? 'error' : 'success');
+                           body.fallas?.length ? 'warning' : 'success');
                 await this.cargar();
                 await this.cargarEstados();
             } catch (e) {
@@ -624,16 +801,16 @@ export default {
                     method,
                     headers: { ...this.headers(), 'Content-Type': 'application/json' },
                     body: JSON.stringify(this.payload()),
-                });
-                const body = await r.json();
+                }).catch(() => null);
+                const body = await r?.json().catch(() => ({}));
 
-                if (r.status === 422) {
+                if (r?.status === 422) {
                     // Laravel manda cada error como lista: se muestra el primero, como texto.
                     this.errores = Object.fromEntries(Object.entries(body.errors ?? {})
                         .map(([campo, msj]) => [campo, Array.isArray(msj) ? msj[0] : msj]));
                     return;
                 }
-                if (!r.ok)           { this.toast('Error: ' + (body.error ?? r.statusText), 'error'); return; }
+                if (!r?.ok) { this.toast('No se pudo guardar la extensión', 'error', porQueFallo(r, body)); return; }
 
                 bootstrap.Modal.getOrCreateInstance(this.$refs.modalEl).hide();
                 this.toast(this.editando ? 'Extensión actualizada'
@@ -667,35 +844,49 @@ export default {
             try {
                 const r = await fetch(`${this.baseUrl}/extensiones/${this.extAEliminar.id}`, {
                     method: 'DELETE', headers: this.headers(),
-                });
+                }).catch(() => null);
                 bootstrap.Modal.getOrCreateInstance(this.$refs.modalEliminarEl).hide();
-                if (r.ok) { this.toast('Extensión eliminada'); await this.cargar(); }
-                else      { this.toast('Error al eliminar', 'error'); }
+                if (r?.ok) {
+                    // Se quita de la vista ya: la recarga tarda lo que tarde Asterisk y la fila seguía ahí con sus botones.
+                    const id = this.extAEliminar.id;
+                    this.extensiones = this.extensiones.filter((x) => x.id !== id);
+                    this.toast('Extensión eliminada');
+                    await this.cargar();
+                }
+                else {
+                    const body = await r?.json().catch(() => ({}));
+                    this.toast(`No se pudo eliminar la extensión ${this.extAEliminar.numero}`, 'error', porQueFallo(r, body));
+                }
             } finally {
                 this.eliminando = false;
             }
         },
 
         async toggleActiva(e) {
+            if (this.cambiando.includes(e.id)) return;   // un cambio a la vez por extensión
             const previo = e.activo;
+            this.fijar(e.id);
+            this.cambiando = [...this.cambiando, e.id];
             e.activo = !previo;  // feedback inmediato
+            // La lista pudo recargarse mientras contesta el servidor: el resultado va a la fila de ahora, no a la vieja.
+            const fila = () => this.extensiones.find((x) => x.id === e.id) ?? e;
 
             try {
                 const r    = await fetch(`${this.baseUrl}/extensiones/${e.id}/toggle`, {
                     method: 'PATCH', headers: this.headers(),
-                });
-                const body = await r.json();
-                if (!r.ok || !body.ok) {
-                    e.activo = previo;  // rollback
-                    this.toast('Error al cambiar estado', 'error');
+                }).catch(() => null);
+                const body = await r?.json().catch(() => ({}));
+                if (!r?.ok || !body.ok) {
+                    fila().activo = previo;  // rollback
+                    this.toast(`No se pudo ${previo ? 'desactivar' : 'activar'} la extensión ${e.numero}`, 'error', porQueFallo(r, body));
                 } else {
-                    e.activo = body.activo;
-                    this.toast(body.activo ? `Extensión ${e.numero} activada` : `Extensión ${e.numero} desactivada`);
-                    if (body.warning) this.toast('Advertencia: ' + body.warning, 'error');
+                    fila().activo = body.activo;
+                    const listo = `Extensión ${e.numero} ${body.activo ? 'activada' : 'desactivada'}`;
+                    if (body.warning) this.toast(`${listo}, pero Asterisk no tomó el cambio`, 'warning', body.warning);
+                    else this.toast(listo);
                 }
-            } catch {
-                e.activo = previo;  // rollback si falla la red
-                this.toast('Error de comunicación', 'error');
+            } finally {
+                this.cambiando = this.cambiando.filter((id) => id !== e.id);
             }
         },
 
@@ -704,10 +895,10 @@ export default {
             try {
                 const r    = await fetch(`${this.baseUrl}/extensiones/${e.id}/provisionar`, {
                     method: 'POST', headers: this.headers(),
-                });
-                const body = await r.json();
-                if (body.ok) { this.toast(`Extensión ${e.numero} provisionada`); await this.cargar(); }
-                else         { this.toast('Error: ' + (body.error ?? 'Sin detalle'), 'error'); }
+                }).catch(() => null);
+                const body = await r?.json().catch(() => ({}));
+                if (body?.ok) { this.toast(`Extensión ${e.numero} provisionada en Asterisk`); await this.cargar(); }
+                else          { this.toast(`No se pudo provisionar la extensión ${e.numero}`, 'error', porQueFallo(r, body)); }
             } finally {
                 this.provisionando = null;
             }
@@ -737,11 +928,106 @@ export default {
             return { 'X-CSRF-TOKEN': this.csrfToken, 'Accept': 'application/json' };
         },
 
-        toast(msg, tipo = 'success') {
-            this.toastMsg  = msg;
-            this.toastTipo = tipo;
-            bootstrap.Toast.getOrCreateInstance(this.$refs.toastEl, { delay: 3500 }).show();
+        toast(texto, tipo = 'success', detalle = '') {
+            this.aviso = { texto, tipo, detalle };
         },
     },
 };
 </script>
+
+<style>
+/* Extensiones: buscar, filtrar y paginar la lista. Colores del tema de la pantalla (--tc-*); los del
+   estado son propios porque los compartidos no llegan a 4.5:1 como texto sobre la fila. */
+.voip-extensiones { --ve-ok: #15803d; --ve-warn: #b45309; --ve-bad: #b91c1c; }
+.voip-extensiones.tc-dark { --ve-ok: #4ade80; --ve-warn: #fbbf24; --ve-bad: #fca5a5; }
+
+.voip-extensiones .ve-listado { overflow: hidden; scroll-margin-top: 84px; container-type: inline-size; }
+
+.voip-extensiones .ve-barra {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+    padding: 12px 16px; border-bottom: 1px solid var(--tc-line);
+}
+.voip-extensiones .ve-barra .form-control,
+.voip-extensiones .ve-barra .form-select,
+.voip-extensiones .ve-pie .form-select {
+    height: 36px; padding-top: 0; padding-bottom: 0; font-size: 13px; border-radius: 9px;
+}
+.voip-extensiones .ve-buscar { position: relative; flex: 1 1 240px; min-width: 200px; }
+.voip-extensiones .ve-buscar > i {
+    position: absolute; left: 12px; top: 50%; transform: translateY(-50%);
+    font-size: 12px; color: var(--tc-muted); pointer-events: none;
+}
+.voip-extensiones .ve-buscar > .form-control { padding-left: 32px; }
+.voip-extensiones .ve-barra > .form-select { flex: 0 1 auto; width: auto; min-width: 0; text-overflow: ellipsis; }
+.voip-extensiones .ve-barra > .form-select:disabled { opacity: .55; cursor: not-allowed; }
+.voip-extensiones .ve-barra > .tc-btn { height: 36px; white-space: nowrap; }
+
+.voip-extensiones .ve-pie {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px;
+    padding: 12px 16px; border-top: 1px solid var(--tc-line);
+    font-size: 13px; color: var(--tc-muted); font-variant-numeric: tabular-nums;
+}
+.voip-extensiones .ve-paginacion { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; margin-left: auto; }
+.voip-extensiones .ve-por-pagina { display: inline-flex; align-items: center; gap: 8px; margin: 0; font-weight: 400; }
+.voip-extensiones .ve-por-pagina .form-select { width: auto; }
+.voip-extensiones .ve-paginas { display: inline-flex; align-items: center; gap: 10px; }
+.voip-extensiones .ve-pagina-actual { white-space: nowrap; }
+
+/* El foco se ve también en oscuro, donde el borde de foco del tema queda tapado por el del modo oscuro. */
+.voip-extensiones .tc-btn:focus-visible,
+.voip-extensiones .ve-interruptor:focus-visible,
+.voip-extensiones .ve-barra .form-control:focus-visible,
+.voip-extensiones .ve-barra .form-select:focus-visible,
+.voip-extensiones .ve-pie .form-select:focus-visible { outline: 2px solid var(--tc-accent); outline-offset: 2px; }
+
+.voip-extensiones td code {
+    padding: 0; background: none; color: var(--tc-ink);
+    font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums;
+}
+.voip-extensiones td .tc-status { white-space: nowrap; }
+/* Provisionada y conectada: una sobre otra; en una sola línea cuando la lista es ancha y caben sin apretar los nombres. */
+.voip-extensiones .ve-estado { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+@container (min-width: 1320px) {
+    .voip-extensiones .ve-estado { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+}
+.voip-extensiones .ve-situacion { font-weight: 500; white-space: nowrap; }
+.voip-extensiones .ve-situacion.is-ok,   .voip-extensiones .ve-situacion.is-ok i   { color: var(--ve-ok); }
+.voip-extensiones .ve-situacion.is-warn, .voip-extensiones .ve-situacion.is-warn i { color: var(--ve-warn); }
+.voip-extensiones .ve-situacion.is-bad,  .voip-extensiones .ve-situacion.is-bad i  { color: var(--ve-bad); }
+.voip-extensiones .ve-interruptor {
+    padding: 4px 6px; border: 0; border-radius: 8px; background: none; line-height: 1; cursor: pointer;
+}
+.voip-extensiones .ve-interruptor:disabled { opacity: .5; cursor: progress; }
+/* «Sin registrar»: el texto y su icono del mismo tamaño (una regla global fija el icono en 12px). */
+.voip-extensiones td small.text-muted { font-size: 12px; }
+
+@media (max-width: 575.98px) {
+    .voip-extensiones .ve-buscar { flex-basis: 100%; }
+    .voip-extensiones .ve-barra > .form-select { flex: 1 1 calc(50% - 4px); padding-left: 10px; padding-right: 28px; background-position: right 9px center; }
+    .voip-extensiones .ve-barra .form-control,
+    .voip-extensiones .ve-barra .form-select,
+    .voip-extensiones .ve-barra > .tc-btn { height: 40px; }
+    .voip-extensiones .ve-barra > .tc-btn { flex: 1 1 100%; justify-content: center; }
+    .voip-extensiones .ve-paginacion { margin-left: 0; width: 100%; justify-content: space-between; }
+}
+/* Cuando la tabla no cabe en la lista (teléfono, tableta, ventana angosta) no se aprieta palabra por palabra:
+   conserva su ancho, se recorre de lado y el número se queda a la vista. */
+/* Lista angosta (tableta): el buscador en su renglón y los cuatro filtros parejos en el siguiente, sin uno colgando. */
+@container (min-width: 576px) and (max-width: 1020px) {
+    .voip-extensiones .ve-buscar { flex-basis: 100%; }
+    .voip-extensiones .ve-barra > .form-select { flex: 1 1 0; }
+}
+@container (max-width: 1020px) {
+    .voip-extensiones .ve-listado table { min-width: 1080px; }
+    .voip-extensiones .ve-listado thead th:first-child,
+    .voip-extensiones .ve-listado tbody td:first-child { position: sticky; left: 0; z-index: 1; }
+    /* La raya que la separa de lo que pasa por debajo va aparte: la sombra de la celda es de Bootstrap (con ella pinta su fondo). */
+    .voip-extensiones .ve-listado thead th:first-child::after,
+    .voip-extensiones .ve-listado tbody td:first-child::after {
+        content: ""; position: absolute; top: 0; right: 0; bottom: 0; width: 1px; background: var(--tc-line);
+    }
+    .voip-extensiones .ve-listado tbody td:first-child { background: var(--tc-surface); }
+    .voip-extensiones .ve-listado tbody tr:nth-child(even) td:first-child { background: var(--tc-zebra); }
+    .voip-extensiones .ve-listado tbody tr:hover td:first-child { background: var(--tc-line); }
+}
+</style>

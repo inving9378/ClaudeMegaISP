@@ -45,7 +45,7 @@ globalThis.fetch = (url) => new Promise((ok) => { (pendientes[url] ||= []).push(
 const contestar = (n, cuerpo, status) => pendientes['/voip/mi-telefono/ficha/' + n].shift()(cuerpo, status);
 globalThis.clearInterval = () => {};
 const vm = {
-    \$refs: {}, detenerTonoLlamando() {},
+    \$refs: {}, detenerTonoLlamando() {}, soltarMicrofono() {},
     async cargarFicha(numero) { {$cargar} },
     limpiarSesion() { {$limpiar} },
 };
