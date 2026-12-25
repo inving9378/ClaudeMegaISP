@@ -1142,7 +1142,10 @@ class OrdenTrabajoUnifiedService
         if ($task->status !== 'InProgress') {
             return ['success' => false, 'message' => 'Solo se pausa una orden en curso.', 'status_code' => 422];
         }
-        app(TiemposOrdenService::class)->pausar($task, (int) $this->getUserId($colaboradorId), 'pausa', \App\Modules\Addons\Talento\Support\HechoEn::de(request()));
+        $at = \App\Modules\Addons\Talento\Support\HechoEn::de(request()) ?? now();
+        app(TiemposOrdenService::class)->pausar($task, (int) $this->getUserId($colaboradorId), 'pausa', $at);
+        // 25-dic-2026 (planta externa): lo que sigue cuenta como trayecto hasta que continúe o inicie una orden.
+        app(TrayectosService::class)->alPausar($task, (int) $this->getUserId($colaboradorId), $at);
 
         return ['success' => true, 'tiempo' => app(TiemposOrdenService::class)->resumen($task->fresh(), $this->getUserId($colaboradorId))];
     }
@@ -1699,7 +1702,9 @@ class OrdenTrabajoUnifiedService
             // sea un minuto). Va antes de leer la ONU para no leerla dos veces cuando falta el motivo.
             $tiempos = app(TiemposOrdenService::class);
             $cierreAt = \App\Modules\Addons\Talento\Support\HechoEn::de(request()) ?? now();
-            $minutosReales = $tiempos->minutosReales($task, $cierreAt);
+            // 25-dic-2026 (planta externa): si el cierre sube tarde, el reloj de la orden llega hasta la hora del cierre
+            // (se guarda así abajo, con recortarAlCierre, ya que pasó las revisiones).
+            $minutosReales = $tiempos->minutosReales($task, $cierreAt, PlantaExterna::esOrden($task));
             $excedido = $tiempos->excedido($task, $minutosReales);
             $motivoExcedido = trim((string) ($data['motivo_excedido'] ?? '')) ?: trim((string) $task->motivo_excedido);
             if ($excedido && mb_strlen($motivoExcedido) < 5) {
@@ -1746,6 +1751,7 @@ class OrdenTrabajoUnifiedService
             $aTrayecto = TiemposOrdenService::disponible()
                 ? \App\Modules\Addons\Talento\Models\TalentoOrdenTiempo::where('tarea_id', $task->id)->whereNull('fin_at')->pluck('user_id')->all()
                 : [];
+            $aTrayecto = array_merge($aTrayecto, PlantaExterna::esOrden($task) ? $tiempos->recortarAlCierre($task, $cierreAt) : []);
             if (! $aNombreDe) {
                 $aTrayecto[] = (int) auth()->id();
             }

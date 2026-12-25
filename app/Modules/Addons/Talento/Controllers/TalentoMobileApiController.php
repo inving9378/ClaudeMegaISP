@@ -230,6 +230,13 @@ class TalentoMobileApiController extends Controller
         DB::table('talento_attendances')->where('id', $registro->id)
             ->update(["comida_{$cual}_at" => $cuando, 'updated_at' => now()]);
         $registro = DB::table('talento_attendances')->where('id', $registro->id)->first();
+        // 25-dic-2026 (planta externa): la comida pausa el trayecto. Si eso falla, la comida queda registrada igual.
+        try {
+            $trayectos = app(\App\Modules\Addons\Talento\Services\TrayectosService::class);
+            $cual === 'inicio' ? $trayectos->alSalirAComer($colaborador, $cuando) : $trayectos->alRegresarDeComer($colaborador, $cuando);
+        } catch (\Throwable $e) {
+            report($e);
+        }
 
         return response()->json(['id' => $registro->id, 'check_in_at' => $registro->check_in_at] + $this->jornada($registro));
     }
@@ -298,6 +305,7 @@ class TalentoMobileApiController extends Controller
                 DB::table('talento_attendances')->where('id', $att->id)->update(['client_uuid' => $request->client_uuid]);
             }
             $entrada = $this->horaSinSenal($request, $att->id, 'check_in');
+            $this->alIniciarDia($colaborador, $entrada, $request);
             return response()->json([
                 'id'          => $att->id,
                 'check_in_at' => $entrada->toISOString(),
@@ -349,6 +357,7 @@ class TalentoMobileApiController extends Controller
         ] + $desde);
 
         $entrada = $this->horaSinSenal($request, $id, 'check_in');
+        $this->alIniciarDia($colaborador, $entrada, $request);
 
         return response()->json([
             'id'          => $id,
@@ -401,6 +410,21 @@ class TalentoMobileApiController extends Controller
         $this->alTerminarDia($colaborador, $salida, $request);
 
         return response()->json(['check_out_at' => $salida->toISOString()]);
+    }
+
+    /**
+     * 25-dic-2026 (planta externa): «la única forma en que no debe contar es que se cierre el día». Al iniciar su día
+     * empieza solo el trayecto a la primera orden (TrayectosService::alIniciarDia; el jefe no). Si eso falla, el día
+     * queda iniciado igual: el trayecto nunca impide marcar.
+     */
+    private function alIniciarDia(TalentoColaborador $colaborador, \Carbon\Carbon $entrada, Request $request): void
+    {
+        try {
+            app(\App\Modules\Addons\Talento\Services\TrayectosService::class)->alIniciarDia($colaborador, $entrada,
+                is_numeric($request->lat) ? (float) $request->lat : null, is_numeric($request->lng) ? (float) $request->lng : null);
+        } catch (\Throwable $e) {
+            report($e);
+        }
     }
 
     /**

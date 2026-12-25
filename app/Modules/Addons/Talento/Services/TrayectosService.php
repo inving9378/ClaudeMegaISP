@@ -18,6 +18,9 @@ use Illuminate\Support\Facades\Schema;
  *
  * El trayecto empieza al tocar «Comenzar trayecto» (al cerrar una orden o desde «Hoy») y termina solo al iniciar (o
  * continuar) la siguiente orden, o al terminar el día. Mientras corre, no corre el reloj de ninguna orden.
+ *
+ * Planta externa (24 y 25-dic-2026): empieza solo al iniciar el día, al cerrar cada orden, al pausarla y al regresar de
+ * comer, y solo lo detienen «Iniciar» o «Continuar» en una orden, salir a comer o terminar el día (cuentaTodoElDia).
  */
 class TrayectosService
 {
@@ -60,13 +63,14 @@ class TrayectosService
     /**
      * 24-dic-2026 (planta externa): «se mide el tiempo de recorrido y al darle iniciar se pausa hasta que terminen la
      * orden y se desplacen a la siguiente». Al cerrar una orden de planta externa empieza solo el trayecto de quienes la
-     * trabajaban, a la hora del cierre; termina al iniciar la siguiente, al terminar el día o a mano.
+     * trabajaban, a la hora del cierre, y lo detiene «Iniciar» en la siguiente.
      *
-     * No empieza para quien no inició su día, ya está en otra orden o en un trayecto, o ya hizo algo después de esa hora
-     * (un cierre que llega tarde por la cola sin señal no le corta lo que ya empezó).
+     * 25-dic-2026: «la única forma en que no debe contar es que se cierre el día». Si el cierre sube tarde (sin señal),
+     * el trayecto cuenta igual, de la hora del cierre a lo que hizo después (abrirDesde). No empieza para quien no tenía
+     * el día iniciado a esa hora, ni para quien estaba en otra orden.
      *
      * @param  int[]  $userIds
-     * @return int[] los usuarios a los que les empezó
+     * @return int[] los usuarios que quedaron en trayecto (corriendo) desde esa hora
      */
     public function alCerrarOrden(Task $task, array $userIds, Carbon $at): array
     {
@@ -76,31 +80,147 @@ class TrayectosService
         $empezaron = [];
         foreach (array_unique(array_map('intval', array_filter($userIds))) as $userId) {
             $colaborador = TalentoColaborador::where('user_id', $userId)->where('status', 'active')->first();
-            if (! $colaborador || ! $this->diaAbierto($colaborador->id, $at)) {
-                continue;
+            $t = $colaborador ? $this->abrirDesde($colaborador, $at, $task->id) : null;
+            if ($t && $t->fin_at === null) {
+                $empezaron[] = $userId;
             }
-            $ocupado = TalentoOrdenTiempo::where('user_id', $userId)
-                ->where(fn ($q) => $q->whereNull('fin_at')->orWhere('inicio_at', '>', $at))->exists()
-                || TalentoTrayecto::where('user_id', $userId)
-                    ->where(fn ($q) => $q->whereNull('fin_at')->orWhere('inicio_at', '>', $at))->exists();
-            if ($ocupado) {
-                continue;
-            }
-            TalentoTrayecto::create([
-                'user_id' => $userId, 'colaborador_id' => $colaborador->id, 'desde_tarea_id' => $task->id, 'inicio_at' => $at,
-            ]);
-            $empezaron[] = $userId;
         }
 
         return $empezaron;
     }
 
-    /** ¿Inició su día y no lo ha terminado? (la misma regla que arranca el reloj de la cuadrilla) */
-    private function diaAbierto(int $colaboradorId, Carbon $at): bool
+    /**
+     * 25-dic-2026: en planta externa el trayecto también empieza solo al iniciar el día (de donde marcó a la primera
+     * orden), para la gente del área; el jefe no, porque su día no es de órdenes. Lo detiene «Iniciar» en una orden o
+     * terminar el día.
+     */
+    public function alIniciarDia(TalentoColaborador $colaborador, Carbon $at, ?float $lat = null, ?float $lng = null): ?TalentoTrayecto
     {
-        return \App\Modules\Addons\Talento\Models\TalentoAttendance::where('colaborador_id', $colaboradorId)
-            ->whereIn('status', ['open', 'flagged'])->whereNull('check_out_at')
-            ->where('check_in_at', '<=', $at)->where('check_in_at', '>=', $at->copy()->subHours(18))->exists();
+        if (! self::disponible() || ! self::cuentaTodoElDia($colaborador)) {
+            return null;
+        }
+
+        return $this->abrirDesde($colaborador, $at, null, $lat, $lng);
+    }
+
+    /** 25-dic-2026 (planta externa): «Salir a comer» detiene el trayecto; «Regresar de comer» lo vuelve a empezar. */
+    public function alSalirAComer(TalentoColaborador $colaborador, Carbon $at): void
+    {
+        if (self::disponible() && $colaborador->user_id && self::cuentaTodoElDia($colaborador)) {
+            $this->terminarAbierto((int) $colaborador->user_id, $at, 'comida');
+        }
+    }
+
+    public function alRegresarDeComer(TalentoColaborador $colaborador, Carbon $at): ?TalentoTrayecto
+    {
+        if (! self::disponible() || ! self::cuentaTodoElDia($colaborador)) {
+            return null;
+        }
+
+        return $this->abrirDesde($colaborador, $at);
+    }
+
+    /** ¿Está en su comida a esa hora? (salió a comer y no ha regresado) */
+    public function comiendo(TalentoColaborador $colaborador, Carbon $at): bool
+    {
+        $j = $this->jornadaEn($colaborador->id, $at);
+
+        return $j && $j->comida_inicio_at && Carbon::parse($j->comida_inicio_at)->lessThanOrEqualTo($at)
+            && (! $j->comida_fin_at || Carbon::parse($j->comida_fin_at)->greaterThan($at));
+    }
+
+    /** 25-dic-2026 (planta externa): al pausar su orden, lo que sigue cuenta como trayecto hasta que continúe o inicie una. */
+    public function alPausar(Task $task, int $userId, Carbon $at): ?TalentoTrayecto
+    {
+        if (! self::disponible() || ! PlantaExterna::esOrden($task)) {
+            return null;
+        }
+        $colaborador = TalentoColaborador::where('user_id', $userId)->where('status', 'active')->first();
+
+        return self::cuentaTodoElDia($colaborador) ? $this->abrirDesde($colaborador, $at, $task->id) : null;
+    }
+
+    /**
+     * 25-dic-2026: la gente de planta externa (sin el jefe) no termina el trayecto a mano: cuenta todo lo que no es orden
+     * hasta que termina su día.
+     */
+    public static function cuentaTodoElDia(?TalentoColaborador $colaborador): bool
+    {
+        return PlantaExterna::esDelArea($colaborador) && ! PlantaExterna::esJefe($colaborador);
+    }
+
+    /**
+     * El trayecto de esta persona desde $at, si a esa hora tenía el día iniciado y no estaba en una orden. Si ya iba en
+     * uno, sigue ese. Si ya hizo algo después (lo que sube tarde de la cola sin señal), el trayecto llega hasta eso:
+     * - a la orden que inició después: queda terminado a esa hora;
+     * - a un trayecto que empezó después: ese mismo empieza desde $at;
+     * - al fin del día, o a la salida a comer.
+     * Si no, queda corriendo. Durante la comida no corre.
+     */
+    private function abrirDesde(TalentoColaborador $colaborador, Carbon $at, ?int $desdeTareaId = null, ?float $lat = null, ?float $lng = null): ?TalentoTrayecto
+    {
+        $userId = (int) $colaborador->user_id;
+        $jornada = $userId ? $this->jornadaEn($colaborador->id, $at) : null;
+        if (! $jornada) {
+            return null;
+        }
+        // 25-dic-2026: la comida pausa el trayecto (sigue solo al regresar de comer).
+        $comidaIni = $jornada->comida_inicio_at ? Carbon::parse($jornada->comida_inicio_at) : null;
+        $comidaFin = $jornada->comida_fin_at ? Carbon::parse($jornada->comida_fin_at) : null;
+        if ($comidaIni && $comidaIni->lessThanOrEqualTo($at) && (! $comidaFin || $comidaFin->greaterThan($at))) {
+            return null;
+        }
+        $cubre = fn ($q) => $q->where('user_id', $userId)->where('inicio_at', '<=', $at)
+            ->where(fn ($w) => $w->whereNull('fin_at')->orWhere('fin_at', '>', $at));
+        if (TiemposOrdenService::disponible() && $cubre(TalentoOrdenTiempo::query())->exists()) {
+            return null;
+        }
+        if ($yaVa = $cubre(TalentoTrayecto::query())->latest('inicio_at')->first()) {
+            return $yaVa;
+        }
+
+        $orden = TiemposOrdenService::disponible()
+            ? TalentoOrdenTiempo::where('user_id', $userId)->where('inicio_at', '>', $at)->orderBy('inicio_at')->first()
+            : null;
+        $siguiente = TalentoTrayecto::where('user_id', $userId)->where('inicio_at', '>', $at)->orderBy('inicio_at')->first();
+        $finDia = $jornada->check_out_at ? Carbon::parse($jornada->check_out_at) : null;
+        $primero = collect([
+            ['orden', $orden?->inicio_at],
+            ['trayecto', $siguiente?->inicio_at],
+            ['dia', $finDia],
+            ['comida', $comidaIni && $comidaIni->greaterThan($at) ? $comidaIni : null],
+        ])->filter(fn ($e) => $e[1] !== null)->sortBy(fn ($e) => $e[1]->getTimestamp())->first();
+
+        if ($primero && $primero[0] === 'trayecto') {
+            $siguiente->update(array_filter([
+                'inicio_at'      => $at,
+                'desde_tarea_id' => $siguiente->desde_tarea_id ?? $desdeTareaId,
+                'inicio_lat'     => $siguiente->inicio_lat ?? $lat,
+                'inicio_lng'     => $siguiente->inicio_lng ?? $lng,
+            ], fn ($v) => $v !== null));
+
+            return $siguiente;
+        }
+
+        return TalentoTrayecto::create([
+            'user_id' => $userId, 'colaborador_id' => $colaborador->id, 'desde_tarea_id' => $desdeTareaId,
+            'inicio_at' => $at, 'inicio_lat' => $lat, 'inicio_lng' => $lng,
+        ] + match ($primero[0] ?? null) {
+            'orden'  => ['fin_at' => $orden->inicio_at, 'fin_motivo' => 'orden', 'hasta_tarea_id' => $orden->tarea_id],
+            'dia'    => ['fin_at' => $finDia, 'fin_motivo' => 'dia'],
+            'comida' => ['fin_at' => $comidaIni, 'fin_motivo' => 'comida'],
+            default => [],
+        });
+    }
+
+    /** La jornada que tenía iniciada a esa hora (abierta, o cerrada después de esa hora). */
+    private function jornadaEn(int $colaboradorId, Carbon $at): ?object
+    {
+        return DB::table('talento_attendances')->where('colaborador_id', $colaboradorId)
+            ->whereIn('status', ['open', 'flagged', 'closed'])
+            ->where('check_in_at', '<=', $at)->where('check_in_at', '>=', $at->copy()->subHours(18))
+            ->where(fn ($q) => $q->whereNull('check_out_at')->orWhere('check_out_at', '>', $at))
+            ->orderByDesc('check_in_at')->first(['id', 'check_in_at', 'check_out_at', 'comida_inicio_at', 'comida_fin_at']);
     }
 
     /** Termina el trayecto que esta persona tenga abierto (al iniciar una orden, al terminar el día o a mano). */
@@ -121,15 +241,25 @@ class TrayectosService
         }
     }
 
-    /** @return array{id:int, inicio_at:string, desde_tarea_id:?int}|null */
+    /**
+     * @return array{id:int, inicio_at:string, desde_tarea_id:?int, termina_a_mano:bool}|null
+     * termina_a_mano (25-dic-2026): en planta externa no; la app 1.66 ya no muestra «Terminar».
+     */
     public function actual(int $userId): ?array
     {
         if (! self::disponible()) {
             return null;
         }
         $t = TalentoTrayecto::where('user_id', $userId)->whereNull('fin_at')->latest('inicio_at')->first();
+        if (! $t) {
+            return null;
+        }
+        $colaborador = TalentoColaborador::where('user_id', $userId)->where('status', 'active')->first();
 
-        return $t ? ['id' => $t->id, 'inicio_at' => $t->inicio_at->toIso8601String(), 'desde_tarea_id' => $t->desde_tarea_id] : null;
+        return [
+            'id' => $t->id, 'inicio_at' => $t->inicio_at->toIso8601String(), 'desde_tarea_id' => $t->desde_tarea_id,
+            'termina_a_mano' => ! self::cuentaTodoElDia($colaborador),
+        ];
     }
 
     /**

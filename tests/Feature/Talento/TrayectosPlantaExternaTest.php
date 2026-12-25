@@ -205,8 +205,11 @@ class TrayectosPlantaExternaTest extends TestCase
         );
     }
 
-    /** Sin su día iniciado no corre; y un cierre que llega tarde por la cola no le corta la orden que ya empezó. */
-    public function test_sin_dia_iniciado_o_ya_en_otra_orden_no_empieza_el_trayecto(): void
+    /**
+     * Sin su día iniciado no corre. 25-dic-2026: un cierre que sube tarde (sin señal) cuenta igual: el reloj de la orden
+     * llega hasta el cierre y el trayecto, de ahí a la orden que ya había empezado.
+     */
+    public function test_sin_dia_iniciado_no_corre_y_un_cierre_tardio_cuenta_hasta_la_siguiente(): void
     {
         [, $a] = $this->orden(60);
         [, $b] = $this->orden(60);
@@ -226,8 +229,79 @@ class TrayectosPlantaExternaTest extends TestCase
         $this->a('10:05');
         $this->withHeader('X-Hecho-En', '2026-12-02 09:40:00')
             ->postJson("/talento/api/ots/{$b}/completar")->assertOk()->assertJsonPath('trayecto_iniciado', false);
-        $this->assertSame(0, DB::table('talento_trayectos')->where('user_id', $this->tecnico->user_id)->count());
+
+        $t = DB::table('talento_trayectos')->where('user_id', $this->tecnico->user_id)->get();
+        $this->assertCount(1, $t);
+        $this->assertSame(
+            ['2026-12-02 09:40:00', '2026-12-02 10:00:00', 'orden', $b, $c],
+            [(string) $t[0]->inicio_at, (string) $t[0]->fin_at, $t[0]->fin_motivo, (int) $t[0]->desde_tarea_id, (int) $t[0]->hasta_tarea_id]
+        );
+        $this->assertSame(30, (int) Task::find($b)->minutos_reales, 'B cuenta hasta su cierre, no hasta que inició C');
+        $this->assertSame('2026-12-02 09:40:00', (string) DB::table('talento_orden_tiempos')->where('tarea_id', $b)->value('fin_at'));
         $this->assertTrue(DB::table('talento_orden_tiempos')->where('tarea_id', $c)->whereNull('fin_at')->exists(), 'C sigue corriendo');
+    }
+
+    /** 25-dic-2026: «la única forma en que no debe contar es que se cierre el día». */
+    public function test_el_trayecto_empieza_al_iniciar_el_dia_y_solo_lo_detienen_una_orden_o_terminar_el_dia(): void
+    {
+        [, $a] = $this->orden(60);
+        $this->como($this->tecnico);
+        $this->a('08:00');
+        $this->postJson('/talento/api/asistencia/checkin', ['lat' => 19.7405, 'lng' => -99.09])->assertCreated();
+        $this->getJson('/talento/api/trayectos/actual')
+            ->assertJsonPath('trayecto.desde_tarea_id', null)->assertJsonPath('trayecto.termina_a_mano', false);
+        $this->postJson('/talento/api/trayectos/terminar')->assertStatus(422);
+
+        $this->a('08:40');
+        $this->postJson("/talento/api/ots/{$a}/iniciar")->assertOk();
+        // Pausarla también: cuenta hasta que la continúa.
+        $this->a('09:00');
+        $this->postJson("/talento/api/ots/{$a}/pausar")->assertOk();
+        $this->getJson('/talento/api/trayectos/actual')->assertJsonPath('trayecto.desde_tarea_id', $a);
+        $this->a('09:10');
+        $this->postJson("/talento/api/ots/{$a}/continuar")->assertOk();
+        $this->a('09:30');
+        $this->postJson("/talento/api/ots/{$a}/completar")->assertOk()->assertJsonPath('trayecto_iniciado', true);
+        $this->a('10:00');
+        $this->postJson('/talento/api/asistencia/checkout', ['lat' => 19.73, 'lng' => -99.09])->assertOk();
+
+        $t = DB::table('talento_trayectos')->where('user_id', $this->tecnico->user_id)->orderBy('inicio_at')->get();
+        $this->assertSame(
+            [['08:00', '08:40', 'orden'], ['09:00', '09:10', 'orden'], ['09:30', '10:00', 'dia']],
+            $t->map(fn ($x) => [substr((string) $x->inicio_at, 11, 5), substr((string) $x->fin_at, 11, 5), $x->fin_motivo])->all()
+        );
+        $this->assertSame(19.7405, (float) $t[0]->inicio_lat);
+
+        // El jefe no: su día no es de órdenes, y el trayecto que empiece lo termina a mano.
+        $this->como(TalentoColaborador::where('user_id', $this->jefe->id)->first());
+        $this->a('10:05');
+        $this->postJson('/talento/api/asistencia/checkin', ['lat' => 19.7405, 'lng' => -99.09])->assertCreated();
+        $this->assertNull($this->getJson('/talento/api/trayectos/actual')->json('trayecto'));
+        $this->postJson('/talento/api/trayectos/iniciar')->assertCreated()->assertJsonPath('trayecto.termina_a_mano', true);
+        $this->postJson('/talento/api/trayectos/terminar')->assertOk();
+    }
+
+    /** 25-dic-2026: la comida pausa el trayecto; al regresar de comer sigue solo. */
+    public function test_la_comida_pausa_el_trayecto_y_al_regresar_sigue(): void
+    {
+        $this->como($this->tecnico);
+        $this->a('08:00');
+        $this->postJson('/talento/api/asistencia/checkin', ['lat' => 19.7405, 'lng' => -99.09])->assertCreated();
+        $this->a('13:00');
+        $this->postJson('/talento/api/asistencia/comida/inicio')->assertOk();
+        $this->assertNull($this->getJson('/talento/api/trayectos/actual')->json('trayecto'));
+        $this->postJson('/talento/api/trayectos/iniciar')->assertStatus(422);
+        $this->a('14:00');
+        $this->postJson('/talento/api/asistencia/comida/fin')->assertOk();
+        $this->getJson('/talento/api/trayectos/actual')->assertJsonPath('trayecto.termina_a_mano', false);
+        $this->a('14:30');
+        $this->postJson('/talento/api/asistencia/checkout', ['lat' => 19.73, 'lng' => -99.09])->assertOk();
+
+        $t = DB::table('talento_trayectos')->where('user_id', $this->tecnico->user_id)->orderBy('inicio_at')->get();
+        $this->assertSame(
+            [['08:00', '13:00', 'comida'], ['14:00', '14:30', 'dia']],
+            $t->map(fn ($x) => [substr((string) $x->inicio_at, 11, 5), substr((string) $x->fin_at, 11, 5), $x->fin_motivo])->all()
+        );
     }
 
     /** 24-dic-2026: la orden de planta externa se crea con tiempo estimado (el escrito o el de la plantilla) y no se le quita. */

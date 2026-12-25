@@ -29,6 +29,9 @@ class TalentoTrayectosController extends Controller
             'lat'            => 'nullable|numeric|between:-90,90',
             'lng'            => 'nullable|numeric|between:-180,180',
         ]);
+        // 25-dic-2026 (planta externa): en la comida no corre; sigue solo al regresar de comer.
+        abort_if(TrayectosService::cuentaTodoElDia($colaborador) && $this->trayectos->comiendo($colaborador, HechoEn::de($request) ?? now()), 422,
+            'Estás en tu comida: el trayecto sigue solo al darle «Regresar de comer».');
         $t = $this->trayectos->iniciar($colaborador, $data['desde_tarea_id'] ?? null, $data['lat'] ?? null, $data['lng'] ?? null, HechoEn::de($request));
         abort_unless($t, 422, 'Los trayectos todavía no están disponibles.');
 
@@ -40,6 +43,9 @@ class TalentoTrayectosController extends Controller
     {
         $colaborador = $this->colaborador($request);
         $data = $request->validate(['lat' => 'nullable|numeric|between:-90,90', 'lng' => 'nullable|numeric|between:-180,180']);
+        // 25-dic-2026 (planta externa): «la única forma en que no debe contar es que se cierre el día».
+        abort_if(TrayectosService::cuentaTodoElDia($colaborador), 422,
+            'En planta externa el trayecto se detiene solo: al darle «Iniciar» en tu siguiente orden o al terminar tu día.');
         $this->trayectos->terminarAbierto((int) $colaborador->user_id, HechoEn::de($request), 'manual', null, $data['lat'] ?? null, $data['lng'] ?? null);
 
         return response()->json(['ok' => true]);

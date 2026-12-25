@@ -182,7 +182,7 @@
                         <span v-if="t.metros !== null"> · {{ metros(t.metros) }} en línea recta</span>
                         <div class="text-muted">
                           De {{ t.desde ? `#${t.desde.id}` : 'su punto' }} a
-                          {{ t.hasta ? `#${t.hasta.id}` : (t.motivo === 'dia' ? 'fin del día' : 'donde terminó') }}
+                          {{ t.hasta ? `#${t.hasta.id}` : (t.motivo === 'dia' ? 'fin del día' : t.motivo === 'comida' ? 'salida a comer' : 'donde terminó') }}
                           <a v-if="t.inicio && t.fin" :href="ruta(t)" target="_blank" rel="noopener">ver en el mapa</a>
                         </div>
                       </li>

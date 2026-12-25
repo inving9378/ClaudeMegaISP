@@ -91,3 +91,44 @@
   - si ese supervisor ve los pines;
   - cuánta gente tiene el área y cuántas personas no tienen jefe directo.
   - En dev (copia de prod del 10-dic): área activa, con supervisor que ve los pines, 9 personas, 6 sin jefe directo.
+
+## 2026-12-24 13:59 — App 1.65 compilada y V1.151 armada (sin publicar)
+
+Pedido de David: «sí, compila la 1.65 y arma la V1.151».
+
+- **APK 1.65:**
+  - `npm run build:apk` desde master `0b71077` (4 min 20 s);
+  - `public/downloads/meganetV165.apk`, archivo nuevo (la 1.64 sigue igual), 56,946,382 bytes, MD5 `68912dc2…`;
+    por https://dev.meganett.com.mx sale el mismo MD5;
+  - dentro: versionCode 165 / 1.65 y los textos «Falta el tiempo estimado», «Tiempo estimado (obligatorio)» y
+    «Tu trayecto a la siguiente orden ya empezó»;
+  - misma firma que la 1.64 (certificado SHA-256 `0fd4997e…`, con `apksigner`): se instala encima.
+- **Registro:** migración `2026_12_24_140000_registra_app_talento_165_para_descarga`, igual que la de la 1.64. Deja
+  activa la 1.65 con `apk_url` por el dominio y sus dos novedades delante de las anteriores. Si ya hay una 165 o más
+  nueva no hace nada; `down()` vuelve a activar la 1.64. Probada contra dev dentro de una transacción que se deshace:
+  activa 165, repetir `up()` no duplica, `down()` regresa a la 164.
+- **V1.151-24.12.2026**, sobre la V1.150 (la última publicada; GitHub y `releases` revisados antes de etiquetar):
+  - 21 archivos: los 19 del cambio y la bitácora, iguales a main, más la migración de la 1.65;
+  - `TalentoMobileApiController` es el archivo de la V1.150 más las dos líneas de `trayecto_iniciado`;
+  - `write-tree` + `commit-tree -p V1.150` → `0bcde2080`; etiqueta anotada y rama `release/V1.151-24.12.2026`
+    locales;
+  - en el árbol armado pasan las 17 pruebas por nombre (megaisp_test) y `php -l`;
+  - las 358 líneas nuevas, cruzadas contra 16,092 nombres de usuarios y clientes: sin coincidencias reales; sin
+    correos, teléfonos ni llaves;
+  - fila probada con `--probar` (gastó el #281); scripts en `/home/meganet/respaldos/release-v1151/`.
+- **Falta:** el OK de David para publicarla (`publicar.sh`), luego `merge -s ours` de la etiqueta a main, y que Irving
+  la aplique en producción con «Buscar actualizaciones».
+
+## 2026-12-24 14:04 — V1.151 publicada
+
+Con el OK de David en el chat («sí, publica la V1.151»), `publicar.sh` corrió completo desde la sesión:
+
+- etiqueta `V1.151-24.12.2026` y rama `release/V1.151-24.12.2026` en GitHub (commit `0bcde2080`, padre V1.150);
+- fila `releases` #282 con sus notas, firmada por la cuenta del sistema;
+- GitHub Release 496560203 (`releases/latest` = V1.151), `deployment_logs` #182;
+- `merge -s ours` de la etiqueta a main: `ffd3d999a`, sin cambiar archivos.
+
+**Falta (Irving, en producción):** «Buscar actualizaciones». Al aplicarla entra también lo de la V1.150, que sigue sin
+aplicar. Corre la migración que registra la app 1.65; desde ese momento los teléfonos con la 1.64 ven «Actualizar».
+Para revisarlo sin login: `GET https://v1megaisp.meganett.com.mx/talento/api/app/latest?version_code=164` debe
+responder `"version_code":165` (antes de aplicarla, `false`).

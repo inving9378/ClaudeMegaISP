@@ -39,6 +39,25 @@ class TiemposOrdenService
         TalentoOrdenTiempo::create(['tarea_id' => $task->id, 'user_id' => $userId, 'inicio_at' => $at]);
     }
 
+    /**
+     * 25-dic-2026 (planta externa): un cierre que sube tarde (sin señal) deja el reloj de la orden hasta la hora del cierre;
+     * lo que corrió después, hasta que inició otra orden, era el trayecto (TrayectosService::alCerrarOrden).
+     *
+     * @return int[] los usuarios a los que se les recortó
+     */
+    public function recortarAlCierre(Task $task, Carbon $at): array
+    {
+        if (! self::disponible()) {
+            return [];
+        }
+        $tramos = TalentoOrdenTiempo::where('tarea_id', $task->id)->where('inicio_at', '<', $at)->where('fin_at', '>', $at)->get();
+        foreach ($tramos as $t) {
+            $t->update(['fin_at' => $at, 'fin_motivo' => 'cierre']);
+        }
+
+        return $tramos->pluck('user_id')->map(fn ($id) => (int) $id)->unique()->values()->all();
+    }
+
     /** Detiene el reloj de esta persona en la orden. */
     public function pausar(Task $task, int $userId, string $motivo = 'pausa', ?Carbon $at = null): void
     {
@@ -66,8 +85,11 @@ class TiemposOrdenService
         $this->cerrarTramos(TalentoOrdenTiempo::where('user_id', $userId)->whereNull('fin_at')->get(), $at ?? now(), $motivo);
     }
 
-    /** Minutos reales: la unión de los tramos (los abiertos, hasta $hasta). Null si nunca corrió el reloj. */
-    public function minutosReales(Task $task, ?Carbon $hasta = null): ?int
+    /**
+     * Minutos reales: la unión de los tramos (los abiertos, hasta $hasta). Null si nunca corrió el reloj.
+     * Con $recortar (25-dic-2026, cierre de planta externa) nada cuenta después de $hasta, como queda con recortarAlCierre.
+     */
+    public function minutosReales(Task $task, ?Carbon $hasta = null, bool $recortar = false): ?int
     {
         if (! self::disponible()) {
             return null;
@@ -78,7 +100,9 @@ class TiemposOrdenService
         }
         $hasta ??= now();
 
-        return self::minutosUnion($tramos->map(fn ($t) => [$t->inicio_at, $t->fin_at ?? $hasta]));
+        return self::minutosUnion($tramos
+            ->map(fn ($t) => [$t->inicio_at, $t->fin_at === null || ($recortar && $t->fin_at->greaterThan($hasta)) ? $hasta : $t->fin_at])
+            ->filter(fn ($r) => ! $recortar || $r[0]->lessThan($hasta)));
     }
 
     /**
