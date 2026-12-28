@@ -2479,6 +2479,7 @@ return [
         '/cobranza/campanas/{id}',
         '/cobranza/campanas/{id}/activar',
         '/cobranza/campanas/{id}/pausar',
+        '/cobranza/campanas/calificacion',
     ],
     'cobranza.configure' => [
         '/cobranza/voip',
@@ -2790,6 +2791,7 @@ return [
         '/talento/reglas-desempeno',
         '/talento/api/reglas-desempeno',
         '/talento/api/reglas-desempeno/puestos',
+        '/talento/api/reglas-desempeno/calificacion', // 25-dic-2026: si hay campaña «Calificación de atención» activa
         '/talento/api/reglas-desempeno/llamadas',   // 29-nov-2026: puntos por llamada (el controller distingue ver/guardar)
     ],
     'talento.reglas_desempeno.manage' => [

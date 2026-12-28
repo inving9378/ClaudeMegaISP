@@ -4,6 +4,7 @@ namespace App\Modules\Addons\CobranzaBlaster\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Modules\Addons\CobranzaBlaster\Models\CobranzaCampana;
+use App\Modules\Addons\CobranzaBlaster\Services\CalificacionAtencion;
 use App\Modules\Addons\CobranzaBlaster\Services\EstadisticasCampanas;
 use App\Modules\Addons\CobranzaBlaster\Services\TableroCampanas;
 use Illuminate\Http\JsonResponse;
@@ -63,6 +64,8 @@ class DashboardController extends Controller
                 'nombre' => (string) $c->nombre,
                 'color'  => (int) ($c->color ?: 1),
                 'desde'  => $c->created_at?->toDateString(),
+                // 25-dic: el promedio de una de «Calificación de atención», de todo lo que lleva (no del rango).
+                'calificaciones' => $c->esCalificacion() ? (CalificacionAtencion::resumenPorCampana([(int) $c->id])[(int) $c->id] ?? ['n' => 0, 'promedio' => null]) : null,
             ],
         ]);
     }

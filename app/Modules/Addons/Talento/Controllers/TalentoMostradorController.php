@@ -5,6 +5,7 @@ namespace App\Modules\Addons\Talento\Controllers;
 use App\Http\Controllers\Controller;
 use App\Modules\Addons\Talento\Models\TalentoColaborador;
 use App\Modules\Addons\Talento\Services\AvanceContraReglaService;
+use App\Modules\Addons\Talento\Services\CalificacionLlamadasService;
 use App\Modules\Addons\Talento\Services\RendimientoMostradorService;
 use App\Modules\Addons\Talento\Support\PayWeek;
 use Illuminate\Http\JsonResponse;
@@ -54,7 +55,7 @@ class TalentoMostradorController extends Controller
     {
         $this->authorize(self::PERMISO);
         $request->validate([
-            'cuales' => 'nullable|in:contestadas,perdidas,salientes',
+            'cuales' => 'nullable|in:contestadas,perdidas,salientes,calificadas',
             'pagina' => 'nullable|integer|min:1',
         ]);
         [$desde, $hasta, $periodo] = $this->periodo($request);
@@ -62,10 +63,17 @@ class TalentoMostradorController extends Controller
         $todas = $this->rendimiento->llamadas($desde, $hasta);
         // Solo quien sale en la lista: el permiso no es para ver los pagos de cualquier usuario del sistema.
         abort_unless($this->rendimiento->saleEnLaLista($userId, $todas ?? collect()), 404);
-        $suyas     = RendimientoMostradorService::deLaPersona($todas ?? collect(), $userId, $request->input('cuales'));
+        $calificaciones = app(CalificacionLlamadasService::class);
+        $cuales    = $request->input('cuales');
+        // Solo una llamada que contestó se puede calificar.
+        $suyas     = $cuales === 'calificadas'
+            ? $calificaciones->soloCalificadas(RendimientoMostradorService::deLaPersona($todas ?? collect(), $userId, RendimientoMostradorService::LLAMADAS_CONTESTADAS))
+            : RendimientoMostradorService::deLaPersona($todas ?? collect(), $userId, $cuales);
         $porPagina = 25;
         $paginas  = max(1, (int) ceil($suyas->count() / $porPagina));
         $pagina   = min($paginas, max(1, (int) $request->input('pagina')));
+        $enPagina = $suyas->slice(($pagina - 1) * $porPagina, $porPagina)->values();
+        $notas    = $calificaciones->deSusLlamadas($userId, $enPagina);
         $escucha  = $request->user()->can('voip.grabaciones.escuchar');
         // La misma ficha que la fila de la lista (RendimientoMostradorService: la más reciente si hubiera dos).
         $ficha    = TalentoColaborador::where('user_id', $userId)->orderByDesc('id')->value('id');
@@ -75,7 +83,7 @@ class TalentoMostradorController extends Controller
             'total'    => $suyas->count(),
             'pagina'   => $pagina,
             'paginas'  => $paginas,
-            'llamadas' => $suyas->slice(($pagina - 1) * $porPagina, $porPagina)->values()->map(fn (array $l) => [
+            'llamadas' => $enPagina->map(fn (array $l) => [
                 'id'         => $l['id'],
                 'inicio'     => $l['inicio'],
                 'direccion'  => $l['direccion'],
@@ -86,6 +94,7 @@ class TalentoMostradorController extends Controller
                 'segundos'   => $l['segundos'],
                 'espera'     => $l['espera'],
                 'mensaje'    => $l['mensaje'],
+                'calificacion' => $notas[(string) $l['id']],   // lo que marcó el cliente en la llamada automática
                 'grabada'    => $l['grabacion'] !== null,
                 'grabacion'  => $escucha ? $l['grabacion'] : null,   // sin permiso no viaja el id para pedirla
             ]),

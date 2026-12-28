@@ -330,6 +330,15 @@ class Kernel extends ConsoleKernel
             rescue(fn () => app(\App\Modules\Core\Voice\HistorialSip::class)->apagarSiVencio(), report: false);
         })->everyMinute()->name('cobranza:sandbox-registros')->withoutOverlapping(5);
 
+        // 25-dic: lo que marcó el cliente en las campañas «Calificación de atención» pasa a Talento al terminar la llamada.
+        // Aparte del marcador: la última del día se guarda aunque la campaña ya esté en pausa o fuera de su horario.
+        $schedule->call(function () {
+            $calificacion = \App\Modules\Addons\CobranzaBlaster\Services\CalificacionAtencion::class;
+            if ($calificacion::disponible()) {
+                app($calificacion)->recoger();
+            }
+        })->everyMinute()->name('cobranza:calificaciones')->withoutOverlapping(5);
+
         $schedule->call(function () {
             $blast = \App\Modules\Addons\CobranzaBlaster\Jobs\BlastCampanaJob::class;
             if (! $blast::addonEncendido()) {

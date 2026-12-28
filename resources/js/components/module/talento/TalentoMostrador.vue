@@ -362,14 +362,14 @@
             </div>
             <div v-if="!detalle.datos.llamadas.length" class="tm-vacio">
               <i class="fa fa-phone-alt" aria-hidden="true"></i>
-              <strong>No hay llamadas de estas en el periodo</strong>
+              <strong>{{ detalle.cuales === 'calificadas' ? 'Ningún cliente ha calificado sus llamadas de este periodo' : 'No hay llamadas de estas en el periodo' }}</strong>
             </div>
             <div v-else class="table-responsive" :class="{ 'tm-recargando': detalle.cargando }">
               <table class="tm-tabla tm-fichas tm-tabla--llamadas">
                 <thead>
                   <tr>
                     <th scope="col">Fecha</th><th scope="col">Llamada</th><th scope="col">Cliente</th>
-                    <th scope="col" class="tm-num">Duración</th><th scope="col">Grabación</th>
+                    <th scope="col" class="tm-num">Duración</th><th scope="col" title="Lo que marcó el cliente, del 1 al 5, en la llamada automática de la campaña «Calificación de atención»">Calificación</th><th scope="col">Grabación</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -383,11 +383,22 @@
                       <td class="tm-completa" data-label="Cliente">
                         <a v-if="l.cliente_id" class="tm-enlace" :href="`/cliente/editar/${l.cliente_id}`">{{ nombrePropio(l.cliente) }}</a>
                         <span v-else>No es cliente</span>
-                        <span class="d-block tm-tenue">{{ telefono(l.numero) }}</span>
+                        <span class="d-block tm-tenue text-nowrap">{{ telefono(l.numero) }}</span>
                       </td>
                       <td class="tm-num" data-label="Duración">
                         <span :class="{ 'tm-cero': !l.segundos }">{{ l.segundos ? duracion(l.segundos) : '—' }}</span>
                         <span v-if="l.espera" class="tm-tenue d-block">esperó {{ duracion(l.espera) }}</span>
+                      </td>
+                      <td class="tm-nota" data-label="Calificación" :title="nota(l).ayuda">
+                        <template v-if="nota(l).valor">
+                          <span class="tm-estrellas" aria-hidden="true">
+                            <span class="tm-estrellas-fondo"><i v-for="n in 5" :key="n" class="fa fa-star"></i></span>
+                            <span class="tm-estrellas-lleno" :style="{ width: `${nota(l).valor * 20}%` }"><i v-for="n in 5" :key="n" class="fa fa-star"></i></span>
+                          </span>
+                          <strong class="tm-nota-n">{{ nota(l).texto }}</strong>
+                        </template>
+                        <span v-else class="tm-tenue">{{ nota(l).texto }}</span>
+                        <span v-if="nota(l).nota" class="tm-tenue d-block">{{ nota(l).nota }}</span>
                       </td>
                       <td data-label="Grabación">
                         <button v-if="l.grabacion" type="button" class="tc-btn tm-escuchar" :aria-expanded="audio === l.id" @click="audio = audio === l.id ? null : l.id">
@@ -397,7 +408,7 @@
                       </td>
                     </tr>
                     <tr v-if="audio === l.id" class="tm-fila-audio">
-                      <td colspan="5" class="tm-completa">
+                      <td colspan="6" class="tm-completa">
                         <audio class="w-100" controls autoplay :src="`/voip/grabaciones/${encodeURIComponent(l.grabacion)}`" @error="audioError = l.id"></audio>
                         <div v-if="audioError === l.id" class="small text-danger" role="alert">La grabación ya no está en el servidor.</div>
                       </td>
@@ -436,6 +447,7 @@
 
 <script>
 import { darkMode } from '../../../hook/appConfig.js';
+import { vistaCalificacion } from './mostradorCalificacion.js';
 
 // Colores validados (daltonismo y contraste) sobre #ffffff, #1a1a1a y el azul oscuro del panel de llamadas, #151d2e.
 // Los mismos en barras, gráficas y puntos: contestadas, perdidas/nadie contestó, asistente, hechas. «Otros» va en gris.
@@ -487,6 +499,7 @@ export default {
         { clave: 'contestadas', label: 'Contestadas' },
         { clave: 'perdidas', label: 'Perdidas' },
         { clave: 'salientes', label: 'Hechas' },
+        { clave: 'calificadas', label: 'Calificadas' },
       ],
       audio: null,
       audioError: null,
@@ -511,7 +524,7 @@ export default {
           campo: 'tickets', label: 'Tickets', ayuda: `Tickets de clientes que levantó, y en cuántas de sus llamadas contestadas levantó uno en los ${this.datos?.minutos_ticket ?? 15} minutos siguientes`,
           valor: (p) => this.num(p.tickets), nota: (p) => p.con_ticket > 0 && `${p.ticket_pct}% con ticket`,
         },
-        { campo: 'calificacion', label: 'Calificación', ayuda: 'Promedio de las encuestas de atención, de 1 a 5', valor: (p) => (p.calificacion === null ? '—' : p.calificacion.toFixed(1)), nota: (p) => p.encuestas > 0 && `${p.encuestas} ${p.encuestas === 1 ? 'encuesta' : 'encuestas'}` },
+        { campo: 'calificacion', label: 'Calificación', ayuda: 'Promedio de lo que calificaron los clientes, de 1 a 5: encuestas de tickets y llamadas automáticas', valor: (p) => (p.calificacion === null ? '—' : p.calificacion.toFixed(1)), nota: (p) => p.encuestas > 0 && `${p.encuestas} ${p.encuestas === 1 ? 'encuesta' : 'encuestas'}` },
       ];
     },
     otros() {
@@ -956,6 +969,10 @@ export default {
       if (l.direccion === 'saliente') return { label: 'Hecha', color: 'tm-c-hechas', nota: l.estado === 'contestada' ? mensaje : 'No contestaron' };
       return l.estado === 'contestada' ? { label: 'Contestada', color: 'tm-c-mostrador', nota: mensaje } : { label: 'Perdida', color: 'tm-c-nadie', nota: mensaje };
     },
+    /** La calificación del cliente en esa llamada, o en qué va. */
+    nota(l) {
+      return vistaCalificacion(l.calificacion, l);
+    },
     /** Hay nombres capturados TODO EN MAYÚSCULAS; se muestran como se escriben. */
     nombrePropio(nombre) {
       if (!nombre || nombre !== nombre.toUpperCase()) return nombre;
@@ -1246,6 +1263,9 @@ export default {
 .tm-tabla.tm-tabla--chica th:first-child { padding-left: 12px; white-space: nowrap; }
 .tm-tabla.tm-tabla--chica :is(th, td):last-child { padding-right: 12px; }
 .tm-tabla--llamadas { font-size: 13.5px; }
+.tm-nota { white-space: nowrap; }
+.tm-nota .tm-estrellas { font-size: 11px; vertical-align: middle; }
+.tm-nota-n { margin-left: 6px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .tm-tipo { display: inline-flex; align-items: center; gap: 7px; font-weight: 500; white-space: nowrap; }
 .tm-escuchar { white-space: nowrap; }
 .tm-escuchar i { font-size: 11px; }
@@ -1265,15 +1285,18 @@ export default {
 .tm-chip.is-mal { color: var(--tm-mal); background: var(--tm-mal-fondo); }
 
 /* ── Pantallas medianas ── */
+/* Con la columna «Calificación» (28-dic) el historial de una persona ya no cabe a media pantalla: va debajo, a todo lo ancho. */
+@media (max-width: 1599px) {
+  .tm-detalle-cuerpo { grid-template-columns: minmax(0, 1fr); }
+  .tm-dias { position: static; }
+  .tm-sus-llamadas { border-left: 0; border-top: 1px solid var(--tc-line); }
+}
 @media (max-width: 1399px) {
   .tm-col-meta { min-width: 160px; }
   .tm-orden-libre { display: none; }
   .tm-personas tbody th { min-width: 180px; }
   .tm-col-barra { width: 16%; min-width: 120px; }
   .tm-personas .tm-num { padding-left: 7px; padding-right: 7px; }
-  .tm-detalle-cuerpo { grid-template-columns: minmax(0, 1fr); }
-  .tm-dias { position: static; }
-  .tm-sus-llamadas { border-left: 0; border-top: 1px solid var(--tc-line); }
 }
 @media (max-width: 1099px) {
   /* Un pastel por renglón: lado a lado no les cabe la leyenda. */
@@ -1316,6 +1339,7 @@ export default {
   .tm-barra-dato strong { min-width: 0; }
   .tm-fichas .tm-col-abrir { display: none; }
   .tm-tabla--llamadas tr { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tm-sus-llamadas .tm-opciones { flex-wrap: wrap; }
   .tm-lado--numero { display: block; }
   .tm-lado--numero .tm-grande-valor { font-size: 56px; }
   .tm-lado--numero .tm-cambio-linea { margin-top: 8px; }

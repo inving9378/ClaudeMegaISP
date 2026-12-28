@@ -59,7 +59,7 @@ class AmiFalso extends AmiConnectionService
     public function originate(string $telefono, string $audioPath, int $llamadaId, string $clienteNombre, ?string $channelId = null, array $variables = []): array
     {
         $this->marcadas[] = $llamadaId;
-        $this->ordenes[] = compact('telefono', 'audioPath', 'llamadaId', 'clienteNombre', 'channelId');
+        $this->ordenes[] = compact('telefono', 'audioPath', 'llamadaId', 'clienteNombre', 'channelId', 'variables');
 
         return $this->alMarcar
             ? ($this->alMarcar)($llamadaId, (string) $channelId, $this)

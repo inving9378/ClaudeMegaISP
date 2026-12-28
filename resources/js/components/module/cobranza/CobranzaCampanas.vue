@@ -172,6 +172,9 @@
                                 <span class="cp-tenue cp-pct">{{ pctContestadas(c) }}</span>
                                 <span class="cp-solo-movil cp-tenue cp-pct">contestadas</span>
                                 <div v-if="c.solo_deudores && +c.pagadas" class="cp-tenue">{{ n(c.pagadas) }} ya pagaron</div>
+                                <div v-if="c.calificaciones && c.calificaciones.n" class="cp-tenue">
+                                    <i class="fa fa-star cp-estrella" aria-hidden="true"></i> {{ notaPromedio(c.calificaciones.promedio) }} de 5 · {{ n(c.calificaciones.n) }} {{ c.calificaciones.n === 1 ? 'calificó' : 'calificaron' }}
+                                </div>
                             </td>
                             <td class="cp-td-acciones">
                                 <div class="cp-acciones">
@@ -239,7 +242,7 @@
                                 <label for="cp-n-nombre" class="cp-etiqueta">Nombre</label>
                                 <input id="cp-n-nombre" v-model="nueva.nombre" data-autofoco class="cp-campo" maxlength="255"
                                        :aria-invalid="!!erroresNueva.nombre" aria-describedby="cp-n-nombre-error"
-                                       placeholder="Ej. Cobranza de noviembre, Mantenimiento en la zona 54">
+                                       :placeholder="deCalificacion ? 'Ej. Calificación de Mostrador' : 'Ej. Cobranza de noviembre, Mantenimiento en la zona 54'">
                                 <p v-if="erroresNueva.nombre" id="cp-n-nombre-error" class="cp-error">{{ primerError('nombre') }}</p>
                             </div>
                             <!-- El motivo es solo la etiqueta de la campaña (y «Corte» pide su permiso para llamar);
@@ -279,10 +282,16 @@
                             <textarea id="cp-n-nota" v-model="nueva.notas" class="cp-campo" rows="4" maxlength="2000"
                                       :aria-invalid="!!erroresNueva.notas" aria-describedby="cp-n-nota-ayuda cp-n-nota-error"
                                       :placeholder="nueva.solo_deudores ? 'Vacío = el mensaje de cobranza de siempre'
-                                          : 'Ej. Le informamos que el jueves de 10:00 a 12:00 habrá mantenimiento en su zona…'"></textarea>
+                                          : (deCalificacion ? 'Ej. Hola, usted habló {cuando} con {atendio}…'
+                                              : 'Ej. Le informamos que el jueves de 10:00 a 12:00 habrá mantenimiento en su zona…')"></textarea>
                             <p v-if="erroresNueva.notas" id="cp-n-nota-error" class="cp-error">{{ primerError('notas') }}</p>
                             <p v-else-if="notaConVariables" id="cp-n-nota-error" class="cp-error" role="alert">
                                 Sin «Solo los que deben» el mensaje es el mismo para todos: quita {nombre}, {saldo}, {fecha} y {numero_cliente}.
+                            </p>
+                            <p v-else-if="problemaCalificacion && nueva.notas.trim()" id="cp-n-nota-error" class="cp-error" role="alert">{{ problemaCalificacion }}</p>
+                            <p v-if="deCalificacion" id="cp-n-nota-ayuda" class="cp-ayuda">
+                                <code>{atendio}</code> dice el nombre y apellido de quien lo atendió. También puedes usar
+                                <code>{cuando}</code> (hoy, ayer, el martes) y <code>{nombre}</code> del cliente.
                             </p>
                             <p v-if="nueva.solo_deudores" id="cp-n-nota-ayuda" class="cp-ayuda">
                                 Puedes usar <code>{nombre}</code> <code>{saldo}</code> <code>{fecha}</code> <code>{numero_cliente}</code>:
@@ -335,12 +344,24 @@
                                 </div>
                             </div>
                             <p v-if="nueva.solo_deudores" class="cp-ayuda">Se escucha con un cliente de ejemplo: Juan Pérez, saldo de $350.00.</p>
+                            <p v-if="deCalificacion" class="cp-ayuda">Se escucha con un nombre de ejemplo, Ana López, y con la pregunta del 1 al 5.</p>
                             <p v-for="campo in ['voz', 'voz_velocidad', 'voz_tono']" v-show="erroresNueva[campo]" :key="campo" class="cp-error">{{ primerError(campo) }}</p>
                         </div>
                     </fieldset>
 
+                    <!-- Calificación de atención (25-dic): las teclas son la nota; no lleva conmutador. -->
+                    <fieldset v-if="deCalificacion" class="cp-seccion">
+                        <legend class="cp-seccion-titulo">Lo que marca el cliente</legend>
+                        <p class="cp-ayuda cp-ayuda--periodo">Después del mensaje se le pregunta siempre igual, para que un 5 valga lo mismo con todos:</p>
+                        <p v-if="vozOpciones.escala_calificacion" class="cp-escala">«{{ vozOpciones.escala_calificacion }}»</p>
+                        <p class="cp-ayuda cp-sin-margen">
+                            Si no marca, se le repite hasta tres veces. Su nota se promedia con las encuestas de los tickets en el bono
+                            de atención de la persona (Talento, Reglas de desempeño).
+                        </p>
+                    </fieldset>
+
                     <!-- Conmutador (6-dic, pedido de Irving): después del mensaje, opciones por tecla. -->
-                    <fieldset class="cp-seccion">
+                    <fieldset v-else class="cp-seccion">
                         <legend class="cp-seccion-titulo">Conmutador <span class="cp-opcional">· opcional</span></legend>
                         <campanas-conmutador v-model="nueva.conmutador" id-base="cp-n-conm" :datos="conmutadorDatos.datos"
                                              :cargando="conmutadorDatos.cargando" :error="conmutadorDatos.error" :errores="erroresNueva"
@@ -388,7 +409,7 @@
                         <p class="cp-ayuda cp-ayuda--periodo">{{ ayudaPeriodo }}</p>
 
                         <!-- Fija de varios días: una vez a cada cliente o toda la lista cada día. -->
-                        <fieldset v-if="nueva.clase === 'fija' && nueva.periodo !== 'dia'" class="cp-campo-grupo cp-repetir">
+                        <fieldset v-if="nueva.clase === 'fija' && nueva.periodo !== 'dia' && !deCalificacion" class="cp-campo-grupo cp-repetir">
                             <legend class="cp-etiqueta">A cada cliente de la lista se le llama</legend>
                             <label v-for="(info, id) in REPETIR" :key="id" class="cp-opcion" :class="{ 'cp-opcion--marcada': nueva.repetir === id }">
                                 <input v-model="nueva.repetir" type="radio" name="cp-n-repetir" :value="id" :disabled="edicionActivada">
@@ -438,6 +459,10 @@
                 <div class="cp-form-col cp-form-col--lado">
                     <fieldset class="cp-seccion">
                         <legend class="cp-seccion-titulo">A quién se le llama</legend>
+                        <!-- Calificación de atención (25-dic): sin lista; quien habló con Mostrador. Se edita también ya activada. -->
+                        <campanas-calificacion v-if="deCalificacion" id-base="cp-n-cal" v-model="nueva.calificacion" :base-url="baseUrl"
+                                               :campana-id="edicion ? edicion.id : null" :errores="erroresNueva" />
+                        <template v-else>
                         <!-- Temporal (por condiciones, cada día) o fija (clientes elegidos), 4-dic. -->
                         <div class="cp-campo-grupo">
                             <span id="cp-n-clase-titulo" class="cp-etiqueta">Tipo de campaña</span>
@@ -495,6 +520,7 @@
                             <p v-else class="cp-tenue cp-sin-margen">Contando clientes…</p>
                         </div>
                         </template>
+                        </template>
                     </fieldset>
 
                     <div v-if="otrosErrores.length" class="cp-aviso cp-aviso--error" role="alert">
@@ -510,7 +536,7 @@
                     <span>No se guardó: {{ avisoGuardar }}</span>
                 </p>
                 <button type="button" class="cp-boton" @click="cerrarNueva">Cancelar</button>
-                <button v-if="edicionActivada" type="button" class="cp-boton cp-boton--primario" :disabled="creando || notaConVariables"
+                <button v-if="edicionActivada" type="button" class="cp-boton cp-boton--primario" :disabled="creando || notaConVariables || !!problemaCalificacion"
                         @click="guardarCampana(false)">
                     <i class="fa" :class="creando ? 'fa-spinner fa-spin' : 'fa-check'" aria-hidden="true"></i>
                     {{ creando ? 'Guardando…' : 'Guardar cambios' }}
@@ -521,7 +547,7 @@
                 <button v-if="!edicionActivada && puedeLanzarTipo(nueva.tipo)" type="button" class="cp-boton cp-boton--primario"
                         :disabled="!puedeSiguiente"
                         @click="guardarCampana(true)">
-                    <i class="fa" :class="creando ? 'fa-spinner fa-spin' : 'fa-arrow-right'" aria-hidden="true"></i>
+                    <i class="fa" :class="creando ? 'fa-spinner fa-spin' : (deCalificacion ? 'fa-play' : 'fa-arrow-right')" aria-hidden="true"></i>
                     {{ textoSiguiente }}
                 </button>
             </template>
@@ -702,17 +728,21 @@
                                 <th scope="col" class="cp-num">Intentos</th>
                                 <th scope="col">Último intento</th>
                                 <th v-if="detalle.campana.solo_deudores" scope="col" class="cp-num">Saldo</th>
+                                <template v-if="esCalificacion(detalle.campana)">
+                                    <th scope="col">Lo atendió</th>
+                                    <th scope="col">Calificación</th>
+                                </template>
                             </tr>
                         </thead>
                         <tbody>
                             <template v-if="detalle.cargando && !detalle.llamadas.length">
                                 <tr v-for="i in 4" :key="'el' + i" class="cp-fila-esqueleto" aria-hidden="true">
-                                    <td v-for="j in (detalle.campana.solo_deudores ? 6 : 5)" :key="j"><span class="cp-esqueleto" style="width: 70%"></span></td>
+                                    <td v-for="j in columnasDetalle" :key="j"><span class="cp-esqueleto" style="width: 70%"></span></td>
                                 </tr>
                             </template>
                             <tr v-else-if="!detalle.llamadas.length && !detalle.error">
-                                <td :colspan="detalle.campana.solo_deudores ? 6 : 5" class="cp-vacio">
-                                    {{ detalle.estado ? 'No hay llamadas en este estado.' : (detalle.campana.estado === 'borrador' ? 'Todavía no tiene llamadas: se cargan al activarla.' : 'Esta campaña no tiene llamadas.') }}
+                                <td :colspan="columnasDetalle" class="cp-vacio">
+                                    {{ detalle.estado ? 'No hay llamadas en este estado.' : (detalle.campana.estado === 'borrador' && !esCalificacion(detalle.campana) ? 'Todavía no tiene llamadas: se cargan al activarla.' : (esCalificacion(detalle.campana) ? 'Todavía no hay ninguna: con la campaña activa, llegan conforme Mostrador contesta y se cumplen las horas.' : 'Esta campaña no tiene llamadas.')) }}
                                 </td>
                             </tr>
                             <tr v-for="l in detalle.llamadas" :key="l.id">
@@ -722,12 +752,19 @@
                                 <td class="cp-ll-telefono cp-num">{{ telefono(l.telefono) }}</td>
                                 <td class="cp-ll-estado">
                                     <span class="cp-estado" :class="`cp-ll--${l.estado}`">
-                                        <i class="fa" :class="estadoLlamada(l.estado).icono" aria-hidden="true"></i>{{ estadoLlamada(l.estado).label }}
+                                        <i class="fa" :class="estadoLlamada(l.estado).icono" aria-hidden="true"></i>{{ estadoDeLlamada(l) }}
                                     </span>
                                 </td>
                                 <td class="cp-ll-intentos cp-num">{{ l.intentos }} de {{ detalle.campana.max_intentos }}</td>
                                 <td class="cp-ll-fecha cp-tenue">{{ fechaHora(l.ultimo_intento_at) }}</td>
                                 <td v-if="detalle.campana.solo_deudores" class="cp-ll-saldo cp-num">{{ dinero(l.monto_vencido) }}</td>
+                                <template v-if="esCalificacion(detalle.campana)">
+                                    <td class="cp-ll-atendio">{{ l.atendio || '—' }}<div v-if="l.atendida_at" class="cp-tenue">{{ fechaHora(l.atendida_at) }}</div></td>
+                                    <td class="cp-ll-nota">
+                                        <span v-if="l.calificacion" class="cp-fuerte cp-num"><i class="fa fa-star cp-estrella" aria-hidden="true"></i> {{ l.calificacion }} de 5</span>
+                                        <span v-else class="cp-tenue">{{ l.estado === 'contestada' ? 'No marcó' : '—' }}</span>
+                                    </td>
+                                </template>
                             </tr>
                         </tbody>
                     </table>
@@ -775,11 +812,13 @@ import CampanasDialogo from './CampanasDialogo.vue';
 import CampanasAudiencia from './CampanasAudiencia.vue';
 import CampanasRevisionTabla from './CampanasRevisionTabla.vue';
 import CampanasFijos from './CampanasFijos.vue';
+import CampanasCalificacion from './CampanasCalificacion.vue';
 import CampanasConmutador, { resumenConmutador } from './CampanasConmutador.vue';
 import { useTableUrlState } from '../../../hook/useTableUrlState.js';
 import { PARAMETROS_CAMPANAS, filtrosCampanasDeUrl, urlDeFiltrosCampanas } from './urlLista.js';
 import { ESTADOS_NUEVA, filtrosDe, resumenAudiencia, textoDeuda, tieneVariables, NUMEROS, numerosALlamar } from './audiencia.js';
 import { primerMensaje, llevarAlError } from './erroresFormulario.js';
+import { CALIFICACION, copiaCalificacion, esCalificacion, horasTexto, problemaDelMensaje, textoCalificacion } from './calificacion.js';
 
 // Fecha de hoy en la hora local (toISOString da la de UTC: después de las 6 p.m. ya era «mañana»).
 const hoyLocal = () => {
@@ -791,7 +830,7 @@ const hoyLocal = () => {
 const SILENCIO = 'data:audio/wav;base64,UklGRnQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YVAAAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==';
 
 const VOZ_INICIAL = { asignada: false, motivo: '', soporta_tono: false, voces: [], tonos: [], voz: 'nova',
-                      velocidad: { defecto: 0.95, min: 0.5, max: 1.5 }, plantilla: '' };
+                      velocidad: { defecto: 0.95, min: 0.5, max: 1.5 }, plantilla: '', plantilla_calificacion: '', escala_calificacion: '' };
 
 // Motivo de la campaña (27-nov: ya no decide a quién se llama; eso son los filtros de «A quién»).
 const TIPOS = {
@@ -799,6 +838,8 @@ const TIPOS = {
     aviso:    { label: 'Aviso',             icono: 'fa-bullhorn' },
     anuncio:  { label: 'Anuncio',           icono: 'fa-comment-dots' },
     corte:    { label: 'Corte de servicio', icono: 'fa-cut' },
+    // Le llama a quien habló con Mostrador para que califique del 1 al 5 (25-dic, pedido de Romelio).
+    calificacion: { label: 'Calificación de atención', icono: 'fa-star' },
 };
 
 // Temporal o fija, un día / rango / diario, y en las fijas una vez o cada día (4-dic, pedido de Irving).
@@ -818,7 +859,7 @@ const REPETIR = {
     cada_dia: { label: 'Cada día', ayuda: 'toda la lista, todos los días del periodo' },
 };
 // Las que cargan su lista cada día: las temporales y las fijas «cada día».
-const cargaCadaDia = c => !!c && (c.clase !== 'fija' || c.repetir === 'cada_dia');
+const cargaCadaDia = c => !!c && !esCalificacion(c) && (c.clase !== 'fija' || c.repetir === 'cada_dia');
 
 const ORDEN_NOMBRES = new Intl.Collator('es', { numeric: true, sensitivity: 'base' });
 
@@ -891,6 +932,7 @@ function nuevaCampana(opcionesVoz, base = null, editar = false) {
         voz: opcionesVoz.voz || 'nova', voz_velocidad: opcionesVoz.velocidad.defecto, voz_tono: '',
         // Conmutador (6-dic): null = sin opciones; si no, { opciones: [{ tecla, accion, destino, frase }], promociones }.
         conmutador: null,
+        calificacion: { ...CALIFICACION },
     };
     if (!base) return c;
     // Duplicar: mismo mensaje, voz, horario y límites; las fechas se eligen de nuevo.
@@ -916,6 +958,7 @@ function nuevaCampana(opcionesVoz, base = null, editar = false) {
         voz_velocidad: base.voz_velocidad != null ? Number(base.voz_velocidad) : c.voz_velocidad,
         voz_tono: base.voz_tono || '',
         conmutador: copiaConmutador(base.conmutador),
+        calificacion: copiaCalificacion(base.calificacion),
     };
     if (!editar) return copia;
     const dia = f => String(f || '').slice(0, 10);
@@ -925,7 +968,7 @@ function nuevaCampana(opcionesVoz, base = null, editar = false) {
 
 export default {
     name: 'CobranzaCampanas',
-    components: { CampanasDialogo, CampanasAudiencia, CampanasRevisionTabla, CampanasFijos, CampanasConmutador },
+    components: { CampanasDialogo, CampanasAudiencia, CampanasRevisionTabla, CampanasFijos, CampanasConmutador, CampanasCalificacion },
     props: {
         baseUrl:        { type: String, required: true },
         csrfToken:      { type: String, required: true },
@@ -935,12 +978,15 @@ export default {
     },
     setup() {
         // Filtros, orden y página en la URL; la búsqueda en history.state (urlLista.js).
-        const tablaUrl = useTableUrlState({ parametros: PARAMETROS_CAMPANAS });
-        return { tablaUrl, darkMode, TIPOS, SEGMENTOS, CLASES, PERIODOS, REPETIR, NUMEROS, cargaCadaDia, filtrosDe, resumenAudiencia, resumenConmutador, nombresColor: NOMBRES_COLOR };
+        // «nueva» se administra solo para quitarla: con ella se abre el alta desde otra pantalla (Reglas de desempeño).
+        const tablaUrl = useTableUrlState({ parametros: [...PARAMETROS_CAMPANAS, 'nueva'] });
+        return { esCalificacion, tablaUrl, darkMode, TIPOS, SEGMENTOS, CLASES, PERIODOS, REPETIR, NUMEROS, cargaCadaDia, filtrosDe, resumenAudiencia, resumenConmutador, nombresColor: NOMBRES_COLOR };
     },
     data() {
-        const url = filtrosCampanasDeUrl(this.tablaUrl.leer(), { estados: Object.keys(ESTADOS), tipos: Object.keys(TIPOS), ordenes: ORDENES });
+        const estadoUrl = this.tablaUrl.leer();
+        const url = filtrosCampanasDeUrl(estadoUrl, { estados: Object.keys(ESTADOS), tipos: Object.keys(TIPOS), ordenes: ORDENES });
         return {
+            abrirConMotivo: TIPOS[estadoUrl.url.nueva] ? estadoUrl.url.nueva : '',
             cargando:     true,
             errorCarga:   '',
             campanas:     [],
@@ -1021,6 +1067,7 @@ export default {
         },
         textoSiguiente() {
             if (this.creando) return 'Guardando…';
+            if (this.deCalificacion) return 'Guardar y activar';
             if (this.nueva.clase === 'fija') {
                 const k = this.nueva.fijos.length;
                 if (this.esperandoFijos) return 'Siguiente: revisar la lista';
@@ -1038,7 +1085,8 @@ export default {
         },
         // Los campos sin aviso propio: que el 422 no quede mudo.
         otrosErrores() {
-            const conAviso = ['nombre', 'notas', 'voz', 'voz_velocidad', 'voz_tono', 'fecha_inicio', 'fecha_fin', 'clientes_fijos'];
+            const conAviso = ['nombre', 'notas', 'voz', 'voz_velocidad', 'voz_tono', 'fecha_inicio', 'fecha_fin', 'clientes_fijos',
+                'calificacion.horas', 'calificacion.dias_sin_repetir', 'calificacion.segundos_minimos'];
             return Object.entries(this.erroresNueva)
                 .filter(([campo]) => !conAviso.includes(campo) && !campo.startsWith('clientes_fijos.') && !campo.startsWith('conmutador.'))
                 .map(([, e]) => (Array.isArray(e) ? e[0] : e));
@@ -1049,10 +1097,14 @@ export default {
         },
         // Al editar o duplicar una fija, su lista llega aparte: mientras, guardar la borraría.
         esperandoFijos() {
-            return this.nueva.clase === 'fija' && !this.edicionActivada && !!(this.fijosCarga.cargando || this.fijosCarga.error);
+            return this.nueva.clase === 'fija' && !this.deCalificacion && !this.edicionActivada && !!(this.fijosCarga.cargando || this.fijosCarga.error);
         },
         ayudaPeriodo() {
             const c = this.nueva;
+            if (this.deCalificacion) {
+                if (c.periodo === 'dia') return 'Solo ese día, en su horario. Para calificar siempre, elige «Diario».';
+                return c.periodo === 'rango' ? 'En su horario, hasta el último día.' : 'Todos los días en su horario, sin fin. Para detenerla, ponla en pausa.';
+            }
             const cadaDia = cargaCadaDia(c);
             if (c.periodo === 'dia') return 'Llama solo ese día, en su horario.';
             if (c.periodo === 'rango') {
@@ -1087,6 +1139,9 @@ export default {
             return this.duplicandoDe ? `Duplicar «${this.duplicandoDe}»` : 'Nueva campaña';
         },
         descripcionNueva() {
+            if (this.deCalificacion && !(this.edicionActivada && this.edicion.campana.estado === 'activa')) {
+                return 'El cliente que habló con Mostrador recibe una llamada y califica del 1 al 5 a quien lo atendió.';
+            }
             if (this.edicionActivada) {
                 return this.edicion.campana.estado === 'activa'
                     ? 'Está llamando: los cambios se aplican a las llamadas que faltan.'
@@ -1151,10 +1206,21 @@ export default {
             return !texto.trim() || tieneVariables(texto);
         },
         notaConVariables() {
-            return !this.nueva.solo_deudores && tieneVariables(this.nueva.notas);
+            return !this.deCalificacion && !this.nueva.solo_deudores && tieneVariables(this.nueva.notas);
+        },
+        deCalificacion() {
+            return esCalificacion(this.nueva);
+        },
+        problemaCalificacion() {
+            return this.deCalificacion ? problemaDelMensaje(this.nueva.notas) : '';
+        },
+        columnasDetalle() {
+            const c = this.detalle.campana;
+            return 5 + (c && c.solo_deudores ? 1 : 0) + (esCalificacion(c) ? 2 : 0);
         },
         puedeSiguiente() {
             if (this.creando || this.notaConVariables) return false;
+            if (this.deCalificacion) return !this.problemaCalificacion;
             if (this.nueva.clase === 'fija') return this.nueva.fijos.length > 0 && !this.esperandoFijos;
             const r = this.audNueva.resumen;
             return this.nueva.audiencia.estados.length > 0
@@ -1181,7 +1247,7 @@ export default {
             const pe = this.detalle.porEstado || {};
             const lista = [{ id: '', label: 'Todas', n: pe.todas || 0 }];
             for (const [id, info] of Object.entries(ESTADOS_LLAMADA)) {
-                if (pe[id] || this.detalle.estado === id) lista.push({ id, label: info.label, n: pe[id] || 0 });
+                if (pe[id] || this.detalle.estado === id) lista.push({ id, label: this.nombreEstado(id, info.label), n: pe[id] || 0 });
             }
             return lista;
         },
@@ -1206,6 +1272,12 @@ export default {
     },
     mounted() {
         this.recargarTodo();
+        if (this.abrirConMotivo && this.puedeGestionar) {
+            this.abrirNueva().then(() => {
+                this.nueva.tipo = this.abrirConMotivo;
+                this.alCambiarMotivo();
+            });
+        }
         // Con campañas activas, el avance se actualiza solo (sin parpadeos ni perder la página).
         this.temporizadorVivo = setInterval(() => {
             if (document.visibilityState !== 'visible' || this.cargando) return;
@@ -1266,11 +1338,14 @@ export default {
             return !(ini && hoy < ini) && !(fin && hoy > fin);
         },
         claseInfo(clase) { return CLASES[clase] || CLASES.temporal; },
+        notaPromedio(x) { return Number(x || 0).toLocaleString('es-MX', { maximumFractionDigits: 1 }); },
         claseCorta(c) {
+            if (esCalificacion(c)) return `a las ${horasTexto(c, true)}`;
             return c.clase === 'fija' ? `Fija · ${this.n(c.fijos_n)}` : 'Temporal';
         },
         // «Fija · 12 clientes · una vez a cada uno»
         claseTexto(c) {
+            if (esCalificacion(c)) return textoCalificacion(c);
             if (c.clase !== 'fija') return 'Temporal: cada día que llama arma la lista con quien cumpla ese día';
             const partes = ['Fija'];
             if (c.fijos_n != null) partes.push(`${this.n(c.fijos_n)} ${+c.fijos_n === 1 ? 'cliente' : 'clientes'}`);
@@ -1284,6 +1359,7 @@ export default {
             return partes.join(' · ');
         },
         aQuienTexto(c) {
+            if (esCalificacion(c)) return 'Los clientes que hablaron con Mostrador';
             let t = c.clase === 'fija' ? this.textoFija(c.fijos_n, !!c.solo_deudores, c.dias_vencimiento, filtrosDe(c).no_deben)
                 : resumenAudiencia(filtrosDe(c), !!c.solo_deudores, c.dias_vencimiento);
             const q = c.audiencia && c.audiencia.quitados_n;
@@ -1299,6 +1375,11 @@ export default {
         tipoInfo(t) { return TIPOS[t] || TIPOS.cobranza; },
         estadoInfo(e) { return ESTADOS[e] || { label: e, icono: 'fa-circle' }; },
         estadoLlamada(e) { return ESTADOS_LLAMADA[e] || { label: e, icono: 'fa-circle' }; },
+        // En las de calificación, «excluida» es una encuesta que ya no se hizo, no un cliente sin teléfono.
+        nombreEstado(estado, nombre) {
+            return estado === 'excluida' && esCalificacion(this.detalle.campana) ? 'Ya no se hizo' : nombre;
+        },
+        estadoDeLlamada(l) { return this.nombreEstado(l.estado, this.estadoLlamada(l.estado).label); },
         hechas(c) {
             return Math.max(0, (+c.total_llamadas || 0) - (+c.pendientes || 0) - (+c.marcando || 0));
         },
@@ -1313,6 +1394,7 @@ export default {
         notaAvance(c) {
             if (+c.marcando > 0) return `${this.n(c.marcando)} marcando ahora`;
             if (+c.pendientes > 0) return `${this.n(c.pendientes)} por marcar`;
+            if (esCalificacion(c) && c.estado !== 'borrador') return c.estado === 'activa' ? 'Espera la siguiente llamada a Mostrador' : 'Sin llamadas por hacer';
             const diaria = this.soloHoy(c);
             if (+c.total_llamadas > 0) return diaria ? 'Lo de hoy, terminado' : 'Lista terminada';
             if (diaria) {
@@ -1342,7 +1424,7 @@ export default {
         ejecutar(c) {
             const a = this.accion(c);
             if (!a) return;
-            if (a.tipo === 'activar') this.abrirActivar(c);
+            if (a.tipo === 'activar') esCalificacion(c) ? this.activarCalificacion(c) : this.abrirActivar(c);
             if (a.tipo === 'pausar') this.cambiarEstado(c, 'pausar');
             if (a.tipo === 'reanudar') this.cambiarEstado(c, 'reanudar');
         },
@@ -1439,7 +1521,7 @@ export default {
                     'Motivo': this.tipoInfo(c.tipo).label,
                     'Tipo de campaña': this.claseTexto(c),
                     'Periodo': (PERIODOS[c.periodo] || {}).label || '',
-                    'A quién': c.clase === 'fija' ? this.textoFija(c.fijos_n, c.solo_deudores, c.dias_vencimiento, filtrosDe(c).no_deben)
+                    'A quién': esCalificacion(c) ? this.aQuienTexto(c) : c.clase === 'fija' ? this.textoFija(c.fijos_n, c.solo_deudores, c.dias_vencimiento, filtrosDe(c).no_deben)
                         : (c.audiencia ? resumenAudiencia(filtrosDe(c), c.solo_deudores, c.dias_vencimiento) : ''),
                     'Quitados de la lista': c.audiencia ? (c.audiencia.quitados_n || 0) : '',
                     'Estado': this.estadoInfo(c.estado).label,
@@ -1455,6 +1537,8 @@ export default {
                     'Ocupado': +c.ocupado || 0,
                     'Fallidas': +c.fallidas || 0,
                     'Ya pagaron': +c.pagadas || 0,
+                    'Calificaron': c.calificaciones ? c.calificaciones.n : '',
+                    'Promedio (1 a 5)': c.calificaciones && c.calificaciones.promedio != null ? c.calificaciones.promedio : '',
                     'Sin teléfono': +c.excluidas || 0,
                     'Por marcar': +c.pendientes || 0,
                     'Creada': String(c.created_at || '').slice(0, 10),
@@ -1474,13 +1558,15 @@ export default {
             this.procesando = c.id;
             try {
                 await axios.post(`${this.baseUrl}/campanas/${c.id}/${que}`, {}, { headers: { 'X-CSRF-TOKEN': this.csrfToken } });
-                message(que === 'pausar'
-                    ? `«${c.nombre}» quedó en pausa: no se marca a nadie más hasta que la reanudes.`
-                    : `«${c.nombre}» sigue marcando.`);
+                message({
+                    pausar:   `«${c.nombre}» quedó en pausa: no se marca a nadie más hasta que la reanudes.`,
+                    reanudar: `«${c.nombre}» sigue marcando.`,
+                    activar:  `«${c.nombre}» está activa: la primera llamada sale ${horasTexto(c)} después de la siguiente que conteste Mostrador.`,
+                }[que]);
                 await Promise.all([this.recargar(this.pagina, true), this.cargarKpis()]);
                 this.refrescarDetalle(c.id);
             } catch (e) {
-                message(this.errorDe(e, que === 'pausar' ? 'No se pudo pausar la campaña.' : 'No se pudo reanudar la campaña.'), 'error');
+                message(this.errorDe(e, { pausar: 'No se pudo pausar la campaña.', activar: 'No se pudo activar la campaña.' }[que] || 'No se pudo reanudar la campaña.'), 'error');
             } finally {
                 this.procesando = null;
             }
@@ -1528,7 +1614,7 @@ export default {
             // La lista de una fija llega aparte (ya activada no hace falta: no cambia).
             ++this.pedidoFijos;
             this.fijosCarga = { cargando: false, error: '', id: null };
-            if (base && base.clase === 'fija' && !(editar && base.estado !== 'borrador')) this.cargarFijos(base.id);
+            if (base && base.clase === 'fija' && !esCalificacion(base) && !(editar && base.estado !== 'borrador')) this.cargarFijos(base.id);
             this.dialogo.nueva = true;
             this.contarNueva(true);
         },
@@ -1564,7 +1650,7 @@ export default {
         },
         enviarNueva() {
             if (this.edicionActivada) {
-                if (!this.creando && !this.notaConVariables) this.guardarCampana(false);
+                if (!this.creando && !this.notaConVariables && !this.problemaCalificacion) this.guardarCampana(false);
             } else if (this.puedeSiguiente) {
                 this.guardarCampana(true);
             }
@@ -1605,17 +1691,30 @@ export default {
         // reaccionaba al cambio de formulario y le quitaba la casilla a la copia.
         alCambiarMotivo() {
             const t = this.nueva.tipo;
+            // Calificación (25-dic): propone su mensaje y todos los días; al salir de ella se quitan si nadie los cambió.
+            const plantilla = this.vozOpciones.plantilla_calificacion;
+            if (t === 'calificacion') {
+                if (!(this.nueva.notas || '').trim() || this.nueva.notas === this.vozOpciones.plantilla) this.nueva.notas = plantilla;
+                if (this.nueva.periodo === 'dia') this.nueva.periodo = 'diario';
+                this.nueva.solo_deudores = false;
+            } else if (this.motivoAnterior === 'calificacion') {
+                if (this.nueva.notas === plantilla) this.nueva.notas = '';
+                if (this.nueva.periodo === 'diario') this.nueva.periodo = 'dia';
+            }
             if (t === 'cobranza') {
                 this.nueva.solo_deudores = true;
                 this.nueva.audiencia.no_deben = false;
             } else if (this.motivoAnterior === 'cobranza') this.nueva.solo_deudores = false;
+            const cambioLista = (this.motivoAnterior === 'calificacion') !== (t === 'calificacion');
             this.motivoAnterior = t;
+            if (cambioLista) this.contarNueva(true);
         },
         // Alta y editar: con continuar (borrador que se puede lanzar) sigue a revisar la lista.
         async guardarCampana(continuar) {
             if (this.creando || this.esperandoFijos) return;
             // Una tecla que pasa la llamada necesita a dónde: se marca en la opción y no se manda.
-            const opcionesConm = (this.nueva.conmutador && this.nueva.conmutador.opciones) || [];
+            // La de calificación no lleva conmutador (sus teclas son la nota): lo que hubiera quedado del motivo anterior no cuenta.
+            const opcionesConm = (!this.deCalificacion && this.nueva.conmutador && this.nueva.conmutador.opciones) || [];
             if (opcionesConm.some(o => (o.accion === 'grupo' || o.accion === 'extension') && !o.destino)) {
                 this.faltanDestinos = true;
                 this.erroresNueva = { general: ['Elige a qué grupo o extensión pasa cada tecla del conmutador.'] };
@@ -1626,6 +1725,7 @@ export default {
             this.erroresNueva = {};
             const edicion = this.edicion;
             const datos   = { ...this.nueva, voz_tono: this.nueva.voz_tono || null };
+            datos.calificacion = this.deCalificacion ? copiaCalificacion(this.nueva.calificacion) : null;
             // Las fechas según el periodo; la lista fija viaja como números de cliente.
             delete datos.fijos;
             // El conmutador sin las llaves de la lista; sin opciones, null (se quita).
@@ -1638,7 +1738,7 @@ export default {
             datos.fecha_inicio = datos.fecha_inicio || null;
             datos.fecha_fin = datos.fecha_fin || null;
             const fijosN = this.nueva.fijos.length;
-            if (!this.edicionActivada) datos.clientes_fijos = this.nueva.clase === 'fija' ? this.nueva.fijos.map(c => c.id) : [];
+            if (!this.edicionActivada) datos.clientes_fijos = this.nueva.clase === 'fija' && !this.deCalificacion ? this.nueva.fijos.map(c => c.id) : [];
             const config  = { headers: { 'X-CSRF-TOKEN': this.csrfToken } };
             try {
                 const { data } = edicion
@@ -1647,7 +1747,9 @@ export default {
                 this.dialogo.nueva = false;
                 this.recargar(edicion ? this.pagina : 1, true);
                 this.cargarKpis();
-                if (continuar && data.estado === 'borrador' && this.puedeLanzarTipo(data.tipo)) {
+                if (continuar && data.estado === 'borrador' && esCalificacion(data)) {
+                    this.activarCalificacion(data);
+                } else if (continuar && data.estado === 'borrador' && this.puedeLanzarTipo(data.tipo)) {
                     if (data.clase === 'fija') data.fijos_n = fijosN;
                     this.abrirActivar(data);
                 } else if (edicion && edicion.activada) {
@@ -1699,6 +1801,7 @@ export default {
                 const { data } = await axios.post(`${this.baseUrl}/campanas/escuchar`, {
                     notas:         esNota ? this.textoNota : texto,
                     solo_deudores: esNota ? this.nueva.solo_deudores : false,
+                    tipo:          esNota && this.deCalificacion ? 'calificacion' : null,
                     fecha_fin:     esNota ? (this.nueva.fecha_fin || null) : null,
                     voz:           this.nueva.voz,
                     voz_velocidad: this.nueva.voz_velocidad,
@@ -1784,7 +1887,7 @@ export default {
             clearTimeout(this.temporizadorAudNueva);
             if (!this.dialogo.nueva || this.edicionActivada) return;
             const c = this.nueva;
-            if (c.clase === 'fija') {
+            if (c.clase === 'fija' || esCalificacion(c)) {   // sin lista por condiciones: nada que contar
                 ++this.pedidoAudiencia;
                 this.audNueva.cargando = false;
                 return;
@@ -1812,6 +1915,21 @@ export default {
         },
 
         // ── Revisar y llamar ────────────────────────────────────────────────────
+        // Calificación de atención (25-dic): no hay lista que revisar. Se confirma porque desde ese momento les llama
+        // sola a los clientes, sin que nadie más lo apruebe.
+        async activarCalificacion(c) {
+            const r = await Swal.fire({
+                title: '¿Activar la campaña?',
+                text: `Desde ahora, a cada cliente que hable con Mostrador se le llamará ${horasTexto(c)} después, de ${this.horario(c).replace('–', ' a ')}. Por las llamadas de antes no se le llama a nadie.`,
+                icon: 'question',
+                showCancelButton: true,
+                confirmButtonText: 'Activar',
+                cancelButtonText: 'Dejar en borrador',
+                confirmButtonColor: '#246bc0',
+                reverseButtons: true,
+            });
+            if (r.isConfirmed) this.cambiarEstado(c, 'activar');
+        },
         abrirActivar(c) {
             this.activar = activarVacio(c);
             if (c && c.conmutador) this.cargarConmutador();   // los nombres de grupos y extensiones de la ficha
@@ -1988,6 +2106,9 @@ export default {
 .cp-fuerte { font-weight: 600; }
 .cp-pct { margin-left: 5px; }
 .cp-sin-margen { margin: 0; }
+.cp-estrella { color: #d97706; font-size: .92em; }
+.cd-dark .cp-estrella { color: #fbbf24; }
+.cp-escala { margin: 0 0 12px; padding: 12px 14px; border-radius: 10px; background: var(--cp-acento-suave); color: var(--cp-tinta); font-size: 14px; line-height: 1.5; }
 .cp-solo-movil { display: none; }
 
 /* ── Cabecera ─────────────────────────────────────────────────────────────── */
@@ -2393,6 +2514,10 @@ legend.cp-seccion-titulo + * { clear: both; }
     .cp-ll-intentos::before { content: 'intento '; }
     .cp-ll-fecha { grid-area: fecha; }
     .cp-ll-saldo { grid-area: saldo; text-align: right; }
+    .cp-ll-atendio { grid-column: 1 / -1; font-size: 13px; }
+    .cp-ll-atendio::before { content: 'Lo atendió '; color: var(--cp-tenue); }
+    .cp-ll-atendio .cp-tenue { display: inline; margin-left: 6px; }
+    .cp-ll-nota { grid-column: 1 / -1; }
 
     .cp-revisar-lado { grid-template-columns: 1fr; }
     .cp-revisar-lado .cp-ficha { display: none; }

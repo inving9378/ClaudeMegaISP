@@ -60,14 +60,16 @@ class TalentoEncuestaAtencionController extends Controller
             'telefono'     => $e->telefono,
             'canal'        => $e->canal,
             'atendio'      => $personas[$e->colaborador_id] ?? null,
-            // El día en que se atendió (el del ticket); la encuesta sale al día siguiente.
-            'fecha'        => $tickets[$e->ticket_id]->created_at ?? $e->created_at?->toDateTimeString(),
+            // El día en que se atendió: el del ticket (la encuesta sale al día siguiente) o el de la llamada a Mostrador.
+            'fecha'        => $tickets[$e->ticket_id]->created_at ?? ($e->atendida_at ?? $e->created_at)?->toDateTimeString(),
             'intentos'     => $e->intentos_llamada,
             'estado'       => $e->estado,
             'calificacion' => $e->calificacion,
             'resuelto'     => $e->resuelto ? TalentoEncuestaAtencion::RESUELTO[$e->resuelto] : null,
             'comentario'   => $e->comentario,
             'por_llamada'  => $e->capturada_por !== null,
+            // 25-dic: la preguntó la campaña «Calificación de atención» y el cliente marcó en su teléfono.
+            'automatica'   => $e->canal === TalentoEncuestaAtencion::AUTOMATICA,
         ];
 
         $resumen = $semanales
@@ -76,7 +78,9 @@ class TalentoEncuestaAtencionController extends Controller
                 'persona'       => $personas[$colaboradorId] ?? null,
                 'contestadas'   => $grupo->count(),
                 'promedio'      => round($grupo->avg('calificacion'), 2),
-                'sin_resolver'  => $grupo->where('resuelto', '!=', 'si')->count(),
+                'por_telefono'  => $grupo->where('canal', TalentoEncuestaAtencion::AUTOMATICA)->count(),
+                // En las automáticas no se pregunta si se resolvió: vacío no es «no».
+                'sin_resolver'  => $grupo->whereNotNull('resuelto')->where('resuelto', '!=', 'si')->count(),
             ])->sortByDesc('promedio')->values();
 
         return response()->json([

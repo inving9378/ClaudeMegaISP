@@ -264,6 +264,20 @@
                 de rango, en vez del bono se le descuenta, como penalización que se puede apelar.
               </p>
               <p v-else-if="s.ayuda" class="rd-texto text-muted">{{ s.ayuda }}</p>
+              <!-- 25-dic (Romelio): la llamada automática es una campaña de Campañas/Blaster; aquí se ve si está encendida. -->
+              <div v-if="s.id === 'atencion' && calificacion" class="rd-campana" :class="{ 'is-activa': calificacion.campana }">
+                <i class="fa" :class="calificacion.campana ? 'fa-phone' : 'fa-phone-slash'" aria-hidden="true"></i>
+                <div v-if="calificacion.campana">
+                  <b>Llamada automática encendida.</b> A cada cliente que habla con Mostrador se le llama
+                  {{ calificacion.campana.horas }} {{ calificacion.campana.horas === 1 ? 'hora' : 'horas' }} después.
+                  <a v-if="calificacion.puede_ver" :href="`/cobranza/campanas/${calificacion.campana.id}/ver`" target="_blank" rel="noopener">Ver «{{ calificacion.campana.nombre }}»</a>
+                </div>
+                <div v-else>
+                  <b>Llamada automática apagada.</b> Hoy solo cuentan las encuestas de los tickets.
+                  <a v-if="calificacion.puede_crear" href="/cobranza/campanas?nueva=calificacion" target="_blank" rel="noopener">Crear la campaña</a>
+                  <template v-else>La enciende quien maneja Campañas/Blaster, con una campaña de motivo «Calificación de atención».</template>
+                </div>
+              </div>
               <div class="rd-campos">
                 <div v-for="c in s.campos" :key="c.k">
                   <label class="form-label" :for="`rd-${c.k}`">{{ c.l }}</label>
@@ -345,6 +359,8 @@ export default {
 
       form: this.formVacio(),
       ruleModal: { show: false, id: null, penaltyType: null, inicial: '', saving: false, error: '', errores: {} },
+
+      calificacion: null,   // la campaña «Calificación de atención» (Campañas/Blaster), si está ese módulo
 
       llamadas: { cargado: false, puntos: 1, guardado: 1, contestan: 0, cambios: [], guardando: false, error: '' },
     };
@@ -450,7 +466,7 @@ export default {
         },
         {
           id: 'atencion', titulo: 'Atención al cliente',
-          ayuda: 'Al día siguiente de cada ticket que levanta, el cliente califica de 1 a 5 cómo lo atendieron (por correo o por llamada). Si el promedio de la semana llega al mínimo, cobra el bono. Pensado para Mostrador.',
+          ayuda: 'El cliente califica de 1 a 5 cómo lo atendieron: al día siguiente de cada ticket que levanta (por correo o por llamada) y, si habló por teléfono con Mostrador, en una llamada automática. Si el promedio de la semana, con todas juntas, llega al mínimo, cobra el bono. Pensado para Mostrador.',
           campos: [
             { k: 'bono_atencion', l: 'Bono de la semana', pesos: true },
             { k: 'atencion_minima', l: 'Promedio mínimo', u: 'de 5', min: 1, max: 5, step: 0.1, ej: '4' },
@@ -600,7 +616,15 @@ export default {
     },
 
     // ── Regla ──
+    // Si hay campaña «Calificación de atención» activa. Se vuelve a ver cada vez: pudieron crearla en la otra pestaña.
+    async cargarCalificacion() {
+      try {
+        const { data } = await axios.get('/talento/api/reglas-desempeno/calificacion');
+        this.calificacion = data.disponible ? data : null;
+      } catch { this.calificacion = null; }
+    },
     abrirRegla(form, r = null) {
+      this.cargarCalificacion();
       this.form = form;
       this.ruleModal = { show: true, id: r?.id ?? null, penaltyType: r?.penalty_type ?? null, inicial: JSON.stringify(form), saving: false, error: '', errores: {} };
       this.$nextTick(() => this.$refs.nombre?.focus({ preventScroll: true }));
@@ -746,7 +770,12 @@ export default {
 .rd-campos { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 16px; }
 .rd-dos { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
 .rd-form > fieldset > legend + * { clear: both; }
-.rd-form > fieldset > legend + .rd-campos, .rd-texto + .rd-campos { padding-top: 12px; }
+.rd-form > fieldset > legend + .rd-campos, .rd-texto + .rd-campos, .rd-campana + .rd-campos { padding-top: 12px; }
+.rd-campana { display: flex; gap: 10px; align-items: baseline; max-width: 72ch; margin-top: 12px; padding: 10px 14px; border-radius: 8px; background: rgba(127, 127, 127, .12); color: var(--tc-ink); font-size: 13px; line-height: 1.5; }
+/* Con !important: el tema le quita el subrayado y, en oscuro, el color; sin eso no se ve que es una liga. */
+.rd-campana a { font-weight: 600; text-decoration: underline !important; text-underline-offset: 3px; }
+.rd-campana .fa { flex: none; width: 14px; color: var(--tc-muted); }
+.rd-campana.is-activa .fa { color: var(--tc-ok, #15803d); }
 .rd-ancho { grid-column: 1 / -1; }
 .rd-otros { display: flex; flex-wrap: wrap; gap: 6px 20px; }
 .rd-otros legend { float: none; margin: 0; font-size: 14px; line-height: 1.5; }

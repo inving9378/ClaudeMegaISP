@@ -52,6 +52,12 @@ class ProcessCallResultJob implements ShouldQueue
         }
 
         $campana = $llamada->campana;
+        // En «Calificación de atención» el 1 es la nota más baja, no «quiero hablar con alguien» (25-dic): el Dashboard
+        // no lo cuenta. La calificación la guarda la central (CalificacionAtencion::recoger).
+        if ($this->evento === 'DTMF' && $campana?->esCalificacion()) {
+            return;
+        }
+
         $cambio  = self::siguienteEstado(
             $this->evento,
             (string) $llamada->estado,

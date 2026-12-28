@@ -34,7 +34,7 @@ class CobranzaCampana extends BaseModel
         'nombre', 'color', 'tipo', 'clase', 'periodo', 'repetir', 'max_canales_simultaneos', 'estado', 'fecha_inicio', 'fecha_fin',
         'hora_inicio', 'hora_fin', 'max_intentos', 'minutos_entre_intentos',
         'audio_mensaje', 'dias_vencimiento', 'notas', 'voz', 'voz_velocidad', 'voz_tono',
-        'solo_deudores', 'audiencia', 'ultima_carga', 'conmutador',
+        'solo_deudores', 'audiencia', 'ultima_carga', 'conmutador', 'calificacion', 'calificacion_hasta',
     ];
 
     protected $casts = [
@@ -52,6 +52,9 @@ class CobranzaCampana extends BaseModel
         'audiencia'             => 'array',
         // Las teclas que puede marcar el cliente al terminar el mensaje (6-dic): ConmutadorCampana.
         'conmutador'            => 'array',
+        // Solo «Calificación de atención» (25-dic): a las cuántas horas llama y a quién no repite (CalificacionAtencion).
+        'calificacion'          => 'array',
+        'calificacion_hasta'    => 'datetime',
     ];
 
     protected $appends = ['total_llamadas', 'porcentaje_completado'];
@@ -105,6 +108,18 @@ class CobranzaCampana extends BaseModel
         return $this->llamadas()->where('estado', 'pendiente');
     }
 
+    /** Los motivos de una campaña. */
+    public const TIPOS = ['cobranza', 'aviso', 'anuncio', 'corte', 'calificacion'];
+
+    /**
+     * ¿Es de «Calificación de atención» (25-dic)? No tiene lista ni condiciones: le llama a quien habló con Mostrador
+     * (CalificacionAtencion). Se guarda como fija de una vez, que es lo que no arma listas por día.
+     */
+    public function esCalificacion(): bool
+    {
+        return $this->tipo === 'calificacion';
+    }
+
     /** Los clientes de una campaña fija (ids). */
     public function idsFijos(): array
     {
@@ -133,7 +148,7 @@ class CobranzaCampana extends BaseModel
      */
     public function cargaCadaDia(): bool
     {
-        return self::cargaCadaDiaPara((string) $this->clase, (string) $this->repetir);
+        return ! $this->esCalificacion() && self::cargaCadaDiaPara((string) $this->clase, (string) $this->repetir);
     }
 
     public static function cargaCadaDiaPara(string $clase, string $repetir): bool

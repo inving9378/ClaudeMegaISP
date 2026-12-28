@@ -10,6 +10,7 @@ use App\Modules\Addons\CobranzaBlaster\Models\CobranzaLlamada;
 use App\Modules\Addons\CobranzaBlaster\Models\CobranzaLlamadaEvento;
 use App\Modules\Addons\CobranzaBlaster\Models\CobranzaSandboxContacto;
 use App\Modules\Addons\CobranzaBlaster\Models\VoipConfiguracion;
+use App\Modules\Addons\CobranzaBlaster\Services\CalificacionAtencion;
 use App\Modules\Addons\CobranzaBlaster\Services\CobranzaTtsService;
 use App\Modules\Addons\CobranzaBlaster\Services\EstadisticasCampanas;
 use App\Modules\Addons\CobranzaBlaster\Services\RegistroLlamada;
@@ -184,7 +185,7 @@ class SandboxController extends Controller
             ->orderByDesc('l.id')
             ->limit(min(100, max(10, (int) $request->get('cuantas', 30))))
             ->get(['l.id', 'l.campana_id', 'l.telefono', 'l.estado', 'l.ami_uniqueid', 'l.monto_vencido', 'l.created_at', 'l.updated_at', 'l.ultimo_intento_at',
-                   'c.nombre as campana', 'c.color', 'c.deleted_at as campana_eliminada', 's.nombre as contacto']);
+                   'c.nombre as campana', 'c.color', 'c.tipo', 'c.deleted_at as campana_eliminada', 's.nombre as contacto']);
 
         $ids = $filas->pluck('id')->all();
         $bitacora = $ids ? CobranzaLlamadaEvento::whereIn('llamada_id', $ids)->whereIn('evento', ['Originate', 'DTMF'])
@@ -217,6 +218,9 @@ class SandboxController extends Controller
                     'error'           => $originate && ($originate->payload['success'] ?? null) === false ? ($originate->payload['error'] ?? 'La central no aceptó la llamada.') : ($registros[$f->id]['motivo'] ?? null),
                     'registro_pendiente' => $registros[$f->id]['pendiente'] ?? false,
                     'marco_1'         => $eventos->contains('evento', 'DTMF'),
+                    // Lo que marcó del 1 al 5 en una de «Calificación de atención» (25-dic); no cuenta para nadie.
+                    'es_calificacion' => $f->tipo === CalificacionAtencion::TIPO,
+                    'calificacion'    => $cdr[$f->ami_uniqueid]['calificacion'] ?? null,
                     'segundos'        => $cdr[$f->ami_uniqueid]['segundos'] ?? null,
                     'tiene_grabacion' => $grabacion !== null,
                     'grabacion'       => $puedeEscuchar ? $grabacion : null,
@@ -283,6 +287,9 @@ class SandboxController extends Controller
         $texto = $c->hablaLaNota() ? $c->notas : $c->audio_mensaje;
         if ($c->solo_deudores) {
             return null;   // vacío = el mensaje de cobranza de siempre, con los datos del cliente de prueba
+        }
+        if ($c->esCalificacion()) {
+            return CalificacionAtencion::problemaDelMensaje($c->notas);
         }
         if (trim((string) $texto) === '') {
             return 'Esta campaña no tiene mensaje: edítala y escribe lo que escucha el cliente.';

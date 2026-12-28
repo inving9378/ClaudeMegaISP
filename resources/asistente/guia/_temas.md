@@ -7,7 +7,7 @@ hacen las cosas; pero para **qué datos pide** una pantalla usa siempre la guía
 
 - `modulos/auditoria` — **Auditoría**: Es el historial que registra cambios en el sistema.
 - `modulos/clientes` — **Clientes**: Gestiona la información integral de los clientes activos del ISP.
-- `modulos/cobranzablaster` — **Campañas/Blaster (antes «Cobranza»)**: llama por teléfono, en automático y con voz generada, a los clientes que deben dinero para recordarles que paguen.
+- `modulos/cobranzablaster` — **Campañas/Blaster (antes «Cobranza»)**: llama por teléfono en automático, con voz generada, a los clientes para recordarles que paguen, avisarles algo o pedirles una calificación.
 - `modulos/configuracion` — **Configuración**: Ajustes globales del sistema MegaISP.
 - `modulos/crm` — **CRM**: Es la herramienta para gestionar prospectos y clientes del ISP.
 - `modulos/dashboard` — **Dashboard**: Pantalla de inicio que muestra información operativa clave.
@@ -38,7 +38,7 @@ hacen las cosas; pero para **qué datos pide** una pantalla usa siempre la guía
 - `modulos/reportes` — **Reportes**: Permite consultar y exportar reportes operativos y novedades del sistema.
 - `modulos/scheduling` — **Planificación y seguimiento de proyectos y tareas**: Es el módulo para organizar proyectos y tareas del ISP en un solo lugar.
 - `modulos/smartimportexport` — **Importación y Exportación de Datos**: Herramienta para cargar o descargar grandes volúmenes de datos desde o hacia el sistema.
-- `modulos/talento` — **Talento (personal de campo)**: Aquí se administra al personal de campo (técnicos, vendedores, instaladores): sus órdenes de trabajo, asistencia, pagos, penalizaciones y formación.
+- `modulos/talento` — **Talento**: Aquí se administra el personal de campo y de mostrador: sus órdenes de trabajo, asistencia, pago semanal, penalizaciones, cursos y desempeño.
 - `modulos/tickets` — **Tickets (soporte)**: Es el módulo que gestiona las solicitudes de asistencia de los clientes del ISP.
 - `modulos/usuarios` — **Usuarios**: Administración de cuentas de acceso y roles del personal en MegaISP.
 - `modulos/vendedores` — **Vendedores**: Administrar la fuerza de ventas del ISP, comisiones y prospectos.

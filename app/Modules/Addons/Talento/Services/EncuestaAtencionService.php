@@ -26,6 +26,9 @@ use Illuminate\Support\Str;
  * está encendido (talento.encuesta_atencion.correo) le llega la liga; si no, o si a los días de espera no la
  * contestó, aparece en «Por llamar» y quien llama captura las respuestas. A un cliente no se le encuesta más de
  * una vez por semana. El promedio de la semana paga el bono de atención de la regla del puesto.
+ *
+ * 25-dic-2026 (decisión de Romelio: «que sigan las dos»): las notas de la campaña «Calificación de atención»
+ * (canal «automatica», CalificacionLlamadasService) están en la misma tabla y se promedian juntas.
  */
 class EncuestaAtencionService
 {
@@ -49,12 +52,13 @@ class EncuestaAtencionService
             ->whereNull('trash')
             ->whereNull('duplicate')
             ->where('estado', '!=', 'Reciclado')
-            ->whereNotIn('id', TalentoEncuestaAtencion::select('ticket_id'))
+            // Sin las que no tienen ticket (25-dic): con un NULL dentro, «NOT IN» no regresa ningún ticket.
+            ->whereNotIn('id', TalentoEncuestaAtencion::whereNotNull('ticket_id')->select('ticket_id'))
             ->orderBy('id')
             ->get(['id', 'customer_lead', 'reporter_id', 'topic', 'created_at']);
 
         foreach ($tickets as $ticket) {
-            $colaborador = $this->deMostrador((int) $ticket->reporter_id);
+            $colaborador = self::deMostrador((int) $ticket->reporter_id);
             if (! $colaborador) {
                 $cuenta['no_es_mostrador']++;
                 continue;
@@ -67,6 +71,9 @@ class EncuestaAtencionService
             }
             $reciente = TalentoEncuestaAtencion::where('client_id', $ticket->customer_lead)
                 ->where('created_at', '>=', now()->subDays(self::DIAS_SIN_REPETIR))
+                // 25-dic: si la llamada automática no logró la calificación, la del ticket sí se hace.
+                ->where(fn ($q) => $q->where('canal', '!=', TalentoEncuestaAtencion::AUTOMATICA)
+                    ->orWhere('estado', '!=', TalentoEncuestaAtencion::SIN_RESPUESTA))
                 ->exists();
             if ($reciente) {
                 $cuenta['repetido']++;
@@ -93,8 +100,8 @@ class EncuestaAtencionService
         return $cuenta;
     }
 
-    /** Quien levantó el ticket, si es de Mostrador y tiene su ficha activa. */
-    private function deMostrador(int $userId): ?TalentoColaborador
+    /** Quien levantó el ticket (o contestó la llamada), si es de Mostrador y tiene su ficha activa. */
+    public static function deMostrador(int $userId): ?TalentoColaborador
     {
         $user = User::find($userId);
         if (! $user || ! $user->hasAnyRole(Actor::ROLES_MOSTRADOR)) {
@@ -136,6 +143,8 @@ class EncuestaAtencionService
     public function responder(TalentoEncuestaAtencion $encuesta, int $calificacion, string $resuelto, ?string $comentario, ?int $capturadaPor): void
     {
         abort_unless($encuesta->estado === TalentoEncuestaAtencion::PENDIENTE, 422, 'Esta encuesta ya se cerró.');
+        // En las automáticas la nota la marca el cliente en su teléfono: nadie la captura por él.
+        abort_if($encuesta->canal === TalentoEncuestaAtencion::AUTOMATICA, 422, 'Esta la contesta el cliente en la llamada automática.');
         abort_unless($calificacion >= 1 && $calificacion <= 5, 422, 'La calificación va de 1 a 5.');
         abort_unless(array_key_exists($resuelto, TalentoEncuestaAtencion::RESUELTO), 422, 'Falta decir si se resolvió.');
 
@@ -153,6 +162,8 @@ class EncuestaAtencionService
     public function noContesto(TalentoEncuestaAtencion $encuesta): void
     {
         abort_unless($encuesta->estado === TalentoEncuestaAtencion::PENDIENTE, 422, 'Esta encuesta ya se cerró.');
+        // En las automáticas la nota la marca el cliente en su teléfono: nadie la captura por él.
+        abort_if($encuesta->canal === TalentoEncuestaAtencion::AUTOMATICA, 422, 'Esta la contesta el cliente en la llamada automática.');
         $intentos = $encuesta->intentos_llamada + 1;
         $encuesta->update([
             'intentos_llamada'  => $intentos,

@@ -382,6 +382,10 @@ class TableroCampanas
         if ($i['resultado'] === 'contestada' && $cdr !== null) {
             $i['segundos']  = (int) $cdr['segundos'];
             $i['grabacion'] = $cdr['grabacion'];
+            // Del 1 al 5, solo en «Calificación de atención» y si marcó (25-dic).
+            if (($cdr['calificacion'] ?? null) !== null) {
+                $i['calificacion'] = $cdr['calificacion'];
+            }
         }
         $i['costo'] = EstadisticasCampanas::costoDelIntento($i, $tarifa);
 
@@ -395,6 +399,7 @@ class TableroCampanas
         $costo = 0.0;
         $conCosto = $tarifa['minuto'] !== null ? (int) $f->ncerradas : 0;
         $faltaCosto = false;
+        $calificacion = null;   // del 1 al 5, solo en «Calificación de atención» y si marcó (25-dic)
         foreach ($contestadas as $c) {
             if (! isset($cdr[$c->id])) {
                 $faltaCosto = $faltaCosto || $tarifa['minuto'] !== null;   // contestó y no se sabe cuánto
@@ -402,6 +407,7 @@ class TableroCampanas
             }
             $seg = (int) $cdr[$c->id]['segundos'];
             $segundos = ($segundos ?? 0) + $seg;
+            $calificacion ??= $cdr[$c->id]['calificacion'] ?? null;   // la más reciente: vienen de la última a la primera
             $de = EstadisticasCampanas::costo($seg, $tarifa['minuto'], $tarifa['cobro_segundos']);
             if ($de !== null) {
                 $costo += $de;
@@ -426,7 +432,7 @@ class TableroCampanas
             'marco_1'     => (bool) (int) $f->m1,
             'segundos'    => $segundos,
             'costo'       => $conCosto === 0 || $faltaCosto ? null : round($costo, 4),
-        ];
+        ] + ($calificacion !== null ? ['calificacion' => $calificacion] : []);
     }
 
     private static function cuentasSql(): string

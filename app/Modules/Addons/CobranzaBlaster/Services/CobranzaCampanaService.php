@@ -94,6 +94,37 @@ class CobranzaCampanaService
     }
 
     /**
+     * Activa una de «Calificación de atención» (25-dic): no hay lista que revisar. Cuentan las llamadas que Mostrador
+     * conteste desde este momento; por las de antes no se le llama a nadie. Solo puede haber una activa: con dos, el
+     * cliente no sabría cuál de los dos mensajes (ni a qué hora) le toca.
+     */
+    public function activarCalificacion(CobranzaCampana $campana): void
+    {
+        DB::transaction(function () use ($campana) {
+            $fila = CobranzaCampana::whereKey($campana->id)->lockForUpdate()->first();
+            if (! $fila || ! in_array($fila->estado, ['borrador', 'pausada'], true)) {
+                throw ValidationException::withMessages([
+                    'estado' => 'La campaña ya se activó (quizá desde otra pestaña). Recarga la lista de campañas.',
+                ]);
+            }
+            $this->soloUnaCalificacion($fila);
+            $fila->update(['estado' => 'activa'] + ($fila->calificacion_hasta ? [] : ['calificacion_hasta' => now()]));
+        });
+        $campana->refresh();
+        BlastCampanaJob::dispatch($campana->id);
+        Log::info("Campaña #{$campana->id} (calificación de atención) activada.");
+    }
+
+    private function soloUnaCalificacion(CobranzaCampana $campana): void
+    {
+        if ($campana->esCalificacion() && ($otra = CalificacionAtencion::activa($campana->id))) {
+            throw ValidationException::withMessages([
+                'estado' => "Ya hay una campaña de calificación activa: «{$otra->nombre}». Ponla en pausa para usar esta.",
+            ]);
+        }
+    }
+
+    /**
      * La lista del día de una campaña que carga cada día (4-dic, pedido de Irving: las temporales
      * llaman cada día a quien cumpla ese día, aunque ya se le haya llamado; las fijas «cada día», a
      * toda su lista). Lo de días anteriores que quedó sin terminar se cierra (cerrarDiasAnteriores) y
@@ -266,6 +297,7 @@ class CobranzaCampanaService
     /** Sigue marcando lo que ya tenía cargado (no vuelve a cargar clientes). */
     public function reanudarCampana(CobranzaCampana $campana): void
     {
+        $this->soloUnaCalificacion($campana);
         $campana->update(['estado' => 'activa']);
         BlastCampanaJob::dispatch($campana->id);
     }

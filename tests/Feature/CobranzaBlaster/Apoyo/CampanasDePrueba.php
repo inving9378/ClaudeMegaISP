@@ -119,7 +119,7 @@ trait CampanasDePrueba
             id INT AUTO_INCREMENT PRIMARY KEY,
             uniqueid VARCHAR(80) NULL, linkedid VARCHAR(80) NULL, src VARCHAR(80) NULL, dst VARCHAR(80) NULL,
             dcontext VARCHAR(80) NULL, channel VARCHAR(120) NULL, dstchannel VARCHAR(120) NULL, lastapp VARCHAR(40) NULL,
-            disposition VARCHAR(40) NULL, grabacion VARCHAR(120) NULL,
+            disposition VARCHAR(40) NULL, grabacion VARCHAR(120) NULL, userfield VARCHAR(80) NULL,
             duration INT NOT NULL DEFAULT 0, billsec INT NOT NULL DEFAULT 0,
             start DATETIME NULL, answer DATETIME NULL, end DATETIME NULL)');
         foreach ($filas as $f) {

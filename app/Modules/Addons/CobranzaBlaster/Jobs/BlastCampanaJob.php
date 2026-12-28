@@ -8,9 +8,11 @@ use App\Modules\Addons\CobranzaBlaster\Models\CobranzaLlamadaEvento;
 use App\Modules\Addons\CobranzaBlaster\Models\VoipConfiguracion;
 use App\Modules\Addons\CobranzaBlaster\Services\AmiConnectionService;
 use App\Modules\Addons\CobranzaBlaster\Services\AudienciaCampana;
+use App\Modules\Addons\CobranzaBlaster\Services\CalificacionAtencion;
 use App\Modules\Addons\CobranzaBlaster\Services\CobranzaCampanaService;
 use App\Modules\Addons\CobranzaBlaster\Services\CobranzaTtsService;
 use App\Modules\Addons\CobranzaBlaster\Services\ConmutadorCampana;
+use App\Modules\Addons\Talento\Models\TalentoEncuestaAtencion;
 use App\Modules\Core\ModuleManager\Services\ModuleManagerService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -154,6 +156,18 @@ class BlastCampanaJob implements ShouldQueue
             $campana->refresh();
         }
 
+        // Calificación de atención (25-dic): su lista son las llamadas que contestó Mostrador y ya cumplieron las
+        // horas elegidas. Las que se cumplieron con el horario cerrado entran aquí, al abrir.
+        $calificacion = null;
+        if ($campana->esCalificacion()) {
+            if (! CalificacionAtencion::disponible()) {
+                Log::warning("BlastCampanaJob: Talento está apagado en Módulos; la campaña de calificación #{$campana->id} espera.");
+                return;
+            }
+            $calificacion = app(CalificacionAtencion::class);
+            $calificacion->cargar($campana);
+        }
+
         // Canales simultáneos: los de la campaña o, si no se fijaron, el tope por omisión
         // (antes salían hasta 50 a la vez y la troncal rechazaba las que no cabían). Se
         // cuentan las llamadas en curso de TODAS las campañas: la troncal es una sola. 12-dic: también
@@ -163,7 +177,7 @@ class BlastCampanaJob implements ShouldQueue
         $lote    = max(0, $tope - $enCurso);
         // Con un audio por llamada (11-dic, auditoría): cada uno tarda segundos (la IA de voz y ffmpeg)
         // y con un tope alto la pasada pasaba de los 120 s; el worker la cortaba a la mitad.
-        if ($campana->solo_deudores) {
+        if ($campana->solo_deudores || $calificacion) {
             $lote = min($lote, self::LOTE_CON_AUDIO_POR_LLAMADA);
         }
         if ($lote === 0) {
@@ -174,8 +188,9 @@ class BlastCampanaJob implements ShouldQueue
 
         if ($llamadas->isEmpty()) {
             // Nadie esperando turno ni en curso: la campaña terminó. Las que cargan cada día solo
-            // terminan así si son de un solo día; las de rango o diario esperan la lista de mañana.
-            $acaba = ! $campana->cargaCadaDia() || $campana->periodo === 'dia';
+            // terminan así si son de un solo día; las de rango o diario esperan la lista de mañana. La de calificación
+            // espera la siguiente llamada de Mostrador: solo termina al pasar su último día.
+            $acaba = ! $calificacion && (! $campana->cargaCadaDia() || $campana->periodo === 'dia');
             if ($acaba && !CobranzaLlamada::where('campana_id', $this->campanaId)->where('prueba', false)->whereIn('estado', ['pendiente', 'marcando'])->exists()) {
                 $campana->update(['estado' => 'completada']);
                 Log::info("BlastCampanaJob: campaña #{$campana->id} completada (ya no quedan llamadas).");
@@ -213,7 +228,7 @@ class BlastCampanaJob implements ShouldQueue
         // Sin voz no se marca (25-nov): antes la llamada salía igual y el cliente
         // contestaba a una llamada muda.
         $audioComun = null;
-        if (! $campana->solo_deudores) {
+        if (! $campana->solo_deudores && ! $calificacion) {
             $audioComun = $tts->generateAudioCached('campana_' . $campana->id, (string) ($nota ?? $campana->audio_mensaje), $voz);
             if ($audioComun === '') {
                 Log::error("BlastCampanaJob: no se pudo generar la voz de la campaña #{$campana->id}; no se marca a nadie hasta que se pueda.");
@@ -223,7 +238,9 @@ class BlastCampanaJob implements ShouldQueue
 
         // El conmutador (6-dic): las mismas opciones para todas las llamadas de la campaña. Sin su voz
         // no se marca: el cliente oiría el mensaje sin saber qué tecla marcar.
-        $conmutador = app(ConmutadorCampana::class)->paraLlamar($campana->conmutador, $tts, $voz);
+        // La de calificación lleva sus propias teclas: del 1 al 5.
+        $conmutador = $calificacion ? $calificacion->paraLlamar($tts, $voz)
+            : app(ConmutadorCampana::class)->paraLlamar($campana->conmutador, $tts, $voz);
         if (! $conmutador['ok']) {
             Log::error("BlastCampanaJob: campaña #{$campana->id}: {$conmutador['error']} No se marca a nadie hasta que se pueda.");
             return;
@@ -232,7 +249,12 @@ class BlastCampanaJob implements ShouldQueue
             Log::warning("BlastCampanaJob: campaña #{$campana->id}: las teclas " . implode(', ', $conmutador['omitidas'])
                 . ' del conmutador pasan a un grupo o extensión que ya no está activo; no se ofrecen.');
         }
-        if ($conmutador['variables']) {
+        if ($calificacion) {
+            if (! $calificacion->planListo()) {
+                Log::error("BlastCampanaJob: campaña #{$campana->id}: la central no tiene el plan que guarda la calificación; no se llama a nadie. Lo deja «Instalar dependencias» de VoIP.");
+                return;
+            }
+        } elseif ($conmutador['variables']) {
             app(ConmutadorCampana::class)->asegurarPlan();
         }
 
@@ -242,6 +264,8 @@ class BlastCampanaJob implements ShouldQueue
         }
 
         $fallasDeVoz = 0;
+        $encuestas = $calificacion
+            ? TalentoEncuestaAtencion::with('colaborador.user')->whereIn('id', $llamadas->pluck('encuesta_id'))->get()->keyBy('id') : collect();
 
         foreach ($llamadas as $llamada) {
             if (!$ami->isConnected()) {
@@ -257,14 +281,34 @@ class BlastCampanaJob implements ShouldQueue
             }
             // El número se copió al cargar la lista (puede ser de hace días) y el nombre y el saldo se
             // leen hoy (11-dic, auditoría): si el número ya no está en su ficha, ya no es del cliente y
-            // otra persona oiría su nombre y su adeudo.
-            if (! in_array($telefono, AudienciaCampana::telefonosDe($cmi->phone, $cmi->phone2), true)) {
+            // otra persona oiría su nombre y su adeudo. La de calificación va al número desde el que habló hace unas
+            // horas, que puede ser su tercer teléfono, y no dice datos suyos.
+            if (! $calificacion && ! in_array($telefono, AudienciaCampana::telefonosDe($cmi->phone, $cmi->phone2), true)) {
                 $llamada->update(['estado' => 'excluida', 'proximo_intento_at' => null]);
                 Log::info("BlastCampanaJob: llamada #{$llamada->id} (campaña #{$campana->id}) excluida: su número ya no está en la ficha del cliente.");
                 continue;
             }
 
-            if ($campana->solo_deudores) {
+            if ($calificacion) {
+                $encuesta = $encuestas[$llamada->encuesta_id] ?? null;
+                if (! $encuesta || $encuesta->estado !== TalentoEncuestaAtencion::PENDIENTE
+                    || CalificacionAtencion::yaEsTarde($encuesta, (int) $llamada->intentos, CalificacionAtencion::normalizar($campana->calificacion)['horas'])) {
+                    // La encuesta se cerró mientras esperaba, o la campaña estuvo en pausa y ya pasó más de un día de más:
+                    // preguntarle ahora por aquella llamada ya no tiene caso.
+                    $llamada->update(['estado' => 'excluida', 'proximo_intento_at' => null]);
+                    continue;
+                }
+                $audioPath = $calificacion->audio($llamada, $encuesta, $nota, $cmi->name, $tts, $voz);
+                if ($audioPath === '') {
+                    $llamada->update(['proximo_intento_at' => now()->addMinutes(15)]);
+                    if (++$fallasDeVoz >= self::FALLAS_DE_VOZ_SEGUIDAS) {
+                        Log::error("BlastCampanaJob: la voz falló {$fallasDeVoz} veces seguidas en la campaña #{$campana->id}; se deja para la siguiente pasada.");
+                        break;
+                    }
+                    continue;
+                }
+                $fallasDeVoz = 0;
+            } elseif ($campana->solo_deudores) {
                 // El que ya pagó no recibe la llamada (25-nov: antes nada marcaba «pagada»
                 // y se le seguía llamando). El saldo que se dice es el de hoy.
                 $adeudo = CobranzaCampanaService::adeudoVencido((int) $llamada->client_id, (int) $campana->dias_vencimiento);

@@ -6,9 +6,11 @@ use App\Http\Controllers\Controller;
 use App\Modules\Addons\CobranzaBlaster\Models\CobranzaCampana;
 use App\Modules\Addons\CobranzaBlaster\Models\CobranzaLlamada;
 use App\Modules\Addons\CobranzaBlaster\Services\AudienciaCampana;
+use App\Modules\Addons\CobranzaBlaster\Services\CalificacionAtencion;
 use App\Modules\Addons\CobranzaBlaster\Services\CobranzaCampanaService;
 use App\Modules\Addons\CobranzaBlaster\Services\CobranzaTtsService;
 use App\Modules\Addons\CobranzaBlaster\Services\ConmutadorCampana;
+use App\Modules\Addons\Talento\Services\CalificacionLlamadasService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -43,7 +45,7 @@ class CampanaController extends Controller
         }
 
         $buscar = trim((string) $request->get('buscar'));
-        $tipo   = in_array($request->get('tipo'), ['cobranza', 'aviso', 'anuncio', 'corte'], true) ? $request->get('tipo') : null;
+        $tipo   = in_array($request->get('tipo'), CobranzaCampana::TIPOS, true) ? $request->get('tipo') : null;
         $estado = in_array($request->get('estado'), self::ESTADOS_CAMPANA, true) ? $request->get('estado') : null;
 
         $filtrar = function ($q) use ($buscar, $tipo) {
@@ -113,17 +115,29 @@ class CampanaController extends Controller
             $c->audiencia = $a;
             $c->conmutador = isset($c->conmutador) && $c->conmutador !== null ? json_decode($c->conmutador, true) : null;
             $c->solo_deudores = (bool) $c->solo_deudores;
+            $c->calificacion = $c->tipo === CalificacionAtencion::TIPO
+                ? CalificacionAtencion::normalizar(json_decode((string) $c->calificacion, true)) : null;
 
             return $c;
         };
+        // Las de calificación (25-dic): cuántos clientes calificaron y con qué promedio.
+        $conNotas = function ($campanas) {
+            $notas = CalificacionAtencion::resumenPorCampana($campanas->where('tipo', CalificacionAtencion::TIPO)->pluck('id')->all());
+
+            return $campanas->each(fn ($c) => $c->calificaciones = $c->tipo === CalificacionAtencion::TIPO
+                ? ($notas[(int) $c->id] ?? ['n' => 0, 'promedio' => null]) : null);
+        };
 
         if ($request->boolean('todo')) {
-            return response()->json(['data' => $consulta->limit(5000)->get()->map($leer)] + $extra);
+            return response()->json(['data' => $conNotas($consulta->limit(5000)->get()->map($leer))] + $extra);
         }
 
         $porPagina = in_array((int) $request->get('por_pagina'), [10, 25, 50, 100], true) ? (int) $request->get('por_pagina') : 25;
 
-        return response()->json(array_merge($consulta->paginate($porPagina)->through($leer)->toArray(), $extra));
+        $pagina = $consulta->paginate($porPagina)->through($leer);
+        $conNotas($pagina->getCollection());
+
+        return response()->json(array_merge($pagina->toArray(), $extra));
     }
 
     /**
@@ -164,13 +178,16 @@ class CampanaController extends Controller
             return response()->json(['error' => 'No tienes permiso para gestionar campañas.'], 403);
         }
 
-        $data = $request->validate($this->reglasCampana() + $this->reglasAudiencia() + $this->reglasFijos(), $this->mensajesAudiencia() + $this->mensajesConmutador());
+        $data = $request->validate($this->reglasCampana() + $this->reglasAudiencia() + $this->reglasFijos(), $this->mensajesAudiencia() + $this->mensajesConmutador() + $this->mensajesCalificacion());
 
         $data['solo_deudores'] = (bool) ($data['solo_deudores'] ?? false);
         $data['audiencia'] = $this->audienciaDe($request, $data['solo_deudores']);
         $fijos = $data['clientes_fijos'] ?? [];
         unset($data['clientes_fijos']);
         $data = $this->prepararCampana($data, $data['solo_deudores']);
+        if (($data['tipo'] ?? null) === CalificacionAtencion::TIPO) {
+            $fijos = [];
+        }
 
         $campana = DB::transaction(function () use ($data, $fijos) {
             $campana = CobranzaCampana::create($data);
@@ -217,7 +234,7 @@ class CampanaController extends Controller
         } else {
             $reglas += $this->reglasAudiencia() + $this->reglasFijos();
         }
-        $data = $request->validate($reglas, $this->mensajesAudiencia() + $this->mensajesConmutador());
+        $data = $request->validate($reglas, $this->mensajesAudiencia() + $this->mensajesConmutador() + $this->mensajesCalificacion());
         $fijos = $data['clientes_fijos'] ?? [];
         unset($data['clientes_fijos']);
 
@@ -226,8 +243,12 @@ class CampanaController extends Controller
         } else {
             $soloDeudores = $data['solo_deudores'] = (bool) ($data['solo_deudores'] ?? false);
             $data['audiencia'] = $this->audienciaDe($request, $soloDeudores);
+            $data['tipo'] ??= $campana->tipo;
         }
-        $data = $this->prepararCampana($data, $soloDeudores);
+        $data = $this->prepararCampana($data, $soloDeudores, $activada ? $campana->tipo : $data['tipo']);
+        if (($data['tipo'] ?? null) === CalificacionAtencion::TIPO) {
+            $fijos = [];
+        }
         if (empty($data['color'])) {
             unset($data['color']);   // sin elegir, se queda con el que tiene
         }
@@ -257,7 +278,7 @@ class CampanaController extends Controller
             'nombre'                  => 'required|string|max:255',
             // Su color en el Dashboard (4-dic): lugar 1–8 de la paleta; vacío = el que menos se usa.
             'color'                   => 'nullable|integer|min:1|max:' . CobranzaCampana::COLORES,
-            'tipo'                    => 'nullable|in:cobranza,aviso,anuncio,corte',
+            'tipo'                    => ['nullable', Rule::in(CobranzaCampana::TIPOS)],
             // 4-dic: temporal (por condiciones, cada día) o fija (clientes elegidos); un día, rango o diario.
             'clase'                   => ['nullable', Rule::in(CobranzaCampana::CLASES)],
             'periodo'                 => ['nullable', Rule::in(CobranzaCampana::PERIODOS)],
@@ -273,7 +294,55 @@ class CampanaController extends Controller
             'audio_mensaje'           => 'nullable|string|max:2000',
             'notas'                   => 'nullable|string|max:2000',
             'solo_deudores'           => 'nullable|boolean',
-        ] + $this->reglasVoz() + $this->reglasConmutador();
+        ] + $this->reglasVoz() + $this->reglasConmutador() + $this->reglasCalificacion();
+    }
+
+    /** «Calificación de atención» (25-dic): a las cuántas horas de hablar con Mostrador se le llama y a quién no. */
+    private function reglasCalificacion(): array
+    {
+        return [
+            'calificacion'                  => 'nullable|array',
+            'calificacion.horas'            => 'nullable|integer|min:1|max:' . CalificacionAtencion::HORAS_MAX,
+            'calificacion.dias_sin_repetir' => 'nullable|integer|min:0|max:' . CalificacionAtencion::DIAS_SIN_REPETIR_MAX,
+            'calificacion.segundos_minimos' => 'nullable|integer|min:0|max:' . CalificacionAtencion::SEGUNDOS_MINIMOS_MAX,
+        ];
+    }
+
+    private function mensajesCalificacion(): array
+    {
+        $horas = 'Las horas van de 1 a ' . CalificacionAtencion::HORAS_MAX . '.';
+        $dias = 'Los días van de 0 a ' . CalificacionAtencion::DIAS_SIN_REPETIR_MAX . '.';
+        $segundos = 'Los segundos van de 0 a ' . CalificacionAtencion::SEGUNDOS_MINIMOS_MAX . '.';
+
+        return [
+            'calificacion.horas.integer' => $horas, 'calificacion.horas.min' => $horas, 'calificacion.horas.max' => $horas,
+            'calificacion.dias_sin_repetir.integer' => $dias, 'calificacion.dias_sin_repetir.min' => $dias, 'calificacion.dias_sin_repetir.max' => $dias,
+            'calificacion.segundos_minimos.integer' => $segundos, 'calificacion.segundos_minimos.min' => $segundos, 'calificacion.segundos_minimos.max' => $segundos,
+        ];
+    }
+
+    /**
+     * Para el formulario de «Calificación de atención»: de quién se le va a preguntar al cliente, cuántas llamadas de los
+     * últimos días habrían entrado con lo elegido y si ya hay otra activa.
+     */
+    public function calificacion(Request $request, CalificacionAtencion $calificacion): JsonResponse
+    {
+        if (! auth()->user()->can('cobranza.manage')) {
+            return response()->json(['error' => 'No tienes permiso para gestionar campañas.'], 403);
+        }
+        $data = $request->validate([
+            'horas' => 'nullable|integer', 'dias_sin_repetir' => 'nullable|integer', 'segundos_minimos' => 'nullable|integer',
+            'campana' => 'nullable|integer',
+        ]);
+        $disponible = CalificacionAtencion::disponible();
+        $activa = CalificacionAtencion::activa(isset($data['campana']) ? (int) $data['campana'] : null);
+
+        return response()->json([
+            'disponible' => $disponible,
+            'personas'   => $disponible ? app(CalificacionLlamadasService::class)->personas() : [],
+            'vista'      => $disponible ? $calificacion->vistaPrevia($data) : null,
+            'activa'     => $activa ? ['id' => $activa->id, 'nombre' => $activa->nombre] : null,
+        ]);
     }
 
     /**
@@ -328,8 +397,18 @@ class CampanaController extends Controller
     }
 
     /** La nota, los vacíos y la voz por omisión: igual en el alta y en editar. */
-    private function prepararCampana(array $data, bool $soloDeudores): array
+    private function prepararCampana(array $data, bool $soloDeudores, ?string $tipo = null): array
     {
+        $deCalificacion = ($tipo ?? $data['tipo'] ?? null) === CalificacionAtencion::TIPO;
+        if ($deCalificacion) {
+            // No tiene lista, condiciones ni conmutador: le llama a quien habló con Mostrador y el cliente marca del 1 al 5.
+            $soloDeudores = $data['solo_deudores'] = false;
+            $data = ['clase' => 'fija', 'repetir' => 'una_vez', 'audiencia' => null, 'conmutador' => null,
+                'calificacion' => CalificacionAtencion::normalizar($data['calificacion'] ?? null)] + $data;
+        } else {
+            $data['calificacion'] = null;
+        }
+
         // Las fechas según el periodo (4-dic): un día = ese día; rango = hasta un día; diario = sin fin.
         foreach (['clase', 'periodo', 'repetir'] as $campo) {
             if (array_key_exists($campo, $data) && $data[$campo] === null) {
@@ -348,16 +427,23 @@ class CampanaController extends Controller
             $data['fecha_fin'] = null;
         }
 
+        if ($deCalificacion) {
+            $data['notas'] = CalificacionAtencion::normalizarMensaje($data['notas'] ?? '');
+            if ($problema = CalificacionAtencion::problemaDelMensaje($data['notas'])) {
+                throw ValidationException::withMessages(['notas' => $problema]);
+            }
+        }
+
         // La nota es el mensaje que escucha el cliente (24-nov). Con «solo los que deben»,
         // vacía = el mensaje de cobranza de siempre (con su saldo); sin eso no hay nada que leer.
         if (! $soloDeudores && trim((string) ($data['notas'] ?? '')) === '') {
             throw ValidationException::withMessages(['notas' => 'Escribe la nota: es el mensaje que escucha el cliente.']);
         }
-        if (array_key_exists('notas', $data) && $data['notas'] !== null) {
+        if (! $deCalificacion && array_key_exists('notas', $data) && $data['notas'] !== null) {
             $data['notas'] = CobranzaTtsService::normalizarVariables($data['notas']);
             self::validarVariables($data['notas']);
         }
-        if (! $soloDeudores && CobranzaTtsService::tieneVariables($data['notas'] ?? '')) {
+        if (! $deCalificacion && ! $soloDeudores && CobranzaTtsService::tieneVariables($data['notas'] ?? '')) {
             throw ValidationException::withMessages(['notas' => self::SIN_VARIABLES]);
         }
 
@@ -391,7 +477,10 @@ class CampanaController extends Controller
             return response()->json(['error' => 'No tienes permiso para gestionar campañas.'], 403);
         }
 
-        return response()->json($tts->opciones());
+        return response()->json($tts->opciones() + [
+            'plantilla_calificacion' => CalificacionAtencion::PLANTILLA,
+            'escala_calificacion'    => CalificacionAtencion::TEXTO_ESCALA,
+        ]);
     }
 
     /**
@@ -408,11 +497,19 @@ class CampanaController extends Controller
             'notas'         => 'required|string|max:2000',
             'solo_deudores' => 'nullable|boolean',
             'fecha_fin'     => 'nullable|date',
+            'tipo'          => ['nullable', Rule::in(CobranzaCampana::TIPOS)],
         ] + $this->reglasVoz());
 
-        self::validarVariables($data['notas']);
-        $fecha = CobranzaTtsService::fechaParaVoz($data['fecha_fin'] ?? null);
-        $texto = $tts->textoDeEjemplo($data['notas'], (bool) ($data['solo_deudores'] ?? false), $fecha);
+        if (($data['tipo'] ?? null) === CalificacionAtencion::TIPO) {
+            if ($problema = CalificacionAtencion::problemaDelMensaje($data['notas'])) {
+                throw ValidationException::withMessages(['notas' => $problema]);
+            }
+            $texto = CalificacionAtencion::textoDeEjemplo($data['notas']);
+        } else {
+            self::validarVariables($data['notas']);
+            $fecha = CobranzaTtsService::fechaParaVoz($data['fecha_fin'] ?? null);
+            $texto = $tts->textoDeEjemplo($data['notas'], (bool) ($data['solo_deudores'] ?? false), $fecha);
+        }
 
         $r = $tts->muestra($texto, [
             'voz'       => $data['voz'] ?? null,
@@ -492,6 +589,15 @@ class CampanaController extends Controller
         }
         if ($motivo = self::sinDiasParaLlamar($campana)) {
             return response()->json(['error' => $motivo], 422);
+        }
+
+        if ($campana->esCalificacion()) {
+            if ($motivo = $this->sinCalificacion($campana)) {
+                return response()->json(['error' => $motivo], 422);
+            }
+            $this->service->activarCalificacion($campana);
+
+            return response()->json(['ok' => true]);
         }
 
         // Una temporal puede activarse aunque hoy nadie cumpla (mañana se vuelve a ver); una fija no.
@@ -598,8 +704,13 @@ class CampanaController extends Controller
 
         $llamadas = $campana->llamadas()
             ->leftJoin('client_main_information as cmi', 'cmi.client_id', '=', 'cobranza_llamadas.client_id')
+            // De qué llamada se le pregunta y qué calificó (25-dic): solo las de «Calificación de atención» lo traen.
+            ->leftJoin('talento_encuestas_atencion as enc', 'enc.id', '=', 'cobranza_llamadas.encuesta_id')
+            ->leftJoin('talento_colaboradores as tc', 'tc.id', '=', 'enc.colaborador_id')
+            ->leftJoin('users as atendio', 'atendio.id', '=', 'tc.user_id')
             ->select(
-                'cobranza_llamadas.*',
+                'cobranza_llamadas.*', 'enc.calificacion', 'enc.atendida_at',
+                DB::raw("NULLIF(TRIM(CONCAT(COALESCE(atendio.name,''), ' ', COALESCE(atendio.father_last_name,''))), '') as atendio"),
                 DB::raw("TRIM(CONCAT(COALESCE(cmi.name,''), ' ', COALESCE(cmi.father_last_name,''))) as cliente_nombre")
             )
             ->when($request->estado, fn ($q) => $q->where('cobranza_llamadas.estado', $request->estado))
@@ -691,10 +802,27 @@ class CampanaController extends Controller
         if ($campana->estado !== 'pausada') {
             return response()->json(['error' => 'Solo se puede reanudar una campaña en pausa.'], 422);
         }
+        if ($campana->esCalificacion() && ($motivo = $this->sinCalificacion($campana))) {
+            return response()->json(['error' => $motivo], 422);
+        }
 
         $this->service->reanudarCampana($campana);
 
         return response()->json(['ok' => true]);
+    }
+
+    /** Por qué una de «Calificación de atención» no puede llamar todavía, o null si ya está todo. */
+    private function sinCalificacion(CobranzaCampana $campana): ?string
+    {
+        if (! CalificacionAtencion::disponible()) {
+            return 'El módulo Talento está apagado: ahí están las personas de Mostrador y sus calificaciones.';
+        }
+        if ($problema = CalificacionAtencion::problemaDelMensaje($campana->notas)) {
+            return $problema;
+        }
+
+        return app(CalificacionAtencion::class)->planListo() ? null
+            : 'La central todavía no sabe guardar la calificación: entra a Administración → Módulos y usa «Instalar dependencias» de VoIP.';
     }
 
     private const ESTADOS_CAMPANA = ['activa', 'pausada', 'borrador', 'completada'];

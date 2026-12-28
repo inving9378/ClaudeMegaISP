@@ -13,7 +13,7 @@ class CobranzaLlamada extends Model
     protected $fillable = [
         'campana_id', 'prueba', 'client_id', 'sandbox_contacto_id', 'telefono', 'intentos', 'estado',
         'ultimo_intento_at', 'proximo_intento_at',
-        'ami_channel', 'ami_uniqueid', 'monto_vencido',
+        'ami_channel', 'ami_uniqueid', 'monto_vencido', 'encuesta_id',
     ];
 
     protected $casts = [

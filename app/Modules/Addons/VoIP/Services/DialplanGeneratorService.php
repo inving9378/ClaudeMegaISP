@@ -520,7 +520,10 @@ class DialplanGeneratorService
      * Marca del plan de Campañas con conmutador. Si el archivo generado no la tiene (una central que no
      * se ha vuelto a generar desde que se publicó), planCampanasAlDia() lo vuelve a generar.
      */
-    public const MARCA_CONMUTADOR = 'plan-campanas: conmutador v4';
+    public const MARCA_CONMUTADOR = 'plan-campanas: conmutador v5';
+
+    /** Cómo queda en el registro de la llamada (CDR userfield) lo que calificó el cliente: «calificacion-4». */
+    public const MARCA_CALIFICACION = 'calificacion-';
 
     /**
      * La llamada de campaña (6-dic, pedido de Irving: conmutador por campaña). Lee el mensaje y, si la
@@ -529,8 +532,9 @@ class DialplanGeneratorService
      * todas las campañas y no hay que volver a generarlo al cambiar una:
      *
      *   COB_MENU     audio de las opciones (vacío = sin conmutador: como antes, una tecla cuelga)
-     *   COB_OP_<n>   lo que hace la tecla n: grupo:<id>, extension:<número>, promociones o colgar
+     *   COB_OP_<n>   lo que hace la tecla n: grupo:<id>, extension:<número>, promociones, colgar o calificar
      *   COB_PROMOS   audio de las promociones · COB_ADIOS despedida · COB_NADIE «nadie puede atenderle»
+     *   COB_GRACIAS  lo que se dice al calificar
      *   COBRANZA_TELEFONO el número del cliente: al pasarlo, el grupo o la extensión ven quién llama
      *
      * Sin respuesta, las opciones se repiten; a la tercera vez sin marcar (o con teclas que no son opción)
@@ -548,6 +552,10 @@ class DialplanGeneratorService
      * grupo sentado. Ahora, si alguno está timbrando, la llamada pasa al grupo y espera su turno en la cola
      * (lineasHayQuienAtienda, la misma regla de la puerta del grupo). Con todos en llamada o desconectados
      * sigue yendo a «nadie», como se decidió el 12-dic.
+     *
+     * 25-dic (campaña «Calificación de atención»): «calificar» deja la tecla en el registro de la llamada
+     * (CDR userfield «calificacion-4»), agradece y cuelga. Va antes de agradecer: si el cliente cuelga en cuanto marca, la
+     * nota ya quedó. La lee CalificacionAtencion::recoger.
      *
      * @param array<int, string> $colas id del grupo => nombre de su cola
      * @return string[]
@@ -591,6 +599,7 @@ class DialplanGeneratorService
             ' same = n,GotoIf($["${COB_ACCION}" = "extension" & "${COB_DESTINO}" != ""]?extension)',
             ' same = n,GotoIf($["${COB_ACCION}" = "promociones"]?promociones)',
             ' same = n,GotoIf($["${COB_ACCION}" = "colgar"]?colgar)',
+            ' same = n,GotoIf($["${COB_ACCION}" = "calificar"]?calificar)',
             ' same = n,Goto(t,1)',
             ' same = n(grupo),GotoIf($[${DIALPLAN_EXISTS(grupo-${COB_DESTINO},s,1)} = 0]?nadie)',
             ...$colaSinNadie,
@@ -607,6 +616,10 @@ class DialplanGeneratorService
             ' same = n,Background(${CUT(COB_PROMOS,.,1)})',
             ' same = n,Goto(s,menu)',
             ' same = n(colgar),Goto(t,adios)',
+            ' same = n(calificar),Set(CDR(userfield)=' . self::MARCA_CALIFICACION . '${EXTEN})',
+            ' same = n,GotoIf($["${COB_GRACIAS}" = ""]?t,adios)',
+            ' same = n,Playback(${CUT(COB_GRACIAS,.,1)})',
+            ' same = n,Hangup()',
             '',
             '; Sin marcar (o una tecla que no es opción): las opciones otra vez, hasta tres veces; luego se despide.',
             'exten = t,1,GotoIf(' . $sinMenu . '?fin)',

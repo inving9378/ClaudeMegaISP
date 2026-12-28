@@ -4,6 +4,8 @@ namespace App\Modules\Addons\Talento\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Http\Middleware\SoloLectura;
+use App\Modules\Addons\CobranzaBlaster\Jobs\BlastCampanaJob;
+use App\Modules\Addons\CobranzaBlaster\Services\CalificacionAtencion;
 use App\Modules\Addons\Talento\Models\TalentoAsistenciaSemana;
 use App\Modules\Addons\Talento\Models\TalentoColaborador;
 use App\Modules\Addons\Talento\Models\TalentoWeeklyRule;
@@ -60,6 +62,29 @@ class TalentoReglaDesempenoController extends Controller
                 ->sortBy('label', SORT_NATURAL | SORT_FLAG_CASE)
                 ->values()
         );
+    }
+
+    /**
+     * Para la sección «Atención al cliente» del formulario (25-dic): si hay una campaña «Calificación de atención»
+     * activa en Campañas/Blaster y si esta persona puede verla o crearla. Sin ella solo cuentan las encuestas de tickets.
+     */
+    public function calificacion()
+    {
+        $this->authorize('talento.reglas_desempeno.view');
+        if (! BlastCampanaJob::addonEncendido()) {
+            return response()->json(['disponible' => false, 'campana' => null, 'puede_ver' => false, 'puede_crear' => false]);
+        }
+        $campana = CalificacionAtencion::activa();
+
+        return response()->json([
+            'disponible'  => true,
+            'campana'     => $campana ? [
+                'id' => $campana->id, 'nombre' => $campana->nombre,
+                'horas' => CalificacionAtencion::normalizar($campana->calificacion)['horas'],
+            ] : null,
+            'puede_ver'   => auth()->user()->can('cobranza.view'),
+            'puede_crear' => auth()->user()->can('cobranza.manage'),
+        ]);
     }
 
     public function storeRule(Request $request)

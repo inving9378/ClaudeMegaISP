@@ -15,6 +15,10 @@ Motor de **llamadas automáticas de cobranza** (robocall): arma campañas de mor
 ## 2. Para qué sirve
 Le ahorra al equipo de cobranza el trabajo manual de marcar a cada cliente moroso: crea una campaña, el sistema carga automáticamente a los clientes con saldo vencido, los llama en el horario configurado y reintenta si no contestan. **No suspende el servicio:** desde el 25-nov-2026, agotar los intentos solo deja la llamada como «no contestó», «ocupado» o «fallida»; el corte por adeudo sigue siendo el de facturación. También expone la pantalla de configuración VoIP/SIP que usa el blaster para originar llamadas.
 
+**Calificación de atención (25-dic-2026):** un motivo de campaña que le llama a cada cliente que habló con Mostrador, a las horas que se elijan, para que califique del 1 al 5 a quien lo atendió. La nota cuenta en el bono de «Atención al cliente» de Talento. Se crea en Campañas › «Nueva campaña»: motivo «Calificación de atención», cuántas horas después se llama, revisar el mensaje y «Guardar y activar». No hay lista de clientes que revisar (detalle en la sección 8).
+
+**Crear, activar, pausar y eliminar una campaña:** en Campañas › «Nueva campaña» se pone el nombre, el motivo, el mensaje, cuándo llamar y a quién; «Siguiente: revisar…» guarda y enseña la lista y desde ahí se empieza a llamar, o se deja con «Guardar como borrador». En la lista, cada campaña se pausa, se reanuda, se edita, se duplica o se elimina. Se elimina cualquiera que no esté activa: sale de la lista y del Dashboard, y sus llamadas y grabaciones se conservan.
+
 Si una llamada del Sandbox falla, su botón **«Registro»** dice por qué (qué contestó el proveedor) y trae la conversación con el proveedor y los logs de esa llamada, con «Copiar todo» para mandarlo a soporte o al proveedor. No hace falta ir a Logs de terceros (detalle en la sección 6).
 
 ## 3. Cómo funciona
@@ -120,3 +124,15 @@ Menú Campañas/Blaster → **Dashboard** (o el botón «Dashboard» de la pági
 
 ---
 _Doc viva generada por el Circuito CC (pool de documentación del sistema). Read-only sobre el código, aditiva. Sin secretos._
+
+## 8. Calificación de atención (desde el 25-dic-2026)
+Motivo de campaña `calificacion` (pedido de Romelio). A las horas elegidas de que un cliente **llamó y habló con alguien de Mostrador**, el sistema le llama, le dice nombre y apellido de quien lo atendió y le pide marcar del 1 al 5. La nota se guarda en Talento y se promedia, junto con las encuestas de los tickets, en el bono de «Atención al cliente» de la regla de desempeño de esa persona.
+
+- **A quién se le llama:** no hay lista. Cuentan las llamadas que entraron a un grupo de timbrado y contestó la extensión de una persona con puesto de Mostrador y ficha activa en Talento, si el número es de un cliente. Las que hace Mostrador no cuentan. Una persona sin extensión propia no puede calificarse: sus llamadas no se reconocen, y el formulario lo dice.
+- **Lo que se elige** (`cobranza_campanas.calificacion`): cuántas horas después (1 a 72, 2 por omisión), cada cuántos días se le puede repetir al mismo cliente (7) y de cuántos segundos para arriba cuenta la llamada (10). Si las horas se cumplen fuera del horario de la campaña, la llamada sale al abrir. El formulario enseña a cuántos clientes se les habría llamado en los últimos 7 días y por qué no a los demás.
+- **El mensaje** es editable y tiene que llevar `{atendio}` (nombre y apellido de quien lo atendió). También acepta `{cuando}` (hoy, ayer, el martes) y `{nombre}` (el del cliente). La pregunta del 1 al 5 se dice siempre igual, no se edita: 5 es excelente y 1 es muy mala. Si el cliente no marca se repite hasta tres veces.
+- **Solo puede haber una activa.** Al activarla no se revisa ninguna lista: pide confirmar, porque desde ese momento llama sola. No llama a nadie por llamadas de antes de activarla. Lo que se atrasó más de 24 horas (campaña en pausa, central caída) ya no se pregunta («Ya no se hizo»).
+- **Cómo se guarda la nota:** la tecla la anota la central en el registro de la llamada (`calificacion-N` en `userfield`, acción «calificar» del plan de marcado de Campañas, conmutador v5) y `cobranza:calificaciones` (cron, cada minuto) la pasa a `talento_encuestas_atencion`. No depende del servicio que escucha a la central. Si la central todavía no tiene el plan nuevo, se vuelve a generar solo antes de llamar; si no se puede, no se llama.
+- **Dónde se ve:** en la lista de campañas (promedio y cuántos calificaron), en su detalle (quién atendió y la nota de cada llamada), en el Dashboard, en Talento › Encuestas de atención y en Talento › Reglas de desempeño, que dice si está encendida.
+- **Probarla:** en el Sandbox, con un cliente de prueba. Usa un nombre de ejemplo (Ana López) y la nota solo se ve ahí: no cuenta para nadie.
+- Código: `Services/CalificacionAtencion.php` (aquí) y `Talento/Services/CalificacionLlamadasService.php` (qué llamadas se califican). Pruebas: `tests/Unit/VoIP/CalificacionAtencionTest.php`, `tests/Feature/CobranzaBlaster/CalificacionAtencionTest.php` y `tests/js/calificacionCampanas.test.mjs`.

@@ -454,18 +454,19 @@ class EstadisticasCampanas
                     ->whereIn('linkedid', $lote->all())
                     ->orderBy('start')->orderBy('id')
                     ->get(['id', 'uniqueid', 'linkedid', 'src', 'dst', 'dcontext', 'channel', 'dstchannel',
-                           'lastapp', 'disposition', 'duration', 'billsec', 'grabacion', 'start', 'answer', 'end'])
+                           'lastapp', 'disposition', 'duration', 'billsec', 'grabacion', 'userfield', 'start', 'answer', 'end'])
                     ->map(fn ($f) => (array) $f)
                     ->groupBy('linkedid')
                     ->each(function (Collection $filas, $linkedid) use (&$cdr, $troncal, $contexto) {
-                        $cdr[$linkedid] = HistorialLlamadasService::normalizar($filas->values()->all(), $troncal, $contexto);
+                        $cdr[$linkedid] = HistorialLlamadasService::normalizar($filas->values()->all(), $troncal, $contexto)
+                            + ['calificacion' => $filas->map(fn ($f) => CalificacionAtencion::calificacionDe($f['userfield']))->first(fn ($n) => $n !== null)];
                     });
             }
         } catch (Throwable $e) {
             return [];
         }
 
-        return array_map(fn ($c) => ['segundos' => (int) $c['segundos'], 'grabacion' => $c['grabacion']], $cdr);
+        return array_map(fn ($c) => ['segundos' => (int) $c['segundos'], 'grabacion' => $c['grabacion'], 'calificacion' => $c['calificacion']], $cdr);
     }
 
     private static function uid(mixed $valor): ?string

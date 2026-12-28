@@ -294,6 +294,55 @@ class RendimientoMostradorTest extends TestCase
         $this->assertSame($fila['segundos_total'], $dias->sum('segundos'));
     }
 
+    /** 28-dic: en su historial, cada llamada con lo que marcó el cliente en la campaña «Calificación de atención». */
+    public function test_cada_llamada_con_la_calificacion_del_cliente(): void
+    {
+        $ana     = $this->deMostrador();
+        $cliente = ['trabajador_id' => $ana->id, 'cliente_id' => 7, 'cliente' => 'Sintético'];
+        $hora    = fn (int $h) => ['inicio' => $this->dia->copy()->setTime($h, 0)->toDateTimeString()];
+        $this->central([
+            $this->llamada(['id' => 'cal.1'] + $hora(9) + $cliente),
+            $this->llamada(['id' => 'cal.2'] + $hora(10) + $cliente),
+            $this->llamada(['id' => 'cal.3'] + $hora(11) + $cliente),
+            $this->llamada(['id' => 'cal.4'] + $hora(12) + $cliente),
+            $this->llamada(['id' => 'cal.5'] + $hora(13) + ['trabajador_id' => $ana->id]),                                             // no es cliente
+            $this->llamada(['id' => 'cal.6', 'direccion' => 'saliente'] + $hora(14) + $cliente),
+            $this->llamada(['id' => 'cal.7', 'estado' => 'no_atendida', 'segundos' => 0, 'timbro_a_ids' => [$ana->id], 'cliente_id' => 7] + $hora(15)),
+            $this->llamada(['id' => 'cal.8', 'grupo_id' => null] + $hora(16) + $cliente),                                             // directo a su extensión
+        ]);
+        $ficha = DB::table('talento_colaboradores')->where('user_id', $ana->id)->value('id');
+        foreach (['cal.1' => ['respondida', 4], 'cal.2' => ['sin_respuesta', null], 'cal.3' => ['pendiente', null]] as $id => [$estado, $valor]) {
+            TalentoEncuestaAtencion::create([
+                'llamada_id' => $id, 'atendida_at' => $this->dia, 'colaborador_id' => $ficha, 'canal' => TalentoEncuestaAtencion::AUTOMATICA,
+                'telefono' => '5511112222', 'token' => Str::random(48), 'estado' => $estado, 'calificacion' => $valor,
+                'respondida_at' => $valor ? $this->dia : null, 'intentos_llamada' => $estado === 'pendiente' ? 0 : 2,
+            ]);
+        }
+        $url = "/talento/api/mostrador/{$ana->id}?periodo=rango&desde=2026-12-09&hasta=2026-12-09";
+
+        $this->actingAs($this->quienMira());
+        $r = $this->getJson($url)->assertOk();
+        $notas = collect($r->json('llamadas'))->pluck('calificacion', 'id');
+        $this->assertSame(['estado' => 'calificada', 'valor' => 4, 'intentos' => 2], $notas['cal.1']);
+        $this->assertSame(['estado' => 'sin_respuesta', 'valor' => null, 'intentos' => 2], $notas['cal.2']);
+        $this->assertSame('por_llamar', $notas['cal.3']['estado']);
+        $this->assertSame('sin_calificar', $notas['cal.4']['estado']);
+        foreach (['cal.5', 'cal.6', 'cal.7', 'cal.8'] as $id) {
+            $this->assertSame(['estado' => 'no_aplica', 'valor' => null, 'intentos' => 0], $notas[$id], $id);
+        }
+
+        // «Calificadas»: solo las que tienen nota, y las páginas cuentan solo esas.
+        $solo = $this->getJson("{$url}&cuales=calificadas")->assertOk();
+        $this->assertSame([1, 1, ['cal.1']], [$solo->json('total'), $solo->json('paginas'), collect($solo->json('llamadas'))->pluck('id')->all()]);
+        $this->getJson("{$url}&cuales=otra")->assertStatus(422);
+
+        // La de una compañera no trae las notas de Ana, y sin central no truena.
+        $beto = $this->deMostrador();
+        $this->assertSame(0, $this->getJson(str_replace("/{$ana->id}?", "/{$beto->id}?", $url) . '&cuales=calificadas')->assertOk()->json('total'));
+        $this->central(null);
+        $this->assertSame(0, $this->getJson("{$url}&cuales=calificadas")->assertOk()->json('total'));
+    }
+
     public function test_permisos_y_grabaciones(): void
     {
         $ana = $this->deMostrador();

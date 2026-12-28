@@ -138,6 +138,9 @@
                                 <i class="fa" :class="estadoLlamada(l.estado).icono" aria-hidden="true"></i>{{ estadoLlamada(l.estado).label }}
                             </span>
                             <span v-if="l.marco_1" class="sb-marco"><i class="fa fa-hand-pointer" aria-hidden="true"></i> Marcó 1</span>
+                            <!-- Calificación de atención (25-dic): en una prueba la nota solo se ve aquí, no cuenta para nadie. -->
+                            <span v-if="l.calificacion" class="sb-marco"><i class="fa fa-star" aria-hidden="true"></i> Calificó {{ l.calificacion }} de 5</span>
+                            <span v-else-if="l.es_calificacion && l.estado === 'contestada' && l.segundos != null" class="cp-tenue">No marcó calificación</span>
                             <span v-if="l.segundos != null" class="cp-tenue cp-num">{{ duracion(l.segundos) }}</span>
                             <span v-if="l.error" class="sb-ll-error">{{ l.error }}</span>
                         </div>

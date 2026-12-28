@@ -57,6 +57,10 @@ Route::middleware(['web', 'auth'])->prefix('cobranza')->group(function () {
     Route::get('/campanas/conmutador',   [CampanaController::class, 'conmutador'])
         ->name('cobranza.campanas.conmutador');
 
+    // Calificación de atención (25-dic): las personas de Mostrador y cuántas llamadas entrarían
+    Route::get('/campanas/calificacion', [CampanaController::class, 'calificacion'])
+        ->name('cobranza.campanas.calificacion');
+
     // Campañas fijas (4-dic): buscar clientes para su lista y la lista de una campaña
     Route::get('/campanas/clientes',     [CampanaController::class, 'buscarClientes'])
         ->name('cobranza.campanas.clientes');

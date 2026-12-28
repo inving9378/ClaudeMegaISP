@@ -7,6 +7,15 @@
                 <p class="cd-sub">
                     <template v-if="laCampana.tipo">{{ nombreTipo(laCampana.tipo) }} · {{ nombreEstado(laCampana.estado).toLowerCase() }} · </template>A quién se llamó, quién contestó y cuánto tiempo y saldo consumió cada llamada.
                 </p>
+                <!-- 25-dic: «Calificación de atención». De todo lo que lleva la campaña, no solo del rango. -->
+                <p v-if="campana.calificaciones" class="cd-nota-atencion">
+                    <template v-if="campana.calificaciones.n">
+                        <i class="fa fa-star" aria-hidden="true"></i>
+                        <strong>{{ Number(campana.calificaciones.promedio).toLocaleString('es-MX', { maximumFractionDigits: 1 }) }} de 5</strong>
+                        en {{ n(campana.calificaciones.n) }} {{ campana.calificaciones.n === 1 ? 'calificación' : 'calificaciones' }} desde que empezó
+                    </template>
+                    <template v-else>Todavía no califica ningún cliente.</template>
+                </p>
             </div>
             <div v-else>
                 <h1 class="cd-titulo">Dashboard de campañas</h1>
@@ -330,6 +339,7 @@
                                         <i class="fa" :class="infoResultado(c.resultado).icono" aria-hidden="true"></i>{{ infoResultado(c.resultado).label }}
                                     </span>
                                     <span v-if="c.marco_1" class="cd-marco" title="Marcó «1» para hablar con alguien">marcó 1</span>
+                                    <span v-if="c.calificacion" class="cd-marco" title="Cómo calificó la atención de Mostrador">calificó {{ c.calificacion }} de 5</span>
                                 </td>
                                 <td class="cd-num">
                                     <button type="button" class="cd-enlace cd-num" :title="`Ver las llamadas de ${c.cliente || formatoNumero(c.telefono)}`" @click="verLlamadasDe(c)">
@@ -468,6 +478,7 @@
                                         <i class="fa" :class="infoResultado(l.resultado).icono" aria-hidden="true"></i>{{ infoResultado(l.resultado).label }}
                                     </span>
                                     <span v-if="l.marco_1" class="cd-marco" title="Marcó «1» para hablar con alguien">marcó 1</span>
+                                    <span v-if="l.calificacion" class="cd-marco" title="Cómo calificó la atención de Mostrador">calificó {{ l.calificacion }} de 5</span>
                                 </td>
                             </tr>
                         </tbody>
@@ -1336,7 +1347,7 @@ export default {
         },
 
         nombreTipo(t) {
-            return { cobranza: 'Cobranza', aviso: 'Aviso', anuncio: 'Anuncio', corte: 'Corte' }[t] || 'Campaña';
+            return { cobranza: 'Cobranza', aviso: 'Aviso', anuncio: 'Anuncio', corte: 'Corte', calificacion: 'Calificación de atención' }[t] || 'Campaña';
         },
 
         nombreEstado(e) {
@@ -1367,6 +1378,10 @@ export default {
 .cd-cabecera { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
 .cd-titulo { margin: 0; font-size: 1.25rem; line-height: 1.3; font-weight: 600; color: var(--cd-tinta); }
 .cd-sub { margin: 4px 0 0; font-size: 13px; color: var(--cd-tenue); }
+.cd-nota-atencion { margin: 6px 0 0; font-size: 13px; color: var(--cd-tenue); }
+.cd-nota-atencion .fa { color: #d97706; margin-right: 4px; }
+.cd-dark .cd-nota-atencion .fa { color: #fbbf24; }
+.cd-nota-atencion strong { color: var(--cd-tinta); font-size: 14px; }
 /* Página de una campaña (6-dic): su nombre con su color */
 .cd-titulo--campana { display: flex; align-items: center; gap: 10px; min-width: 0; overflow-wrap: anywhere; }
 

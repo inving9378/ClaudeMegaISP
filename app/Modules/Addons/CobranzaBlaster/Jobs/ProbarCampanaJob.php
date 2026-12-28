@@ -7,6 +7,7 @@ use App\Modules\Addons\CobranzaBlaster\Models\CobranzaLlamada;
 use App\Modules\Addons\CobranzaBlaster\Models\CobranzaLlamadaEvento;
 use App\Modules\Addons\CobranzaBlaster\Models\VoipConfiguracion;
 use App\Modules\Addons\CobranzaBlaster\Services\AmiConnectionService;
+use App\Modules\Addons\CobranzaBlaster\Services\CalificacionAtencion;
 use App\Modules\Addons\CobranzaBlaster\Services\CobranzaTtsService;
 use App\Modules\Addons\CobranzaBlaster\Services\ConmutadorCampana;
 use App\Modules\Addons\CobranzaBlaster\Services\RegistroLlamada;
@@ -95,8 +96,11 @@ class ProbarCampanaJob implements ShouldQueue
 
         $voz = $campana->opcionesVoz();
         $nota = $campana->hablaLaNota() ? $campana->notas : null;
+        // «Calificación de atención» (25-dic): suena igual que a un cliente, con un nombre de ejemplo. La nota sale en el
+        // Sandbox y no cuenta para nadie (no hay encuesta).
+        $calificacion = $campana->esCalificacion() ? app(CalificacionAtencion::class) : null;
         $audioComun = null;
-        if (! $campana->solo_deudores) {
+        if (! $campana->solo_deudores && ! $calificacion) {
             $audioComun = $tts->generateAudioCached('campana_' . $campana->id, (string) ($nota ?? $campana->audio_mensaje), $voz);
             if ($audioComun === '') {
                 $this->fallan($llamadas->merge($quedan), self::motivoSinVoz('de la campaña', $tts->ultimoError()));
@@ -105,12 +109,18 @@ class ProbarCampanaJob implements ShouldQueue
         }
 
         // El conmutador de la campaña (6-dic): la prueba lo trae igual que una llamada de verdad.
-        $conmutador = app(ConmutadorCampana::class)->paraLlamar($campana->conmutador, $tts, $voz);
+        $conmutador = $calificacion ? $calificacion->paraLlamar($tts, $voz)
+            : app(ConmutadorCampana::class)->paraLlamar($campana->conmutador, $tts, $voz);
         if (! $conmutador['ok']) {
             $this->fallan($llamadas->merge($quedan), $conmutador['error']);
             return;
         }
-        if ($conmutador['variables']) {
+        if ($calificacion) {
+            if (! $calificacion->planListo()) {
+                $this->fallan($llamadas->merge($quedan), 'La central no tiene el plan que guarda la calificación. Lo deja «Instalar dependencias» de VoIP.');
+                return;
+            }
+        } elseif ($conmutador['variables']) {
             app(ConmutadorCampana::class)->asegurarPlan();
         }
 
@@ -139,7 +149,13 @@ class ProbarCampanaJob implements ShouldQueue
             $contacto = $llamada->sandboxContacto;
             $nombre = $contacto?->nombre ?? 'Cliente de prueba';
 
-            if ($campana->solo_deudores) {
+            if ($calificacion) {
+                $audioPath = $calificacion->audioDePrueba($nota, $nombre, $tts, $voz);
+                if ($audioPath === '') {
+                    $this->fallan(collect([$llamada]), self::motivoSinVoz('de esta llamada', $tts->ultimoError()));
+                    continue;
+                }
+            } elseif ($campana->solo_deudores) {
                 $audioPath = $tts->generateAudio($llamada->id, $tts->textoCobranza(
                     $nota,
                     $nombre,

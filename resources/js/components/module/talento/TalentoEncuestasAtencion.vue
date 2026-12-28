@@ -24,6 +24,8 @@
       Al día siguiente de cada ticket que levanta alguien de Mostrador, el cliente recibe tres preguntas: cómo lo
       atendieron (1 a 5), si se resolvió lo que necesitaba y un comentario. Le llegan por correo si lo tiene; si no,
       o si en dos días no contestó, aparecen aquí para llamarle. Al tercer intento sin respuesta se cierra sola.
+      Además, a quien habló por teléfono con Mostrador le llama sola la campaña «Calificación de atención» de
+      Campañas/Blaster, y su nota sale aquí en «Contestadas».
     </p>
 
     <div v-if="cargando" class="text-center py-4"><i class="fa fa-spinner fa-spin"></i></div>
@@ -84,7 +86,7 @@
               <th>Fecha</th>
               <th>Lo atendió</th>
               <th>Cliente</th>
-              <th>Ticket</th>
+              <th>Por</th>
               <th>Atención</th>
               <th>¿Se resolvió?</th>
               <th>Comentario</th>
@@ -95,10 +97,14 @@
               <td>{{ fecha(e.fecha) }}</td>
               <td>{{ e.atendio || '—' }}</td>
               <td>{{ e.cliente || '—' }}</td>
-              <td><a :href="`/tickets/ver/${e.ticket_id}`" target="_blank">#{{ e.ticket_id }}</a></td>
+              <td>
+                <a v-if="e.ticket_id" :href="`/tickets/ver/${e.ticket_id}`" target="_blank">Ticket #{{ e.ticket_id }}</a>
+                <template v-else><i class="fa fa-phone me-1 text-muted" aria-hidden="true"></i>Llamada automática</template>
+              </td>
               <td>
                 <span v-if="e.estado === 'respondida'" class="estrellas" :title="`${e.calificacion} de 5`">
-                  <span v-for="i in 5" :key="i" :class="i <= e.calificacion ? 'llena' : 'vacia'">★</span>
+                  <!-- <b> y no <span>: en oscuro el tema pinta de blanco todo span y un 4 se veía igual que un 5. -->
+                  <b v-for="i in 5" :key="i" :class="i <= e.calificacion ? 'llena' : 'vacia'">★</b>
                 </span>
                 <span v-else class="text-muted small">Sin respuesta</span>
               </td>
@@ -122,7 +128,7 @@
           <tbody>
             <tr v-for="r in semana.resumen" :key="r.persona">
               <td>{{ r.persona }}</td>
-              <td>{{ r.contestadas }}</td>
+              <td>{{ r.contestadas }}<span v-if="r.por_telefono" class="small text-muted"> · {{ r.por_telefono }} por llamada automática</span></td>
               <td><strong>{{ Number(r.promedio).toFixed(1) }}</strong> de 5</td>
               <td>{{ r.sin_resolver }}</td>
             </tr>
@@ -270,5 +276,7 @@ export default {
 <style scoped>
 .estrellas .llena { color: #f59e0b; }
 .estrellas .vacia { color: #d1d5db; }
+.tc-dark .estrellas .vacia { color: #4b5563; }
+.estrellas b { font-weight: 400; }
 .tc-badge { background: var(--tc-bg2, #eef1f4); color: inherit; font-weight: 500; }
 </style>

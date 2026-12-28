@@ -438,6 +438,7 @@ Route::middleware(['web', 'auth', 'check_route_permission'])
             Route::get('/reglas-desempeno/llamadas',         [TalentoReglaDesempenoController::class, 'llamadasConfig']);
             Route::put('/reglas-desempeno/llamadas',         [TalentoReglaDesempenoController::class, 'guardarLlamadasConfig']);
             Route::get('/reglas-desempeno/puestos',          [TalentoReglaDesempenoController::class, 'puestos']);
+            Route::get('/reglas-desempeno/calificacion',     [TalentoReglaDesempenoController::class, 'calificacion']);
             Route::get('/reglas-desempeno/asistencia-pendientes', [TalentoReglaDesempenoController::class, 'asistenciaPendientes']);
             Route::post('/reglas-desempeno/asistencia/{id}/confirmar', [TalentoReglaDesempenoController::class, 'confirmarDescuentoAsistencia']);
             Route::post('/reglas-desempeno/asistencia/{id}/descartar', [TalentoReglaDesempenoController::class, 'descartarDescuentoAsistencia']);

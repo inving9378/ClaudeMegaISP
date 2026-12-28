@@ -207,7 +207,7 @@ class ConmutadorCampanasTest extends TestCase
         foreach ($waits as $i) {
             $this->assertSame('same = n,Goto(t,1)', $lineas[$i + 1], 'lo que sigue a WaitExten es ir a «t»');
         }
-        $this->assertSame(DialplanGeneratorService::MARCA_CONMUTADOR, 'plan-campanas: conmutador v4', 'otra versión del plan: la central lo regenera sola');
+        $this->assertSame(DialplanGeneratorService::MARCA_CONMUTADOR, 'plan-campanas: conmutador v5', 'otra versión del plan: la central lo regenera sola');
     }
 
     /**
