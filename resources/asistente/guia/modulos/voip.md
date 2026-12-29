@@ -1,99 +1,110 @@
-<!-- Generada por `php artisan asistente:aprender voip` desde docs/modulos/voip.md, el menú y las pantallas de alta · huella bbe79437640d7eb8803be34062c333ef03e49bc8 · 2026-12-24. No editar a mano: corregir la documentación del módulo o agregar una nota en resources/asistente/entrenamiento.json y regenerar. -->
-# VoIP (conmutador telefónico)
-**En pocas palabras:** Aquí se administran las líneas con los proveedores (troncales), los teléfonos internos de cada empleado (extensiones) y a quién le timbra cada llamada que entra (grupos de timbrado), sin tocar nada en el servidor.
+<!-- Generada por `php artisan asistente:aprender voip` desde docs/modulos/voip.md, el menú y las pantallas de alta · huella 92200e0a55789c597ff40bd21649b0cb52492fa6 · 2026-12-29. No editar a mano: corregir la documentación del módulo o agregar una nota en resources/asistente/entrenamiento.json y regenerar. -->
+# VoIP (telefonía)
+**En pocas palabras:** Aquí se administran las líneas del proveedor, las extensiones de cada persona y a quién le timbra cada llamada entrante, sin tocar nada en el servidor.
 
 ## Para qué sirve
-- Dar de alta, cambiar o quitar troncales y extensiones desde la pantalla. El sistema los aplica solo en Asterisk, la central telefónica.
-- Decidir a quién timbra una llamada entrante: a todos a la vez o uno por uno en orden. Si nadie contesta, el grupo puede colgar, dejar mensaje o volver a timbrar.
-- Ver qué extensiones tienen teléfono conectado y el estado real de cada troncal.
-- Configurar el asistente de IA que contesta llamadas de la cola.
+- Dar de alta y de baja troncales (las líneas del proveedor de telefonía) y extensiones (los internos del personal).
+- Decidir a quién le suena una llamada que entra, con grupos de timbrado.
+- Ver si cada troncal está registrada con el proveedor y quién tiene el teléfono conectado.
+- Dar a cada persona su teléfono web, que funciona desde el navegador del sistema.
 
 ## Pantallas
-- [Dashboard](/voip) — pantalla de inicio del módulo.
-- [Troncales](/voip/troncales) — líneas con los proveedores y su estado real.
-- [Extensiones](/voip/extensiones) — teléfonos internos de las personas.
-- [Grupos de timbrado](/voip/grupos-timbrado) — a quién le suena cada llamada entrante.
-- [Asistente IA](/voip/ia-bot) — asistente telefónico que contesta en vivo, verifica al titular por su nombre y guarda conversaciones y prospectos.
+- [Dashboard](/voip) — Pantalla de inicio del módulo.
+- [Troncales](/voip/troncales) — Altas, cambios y estado de las líneas del proveedor.
+- [Extensiones](/voip/extensiones) — Internos del personal: alta, búsqueda, filtros, «Verificar» y asignación.
+- [Grupos de timbrado](/voip/grupos-timbrado) — Grupos que reciben las llamadas entrantes y sus miembros.
+- [Asistente IA](/voip/ia-bot) — Asistente de inteligencia artificial que contesta en vivo las llamadas de la cola, verifica al titular por su nombre y guarda sus conversaciones y prospectos.
 
 ## Cómo se hace
-### Dar de alta una troncal
-Se hace en [Troncales](/voip/troncales). Al guardar, el formulario se cierra y la fila de la troncal muestra su estado:
-- «Cargando en Asterisk…»: recién guardada. Con la central saturada tarda un par de minutos y se revisa sola.
-- «Registrando…»
-- «Registrada»: ya funciona.
-- «No registra»: la fila dice el motivo y trae el botón «Aplicar en Asterisk».
-- «Sin cargar».
 
-Si lleva 10 minutos o más sin cargarse, la fila dice cuánto lleva. Pulsa «Aplicar en Asterisk» y, si no cambia, abre el Diagnóstico.
-
-Una troncal «Solo salientes» no guarda grupo de entrada. Una troncal con registro exige usuario y contraseña. Una troncal solo acepta como grupo de entrada uno que esté activo.
-
-### Dar un teléfono web a una persona
+### Dar un teléfono web nuevo
 1. Entra a [Extensiones](/voip/extensiones).
 2. Pulsa «Nueva extensión».
-3. En tipo elige «Teléfono web». Sin número, toma el primero disponible del área de la persona.
+3. En tipo, elige «Teléfono web». No hace falta número: toma el primero disponible del área de la persona.
 
 A Mostrador, Ventas y Técnicos el teléfono web se les da solo al darlos de alta en Talento.
 
-Los números se dividen en dos grupos que no se mezclan:
-- **1000–1999:** aparatos físicos (teléfono IP o softphone).
-- **2000–2999:** teléfonos web, uno por persona.
+### Saber qué dice una troncal
+En [Troncales](/voip/troncales) cada fila muestra su estado real:
+- **«Cargando en Asterisk…»**: recién guardada. Con la central saturada tarda un par de minutos y se revisa sola.
+- **«Registrando…»**: la central está intentando registrarse con el proveedor.
+- **«Registrada»**: todo bien.
+- **«No registra»**: trae el motivo (por ejemplo, una contraseña mal escrita) y el botón «Aplicar en Asterisk».
+- **«Sin cargar»**: la troncal todavía no se carga en la central.
 
-Si existe la 1003, no puede existir la 2003.
+Si lleva 10 minutos o más sin cargarse, la fila dice cuánto lleva. Pulsa «Aplicar en Asterisk» y, si no cambia, abre el Diagnóstico.
 
-### Reasignar la extensión de alguien que se fue
-Al bloquear, desactivar o eliminar a un usuario, su extensión queda libre y en la lista sale como «Libre». Reactivar al usuario no se la devuelve. Para dársela a otra persona, se asigna en [Extensiones](/voip/extensiones); al asignarla se da de alta sola en Asterisk. Si era teléfono web, se le pone contraseña nueva.
+Al guardar cambios de servidor, usuario o contraseña, el resultado aparece en un par de segundos. Cambiar solo el nombre o el grupo que recibe las llamadas no toca el registro.
+
+### Si sale el aviso «La central está recibiendo un ataque»
+Significa que hay muchos intentos de entrar con usuarios falsos desde internet. Mientras dure, la central contesta lento.
+1. Si el aviso dice que la protección no está instalada, ve a Módulos → VoIP y pulsa «Instalar dependencias».
+2. Si ya está instalada y el aviso no se quita en unos minutos, abre el Diagnóstico.
+
+Nunca pidas comandos en el servidor.
+
+### Revisar quién tiene teléfono conectado
+En [Extensiones](/voip/extensiones) y [Grupos de timbrado](/voip/grupos-timbrado) el estado se actualiza solo cada 10 segundos con la pantalla a la vista. Mientras llega el dato dice «Consultando…»; si no se pudo consultar, «Sin dato».
+
+Un teléfono recién desenchufado puede seguir «Conectada» un rato. Para confirmar, pulsa «Verificar» en la fila. Puede responder:
+- «Verificada: conectada»
+- «Verificada: desconectada»
+- «No responde»
+- «No existe en Asterisk»
+
+El resultado se quita a los 30 segundos.
 
 ### Buscar y filtrar extensiones
-En [Extensiones](/voip/extensiones) puedes buscar por número, nombre, agente o equipo, también por el número anterior. Los filtros combinables son:
-- tipo (teléfono web, teléfono IP, softphone);
-- conexión (conectadas o desconectadas);
-- agente (con agente o libres);
-- estado (activas, desactivadas, no están en Asterisk, sin provisionar).
+En [Extensiones](/voip/extensiones) puedes buscar por número, nombre, agente o equipo. Los filtros son tipo (teléfono web, teléfono IP, softphone), conexión, agente (con agente o libres) y estado (activas, desactivadas, no están en Asterisk, sin provisionar). Se combinan entre sí y «Quitar filtros» los limpia. La lista va de 25 en 25 y puedes elegir 10, 25, 50 o 100.
 
-«Quitar filtros» los limpia. La lista va de 25 en 25, y puedes elegir 10, 25, 50 o 100.
-
-### Ver quién está conectado
-- La lista se actualiza sola cada 10 segundos mientras la pantalla está a la vista. Mientras llega el dato dice «Consultando…», y si no se pudo consultar dice «Sin dato».
-- Un teléfono recién desenchufado sigue «Conectada» hasta que su registro vence.
-- El botón «Verificar» sí le pregunta a Asterisk. Puede responder «Verificada: conectada», «Verificada: desconectada», «No responde» o «No existe en Asterisk». El resultado se quita a los 30 segundos.
+### Reasignar la extensión de alguien que se fue
+Al bloquear, desactivar o eliminar a un usuario, su extensión queda libre y aparece como «Libre». Reactivarlo no se la devuelve. Para dársela a otra persona, se asigna en [Extensiones](/voip/extensiones).
 
 ### Teléfono web con varias pestañas abiertas
-- Solo una pestaña tiene el teléfono; en las demás sale «Abierto en otra pestaña».
-- El teléfono no se mueve solo. Para usarlo en otra pestaña pulsa «Usar el teléfono aquí» (no se puede mientras la otra pestaña tiene una llamada).
-- Si cierras o recargas la pestaña que lo tiene, otra lo toma sola.
-- Si te llaman, las demás pestañas abren un panel que dice a cuál ir. Para contestar hay que ir a la que tiene el teléfono.
-- Si en esa pestaña el teléfono no está conectado, las demás lo dicen en rojo. Basta «Usar el teléfono aquí» para reconectarlo.
-- Con dos navegadores o dos computadoras distintos con la misma extensión sigue habiendo problema: es una persona por teléfono web.
+- El teléfono vive en una sola pestaña: ahí suena, ahí se contesta y desde ahí se marca. Las demás dicen «Abierto en otra pestaña».
+- Para pasarlo a otra pestaña, pulsa «Usar el teléfono aquí». No se puede mientras la otra pestaña tiene una llamada.
+- El teléfono no se mueve solo. Si cierras o recargas la pestaña que lo tiene, otra lo toma sola en un momento.
+- Si te llaman, las demás pestañas abren un panel que dice a qué pestaña ir. Para contestar, ve a la que tiene el teléfono.
+- Si en esa pestaña el teléfono no está conectado, las demás lo dicen en rojo. Basta pulsar «Usar el teléfono aquí» para reconectarlo.
+- En dos navegadores o dos computadoras distintos con la misma extensión sigue pasando lo mismo: es una persona por teléfono web.
 
-### Si sale «La central está recibiendo un ataque»
-Significa que hay muchos intentos de entrar con usuarios falsos desde internet. Mientras dure, Asterisk contesta lento.
-- Si el aviso dice que la protección no está instalada, ve a Módulos → VoIP y pulsa «Instalar dependencias».
-- Si ya está instalada y el aviso no se quita en unos minutos, abre el Diagnóstico.
-- Nunca pidas comandos en el servidor.
+### Avisos al guardar
+Al provisionar, guardar, activar, eliminar o sincronizar en Extensiones y Grupos de timbrado sale un aviso:
+- **Verde**: listo. Se quita a los 5 segundos.
+- **Ámbar**: se hizo, pero la central no tomó el cambio. Se quita a los 9 segundos.
+- **Rojo**: no se pudo. Se queda hasta que lo cierres.
 
-### Grupos de timbrado: lo que hay que saber
-- No se puede borrar ni apagar un grupo que recibe las llamadas de una troncal, ni el de la línea de Campañas.
-- Los avisos de guardar, activar, eliminar o sincronizar salen en verde (listo), ámbar (se hizo, pero Asterisk no tomó el cambio) o rojo (no se pudo). El rojo se queda hasta cerrarlo.
-
-### Ficha de quien llama («Mi teléfono»)
-Quien tiene permiso de ver clientes siempre ve la ficha de quien llama. Sin ese permiso, solo ve la del número con el que está en llamada en su propio teléfono. «Verificado» significa que la asistente confirmó al titular en esa misma llamada.
+Siempre trae el motivo debajo.
 
 ## Qué datos pide
-### Alta de troncal (dentro de Troncales)
+
+### Alta de troncal (se hace dentro de la pantalla de Troncales)
 - **Obligatorios:** Nombre, Tipo, Direccion, Host
 - **Opcionales:** (ninguno)
 
-### Alta de extensión (dentro de Extensiones)
+### Alta de extensión (se hace dentro de la pantalla de Extensiones)
 - **Obligatorios:** Numero, Nombre
 - **Opcionales:** (ninguno)
 
-### Alta de grupo de timbrado (dentro de Grupos de timbrado)
+### Alta de grupo de timbrado (se hace dentro de la pantalla de Grupos de timbrado)
 - **Obligatorios:** Nombre
 - **Opcionales:** (ninguno)
 
+## Reglas que conviene saber
+- Los números de extensión no se mezclan. De 1000 a 1999 son aparatos físicos (teléfono IP, softphone), uno por aparato. De 2000 a 2999 son teléfonos web, uno por persona.
+- Un número web nunca se parece al de un aparato: si existe la 1003, no habrá 2003.
+- Un grupo de timbrado puede sonar a todos a la vez o uno por uno en orden. Si nadie contesta, puede colgar, dejar mensaje o volver a timbrar. Al volver a timbrar da como máximo 3 vueltas más y luego avisa que nadie está libre.
+- No se puede borrar ni apagar un grupo que recibe las llamadas de una troncal, ni el de la línea de Campañas. El sistema avisa con el nombre de la troncal.
+- Una troncal «Solo salientes» no guarda grupo de entrada.
+
+## Mi teléfono: la ficha de quien llama
+- Con permiso de ver clientes, siempre ves la ficha de quien llama.
+- Sin ese permiso, solo ves la ficha del número con el que estás en llamada en tu propio teléfono.
+- **«Verificado»** significa que la asistente confirmó al titular en esa misma llamada.
+- También puede aparecer «Sin verificar» o «sin asistente».
+
 ## Quién lo usa
-Lo usan principalmente los administradores de telefonía. Cobranza y Talento también dependen de él, porque comparten la misma central.
+Lo usan sobre todo los administradores de telefonía. Cobranza y Talento aprovechan la misma central. Mostrador, Ventas y Técnicos usan su teléfono web.
 
 ## Con JARVIS
 Por ahora JARVIS te explica cómo hacerlo y te da el enlace a la pantalla.

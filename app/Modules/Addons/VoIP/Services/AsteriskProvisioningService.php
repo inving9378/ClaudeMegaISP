@@ -78,8 +78,9 @@ class AsteriskProvisioningService
     /**
      * Da de alta (o actualiza) la troncal en Asterisk y dice si ya quedó cargada.
      *
-     * @return array{estado: string, mensaje: string}  estado: 'ok' | 'pendiente' (Asterisk
-     *         ocupado: se reintenta solo) | 'error'
+     * @return array{estado: string, mensaje: string, registracion_igual?: bool}  estado: 'ok' |
+     *         'pendiente' (Asterisk ocupado: se reintenta solo) | 'error'. `registracion_igual`: el
+     *         bloque de su registro ya estaba escrito así (Asterisk no se vuelve a registrar solo).
      */
     public function provisionar(Troncal $troncal): array
     {
@@ -146,6 +147,362 @@ class AsteriskProvisioningService
         Log::info("VoIP: troncal {$troncal->nombre} ({$id}) provisionada; recarga de registraciones: {$recarga['estado']}.");
 
         return $recarga;
+    }
+
+    /**
+     * Hace que Asterisk pruebe ya el registro de una troncal cuyo bloque quedó igual al guardarla.
+     *
+     * Por qué (29-dic, «al cambiar la troncal tarda demasiado en actualizarse»; medido en Asterisk 22.11):
+     * recargar las registraciones no hace que Asterisk se registre de nuevo si el bloque de la troncal
+     * quedó igual. La contraseña vive en ps_auths, así que con solo la contraseña nueva no enviaba nada:
+     * la usaba en su siguiente intento, que es al minuto si venía de un rechazo, a la hora si estaba
+     * registrada y nunca si ya se había rendido (un 403, o reintentos agotados). «Aplicar en Asterisk»
+     * sobre una troncal rechazada tampoco reintentaba.
+     *
+     * Qué hace, según cómo la tenga Asterisk (ver empujarRegistro):
+     *  - Registrada: nada, salvo que cambió su contraseña ($credencialNueva). Guardar otro dato
+     *    (códecs, grupo) no la deja sin registro ni un segundo.
+     *  - Registrada y con contraseña nueva: PJSIPRegister (baja y alta por la misma sesión de registro,
+     *    así no se cruzan en el camino). Las llamadas en curso no se cortan.
+     *  - Con su siguiente intento ya programado para enseguida (menos de 10 s): nada, sale solo.
+     *  - Rechazada con el reintento todavía lejos, o sin ningún intento desde hace más de un minuto
+     *    (se rindió, o se quedó atorada): se vuelve a cargar su bloque (recrearRegistracion), que no
+     *    manda ninguna baja y registra un segundo después.
+     *  - Con un envío que puede seguir en camino (le tocaba hace menos de 70 s): PJSIPRegister, nunca
+     *    recargar el bloque.
+     *  - La central no contesta cómo está: no se toca a ciegas; queda anotada y lo reintenta
+     *    reanimarRegistros() (cada minuto, y al consultar el estado desde la pantalla).
+     *
+     * @return bool  si se le pidió algo a Asterisk
+     */
+    public function registrarYa(Troncal $troncal, bool $credencialNueva = false): bool
+    {
+        if ($troncal->tipo !== 'registro' || ! $troncal->activo) {
+            return false;
+        }
+
+        try {
+            // Si se le había quedado a deber el intento de una contraseña nueva, este también lo es.
+            $credencialNueva = $credencialNueva || Cache::get(self::clavePorPedir($troncal->id)) === 'clave';
+
+            $cargadas = $this->registracionesCargadas();
+            if ($cargadas === null) {
+                $this->dejarPorPedir($troncal, $credencialNueva);
+
+                return false;
+            }
+
+            return $this->empujarRegistro($troncal, $cargadas["trunk_reg_{$troncal->id}"] ?? null, $credencialNueva);
+        } catch (\Throwable $e) {
+            // Es un empujón después de guardar: lo guardado ya quedó, esto no lo tumba.
+            Log::warning("VoIP: no se pudo pedir el registro de la troncal #{$troncal->id}: {$e->getMessage()}");
+
+            return false;
+        }
+    }
+
+    /**
+     * Cómo tiene Asterisk cada registración (EstadoTroncales::leerRegistraciones); null si no contestó.
+     * Con tope propio: una central saturada no alarga el guardado más de un par de segundos.
+     *
+     * @return array<string, array{estado: string, servidor: string, vence_en: ?int, vencio_hace: ?int}>|null
+     */
+    private function registracionesCargadas(): ?array
+    {
+        try {
+            $salida = (string) app(\App\Modules\Core\Voice\AmiClient::class)->conEspera(
+                2,
+                fn (\App\Modules\Core\Voice\AmiClient $a) => $a->comando('pjsip show registrations')
+            );
+        } catch (\Throwable) {
+            return null;
+        }
+
+        // Sin texto no hubo respuesta (se acabó el tiempo): «no hay ninguna» también trae texto.
+        return trim($salida) === '' ? null : EstadoTroncales::leerRegistraciones($salida);
+    }
+
+    /**
+     * Un reintento que sale en menos de estos segundos se deja salir solo: recargar su bloque no debe
+     * coincidir con el envío (la consulta y la primera recarga tardan milisegundos, pero no tienen por
+     * qué). La pantalla revisa el estado hasta 12 s después de guardar, así que lo alcanza a ver.
+     */
+    private const MARGEN_REINTENTO = 10;
+
+    /**
+     * Un «hace» de la consola mayor que esto no es un tiempo: Asterisk acaba de crear el registro y
+     * todavía no programa su primer intento (su hora vale 0 y la consola imprime «exp. 17…s ago»).
+     */
+    private const AGO_SIN_PROGRAMAR = 1000000000;
+
+    /**
+     * Lo que toca hacer con el registro de una troncal cuyo bloque no cambió, sabiendo cómo la tiene
+     * Asterisk.
+     *
+     * La regla de fondo (medida el 29-dic con un proveedor que tarda 3 s en cada respuesta): el bloque
+     * solo se recarga cuando es seguro que la troncal no tiene ningún envío en camino. Si lo tiene y
+     * el proveedor termina aceptándolo, el estado viejo manda su baja al destruirse, esa baja puede
+     * llegar después del alta del estado nuevo, y Asterisk dice «Registered» mientras el proveedor ya
+     * no tiene el contacto. PJSIPRegister en esa misma situación no hace daño: va por la misma sesión
+     * de registro, que está ocupada, y se descarta.
+     *
+     * @param  array{estado: string, vence_en: ?int, vencio_hace: ?int}|null  $reg  cómo la tiene Asterisk
+     */
+    private function empujarRegistro(Troncal $troncal, ?array $reg, bool $credencialNueva): bool
+    {
+        Cache::forget(self::clavePorPedir($troncal->id));   // ya se sabe cómo está
+
+        if ($reg === null) {
+            // Asterisk todavía no la tiene (su recarga sigue pendiente): al cargarla la registra él solo.
+            return false;
+        }
+        if ($reg['estado'] === 'Registered') {
+            return $credencialNueva && $this->pedirRegistro($troncal, 'clave');
+        }
+
+        $falta = $reg['vence_en'];      // segundos para su siguiente intento; null si no tiene ninguno programado
+        $hace  = $reg['vencio_hace'];   // segundos desde que le tocaba el último; null si tiene uno programado
+        if ($falta !== null) {
+            // Con un intento programado no hay ningún envío en camino. «Unregistered»: recién cargada,
+            // sale en un segundo. «Rejected»: es su reintento del minuto; si está por salir, o la central
+            // está ocupada (volver a cargar un registro ahí tarda más que esperarlo), se deja salir solo:
+            // ya va con la contraseña nueva.
+            if ($reg['estado'] === 'Unregistered' || $falta < self::MARGEN_REINTENTO || Cache::has(self::PENDIENTE_REGISTRACIONES)) {
+                return false;
+            }
+
+            return $this->recrearRegistracion($troncal);
+        }
+        if ($hace === null || $hace >= self::AGO_SIN_PROGRAMAR) {
+            return false;   // recién creada y aún sin programar: su primer intento sale solo
+        }
+        if ($hace < self::SEGUNDOS_REGISTRO_ATORADO) {
+            // Le tocaba hace poco: o ya se rindió (un 403) o el envío sigue esperando respuesta.
+            return $this->pedirRegistro($troncal, 'estado');
+        }
+
+        // Más de un minuto sin intento: no hay nada en camino. Se rindió, o se quedó atorada.
+        return $this->recrearRegistracion($troncal);
+    }
+
+    /**
+     * PJSIPRegister: Asterisk da de baja el registro y lo vuelve a pedir un segundo después, todo por
+     * la misma sesión de registro. Si el proveedor tarda más de ese segundo en contestar la baja,
+     * Asterisk pierde el registro nuevo y no lo reintenta: de eso se ocupa reanimarRegistros().
+     *
+     * @param  string  $siNoSePuede  qué queda anotado si no se pudo hablar con la central
+     */
+    private function pedirRegistro(Troncal $troncal, string $siNoSePuede): bool
+    {
+        $registro = "trunk_reg_{$troncal->id}";
+        // Si esto la deja sin intento (proveedor lento), la red la recarga a los 70 s aunque la haya
+        // reanimado hace menos de 10 minutos: lo que la dejó así fue este cambio, no un ciclo.
+        Cache::forget(self::claveReanimada($troncal->id));
+        try {
+            $crudo = (string) app(\App\Modules\Core\Voice\AmiClient::class)->conEspera(
+                2,
+                fn (\App\Modules\Core\Voice\AmiClient $a) => $a->send('PJSIPRegister', ['Registration' => $registro])
+            );
+        } catch (\Throwable $e) {
+            // No se llegó a mandar: queda a deber.
+            Log::warning("VoIP: no se pudo pedir el registro inmediato de {$registro}: {$e->getMessage()}");
+            $this->dejarPorPedir($troncal, $siNoSePuede === 'clave');
+
+            return false;
+        }
+
+        // Asterisk contesta «Success» también cuando no pudo encolar la orden: lo que cuenta es el mensaje.
+        // Sin respuesta a tiempo no se anota para después: la orden ya salió y repetirla sería otra baja.
+        if (! str_contains($crudo, 'Reregistration sent')) {
+            $mensaje = preg_match('/Message: (.*)/', $crudo, $m) ? trim($m[1]) : 'sin respuesta';
+            Log::warning("VoIP: Asterisk no aceptó el registro inmediato de {$registro}: {$mensaje}");
+
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * Quita el bloque de la troncal, recarga, lo vuelve a poner y recarga: Asterisk tira el estado
+     * viejo y crea uno nuevo, que registra un segundo después (max_random_initial_delay=1).
+     *
+     * Solo para una troncal que no está registrada ni tiene un envío en camino (lo decide
+     * empujarRegistro): ahí Asterisk destruye el estado sin mandarle nada al proveedor. Por eso no
+     * puede pasar lo de PJSIPRegister con un proveedor lento. Medido el 29-dic con uno que contestaba
+     * la baja 3 s tarde: pedirlo otra vez no lo recuperó nunca; recargar el bloque lo registró en
+     * 1.0 s, sin ninguna baja.
+     *
+     * La troncal se relee de la base antes de quitar el bloque y otra vez antes de ponerlo: la red de
+     * seguridad la leyó hace un momento y alguien pudo guardarla, apagarla o eliminarla entretanto.
+     */
+    private function recrearRegistracion(Troncal $troncal): bool
+    {
+        $actual = $this->vigente($troncal);
+        if ($actual === null) {
+            return false;
+        }
+
+        $regId = "trunk_reg_{$actual->id}";
+        try {
+            $bloque = static::bloqueRegistracion($actual);
+        } catch (\InvalidArgumentException) {
+            return false;   // con datos que no dan un bloque válido no se quita el que hay
+        }
+
+        $escrito = is_file($this->regFile) ? self::lineasDeSeccion((string) file_get_contents($this->regFile), $regId) : null;
+        if ($escrito !== self::lineasDeSeccion($bloque, $regId)) {
+            // El archivo no tiene su bloque de hoy: lo escribió una versión anterior del sistema, le
+            // acaban de cambiar el servidor, o se quedó a medias. Escribirlo ya es cargarla de nuevo:
+            // Asterisk ve un bloque distinto y la registra él solo.
+            return $this->provisionarRegistracion($actual)['estado'] !== 'error';
+        }
+        if (Cache::has(self::PENDIENTE_REGISTRACIONES)) {
+            // La central está ocupada con otra recarga: no soltaría el estado viejo. Se deja para después.
+            $this->dejarPorPedir($actual, false);
+
+            return false;
+        }
+
+        $poner = null;
+        try {
+            $quitar = $this->desprovisionarRegistracion($actual, reload: true);
+        } finally {
+            // El bloque vuelve SIEMPRE al archivo, pase lo que pase con la primera recarga; salvo que
+            // entretanto la hayan apagado o eliminado: de esa se encarga quien lo hizo. Si la base no
+            // deja releerla, vuelve con lo que se tenía: un bloque de más se corrige al guardar; uno de
+            // menos deja a la troncal sin registro.
+            try {
+                $actual = $this->vigente($actual);
+            } catch (\Throwable $e) {
+                Log::warning("VoIP: no se pudo releer la troncal #{$actual->id} al reponer su registro: {$e->getMessage()}");
+            }
+            if ($actual !== null) {
+                $poner = $this->provisionarRegistracion($actual);
+            }
+        }
+        if ($actual === null || $poner === null) {
+            return false;
+        }
+
+        if ($quitar['estado'] !== 'ok') {
+            // Asterisk no soltó el estado viejo (ocupado, o todavía aplicando): se reintenta después.
+            $this->dejarPorPedir($actual, false);
+
+            return false;
+        }
+
+        return $poner['estado'] !== 'error';
+    }
+
+    /** La troncal como está ahora en la base; null si ya no existe, está apagada o dejó de ser de registro. */
+    private function vigente(Troncal $troncal): ?Troncal
+    {
+        $actual = $troncal->exists ? $troncal->fresh() : $troncal;
+
+        return $actual !== null && $actual->activo && $actual->tipo === 'registro' ? $actual : null;
+    }
+
+    private static function claveReanimada(int $id): string
+    {
+        return "voip.registros.reanimada.{$id}";
+    }
+
+    private static function clavePorPedir(int $id): string
+    {
+        return "voip.registros.por_pedir.{$id}";
+    }
+
+    /** Anota que a esta troncal se le quedó a deber el intento de registro (15 minutos como mucho). */
+    private function dejarPorPedir(Troncal $troncal, bool $credencialNueva): void
+    {
+        $clave = self::clavePorPedir($troncal->id);
+        Cache::put($clave, ($credencialNueva || Cache::get($clave) === 'clave') ? 'clave' : 'estado', 900);
+    }
+
+    /**
+     * Segundos sin intento programado a partir de los cuales se da por hecho que la troncal no tiene
+     * ningún envío en camino. Un intento sin respuesta dura 32 s por cada dirección del proveedor
+     * (o por cada mitad de un registro con contraseña): 70 s cubre dos.
+     */
+    public const SEGUNDOS_REGISTRO_ATORADO = 70;
+
+    /** Minutos que se deja en paz a una troncal después de reanimarla (que no se vuelva un ciclo). */
+    public const MINUTOS_ENTRE_REANIMACIONES = 10;
+
+    private const ULTIMA_REANIMACION = 'voip.registros.ultima_reanimacion';
+
+    /**
+     * Red de seguridad de los registros de las troncales encendidas. Dos casos:
+     *
+     *  1. Asterisk la dejó «Unregistered» y sin ningún intento programado (la muestra «exp. Ns ago»).
+     *     Pasa cuando llega la hora de un registro y el envío anterior de esa troncal sigue esperando
+     *     respuesta: descarta el nuevo y no lo reprograma (medido el 29-dic: 75 s después seguía sin
+     *     registro y sin intentarlo). Se vuelve a cargar su bloque, una vez cada 10 minutos como mucho.
+     *  2. Al guardarla se le quedó a deber el intento porque la central no contestó (registrarYa).
+     *
+     * A una troncal «Rechazada» no la toca por su cuenta (esa tiene su propio reintento, o la decisión
+     * de no reintentar): solo si al guardarla se le quedó a deber el intento.
+     * Si la central no contesta no hace nada: no hay forma de saber cómo están.
+     *
+     * @return list<int>  ids de las troncales a las que se les hizo algo
+     */
+    public function reanimarRegistros(): array
+    {
+        $troncales = Troncal::where('activo', true)->where('tipo', 'registro')->get();
+        if ($troncales->isEmpty()) {
+            return [];   // sin troncales con registro no se le pregunta nada a la central
+        }
+
+        $cargadas = $this->registracionesCargadas();
+        if ($cargadas === null) {
+            return [];
+        }
+
+        $hechas = [];
+        foreach ($troncales as $troncal) {
+            $reg      = $cargadas["trunk_reg_{$troncal->id}"] ?? null;
+            $porPedir = Cache::get(self::clavePorPedir($troncal->id));
+
+            if ($porPedir !== null) {
+                if ($this->empujarRegistro($troncal, $reg, $porPedir === 'clave')) {
+                    $hechas[] = $troncal->id;
+                }
+                continue;
+            }
+
+            $atorada = $reg !== null && $reg['estado'] === 'Unregistered'
+                && ($reg['vencio_hace'] ?? 0) >= self::SEGUNDOS_REGISTRO_ATORADO
+                && $reg['vencio_hace'] < self::AGO_SIN_PROGRAMAR;
+            if (! $atorada || ! Cache::add(self::claveReanimada($troncal->id), now()->toDateTimeString(), self::MINUTOS_ENTRE_REANIMACIONES * 60)) {
+                continue;
+            }
+
+            Log::warning("VoIP: el registro de la troncal #{$troncal->id} llevaba {$reg['vencio_hace']} s sin intento programado; se vuelve a cargar en Asterisk.");
+            if ($this->recrearRegistracion($troncal)) {
+                $hechas[] = $troncal->id;
+            }
+        }
+
+        return $hechas;
+    }
+
+    /**
+     * Lo llama la pantalla de Troncales cada vez que revisa el estado (como aplicarPendientesSiToca):
+     * así la red de seguridad funciona aunque el servidor no corra el programador de Laravel. Una vez
+     * cada medio minuto como mucho. Nunca truena: es un extra de la consulta.
+     */
+    public function reanimarRegistrosSiToca(): void
+    {
+        if (! Cache::add(self::ULTIMA_REANIMACION, now()->toDateTimeString(), 30)) {
+            return;
+        }
+
+        try {
+            $this->reanimarRegistros();
+        } catch (\Throwable $e) {
+            Log::warning('VoIP: no se pudo revisar si algún registro quedó atorado: ' . $e->getMessage());
+        }
     }
 
     /** @return array{estado: string, mensaje: string} */
@@ -259,16 +616,52 @@ class AsteriskProvisioningService
     public function provisionarRegistracion(Troncal $troncal): array
     {
         try {
-            $block = self::bloqueRegistracion($troncal);
+            $block = static::bloqueRegistracion($troncal);
         } catch (\InvalidArgumentException $e) {
             Log::warning("VoIP: no se escribe la registración de la troncal {$troncal->id}: {$e->getMessage()}");
 
             return ['estado' => 'error', 'mensaje' => $e->getMessage()];
         }
 
-        $this->mergeBlock("trunk_reg_{$troncal->id}", $block);
+        // Si el archivo ya tenía este bloque tal cual, la recarga no le cambia nada a Asterisk y no se
+        // vuelve a registrar por su cuenta (ver registrarYa). Si es nuevo o cambió, sí: lo hace él solo.
+        $regId = "trunk_reg_{$troncal->id}";
+        $igual = is_file($this->regFile)
+            && self::lineasDeSeccion((string) file_get_contents($this->regFile), $regId) === self::lineasDeSeccion($block, $regId);
+        $this->mergeBlock($regId, $block);
+        if (! $igual) {
+            Cache::forget(self::clavePorPedir($troncal->id));   // Asterisk la registra él solo: ya no se le debe nada
+        }
 
-        return $this->recargarRegistraciones();
+        return $this->recargarRegistraciones() + ['registracion_igual' => $igual];
+    }
+
+    /**
+     * Las líneas de una sección que Asterisk lee (sin comentarios ni renglones en blanco); null si no está.
+     * El comentario de arriba del bloque lleva el nombre de la troncal: cambiarlo no cambia la registración.
+     *
+     * @return list<string>|null
+     */
+    public static function lineasDeSeccion(string $contenido, string $sectionId): ?array
+    {
+        $lineas = null;
+        foreach (explode("\n", $contenido) as $linea) {
+            $linea = trim($linea);
+            if ($lineas === null) {
+                if ($linea === "[{$sectionId}]") {
+                    $lineas = [];
+                }
+                continue;
+            }
+            if (str_starts_with($linea, '[')) {
+                break;   // empieza otra sección
+            }
+            if ($linea !== '' && ! str_starts_with($linea, ';')) {
+                $lineas[] = $linea;
+            }
+        }
+
+        return $lineas;
     }
 
     /**
@@ -303,6 +696,10 @@ class AsteriskProvisioningService
             "retry_interval=60",
             "expiration=3600",
             "auth_rejection_permanent=no",
+            // Asterisk espera al azar hasta 10 s antes del primer registro de una troncal nueva o
+            // cambiada (para no mandar cientos a la vez al arrancar). Con un puñado de troncales no
+            // hace falta: con 1 se registra un segundo después de guardar (medido el 29-dic).
+            "max_random_initial_delay=1",
         ]);
     }
 
@@ -312,6 +709,7 @@ class AsteriskProvisioningService
         $regId = "trunk_reg_{$troncal->id}";
         $habia = $this->blockExists($regId);
         $this->removeBlock($regId);
+        Cache::forget(self::clavePorPedir($troncal->id));   // sin registro no hay intento que deberle
 
         // Si el archivo no la tenía, Asterisk tampoco: no hay nada que recargar.
         return ($reload && $habia)

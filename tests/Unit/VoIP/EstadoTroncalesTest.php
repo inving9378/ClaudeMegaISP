@@ -117,9 +117,40 @@ TXT;
         $r = EstadoTroncales::leerRegistraciones(self::REGISTROS);
 
         $this->assertSame(['trunk_reg_5', 'trunk_reg_8', 'trunk_reg_9', 'trunk_reg_10'], array_keys($r));
-        $this->assertSame(['estado' => 'Registered', 'servidor' => 'sip:sip5.proveedor.example', 'vence_en' => 541], $r['trunk_reg_5']);
+        $this->assertSame(['estado' => 'Registered', 'servidor' => 'sip:sip5.proveedor.example', 'vence_en' => 541, 'vencio_hace' => null], $r['trunk_reg_5']);
         $this->assertSame('Unregistered', $r['trunk_reg_8']['estado']);
         $this->assertSame('Rejected', $r['trunk_reg_10']['estado']);
+
+        // 29-dic: «exp. 22s ago» = le tocaba registrarse hace 22 s; no es «vence en 22 s».
+        $this->assertNull($r['trunk_reg_8']['vence_en']);
+        $this->assertSame(22, $r['trunk_reg_8']['vencio_hace']);
+        $this->assertNull($r['trunk_reg_9']['vence_en']);
+        $this->assertNull($r['trunk_reg_9']['vencio_hace'], 'sin tiempo en la consola');
+    }
+
+    /**
+     * 29-dic: se corrige la contraseña de una troncal rechazada y se guarda. Mientras Asterisk hace el
+     * intento nuevo, la pantalla seguía mostrando el rechazo de antes («No registra… lo vuelve a
+     * intentar cada minuto»), como si el cambio no hubiera servido.
+     */
+    public function test_un_fallo_anterior_a_la_ultima_vez_que_se_aplico_la_troncal_no_cuenta(): void
+    {
+        $log = $this->log([
+            self::hora(30) . " WARNING[1946] res_pjsip_outbound_registration.c: No response received from 'sip:192.0.2.9' on registration attempt to 'sip:u8@sip8.proveedor.example', retrying in '60'",
+            self::hora(0) . " NOTICE[1] otra cosa",
+        ]);
+        $estado = fn (?int $aplicadaHace) => (new EstadoTroncales(self::ami([], self::REGISTROS), $log))->de([
+            self::troncal(8, ['provisionado_at' => $aplicadaHace === null ? null : date('Y-m-d H:i:s', time() - $aplicadaHace)]),
+        ])[8];
+
+        $this->assertSame('registrando', $estado(5)['estado'], 'se aplicó hace 5 s: el fallo de hace 30 s es de lo que tenía antes');
+        $this->assertStringContainsString('pidiendo el registro', $estado(5)['detalle']);
+
+        $despues = $estado(120);
+        $this->assertSame('rechazada', $despues['estado'], 'el fallo es posterior a la última vez que se aplicó');
+        $this->assertStringContainsString('no contesta', $despues['detalle']);
+
+        $this->assertSame('rechazada', $estado(null)['estado'], 'sin fecha de aplicación cuenta como siempre');
     }
 
     public function test_traduce_el_motivo_del_log(): void

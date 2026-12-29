@@ -96,6 +96,7 @@ class TroncalController extends Controller
         // Lo que Asterisk no aceptó por estar ocupado se reintenta aquí también (una vez por
         // minuto como mucho): sin el programador de Laravel se quedaba «cargando» para siempre.
         $this->provisioner->aplicarPendientesSiToca();
+        $this->provisioner->reanimarRegistrosSiToca();
 
         return response()->json([
             'troncales' => $this->estados->de(Troncal::orderBy('id')->get()),
@@ -118,6 +119,12 @@ class TroncalController extends Controller
         ];
     }
 
+    /** Otra persona eliminó la troncal mientras se guardaba o se aplicaba. */
+    private function yaNoExiste(): JsonResponse
+    {
+        return response()->json(['ok' => false, 'error' => 'La troncal ya no existe: alguien más la eliminó. Recarga la lista.'], 404);
+    }
+
     /**
      * Lo que se le contesta a la pantalla después de guardar: la troncal, qué pasó en Asterisk
      * y su estado real en ese momento.
@@ -127,6 +134,9 @@ class TroncalController extends Controller
     private function respuesta(Troncal $troncal, ?array $asterisk, int $codigo = 200): JsonResponse
     {
         $troncal = $troncal->fresh('grupoEntrante');
+        if ($troncal === null) {
+            return $this->yaNoExiste();
+        }
 
         return response()->json([
             'ok'       => true,
@@ -145,14 +155,37 @@ class TroncalController extends Controller
     /**
      * Aplica la troncal en Asterisk sin dejar que una falla de la central tumbe el guardado.
      *
+     * 29-dic: si el registro de la troncal quedó escrito igual (cambió la contraseña, o nada), Asterisk
+     * no se vuelve a registrar por recargar: se le empuja aquí (registrarYa decide cómo, según cómo la
+     * tenga Asterisk: a la registrada solo si cambió la contraseña; a la que no, siempre). Antes esperaba
+     * a su siguiente intento: un minuto tras un rechazo, una hora si estaba registrada y nunca si ya se
+     * había rendido. Si el bloque es nuevo o cambió (servidor, usuario), Asterisk ya la registra él solo.
+     *
+     * @param  bool  $credencialNueva  se guardó otra contraseña
      * @return array{estado: string, mensaje: string}
      */
-    private function aplicar(Troncal $troncal): array
+    private function aplicar(Troncal $troncal, bool $credencialNueva = false): array
     {
         try {
-            return $troncal->activo
-                ? $this->provisioner->provisionar($troncal->fresh())
-                : $this->provisioner->desprovisionar($troncal);
+            // Releída: con los valores por omisión de la base (activo, contexto, transporte…).
+            $actual = $troncal->fresh();
+            if ($actual === null) {
+                // Otra persona la eliminó mientras tanto: no se vuelve a dar de alta en Asterisk.
+                return ['estado' => 'error', 'mensaje' => 'La troncal ya no existe.'];
+            }
+            if (! $actual->activo) {
+                return $this->provisioner->desprovisionar($actual);
+            }
+
+            $asterisk = $this->provisioner->provisionar($actual);
+            $igual    = (bool) ($asterisk['registracion_igual'] ?? false);
+            unset($asterisk['registracion_igual']);   // dato interno: a la pantalla va estado y mensaje
+            if ($igual) {
+                // El bloque quedó igual: la recarga no hace que Asterisk pruebe el registro de nuevo.
+                $this->provisioner->registrarYa($actual, $credencialNueva);
+            }
+
+            return $asterisk;
         } catch (\Throwable $e) {
             Log::warning("VoIP: no se pudo aplicar la troncal #{$troncal->id} en Asterisk: {$e->getMessage()}");
 
@@ -337,7 +370,10 @@ class TroncalController extends Controller
 
         // Detectar cambios en campos que afectan Asterisk (ANTES de update, pues update() sincroniza originals)
         $asteriskKeys   = ['host', 'puerto', 'usuario', 'tipo', 'codecs', 'transporte'];
-        $cambioAsterisk = isset($data['secret']); // nuevo secret siempre dispara re-provisión
+        // Escribir la contraseña siempre vuelve a aplicar la troncal (quien la reescribe quiere que se pruebe),
+        // pero solo una contraseña DISTINTA hace registrar de nuevo a una troncal que ya está registrada.
+        $secretoNuevo   = isset($data['secret']) && $data['secret'] !== $troncal->secret_plain;
+        $cambioAsterisk = isset($data['secret']);
         if (! $cambioAsterisk) {
             foreach ($asteriskKeys as $campo) {
                 if (isset($data[$campo]) && (string) $troncal->$campo !== (string) $data[$campo]) {
@@ -356,7 +392,7 @@ class TroncalController extends Controller
         $troncal->refresh();
         $asterisk = null;
         if ($cambioAsterisk || $estabaActiva !== (bool) $troncal->activo || ($troncal->activo && ! $troncal->provisionado_at)) {
-            $asterisk = $this->aplicar($troncal);
+            $asterisk = $this->aplicar($troncal, $secretoNuevo);
             if ($asterisk['estado'] === 'error' && $troncal->activo) {
                 $troncal->update(['provisionado_at' => null]);
             }
@@ -398,8 +434,13 @@ class TroncalController extends Controller
         $this->generarDialplan();
         $asterisk = $this->aplicar($troncal);
         if ($asterisk['estado'] === 'error') {
+            $actual = $troncal->fresh();
+            if ($actual === null) {
+                return $this->yaNoExiste();
+            }
+
             return response()->json(['ok' => false, 'error' => $asterisk['mensaje'], 'asterisk' => $asterisk,
-                'estado' => $this->estados->de([$troncal->fresh()])[$troncal->id]], 500);
+                'estado' => $this->estados->de([$actual])[$actual->id]], 500);
         }
 
         return $this->respuesta($troncal, $asterisk);
@@ -432,11 +473,15 @@ class TroncalController extends Controller
         $asterisk = $this->aplicar($troncal);
         $this->generarDialplan();
 
-        $r = $this->respuesta($troncal, $asterisk)->getData(true);
+        $respuesta = $this->respuesta($troncal, $asterisk);
+        if ($respuesta->status() !== 200) {
+            return $respuesta;   // otra persona la eliminó mientras tanto
+        }
+        $r = $respuesta->getData(true);
 
         // La pantalla anterior leía estas llaves sueltas.
         return response()->json($r + [
-            'activo'          => $troncal->fresh()->activo,
+            'activo'          => $r['troncal']['activo'],
             'provisionado_at' => $r['troncal']['provisionado_at'],
             'warning'         => $asterisk['estado'] === 'error' ? $asterisk['mensaje'] : null,
         ]);

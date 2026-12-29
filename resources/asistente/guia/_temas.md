@@ -43,6 +43,6 @@ hacen las cosas; pero para **qué datos pide** una pantalla usa siempre la guía
 - `modulos/usuarios` — **Usuarios**: Administración de cuentas de acceso y roles del personal en MegaISP.
 - `modulos/vendedores` — **Vendedores**: Administrar la fuerza de ventas del ISP, comisiones y prospectos.
 - `modulos/voice` — **Módulo Voice**: Es el conector del sistema con el servicio telefónico.
-- `modulos/voip` — **VoIP (conmutador telefónico)**: Aquí se administran las líneas con los proveedores (troncales), los teléfonos internos de cada empleado (extensiones) y a quién le timbra cada llamada que entra (grupos de timbrado), sin tocar nada en el servidor.
+- `modulos/voip` — **VoIP (telefonía)**: Aquí se administran las líneas del proveedor, las extensiones de cada persona y a quién le timbra cada llamada entrante, sin tocar nada en el servidor.
 - `modulos/warroom` — **War Room**: Es la sala de juntas digital para monitorear el negocio en tiempo real.
 - `modulos/whatsappagent` — **WhatsApp Agent**: Es el sistema de mensajería WhatsApp de la empresa.

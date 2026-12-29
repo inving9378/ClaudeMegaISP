@@ -171,7 +171,7 @@ class InyeccionAsteriskTest extends TestCase
         $bloque = AsteriskProvisioningService::bloqueRegistracion(self::troncal(self::MALO, proveedor: "Prov\n[otra]\ntype=endpoint"));
 
         $lineas = explode("\n", $bloque);
-        $this->assertCount(10, $lineas, 'comentario + 9 líneas de la sección');
+        $this->assertCount(11, $lineas, 'comentario + 10 líneas de la sección');
         $this->assertSame(1, preg_match_all('/^\[/m', $bloque), 'una sola sección');
         $this->assertSame('[trunk_reg_9]', $lineas[1]);
         $this->assertDoesNotMatchRegularExpression('/^type=endpoint/m', $bloque, 'lo inyectado se queda dentro del comentario');

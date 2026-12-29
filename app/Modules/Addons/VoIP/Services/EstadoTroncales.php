@@ -84,8 +84,12 @@ class EstadoTroncales
         }
 
         $motivo = $motivos[$t->id] ?? null;
-        // Mientras intenta, solo cuenta un fallo reciente: uno viejo ya no dice nada.
-        $reciente = $motivo && $motivo['hace'] !== null && $motivo['hace'] <= 300;
+        // Mientras intenta, solo cuenta un fallo reciente y posterior a la última vez que se aplicó la
+        // troncal: uno de antes habla de lo que tenía antes (p. ej. la contraseña que se acaba de
+        // corregir) y hacía creer que el cambio no había servido.
+        $desdeAplicada = $t->provisionado_at?->diffInSeconds(now());
+        $reciente = $motivo && $motivo['hace'] !== null && $motivo['hace'] <= 300
+            && ($desdeAplicada === null || $motivo['hace'] < $desdeAplicada);
 
         return match ($reg['estado']) {
             'Registered' => self::estado('registrada', 'Registrada', "El proveedor la aceptó ({$reg['servidor']}).", $reg['vence_en']),
@@ -110,8 +114,16 @@ class EstadoTroncales
     {
         $registros = [];
         foreach (preg_split('/\r?\n/', $salida) as $linea) {
-            if (preg_match('/^\s*(\S+?)\/(\S+)\s+\S+\s+(Registered|Unregistered|Rejected|Stopped)\b(?:\s+\(exp\.\s*(\d+)s\))?/', $linea, $m)) {
-                $registros[$m[1]] = ['estado' => $m[3], 'servidor' => $m[2], 'vence_en' => isset($m[4]) ? (int) $m[4] : null];
+            if (preg_match('/^\s*(\S+?)\/(\S+)\s+\S+\s+(Registered|Unregistered|Rejected|Stopped)\b(?:\s+\(exp\.\s*(\d+)s( ago)?\))?/', $linea, $m)) {
+                // «exp. 40s» = su siguiente intento es en 40 s; «exp. 40s ago» = le tocaba hace 40 s
+                // (hay un envío esperando respuesta, o ya no hay nada programado).
+                $vencido = isset($m[5]);
+                $registros[$m[1]] = [
+                    'estado'      => $m[3],
+                    'servidor'    => $m[2],
+                    'vence_en'    => isset($m[4]) && ! $vencido ? (int) $m[4] : null,
+                    'vencio_hace' => $vencido ? (int) $m[4] : null,
+                ];
             }
         }
 

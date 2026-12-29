@@ -126,7 +126,8 @@ class Kernel extends ConsoleKernel
         $schedule->command('voip:reconciliar-estados')->hourly()->withoutOverlapping();
 
         // VoIP (3-dic): lo que Asterisk no aceptó al guardar (estaba ocupado con otra recarga) se aplica
-        // en cuanto se pueda. Sin marcas pendientes no toca la central.
+        // en cuanto se pueda. Desde el 29-dic además revisa que ninguna troncal encendida se haya quedado
+        // sin registro y sin intentarlo: una consulta a la central por minuto si hay troncales con registro.
         $schedule->command('voip:aplicar-pendientes')->everyMinute()->withoutOverlapping(5);
 
         // Archivar activity_logs con más de 90 días a la BD meganet_logs

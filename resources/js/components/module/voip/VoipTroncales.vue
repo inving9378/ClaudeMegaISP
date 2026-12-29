@@ -450,6 +450,13 @@ const REVISION_NORMAL_MS = 30000;
 // Cuánto tiempo después de un cambio se sigue revisando seguido (con la central saturada, cargar
 // una troncal tardó ~2 min en dev el 3-dic).
 const VENTANA_RAPIDA_MS = 5 * 60 * 1000;
+// Justo después de un cambio las primeras revisiones van seguidas, diga lo que diga el estado: a los
+// 1.5, 3, 5, 8 y 12 s. Asterisk registra la troncal un segundo después de guardar (hasta 10 s las que
+// se cargaron antes del 29-dic) y el proveedor contesta enseguida. Antes la primera revisión llegaba a
+// los 5 s, o a los 30 si la pantalla aún decía «Registrada» o «Rechazada».
+const REVISIONES_PRONTAS_MS = [1500, 1500, 2000, 3000, 4000];
+// Las que no se usaron en este tiempo se descartan (p. ej. la pestaña quedó oculta tras el cambio).
+const VIGENCIA_PRONTAS_MS = 30000;
 
 export default {
     name: 'VoipTroncales',
@@ -475,6 +482,9 @@ export default {
             comprobadoEn:    null,
             ahora:           Date.now(),
             rapidoHasta:     0,
+            prontas:         [],
+            prontasHasta:    0,
+            desmontado:      false,
             temporizador:    null,
             reloj:           null,
             guardando:       false,
@@ -565,6 +575,9 @@ export default {
     },
 
     unmounted() {
+        // Una consulta en camino termina después de salir de la pantalla: sin esta marca volvía a
+        // programar revisiones que ya nadie cancelaba.
+        this.desmontado = true;
         clearTimeout(this.temporizador);
         clearInterval(this.reloj);
         clearTimeout(this.avisoTimer);
@@ -649,10 +662,11 @@ export default {
 
         async revisarEstados(aMano = false) {
             clearTimeout(this.temporizador);
-            if (this.revisando) return;
+            if (this.revisando || this.desmontado) return;
             this.revisando = true;
             const res = await this.pedir(`${this.baseUrl}/troncales/estados`, { espera: 20000 });
             this.revisando = false;
+            if (this.desmontado) return;
             if (res.ok && res.datos.troncales) {
                 this.troncales.forEach(t => {
                     if (res.datos.troncales[t.id]) t.estado = res.datos.troncales[t.id];
@@ -668,14 +682,23 @@ export default {
 
         programarRevision() {
             clearTimeout(this.temporizador);
-            if (document.hidden) return;
+            if (this.desmontado || document.hidden) return;
+            if (Date.now() > this.prontasHasta) this.prontas = [];
             const enCamino = this.troncales.some(t => t.activo && EN_CAMINO.includes(t.estado?.estado));
             const rapido = enCamino && Date.now() < this.rapidoHasta;
-            this.temporizador = setTimeout(() => this.revisarEstados(), rapido ? REVISION_RAPIDA_MS : REVISION_NORMAL_MS);
+            const pronta = this.prontas[0];
+            this.temporizador = setTimeout(() => {
+                // Una revisión pronta se gasta cuando de verdad consulta: no al programarla (se
+                // reprograma seguido) ni si hay otra consulta en camino (esa reprograma al terminar).
+                if (pronta !== undefined && ! this.revisando) this.prontas.shift();
+                this.revisarEstados();
+            }, pronta ?? (rapido ? REVISION_RAPIDA_MS : REVISION_NORMAL_MS));
         },
 
-        // Después de un cambio, revisar seguido unos minutos.
+        // Después de un cambio en Asterisk: unas revisiones enseguida y luego seguido unos minutos.
         seguirDeCerca() {
+            this.prontas = [...REVISIONES_PRONTAS_MS];
+            this.prontasHasta = Date.now() + VIGENCIA_PRONTAS_MS;
             this.rapidoHasta = Date.now() + VENTANA_RAPIDA_MS;
             this.programarRevision();
         },
@@ -845,6 +868,8 @@ export default {
                     this.errorModal = editando
                         ? 'El servidor tardó en contestar. Ya recargué la lista: revisa en la tabla si el cambio quedó antes de volver a guardar.'
                         : `${this.porQueFallo(res)} No quedó guardada: intenta de nuevo.`;
+                    // Al editar no se sabe si el cambio entró: si entró, que su estado se vea enseguida.
+                    if (editando) this.seguirDeCerca();
                 }
                 return;
             }
@@ -870,7 +895,8 @@ export default {
                 this.avisar(`«${nombre}» se guardó.`);
             }
             await this.cargar();
-            this.seguirDeCerca();
+            // Sin tocar Asterisk (cambio de nombre, de DID…) no hay registro que esperar.
+            if (ast) this.seguirDeCerca();
         },
 
         cerrarFormulario() {

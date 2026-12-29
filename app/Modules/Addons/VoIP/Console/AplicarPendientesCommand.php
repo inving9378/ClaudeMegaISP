@@ -13,6 +13,11 @@ use Illuminate\Console\Command;
  * deja una marca y este comando la reintenta hasta que entra. Sin marcas no toca la central.
  * La pantalla de Troncales también reintenta (AsteriskProvisioningService::aplicarPendientesSiToca),
  * para que nada se quede pendiente donde el programador de Laravel no corre.
+ *
+ * Desde el 29-dic-2026 además revisa que ninguna troncal encendida se haya quedado sin registro y
+ * sin intentarlo, o con un intento que se le quedó a deber al guardarla
+ * (AsteriskProvisioningService::reanimarRegistros): una consulta a la central por minuto, y solo si
+ * hay troncales con registro encendidas.
  */
 class AplicarPendientesCommand extends Command
 {
@@ -22,6 +27,15 @@ class AplicarPendientesCommand extends Command
 
     public function handle(AsteriskProvisioningService $prov): int
     {
+        try {
+            foreach ($prov->reanimarRegistros() as $id) {
+                $this->warn("Troncal #{$id}: se le volvió a pedir a Asterisk su registro con el proveedor.");
+            }
+        } catch (\Throwable $e) {
+            // Pase lo que pase aquí, no impide reintentar las recargas pendientes.
+            $this->warn('No se pudo revisar el registro de las troncales: ' . $e->getMessage());
+        }
+
         $resultados = $prov->aplicarPendientes();
         if ($resultados === []) {
             $this->line('Nada pendiente.');
