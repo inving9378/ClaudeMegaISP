@@ -19,7 +19,6 @@ class ClientReferralProfileFactory extends Factory
             'plan_type'                 => 'multilevel',
             'activated_at'              => now(),
             'threshold_amount_paid'     => 1500.00,
-            'threshold_covered_at'      => now()->subDays(30),
             'is_eligible'               => true,
             'total_commissions_earned'  => 0,
             'total_rewards_earned'      => 0,
@@ -42,7 +41,6 @@ class ClientReferralProfileFactory extends Factory
         return $this->state([
             'is_eligible'           => true,
             'threshold_amount_paid' => 1500.00,
-            'threshold_covered_at'  => now()->subDays(30),
         ]);
     }
 
@@ -51,7 +49,6 @@ class ClientReferralProfileFactory extends Factory
         return $this->state([
             'is_eligible'           => false,
             'threshold_amount_paid' => 500.00,
-            'threshold_covered_at'  => null,
             'plan_type'             => null,
             'activated_at'          => null,
         ]);

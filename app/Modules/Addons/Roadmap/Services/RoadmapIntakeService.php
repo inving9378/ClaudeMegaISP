@@ -257,6 +257,18 @@ class RoadmapIntakeService
             $item->log = $log;
         }
 
+        // #4184 — validador ligero de la guía de items autoejecutables: solo advierte en el log.
+        try {
+            $adv = app(ValidadorItemService::class)->validar($item->only(['title', 'description', 'prompt', 'modulo', 'nivel_riesgo']));
+            if ($adv) {
+                $log = $item->log ?? [];
+                $log[] = ['ts' => now()->toIso8601String(), 'por' => $autor, 'evento' => 'validador_guia_advertencia', 'detalle' => implode(' | ', $adv)];
+                $item->log = $log;
+            }
+        } catch (\Throwable $e) {
+            Log::warning('validador-item-fallo', ['error' => $e->getMessage()]);
+        }
+
         $item->save();
 
         if (! $interno && $item->nivel_riesgo !== 'C') {

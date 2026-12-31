@@ -158,4 +158,6 @@ export default {
 [data-layout-mode="dark"] .nomen-caja .q-field__native,
 [data-layout-mode="dark"] .nomen-caja .q-field__input { color: var(--text-primary) !important; }
 [data-layout-mode="dark"] .nomen-caja .q-field--outlined:not(.q-field--focused):not(.q-field--error) .q-field__control::before { border-color: var(--border-default); }
+/* #3393 — Bootstrap (`.row > *`) daba width:100% al bloque de iconos del q-select y dejaba el texto en «C…». */
+.nomen-caja .q-field__append.row { width: auto !important; }
 </style>

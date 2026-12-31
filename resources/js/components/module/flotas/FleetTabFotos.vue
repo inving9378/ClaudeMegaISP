@@ -41,6 +41,7 @@
 </template>
 
 <script>
+import './flotas-oscuro.css';
 import { ref, computed } from 'vue';
 import axios from 'axios';
 

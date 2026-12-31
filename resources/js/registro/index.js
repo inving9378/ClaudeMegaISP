@@ -5,6 +5,7 @@
 import * as administracion from "./administracion";
 import * as agenda from "./agenda";
 import * as clientes from "./clientes";
+import * as centroProyecto from "./centro-proyecto";
 import * as cobranza from "./cobranza";
 import * as compartidos from "./compartidos";
 import * as configuracion from "./configuracion";
@@ -40,7 +41,7 @@ import * as voip from "./voip";
 import * as warroom from "./warroom";
 import * as whatsapp from "./whatsapp";
 
-const MODULOS = [administracion, agenda, clientes, cobranza, compartidos, configuracion, crm, dashboard, devtools, documentacionCorporativa, domiciliacion, embajadores, finanzas, flotas, ia, integraciones, inventario, manual, mapared, mapas, marketing, megafamilia, mensajes, olts, pagos, perfil, planes, portalCliente, red, supervision, talento, tickets, torre, vendedores, voip, warroom, whatsapp];
+const MODULOS = [administracion, agenda, centroProyecto, clientes, cobranza, compartidos, configuracion, crm, dashboard, devtools, documentacionCorporativa, domiciliacion, embajadores, finanzas, flotas, ia, integraciones, inventario, manual, mapared, mapas, marketing, megafamilia, mensajes, olts, pagos, perfil, planes, portalCliente, red, supervision, talento, tickets, torre, vendedores, voip, warroom, whatsapp];
 
 /** Componentes de la app principal (etiquetas que se usan en las páginas Blade). */
 export const componentesRaiz = Object.assign({}, ...MODULOS.map((m) => m.raiz || {}));

@@ -1,3 +1,5 @@
+// #3432: primero, para que window.Quasar sea la copia de app.js antes de que corra cualquier otro módulo.
+import Quasar from "./quasarGlobal";
 require("./bootstrap");
 
 // Fix 2026-06-04: el bundle viejo del tema Minia controlaba .right-bar-enabled.
@@ -28,8 +30,8 @@ import ModeVisualBody from "./shared/ModeVisualBody";
 //utils
 import MessageResponse from "./components/base/utils/MessageResponse";
 
-import VueApexCharts from "vue3-apexcharts";
-import "./helpers/apexSvgCompat";
+// #3431: las gráficas ya no van en app.js; <apexchart> sigue global y baja su archivo al usarse.
+import { Apexchart } from "./helpers/graficas";
 
 //Importar componentes quasar
 import {
@@ -228,7 +230,7 @@ app.directive("table-resizable", QTableResizable);
 // `client_tab.component` / `crm_tab` del module.json.
 registrarGlobales(app);
 require("./components/module/marketing/registrar").default(app); // Marketing IA: kit + pantallas nuevas (Fase 0+)
-app.use(VueApexCharts);
+app.component("apexchart", Apexchart);
 
 app.use(store);
 app.mount("#init-vue");
@@ -239,7 +241,6 @@ return app;
 window.createMainApp = createMainApp;
 // #2619: la pantalla Blade «Registrar ingreso» de proveedor reusa las reglas del archivo de #2605 (tipo, 10 MB, texto de error, icono).
 window.InvAdjuntoIngreso = adjuntoIngreso;
-Quasar.iconSet = Quasar.iconSet.fontawesomeV5;
 
 store
     .dispatch("fetchPermissions")

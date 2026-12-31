@@ -57,10 +57,15 @@ class CatalogoArticulosService
             $like = '%' . str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $b) . '%';
             $q->where(function ($w) use ($like, $b) {
                 $w->where('inventory_items.name', 'like', $like)
-                    ->orWhere('inventory_items.serial_number', 'like', $like)
                     ->orWhere('t.name', 'like', $like);
+                if (mb_strlen($b) >= 3) { // #3750: serie parcial, mínimo 3 caracteres
+                    $w->orWhere('inventory_items.serial_number', 'like', $like);
+                }
                 if (ctype_digit($b)) {
                     $w->orWhere('inventory_items.id', (int) $b);
+                }
+                if (preg_match('/^ART[\s-]?(\d+)$/i', $b, $m)) { // código que muestra la ficha: ART-N
+                    $w->orWhere('inventory_items.id', (int) $m[1]);
                 }
             });
         }

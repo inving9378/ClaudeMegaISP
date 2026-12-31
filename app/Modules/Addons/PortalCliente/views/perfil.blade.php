@@ -63,6 +63,36 @@
 {{-- Datos de contacto: SOLO LECTURA. La edición la controla únicamente el admin
      desde la ficha del cliente (Fase Mi Perfil → solo lectura). --}}
 
+{{-- Pedir cambio de datos: no edita la ficha; crea un ticket para que el personal lo valide. --}}
+<div class="card">
+    <div class="card-title">✏️ Pedir cambio de mis datos</div>
+    <form method="POST" action="{{ route('portal.perfil.pedir-cambio') }}" style="max-width:400px">
+        @csrf
+        <div class="form-group">
+            <label>¿Qué dato quieres corregir?</label>
+            <select name="dato" class="form-control" required>
+                @foreach(['Teléfono','Correo','Domicilio'] as $op)
+                    <option value="{{ $op }}" @selected(old('dato') === $op)>{{ $op }}</option>
+                @endforeach
+            </select>
+        </div>
+        <div class="form-group">
+            <label>Valor correcto</label>
+            <input type="text" name="nuevo_valor" value="{{ old('nuevo_valor') }}" maxlength="500"
+                class="form-control @error('nuevo_valor') is-invalid @enderror" required>
+            @error('nuevo_valor')
+                <div class="invalid-feedback" style="color:var(--danger); font-size:.82rem; margin-top:.25rem">{{ $message }}</div>
+            @enderror
+        </div>
+        <div class="form-group">
+            <label>Comentario (opcional)</label>
+            <textarea name="comentario" rows="2" maxlength="2000" class="form-control">{{ old('comentario') }}</textarea>
+        </div>
+        <button type="submit" class="btn btn-primary">Enviar solicitud</button>
+        <div style="font-size:.8rem; color:var(--text-muted); margin-top:.5rem">Nuestro equipo lo revisa y lo actualiza por ti.</div>
+    </form>
+</div>
+
 {{-- Cambiar contraseña --}}
 <div class="card">
     <div class="card-title">🔒 Cambiar contraseña del portal</div>

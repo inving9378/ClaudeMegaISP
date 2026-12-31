@@ -22,7 +22,7 @@
             </q-input>
         </div>
 
-        <!-- Regla rápida (sesión 2026-10-09): define un patrón UNA vez, se lo aplica a TODOS
+        <!-- Regla rápida (sesión 2026-10-09): define un patrón UNA vez, se lo aplica a todos
              los que coinciden de un jalón — copia su propia nomenclatura vieja tal cual, solo
              marcando el tipo (wifi/fibra). Siempre con previsualización antes de aplicar. -->
         <q-card flat bordered class="q-mb-md bg-blue-1">

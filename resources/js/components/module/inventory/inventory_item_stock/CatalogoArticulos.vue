@@ -227,9 +227,9 @@ export default {
 .cat-vista-btn + .cat-vista-btn { border-left: 1px solid #ccd1d6; }
 .cat-vista-btn.activo { background: #1E88E5; color: #fff; }
 .cat-select option { color: #222; }
-.cat-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
-@media (min-width: 768px) { .cat-grid { grid-template-columns: repeat(3, 1fr); } }
-@media (min-width: 1200px) { .cat-grid { grid-template-columns: repeat(4, 1fr); } }
+.cat-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+@media (min-width: 768px) { .cat-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (min-width: 1200px) { .cat-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 .cat-item { padding: 10px; cursor: pointer; transition: border-color .15s; }
 .cat-item:hover { border-color: #9aa4ae; }
 .cat-foto { aspect-ratio: 4 / 3; border-radius: 8px; background: #f1f3f5; display: flex; align-items: center; justify-content: center; overflow: hidden; color: #8a949e; font-size: 30px; }
@@ -241,7 +241,7 @@ export default {
 .cat-mini { width: 40px; height: 40px; aspect-ratio: auto; flex: 0 0 40px; font-size: 16px; border-radius: 6px; }
 .cat-lista-txt { flex: 1 1 auto; min-width: 0; }
 .cat-lista-nombre { font-weight: 500; font-size: 13.5px; line-height: 1.25; }
-.cat-nombre { margin-top: 8px; font-weight: 500; font-size: 13.5px; line-height: 1.25; }
+.cat-nombre { overflow-wrap: anywhere; margin-top: 8px; font-weight: 500; font-size: 13.5px; line-height: 1.25; }
 .cat-sec { font-size: 12px; color: #6c757d; }
 .cat-pie { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; gap: 6px; }
 .cat-pill { font-size: 11.5px; padding: 2px 9px; border-radius: 10px; white-space: nowrap; }

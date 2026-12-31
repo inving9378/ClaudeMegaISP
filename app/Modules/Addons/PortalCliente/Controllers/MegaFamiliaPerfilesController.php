@@ -36,7 +36,7 @@ class MegaFamiliaPerfilesController extends MegaFamiliaBaseController
             'name'         => $data['nombre'],
             'age'          => $data['edad'] ?? null,
             'school_level' => $data['school_level'] ?? null,
-            'profile_type' => $data['profile_type'] ?? null,
+            'profile_type' => $data['profile_type'] ?? 'nino', // columna NOT NULL, default 'nino'
             'active'       => true,
         ]);
 
@@ -69,7 +69,7 @@ class MegaFamiliaPerfilesController extends MegaFamiliaBaseController
             'name'         => $data['nombre'],
             'age'          => $data['edad'] ?? null,
             'school_level' => $data['school_level'] ?? null,
-            'profile_type' => $data['profile_type'] ?? null,
+            'profile_type' => $data['profile_type'] ?? $profile->profile_type,
             'active'       => $request->boolean('active'),
         ]);
 

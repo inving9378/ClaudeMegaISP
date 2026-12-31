@@ -125,6 +125,12 @@ const medir = () => {
         const r = e.getBoundingClientRect();
         return { x0: (r.left - base.left) / k, x1: (r.right - base.left) / k, y0: (r.top - base.top) / k, y1: (r.bottom - base.top) / k };
     });
+    // #4267 — las tarjetas abiertas de cable (.mr-band) también ocupan lugar, pero solo para las etiquetas: no entran en
+    // `tarjetas` porque moverían los rombos y el alto del lienzo.
+    const banderasAbiertas = [...raiz.querySelectorAll(".mr-band")].map((e) => {
+        const r = e.getBoundingClientRect();
+        return { x0: (r.left - base.left) / k, x1: (r.right - base.left) / k, y0: (r.top - base.top) / k, y1: (r.bottom - base.top) / k };
+    });
     const choca = (x0, x1, y) => tarjetas.some((c) => x1 > c.x0 && x0 < c.x1 && y + 9 > c.y0 && y - 9 < c.y1);
     // #2521 — rombos ya puestos: el siguiente busca otro punto de su curva para no encimarse.
     const rombos = [];
@@ -235,7 +241,7 @@ const medir = () => {
     });
     // #2521 — etiquetas al final, cuando ya están todos los rombos: ninguna pisa otra, ni un rombo, ni una tarjeta.
     const conEtiqueta = trazos.value.filter((t) => !t.paso && !t.entrada && !t.salida).map((t) => ({ t, e: { ...etiquetaEmpalme(t), sinDato: sinDato(t) } })).filter(({ e }) => e.texto || e.sinDato);
-    const lados = colocarEtiquetas(conEtiqueta.map(({ t, e }) => ({ x: t.x, y: t.y, ancho: anchoEtiqueta(e) })), [...tarjetas, ...rombos], { hueco: HUECO });
+    const lados = colocarEtiquetas(conEtiqueta.map(({ t, e }) => ({ x: t.x, y: t.y, ancho: anchoEtiqueta(e) })), [...tarjetas, ...banderasAbiertas, ...rombos], { hueco: HUECO });
     conEtiqueta.forEach(({ t, e }, i) => { if (lados[i]) t.etiqueta = { ...e, lado: lados[i] }; });
     // #2231 — el lienzo abarca todo lo dibujado: un splitter movido abajo y sus líneas ya no se recortan.
     const alto = fondoDibujo([...tarjetas.map((c) => c.y1), ...trazos.value.flatMap((t) => [t.y + 12, ...(t.rotulo ? [t.rotulo.y + 8] : [])])], MARGEN_ABAJO);

@@ -37,5 +37,26 @@
         }
     ],
 
+    "api_endpoints": [
+        {"method":"GET","path":"/monitoreo-oficial","description":"Panel de Monitoreo Oficial","permission":"monitoring.view"},
+        {"method":"GET","path":"/monitoreo-oficial/configuracion","description":"Configuración del módulo","permission":"monitoring.manage_integrations"},
+        {"method":"GET","path":"/monitoreo-oficial/expedientes/exportar","description":"Exportar expedientes a CSV","permission":"monitoring.view"},
+        {"method":"GET","path":"/monitoreo-oficial/expedientes/crear","description":"Formulario de nuevo expediente","permission":"monitoring.manage_cases"},
+        {"method":"POST","path":"/monitoreo-oficial/expedientes","description":"Crear expediente","permission":"monitoring.manage_cases"},
+        {"method":"GET","path":"/monitoreo-oficial/expedientes/{id}","description":"Ver expediente","permission":"monitoring.view"},
+        {"method":"GET","path":"/monitoreo-oficial/expedientes/{id}/editar","description":"Formulario de edición de expediente","permission":"monitoring.manage_cases"},
+        {"method":"PUT","path":"/monitoreo-oficial/expedientes/{id}","description":"Actualizar expediente","permission":"monitoring.manage_cases"},
+        {"method":"DELETE","path":"/monitoreo-oficial/expedientes/{id}","description":"Eliminar expediente","permission":"monitoring.manage_cases"},
+        {"method":"POST","path":"/monitoreo-oficial/expedientes/{id}/documentos","description":"Subir documento a un expediente","permission":"monitoring.manage_cases"},
+        {"method":"GET","path":"/monitoreo-oficial/documentos/{documentId}/descargar","description":"Descargar documento","permission":"monitoring.view"},
+        {"method":"DELETE","path":"/monitoreo-oficial/documentos/{documentId}","description":"Eliminar documento","permission":"monitoring.manage_cases"},
+        {"method":"POST","path":"/monitoreo-oficial/documentos/{documentId}/reanalizar","description":"Reanalizar documento con IA","permission":"monitoring.run_manual"},
+        {"method":"GET","path":"/monitoreo-oficial/fuentes/crear","description":"Formulario de nueva fuente oficial","permission":"monitoring.manage_sources"},
+        {"method":"POST","path":"/monitoreo-oficial/fuentes","description":"Crear fuente oficial","permission":"monitoring.manage_sources"},
+        {"method":"GET","path":"/monitoreo-oficial/fuentes/{id}/editar","description":"Formulario de edición de fuente","permission":"monitoring.manage_sources"},
+        {"method":"PUT","path":"/monitoreo-oficial/fuentes/{id}","description":"Actualizar fuente oficial","permission":"monitoring.manage_sources"},
+        {"method":"DELETE","path":"/monitoreo-oficial/fuentes/{id}","description":"Eliminar fuente oficial","permission":"monitoring.manage_sources"}
+    ],
+
     "sidebar": { "location": "main" }
 }

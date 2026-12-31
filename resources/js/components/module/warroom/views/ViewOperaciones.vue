@@ -15,7 +15,7 @@
         <!-- ── Tickets cerrados semanales ────────────────────────────────────── -->
         <div class="wr-panel mt-3">
             <div class="wr-section-title mb-2">
-                <i class="ti ti-chart-line me-1"></i>
+                <i class="fas fa-chart-line me-1"></i>
                 Tickets cerrados por semana — comparativo 3 meses
             </div>
             <warroom-line-series
@@ -36,7 +36,7 @@
                 :delta="deltaStr(kpis?.tickets?.current, kpis?.tickets?.previous)"
                 :deltaDirection="deltaDir(kpis?.tickets?.current, kpis?.tickets?.previous, true)"
                 accent="orange"
-                icon="ti-tools"
+                icon="fa-tools"
                 size="hero"
                 :loading="loading"
             />
@@ -47,7 +47,7 @@
                 :delta="deltaStr(kpis?.tiempo_promedio?.current, kpis?.tiempo_promedio?.previous)"
                 :deltaDirection="deltaDir(kpis?.tiempo_promedio?.current, kpis?.tiempo_promedio?.previous, true)"
                 accent="blue"
-                icon="ti-clock"
+                icon="fa-clock"
                 :loading="loading"
             />
             <KpiCard
@@ -57,7 +57,7 @@
                 :delta="deltaStr(kpis?.tickets_pendientes?.current, kpis?.tickets_pendientes?.previous)"
                 :deltaDirection="deltaDir(kpis?.tickets_pendientes?.current, kpis?.tickets_pendientes?.previous, true)"
                 accent="orange"
-                icon="ti-clock-pause"
+                icon="fa-pause-circle"
                 :loading="loading"
             />
             <KpiCard
@@ -67,7 +67,7 @@
                 :delta="deltaStr(kpis?.tickets_cerrados?.current, kpis?.tickets_cerrados?.previous)"
                 :deltaDirection="deltaDir(kpis?.tickets_cerrados?.current, kpis?.tickets_cerrados?.previous)"
                 accent="green"
-                icon="ti-circle-check"
+                icon="fa-check-circle"
                 :loading="loading"
             />
         </div>
@@ -75,7 +75,7 @@
         <!-- ── Por estado ────────────────────────────────────────────────────── -->
         <div class="wr-panel mt-3">
             <div class="wr-section-title mb-2">
-                <i class="ti ti-chart-bar me-1"></i>
+                <i class="fas fa-chart-bar me-1"></i>
                 Tickets por estado
             </div>
             <template v-if="loading">
@@ -96,7 +96,7 @@
         <!-- ── Por prioridad ─────────────────────────────────────────────────── -->
         <div class="wr-panel mt-3">
             <div class="wr-section-title mb-2">
-                <i class="ti ti-flag me-1"></i>
+                <i class="fas fa-flag me-1"></i>
                 Tickets por prioridad
             </div>
             <template v-if="loading">

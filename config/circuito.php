@@ -24,6 +24,10 @@ $iaModelos = [
 
 return [
 
+    // #3511 — el scheduler lanza el drain de merges como proceso aparte (no dentro de scheduler.lock).
+    // false = drain síncrono anterior.
+    'drain_aparte' => env('CIRCUITO_DRAIN_APARTE', true),
+
     /*
     |--------------------------------------------------------------------------
     | IA del supervisor (#1076) — modelo por pieza
@@ -527,6 +531,9 @@ return [
         'enabled' => (bool) env('CIRCUITO_INTAKE_COMPLETITUD', true),
     ],
 
+    // #4270 — máx. segundos entre recompilaciones del 80 mientras el mezclador sigue drenando una fila larga.
+    'rebuild_max_espera_seg' => (int) env('CIRCUITO_REBUILD_MAX_ESPERA_SEG', 600),
+
     'autopilot' => [
         'enabled'             => (bool) env('CIRCUITO_AUTOPILOT', true),
 
@@ -805,6 +812,27 @@ return [
         | Ponerlo en false hace que Jarvis tome la primera opción sin más (más autonomía, más riesgo).
         */
         'exige_reversible_sin_recomendada' => (bool) env('CIRCUITO_JARVIS_EXIGE_REVERSIBLE', true),
+
+        /*
+        | RESPUESTA POR OMISIÓN (#3135) — ante una duda técnica la terminal toma el camino REVERSIBLE
+        | y recomendado, sigue, y queda una nota de decisión en el item para ratificarla después.
+        | En false, `circuito:consultar` vuelve a tomar la recomendada aunque no sea reversible y no
+        | aplica `consulta_excepciones`.
+        */
+        'respuesta_omision' => (bool) env('CIRCUITO_RESPUESTA_OMISION', true),
+
+        /*
+        | Excepciones que SÍ detienen una consulta, además de `escalamiento`. Lista APARTE a
+        | propósito: `escalamiento` también decide cómo nacen y se despachan los items, y ampliarla
+        | retendría trabajo que hoy corre. Se miran en la pregunta y las opciones, no en el título.
+        */
+        'consulta_excepciones' => [
+            'dinero'        => ['dinero', 'comisión', 'comision', 'saldo del cliente'],
+            'credenciales'  => ['llave de api', 'llaves de api', 'token de acceso'],
+            'seguridad'     => ['seguridad', 'autenticación', 'autenticacion', 'ownscopefilter'],
+            'datos_reales'  => ['datos de clientes', 'clientes reales', 'datos reales'],
+            'irreversible'  => ['irreversible', 'no se puede deshacer', 'no tiene reversa'],
+        ],
 
         /*
         | ESTIMACIÓN DE ESFUERZO — orientativa y NUNCA bloqueante (nada se rechaza por pasarse).
@@ -1973,6 +2001,21 @@ return [
     | de forma CONSECUTIVA, medido con el log del canal `circuito_despacho` (ver
     | SupervisorService::terminalesOciosasAhora()).
     */
+    /*
+    |--------------------------------------------------------------------------
+    | Pool continuo — tope de items por invocación de vuelta.sh (#3960)
+    |--------------------------------------------------------------------------
+    | Al llegar al tope el slot se suelta y se relanza AL INSTANTE (circuito:relanzar-slot, evento
+    | `slot_relanzado` en storage/logs/circuito-despacho-*.log). Subido de 20 a 40. Se cambia con
+    | CIRCUITO_MAXITER (el env de vuelta.sh tiene prioridad) o CIRCUITO_POOL_MAX_ITERACIONES.
+    */
+    'pool' => [
+        'max_iteraciones' => (int) env('CIRCUITO_POOL_MAX_ITERACIONES', 40),
+        // #4056 — ruta del log de despacho; null = storage/logs/circuito-despacho-<hoy>.log.
+        // Las pruebas la apuntan a un archivo temporal para no ensuciar el log real.
+        'log_despacho' => null,
+    ],
+
     'torre' => [
         'ociosa_umbral_min' => (int) env('CIRCUITO_TORRE_OCIOSA_UMBRAL_MIN', 3),
     ],

@@ -8,7 +8,6 @@ use App\Http\Repository\ClientInternetServiceRepository;
 use App\Models\ColumnDatatableModule;
 use App\Models\Internet;
 use App\Models\Module;
-use Illuminate\Support\Facades\DB;
 
 class InternetDatatableHelper extends HelperDatatable
 {
@@ -80,6 +79,7 @@ class InternetDatatableHelper extends HelperDatatable
                     'id' => $id,
                     'module' => 'internet',
                     'group' => 'plan',
+                    'duplicar' => true,
                     'submodule' => 'internet'
                 ])->toHtml();
                 $data[] = $nestedData;
@@ -106,16 +106,8 @@ class InternetDatatableHelper extends HelperDatatable
     private function batchClientCounts($plans): \Illuminate\Support\Collection
     {
         if ($plans->isEmpty()) return collect();
-        $ids = $plans->pluck('id')->unique()->values()->toArray();
-        $ph = implode(',', array_fill(0, count($ids), '?'));
-        $rows = DB::select("
-            SELECT cis.internet_id AS plan_id, COUNT(DISTINCT cis.client_id) AS client_count
-            FROM client_internet_services cis
-            JOIN clients c ON c.id = cis.client_id AND c.deleted_at IS NULL
-            WHERE cis.client_bundle_service_id IS NULL
-              AND cis.internet_id IN ($ph)
-            GROUP BY cis.internet_id
-        ", $ids);
-        return collect($rows)->pluck('client_count', 'plan_id');
+        // Misma cuenta que el catálogo de JARVIS: un solo lugar (#4053).
+        return collect(app(\App\Modules\Addons\Planes\Services\CatalogoPlanesInternet::class)
+            ->clientesPorPlan($plans->pluck('id')->unique()->values()->all()));
     }
 }

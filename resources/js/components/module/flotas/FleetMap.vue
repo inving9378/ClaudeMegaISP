@@ -56,14 +56,14 @@
 </template>
 
 <script>
+import './flotas-oscuro.css';
 import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick } from 'vue';
 import axios from 'axios';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { initBaseLeafletMap } from '../maps/helper/sharedMapInit';
 
-const COLORS = { moving: '#22c55e', stopped: '#f59e0b', idle: '#9ca3af', offline: '#ef4444' };
-const LABELS = { moving: 'En movimiento', stopped: 'Detenido', idle: 'Inactivo', offline: 'Sin señal' };
+import { GPS_COLORES as COLORS, GPS_ETIQUETAS as LABELS } from './gpsEstado';
 
 export default {
     name: 'FleetMap',

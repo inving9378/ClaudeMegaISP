@@ -49,6 +49,15 @@ class ProcessMetaLeadJob implements ShouldQueue
             return;
         }
 
+        // Meta reintenta entregas: el mismo leadgen_id no debe crear un segundo lead.
+        if (!empty($data['id']) && Lead::withTrashed()
+            ->where('company_id', $this->companyId)
+            ->where('raw_payload->id', $data['id'])
+            ->exists()) {
+            Log::info('[Meta] Lead duplicado ignorado', ['leadgen_id' => $this->leadgenId]);
+            return;
+        }
+
         $fields = collect($data['field_data'] ?? []);
         $mapped = $this->mapFields($fields);
 

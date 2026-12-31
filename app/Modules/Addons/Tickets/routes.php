@@ -22,6 +22,7 @@ Route::middleware(['web', 'auth', 'check_route_permission'])->prefix('tickets')-
     Route::get('/cerrados', [TicketController::class, 'closed']);
     Route::get('/cerrados/{client_id}', [TicketController::class, 'closed']);
     Route::get('/reciclados', [TicketController::class, 'trash']);
+    Route::get('/exportar/{bandeja}', [TicketController::class, 'exportar']);
     Route::get('/crear', [TicketController::class, 'create']);
     Route::get('/crear/{clientId}', [TicketController::class, 'create']);
     Route::post('/add', [TicketController::class, 'store']);

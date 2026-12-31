@@ -241,7 +241,7 @@ class RitmoCircuitoService
                 'title'       => self::AVISO_TITULO . " al {$l['semana']} %: tomas nuevas en pausa",
                 'description' => $l['texto'] . ' El circuito retoma solo cuando la cuota baje del '
                     . $this->umbralSemana() . ' % (o al reiniciarse la semana). Si quieres que siga de todos modos, '
-                    . 'sube CIRCUITO_RITMO_UMBRAL_SEMANA en el .env (config circuito.ritmo.umbral_semana).',
+                    . 'corre `php artisan circuito:tope-cuota <porcentaje> --motivo="…"` (de 81 a 88; temporal hasta el reinicio de la semana).',
                 'status'            => 'pending',
                 'estado_aprobacion' => 'requiere_irving',
                 'motivo_espera'     => 'decision',

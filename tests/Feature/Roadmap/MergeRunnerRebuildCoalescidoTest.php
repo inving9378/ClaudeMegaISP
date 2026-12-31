@@ -85,6 +85,29 @@ class MergeRunnerRebuildCoalescidoTest extends TestCase
         );
     }
 
+    public function test_con_espera_maxima_cero_dispara_un_rebuild_por_merge_dentro_del_bucle(): void
+    {
+        config(['circuito.rebuild_max_espera_seg' => 0]);
+        $dir = $this->crearRepoConTresRamasFrontend();
+        $svc = new RoadmapCircuitoService();
+
+        foreach (['rama-a', 'rama-b', 'rama-c'] as $branch) {
+            $item = RoadmapItem::create([
+                'title' => "Item de prueba #4270 {$branch} ".uniqid(),
+                'status' => 'pending',
+                'estado_aprobacion' => 'en_progreso',
+                'branch' => $branch,
+            ]);
+            $svc->enqueueMerge($item->id, 'irving:prueba', 'boton');
+        }
+
+        $runner = $this->runner($dir, $svc);
+        $res = $runner->drain();
+
+        $this->assertCount(3, $res);
+        $this->assertSame(3, $runner->rebuildLlamado, 'Un disparo por merge dentro del bucle y ninguno extra al final.');
+    }
+
     /** Repo temporal: main + 3 ramas, cada una agrega su propio .vue (sin choque entre sí). */
     private function crearRepoConTresRamasFrontend(): string
     {

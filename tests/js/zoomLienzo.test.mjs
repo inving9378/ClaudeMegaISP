@@ -88,7 +88,7 @@ test("las cajas lo usan detrás de la clave y miden en px del lienzo", () => {
     assert.match(charola, /zoomActivo \? zl\.estilo\.value : null/);
     const lineas = leer(`${base}components/configuration/LineasBanderas.vue`);
     assert.match(lineas, /const k = raiz\.offsetWidth \? base\.width \/ raiz\.offsetWidth/);
-    assert.equal((lineas.match(/- base\.(left|top)\) \/ k/g) ?? []).length, 7, "toda medida de pantalla se divide entre el zoom");
+    assert.equal((lineas.match(/- base\.(left|top)\) \/ k/g) ?? []).length, 11, "toda medida de pantalla se divide entre el zoom (incluye las banderas abiertas de #4267)");
     assert.match(leer(`${base}components/configuration/SplitterBandera.vue`), /const k = escalaDe\(tarjeta\.offsetParent\)/);
     assert.match(leer(`${base}helper/useZoomLienzo.js`), /from "\.\/panLienzo\.js"/, "misma matemática que el site");
 });

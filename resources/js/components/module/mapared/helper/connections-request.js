@@ -45,6 +45,23 @@ export const saveConnectionDual = async (params, alFallar = null) => {
     return data;
 };
 
+/** #3060 — un solo lado (A o B) de un puerto dual a un puerto libre del ODF (endpoint de #3057). */
+export const saveConnectionLadoDual = async (params, alFallar = null) => {
+    let data = null;
+    await axios
+        .post("/mapa-red/api/connections/dual/lado", params)
+        .then((response) => {
+            data = response.data;
+        })
+        .catch((e) => {
+            data = null;
+            const msg422 = e?.response?.status === 422 ? Object.values(e.response.data?.errors ?? {}).flat()[0] : null;
+            if (msg422) alFallar?.(msg422, null);
+            else avisarFallo(e, alFallar);
+        });
+    return data;
+};
+
 export const saveConnectionMultiple = async (id, connections, alFallar = null, bitacora = null) => {
     let data = null;
     await axios
@@ -89,10 +106,10 @@ export const cutConnections = async (layer_id, cuts, removed, updated) => {
     return data;
 };
 
-export const removeClientFromDrop = async (id) => {
+export const removeClientFromDrop = async (id, cableRetirado = null) => {
     let data = null;
     await axios
-        .post(`/mapa-red/api/service-box/remove-client-from-drop/${id}`)
+        .post(`/mapa-red/api/service-box/remove-client-from-drop/${id}`, cableRetirado === null ? {} : { cable_retirado: cableRetirado })
         .then((response) => {
             data = response.data;
         })
@@ -132,3 +149,18 @@ const postVarias = async (siteId, accion, ids, alFallar = null) => {
 };
 export const quitarConexiones = (siteId, ids, alFallar) => postVarias(siteId, "quitar-varias", ids, alFallar);
 export const restaurarConexiones = (siteId, ids, alFallar) => postVarias(siteId, "restaurar-varias", ids, alFallar);
+
+// #3522 — capturas del retiro: mismas evidencias de la caja (disco privado, mismo permiso).
+export const subirCapturasRetiro = async (layerId, archivos) => {
+    if (!layerId || !archivos.length) return true;
+    const form = new FormData();
+    archivos.forEach((a) => form.append("fotos[]", a));
+    form.append("tipo_evidencia", "despues");
+    form.append("nota", "Retiro de drop");
+    try {
+        await axios.post(`/mapa-red/api/evidencias/caja_servicio/${layerId}`, form);
+        return true;
+    } catch (e) {
+        return false;
+    }
+};

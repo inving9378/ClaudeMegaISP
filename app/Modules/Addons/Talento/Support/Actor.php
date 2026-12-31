@@ -6,6 +6,7 @@ use App\Models\Seller;
 use App\Models\User;
 use App\Modules\Addons\Talento\Models\TalentoColaborador;
 use App\Modules\Core\Clientes\Models\Client;
+use App\Modules\Core\ModuleManager\Services\ModuleManagerService;
 
 /**
  * Actor — punto único de verdad de "¿quién es este colaborador?" para el Portal de Colaborador.
@@ -247,6 +248,16 @@ final class Actor
     }
 
     /**
+     * «Mis tickets» según docs/unificacion/12 §3: dirección, supervisión y mostrador (la unión de sus
+     * puestos), y solo con el módulo de Tickets activo (sin él el endpoint responde 404).
+     */
+    private function veMisTickets(): bool
+    {
+        return ($this->esSuperAdminTalento() || $this->tieneEquipo() || $this->user->hasAnyRole(self::ROLES_MOSTRADOR))
+            && app(ModuleManagerService::class)->isActive('addon-tickets');
+    }
+
+    /**
      * Secciones del sidebar del portal para ESTE colaborador. Cada entrada se incluye solo si
      * (a) está CONSTRUIDA (flag 'built') y (b) APLICA según la faceta. Faceta null → oculta.
      * Crece por fase: al construir una sección se pone built=true y se cablea su tab en app.js.
@@ -255,6 +266,9 @@ final class Actor
     public function sections(): array
     {
         $esColaborador = fn (): bool => (bool) $this->talento();
+
+        // UNI-T N3 (#2192): listas propias, detrás del interruptor (apagado, no salen).
+        $listas = fn (): bool => config('unificacion.interruptores.mi_espacio_listas_n3') && $this->talento();
 
         // key           grupo          label             icono           tab            aplica                                                built (fase)
         $catalog = [
@@ -265,10 +279,13 @@ final class Actor
             ['calidad',    'Mi trabajo',  'Mi progreso',    'verified',     'calidad',     fn () => $this->esTecnico(),                           true],   // Fase 1 del dashboard por rol (2026-10-08) — label "Mi progreso" a pedido de Irving (se descartó "Mi trabajo": duplicaría el grupo que ya se llama así)
             ['ventas',     'Mi trabajo',  'Mi progreso',    'trending_up',  'mis_ventas',  fn () => $this->esVendedorTrack(),                     true],   // Fase 2 del dashboard por rol (2026-10-08) — mismo label que 'calidad', mutuamente excluyentes por track
             ['mostrador',  'Mi trabajo',  'Mi progreso',    'support_agent','mi_mostrador', fn () => $this->esMostradorTrack(),                   true],   // Fase 3 del dashboard por rol (2026-10-08) — mismo label, mutuamente excluyente con calidad/ventas por track
+            ['mis_tareas', 'Mi trabajo',  'Mis tareas',     'task_alt',     'mis_tareas',  $listas,                                              true],
+            ['mis_tickets', 'Mi trabajo', 'Mis tickets',    'confirmation_number', 'mis_tickets', fn () => $listas() && $this->veMisTickets(),   true],
             ['prospectos', 'Mi trabajo',  'Mis prospectos', 'groups',       'prospectos',  fn () => (bool) $this->seller(),                       true],   // Fase C
             ['panel',      'Mi trabajo',  'Mi panel',       'insights',     'panel',       fn () => (bool) ($this->seller() || $this->embajador()), false], // Fases D/E
             ['equipo',     'Supervisión', 'Mi equipo',      'groups',       'mi_equipo',   fn () => $this->esSuperAdminTalento() || $this->tieneEquipo(), true], // Fase 5 del dashboard por rol (2026-10-08) — pedido directo de Irving: admin ve a su equipo, super admin ve todo
-            ['penalizaciones', 'Supervisión', 'Penalizaciones', 'gavel',  'penalizaciones_equipo', fn () => $this->esSuperAdminTalento() || $this->tieneEquipo(), true], // 2026-10-20: confirmar las penalizaciones del equipo
+            ['penalizaciones', 'Supervisión', 'Penalizaciones', 'gavel',  'penalizaciones_equipo', fn () => ($this->esSuperAdminTalento() || $this->tieneEquipo())
+                && (! config('unificacion.interruptores.acciones_sin_permiso_n23', false) || $this->tieneEquipo() || $this->user->can('talento.penalties.manage')), true], // 2026-10-20: confirmar las penalizaciones del equipo
             ['documentos', 'Cuenta',      'Mis documentos', 'description',  'documentos',  fn () => $this->user->can('talento.documentos.ver-propios'), true], // Item #9990814
             ['perfil',     'Cuenta',      'Perfil',         'person',       'perfil',      fn (): bool => true,                                  true],
         ];

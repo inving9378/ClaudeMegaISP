@@ -27,8 +27,8 @@ class PagosController extends Controller
             ])
             ->whereNull('deleted_at')
             ->orderByRaw("COALESCE(STR_TO_DATE(date, '%d/%m/%Y'), date) DESC")
-            ->limit(50)
-            ->get(['id', 'date', 'amount', 'comment', 'receipt']);
+            ->orderByDesc('id')
+            ->simplePaginate(25, ['id', 'date', 'amount', 'comment', 'receipt']);
 
         // CLABE asignada al cliente
         $clabes = DB::table('payment_clabes')

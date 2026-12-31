@@ -51,13 +51,13 @@ class ProyectosARedService
             if (($n = self::nombre($c)) !== '') {
                 $firmasRed[self::firma($c->project_id, $c->dialog, $n)] = true;
             }
-            if ($c->dialog === 'service_box' && ($k = ReclasificarProyectosARedService::clave($c->nombre_gen))) {
+            if ($c->dialog === 'service_box' && ($k = ReclasificarProyectosARedService::claveIdentidad($c->nombre_gen))) {
                 $clavesRed[$k] = true;
             }
         }
         $clavesProyecto = [];
         foreach ($proyecto as $c) {
-            if ($c->dialog === 'service_box' && ($k = ReclasificarProyectosARedService::clave($c->nombre_gen))) {
+            if ($c->dialog === 'service_box' && ($k = ReclasificarProyectosARedService::claveIdentidad($c->nombre_gen))) {
                 $clavesProyecto[$k] = ($clavesProyecto[$k] ?? 0) + 1;
             }
         }
@@ -218,7 +218,7 @@ class ProyectosARedService
         if ($c->dialog === 'kmz') {
             $g[] = 'kmz';
         }
-        $clave = $c->dialog === 'service_box' ? ReclasificarProyectosARedService::clave($c->nombre_gen) : null;
+        $clave = $c->dialog === 'service_box' ? ReclasificarProyectosARedService::claveIdentidad($c->nombre_gen) : null;
         if (($nombre !== '' && isset($firmasRed[self::firma($c->project_id, $c->dialog, $nombre)])) || ($clave && isset($clavesRed[$clave]))) {
             $g[] = 'iguales';
         }

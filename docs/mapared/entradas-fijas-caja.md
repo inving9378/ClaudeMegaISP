@@ -56,7 +56,10 @@ servicio o de empalme. No hay índice único en la base: quedan pares repetidos 
 
 ## Qué se ve en la charola (#3277)
 
-- Todas las charolas muestran las entradas 1..N: las libres caen en nones a la izquierda y pares a la derecha; las
+- **Solo las charolas nuevas (#3311, decisión de Irving).** Las que existían al migrar llevan
+  `mapared_devices.sin_entradas_fijas = 1` y se ven como antes de #3277 (sin tarjetas libres, sin estados de color o
+  gris, con todas las fusiones de la caja y sin «Agregar entrada» en el «+»). Las que se crean después valen 0.
+- Las charolas nuevas muestran las entradas 1..N: las libres caen en nones a la izquierda y pares a la derecha; las
   que tienen cable respetan el lado y el orden guardados (#2177).
 - En color: tiene fusiones o hilos a equipo en la charola abierta (o ninguna fusión todavía). En gris: todo su uso
   está en otra charola («hilos en charola N»). Libre: borde azul punteado, se puede conectar un cable.

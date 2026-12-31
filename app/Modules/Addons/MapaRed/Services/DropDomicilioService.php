@@ -92,6 +92,21 @@ class DropDomicilioService
     }
 
     /**
+     * Zona y código de una caja sin texto libre: el nombre solo sale si sigue la nomenclatura.
+     *
+     * @return array{zona:string,caja:string}
+     */
+    public function codigoCaja(?int $cajaId, ?string $nombre): array
+    {
+        $p = (new NumeroCaja())->reconocer($nombre);
+
+        return [
+            'zona' => $p ? $p['distrito'].'Z'.$p['zona'] : 'sin zona',
+            'caja' => $p ? mb_strtoupper(trim($nombre)) : ($cajaId ? "CAJA-{$cajaId}" : 'sin caja'),
+        ];
+    }
+
+    /**
      * SOLO LECTURA: drops «dejado» (instalados sin cliente) por caja. Solo códigos, conteos y metros: el nombre de
      * la caja sale únicamente si sigue la nomenclatura (puede traer texto libre con nombres); si no, «CAJA-{id}».
      * Los metros suman la longitud registrada; los que no la tienen se cuentan aparte.
@@ -100,7 +115,6 @@ class DropDomicilioService
      */
     public function reporteDejados(): array
     {
-        $numero = new NumeroCaja();
         $filas = [];
         $q = DB::table('mapared_drops as d')->leftJoin('mapared_layers as l', 'l.id', '=', 'd.caja_layer_id')
             ->where('d.estado', MapaRedDrop::DEJADO)->orderBy('d.id')
@@ -108,11 +122,11 @@ class DropDomicilioService
         foreach ($q as $d) {
             $id = $d->caja_layer_id === null ? null : (int) $d->caja_layer_id;
             if (! isset($filas[$id ?? 0])) {
-                $p = $numero->reconocer($d->nombre_gen);
+                $c = $this->codigoCaja($id, $d->nombre_gen);
                 $filas[$id ?? 0] = [
-                    'zona' => $p ? $p['distrito'].'Z'.$p['zona'] : 'sin zona',
+                    'zona' => $c['zona'],
                     'caja_id' => $id,
-                    'caja' => $p ? mb_strtoupper(trim($d->nombre_gen)) : ($id ? "CAJA-{$id}" : 'sin caja'),
+                    'caja' => $c['caja'],
                     'drops' => 0, 'metros' => 0.0, 'sin_medida' => 0, 'folios' => [],
                 ];
             }

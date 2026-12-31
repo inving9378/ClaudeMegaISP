@@ -5,6 +5,7 @@ namespace App\Modules\Addons\WhatsAppAgent\Listeners;
 use App\Modules\Addons\Hub\Services\Servicios;
 use App\Modules\Addons\Embajadores\Events\ReferralShareRequested;
 use App\Modules\Addons\WhatsAppAgent\Services\WhatsAppGateway;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -23,15 +24,24 @@ class SendReferralShareListener
     {
     }
 
-    /** @return array{sent:int, failed:int, total:int} */
+    /** Ventana (min) en que el mismo número + mismo embajador cuenta como «el mismo referido» (#4275). */
+    private const VENTANA_DEDUPE_MIN = 10;
+
+    /** @return array{sent:int, failed:int, total:int, duplicated:int} */
     public function handle(ReferralShareRequested $event): array
     {
         $sent   = 0;
         $failed = 0;
+        $duplicated = 0;
 
         foreach ($event->contacts as $contact) {
             try {
                 $numero = $this->normalizeNumber((string) $contact['phone']);
+                // Dedupe (#4275): mismo teléfono normalizado + mismo embajador dentro de la ventana.
+                if (! Cache::add("wa_referido:{$event->embajadorId}:{$numero}", 1, now()->addMinutes(self::VENTANA_DEDUPE_MIN))) {
+                    $duplicated++;
+                    continue;
+                }
                 $this->gateway->sendText(Servicios::slugWhatsApp('embajadores.compartir'), $numero, (string) $contact['body'], [
                     'source'        => 'embajadores.share_masivo',
                     'embajador_id'  => $event->embajadorId,
@@ -47,7 +57,7 @@ class SendReferralShareListener
             }
         }
 
-        return ['sent' => $sent, 'failed' => $failed, 'total' => count($event->contacts)];
+        return ['sent' => $sent, 'failed' => $failed, 'total' => count($event->contacts), 'duplicated' => $duplicated];
     }
 
     /** Mismo formato que espera whatsapp_conversations.contact_number (MX 10 dígitos → prefijo 521). */

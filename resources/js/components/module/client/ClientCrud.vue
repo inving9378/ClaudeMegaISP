@@ -259,7 +259,6 @@ const setInitialTab = async () => {
             ? availableTabs.value[0].name
             : null;
 
-        console.log("Current tab initialized:", currentTab.value);
     } catch (error) {
         console.error("Error initializing tab:", error);
         currentTab.value =

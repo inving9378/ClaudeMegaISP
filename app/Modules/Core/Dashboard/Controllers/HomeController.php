@@ -114,6 +114,12 @@ class HomeController extends Controller
             $array['TicketsOpen']['porcent'] = $ticket_info[0]['total'] * 100 / $ticketCount;
         };
 
+        // Dispositivos sin respuesta: último estado guardado en BD (sin llamar a MikroTik).
+        $routersTotal = max(1, DB::table('routers')->count());
+        $routersDown = DB::table('routers')->where('mikrotik_last_status', 'down')->count();
+        $array['Devices']['total'] = $routersDown;
+        $array['Devices']['porcent'] = $routersDown * 100 / $routersTotal;
+
         return $array;
     }
 
@@ -330,7 +336,7 @@ class HomeController extends Controller
 
     public function getStatsCardServerInDashBoard()
     {
-        $serverInfoService = new ServerInfoService();
+        $serverInfoService = app(ServerInfoService::class);
         $info = $serverInfoService->serverInform();
         if (!empty($info)) {
             $array = [
@@ -436,7 +442,7 @@ class HomeController extends Controller
                 ],
                 "Fecha de Ultima Salva de la Base de Datos" => [
                     "estado" => "Fecha de Ultima Salva de la Base de Datos",
-                    "total" => $info['lastBackupDb'] . "%",
+                    "total" => $info['lastBackupDb'],
                 ],
                 // Puedes añadir las secciones para /tmp, /var y /app de forma similar si necesitas cubrir todas las rutas.
             ];

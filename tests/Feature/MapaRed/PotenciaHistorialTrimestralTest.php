@@ -6,6 +6,7 @@ use App\Modules\Addons\MapaRed\Services\PotenciaCajaCalculoService;
 use App\Modules\Addons\MapaRed\Services\PotenciaHistorialTrimestralService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
@@ -55,6 +56,36 @@ class PotenciaHistorialTrimestralTest extends TestCase
         $s = $this->servicio(null);
         $this->assertSame([], $s->pendientes(Carbon::parse('2027-01-02'), [self::CAJA]));
         $this->assertSame(0, DB::table(PotenciaHistorialTrimestralService::TABLA)->where('layer_id', self::CAJA)->count());
+    }
+
+    /** #3336 (decisión de #3307): en entorno protegido la programada escribe sin candado; la manual sigue negada. */
+    public function test_en_entorno_protegido_la_programada_escribe_y_la_manual_se_niega(): void
+    {
+        $this->servicio();
+        $this->partialMock(PotenciaHistorialTrimestralService::class, function ($m) {
+            $m->shouldReceive('pendientes')->andReturn([[
+                'layer_id' => self::CAJA, 'fecha' => '2027-01-01', 'tipo' => 'primera', 'periodo' => '2027-1',
+                'rx_mejor_dbm' => -18.5, 'esperada_dbm' => -19.9, 'real_salida_dbm' => -19.0, 'rx_peor_dbm' => -22.1,
+                'clientes_con_lectura' => 2, 'origen' => 'comando',
+            ]]);
+        });
+        $bitacora = tempnam(sys_get_temp_dir(), 'candado3336-');
+        config(['mapared.aplicar_produccion.permitir' => false, 'mapared.aplicar_produccion.bitacora' => $bitacora]);
+        Artisan::call('list'); // la primera llamada arranca el kernel de consola y no devuelve salida
+        $this->app['env'] = 'production';
+        $filas = fn () => DB::table(PotenciaHistorialTrimestralService::TABLA)->where('layer_id', self::CAJA)->count();
+
+        try {
+            $this->assertSame(1, Artisan::call('mapared:potencia-historial-capturar', ['--aplicar' => true]));
+            $this->assertSame(0, $filas());
+
+            $this->assertSame(0, Artisan::call('mapared:potencia-historial-capturar', ['--aplicar' => true, '--programada' => true]));
+            $this->assertSame(1, $filas());
+            $this->assertStringContainsString('"programada":true', (string) file_get_contents($bitacora));
+        } finally {
+            $this->app['env'] = 'testing';
+            @unlink($bitacora);
+        }
     }
 
     public function test_unico_por_caja_y_periodo(): void

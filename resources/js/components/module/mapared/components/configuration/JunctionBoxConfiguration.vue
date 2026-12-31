@@ -136,7 +136,7 @@
                             <q-tooltip>Agregar entrada o charola</q-tooltip>
                             <q-menu>
                                 <q-list dense style="min-width: 180px">
-                                    <q-item v-close-popup clickable @click="agregarEntrada">
+                                    <q-item v-if="!currentCharole?.sin_entradas_fijas" v-close-popup clickable @click="agregarEntrada">
                                         <q-item-section>Agregar entrada</q-item-section>
                                     </q-item>
                                     <q-item v-close-popup clickable @click="createCharole">

@@ -40,6 +40,7 @@ class InventoryItemController extends CrudModalController
 
     public function store(Request $request)
     {
+        \App\Models\InventoryStore::exigirAltaArticulos(auth()->user()); // #3372
         $this->validate($request, $this->crudValidationRequest->storeRules(), $this->crudValidationRequest->storeMessageRules());
         try {
             $this->validateFieldByRulesInTableFiledModules($this->data['module'], $request);
@@ -82,6 +83,10 @@ class InventoryItemController extends CrudModalController
 
     public function storeCustom(Request $request)
     {
+        \App\Models\InventoryStore::exigirAltaArticulos(auth()->user()); // #3372
+        $tipoDelModelo = InventoryItemCustomModel::find($request->inventory_item_custom_model_id)?->inventory_item_type?->id; // #4241
+        $this->validate($request, ['serial_number' => ['required', InventoryItemCreateRequest::reglaSeries(fn () => $tipoDelModelo)]],
+            ['serial_number.required' => 'El campo Numero de Serie es obligatorio.']);
         try {
             $input = defined($this->data['model'] . '::MULTIPLE_RELATIONS') ?
                 $request->except(collect($this->data['model']::MULTIPLE_RELATIONS)->keys()->toArray()) :
@@ -91,7 +96,7 @@ class InventoryItemController extends CrudModalController
             unset($input['store_zone_id']);
 
             $serialsNumber = $request->serial_number;
-            $serialsNumber = explode(',', $serialsNumber);
+            $serialsNumber = array_map('trim', explode(',', $serialsNumber));
             $input['serial_number_enable'] = true;
             $input['status_item_enable'] = true;
             $inventoryItemCustomModel = InventoryItemCustomModel::find($request->inventory_item_custom_model_id);

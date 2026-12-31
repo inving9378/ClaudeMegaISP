@@ -99,7 +99,7 @@ import DatatableHelper from "../../../../helpers/datatableHelper";
 import SelectComponentWithCheckbox from "../../../../shared/SelectComponentWithCheckbox.vue";
 import { filters } from "../../../../helpers/filters";
 import Form from "../../../../helpers/Form";
-import InputVuePickerMultiple from "../../../../shared/InputVuePickerMultiple.vue";
+import { InputVuePickerMultiple } from "../../../../shared/camposDiferidos";
 
 export default {
     name: "InventoryMovementListar",

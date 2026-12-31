@@ -405,6 +405,7 @@ import {
     saveConnection,
     saveConnectionMultiple,
     saveConnectionDual,
+    saveConnectionLadoDual,
 } from "../../helper/connections-request";
 import { pasoDualSite } from "../../helper/conexionDual";
 import {
@@ -582,6 +583,9 @@ const fusionAll = async (fiber) => {
 
 // #2852 — SFP dual → puertos A y B del mismo ODF. La regla (#3181, la misma del site): pasoDualSite.
 const dualOdfA = ref(null);
+// #3060 — para el flujo de un solo lado (cuadrito A o B).
+const esSfpDual = (p) => isDevicePort(p) && p.device_type !== "organizer" && p.transceiver_modo === "dual";
+const esPuertoOdf = (p) => isDevicePort(p) && p.device_type === "organizer";
 
 const limpiarDual = () => {
     if (dualOdfA.value) dualOdfA.value.selected = false;
@@ -610,9 +614,62 @@ const conectarDual = async (odfB) => {
     }
 };
 
-const togglePort = async (port) => {
+// #3060 — un lado (A o B) del puerto dual: se elige el cuadrito y luego UN puerto libre del ODF.
+const ladoDual = ref(null);
+const conectarLado = async (sfp, lado, odf) => {
+    showLoading();
+    let aviso = null;
+    const result = await saveConnectionLadoDual({ layer_id: props.object.id, puerto_id: sfp.id, odf_id: odf.id, lado }, (m) => (aviso = m));
+    hideLoading();
+    ladoDual.value = null;
+    sfp.ladoSel = null;
+    if (result) {
+        update(result);
+        message(`Lado ${lado} conectado al ODF`);
+        (result.avisos ?? []).forEach((a) => message(a, "warning"));
+        unselectAllPort();
+    } else {
+        message(aviso ?? "Error al tratar de conectar el lado", "error");
+        odf.selected = false;
+    }
+};
+
+const togglePort = async (port, lado = null) => {
     if (!props.hasEdit) {
         return;
+    }
+    // #3060 — un lado (A o B) del SFP dual: cuadrito elegido y luego UN puerto libre del ODF (endpoint de #3057).
+    if (lado && esSfpDual(port)) {
+        if (fromSelected.value && fromSelected.value !== port) fromSelected.value.selected = false;
+        if (ladoDual.value?.puerto === port && ladoDual.value.lado === lado) {
+            port.selected = false;
+            port.ladoSel = null;
+            ladoDual.value = null;
+            fromSelected.value = null;
+            return;
+        }
+        limpiarDual();
+        port.selected = true;
+        port.ladoSel = lado;
+        fromSelected.value = port;
+        ladoDual.value = { puerto: port, lado };
+        message(`Lado ${lado} elegido; elige ahora un puerto libre del ODF`);
+        return;
+    }
+    if (ladoDual.value && esPuertoOdf(port)) {
+        // #3181: un puerto del ODF ocupado no se deja elegir.
+        if (!isAvaiableConnection(port)) {
+            message("Ese puerto del ODF ya está ocupado", "error");
+            return;
+        }
+        port.selected = true;
+        await conectarLado(ladoDual.value.puerto, ladoDual.value.lado, port);
+        return;
+    }
+    if (ladoDual.value) {
+        ladoDual.value.puerto.selected = false;
+        ladoDual.value.puerto.ladoSel = null;
+        ladoDual.value = null;
     }
     const origen = fromSelected.value;
     if (origen?.selected && !isLayerModel(origen) && isDevicePort(origen)) {

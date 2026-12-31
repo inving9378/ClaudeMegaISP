@@ -37,6 +37,6 @@ test("bandas respetan los umbrales recibidos", () => {
 
 test("el texto de ayuda coincide con la programación real de la captura", () => {
     const kernel = fs.readFileSync(new URL("../../../../../../app/Console/Kernel.php", import.meta.url), "utf8");
-    assert.match(kernel, /mapared:potencia-historial-capturar --aplicar'\)->cron\('30 5 1 1,4,7,10 \*'\)/);
+    assert.match(kernel, /mapared:potencia-historial-capturar --aplicar --programada'\)->cron\('30 5 1 1,4,7,10 \*'\)/);
     assert.match(AYUDA_MEDICIONES, /1 de enero, abril, julio y octubre/);
 });

@@ -15,7 +15,7 @@
         <!-- ── Leads captados semanales ──────────────────────────────────────── -->
         <div class="wr-panel mt-3">
             <div class="wr-section-title mb-2">
-                <i class="ti ti-chart-line me-1"></i>
+                <i class="fas fa-chart-line me-1"></i>
                 Leads captados por semana — comparativo 3 meses
             </div>
             <warroom-line-series
@@ -36,7 +36,7 @@
                 :delta="deltaStr(kpis?.mensajes_enviados?.current, kpis?.mensajes_enviados?.previous)"
                 :deltaDirection="deltaDir(kpis?.mensajes_enviados?.current, kpis?.mensajes_enviados?.previous)"
                 accent="pink"
-                icon="ti-brand-whatsapp"
+                icon="fa-whatsapp"
                 size="hero"
                 :loading="loading"
             />
@@ -44,7 +44,7 @@
                 label="Campañas activas"
                 :value="kpis?.campanias_activas"
                 accent="pink"
-                icon="ti-speakerphone"
+                icon="fa-bullhorn"
                 size="hero"
                 :loading="loading"
             />
@@ -52,7 +52,7 @@
                 label="Leads captados"
                 :value="kpis?.leads_captados"
                 accent="pink"
-                icon="ti-user-plus"
+                icon="fa-user-plus"
                 :loading="loading"
             />
             <KpiCard
@@ -61,7 +61,7 @@
                 :delta="conversionLabel"
                 delta-direction="neutral"
                 accent="green"
-                icon="ti-trophy"
+                icon="fa-trophy"
                 :loading="loading"
             />
         </div>
@@ -69,19 +69,19 @@
         <!-- ── Canal de mensajes ─────────────────────────────────────────────── -->
         <div class="wr-panel mt-3">
             <div class="wr-section-title mb-2">
-                <i class="ti ti-chart-bubble me-1"></i>
+                <i class="fas fa-chart-pie me-1"></i>
                 Canal de mensajes — publicaciones este mes
             </div>
             <template v-if="loading">
                 <q-skeleton v-for="i in 4" :key="i" type="text" class="mb-2" :width="`${75 - i * 8}%`" />
             </template>
             <div v-else-if="!kpis?.canal_desglose?.length" class="wr-empty-muted mt-2">
-                <i class="ti ti-plug-connected me-1"></i>
+                <i class="fas fa-plug me-1"></i>
                 Sin canales configurados.
             </div>
             <div v-else>
                 <div v-for="canal in kpis.canal_desglose" :key="canal.code" class="wr-canal-row">
-                    <i :class="`ti ${canalIcon(canal.code)} wr-canal-icon`"></i>
+                    <i :class="`fas ${canalIcon(canal.code)} wr-canal-icon`"></i>
                     <span class="wr-canal-name">{{ canal.name }}</span>
                     <div class="wr-status-bar-wrap">
                         <div class="wr-status-bar" :style="{ width: canalBarWidth(canal.publicaciones) + '%' }"></div>
@@ -89,7 +89,7 @@
                     <span class="wr-canal-count">{{ canal.publicaciones }}</span>
                 </div>
                 <div class="wr-empty-muted mt-2" style="font-size:11px;">
-                    <i class="ti ti-info-circle me-1"></i>
+                    <i class="fas fa-info-circle me-1"></i>
                     Métricas de apertura/entrega requieren integración Evolution API analytics (tarea separada).
                 </div>
             </div>
@@ -136,16 +136,16 @@ const conversionLabel = computed(() => {
 });
 
 const CANAL_ICONS = {
-    whatsapp:  'ti-brand-whatsapp',
-    facebook:  'ti-brand-facebook',
-    instagram: 'ti-brand-instagram',
-    email:     'ti-mail',
-    sms:       'ti-message',
-    voice:     'ti-phone',
+    whatsapp:  'fa-whatsapp',
+    facebook:  'fa-facebook',
+    instagram: 'fa-instagram',
+    email:     'fa-envelope',
+    sms:       'fa-comment',
+    voice:     'fa-phone',
 };
 
 function canalIcon(code) {
-    return CANAL_ICONS[code] ?? 'ti-speakerphone';
+    return CANAL_ICONS[code] ?? 'fa-bullhorn';
 }
 
 const maxCanalPubs = computed(() => {

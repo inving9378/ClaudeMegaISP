@@ -40,6 +40,7 @@ class FichaArticuloController extends Controller
     public function nuevo()
     {
         $this->permiso('inventory_item_add_inventory_item');
+        InventoryStore::exigirAltaArticulos(auth()->user()); // #3372
 
         return view('addon-inventario::ficha-articulo', ['articuloId' => 0]);
     }
@@ -58,7 +59,7 @@ class FichaArticuloController extends Controller
 
         return response()->json($this->svc->opciones() + [
             'puede_editar' => $this->puede('inventory_item_edit_inventory_item'),
-            'puede_crear' => $this->puede('inventory_item_add_inventory_item'),
+            'puede_crear' => $this->puede('inventory_item_add_inventory_item') && InventoryStore::puedeDarDeAltaArticulos(auth()->user()),
             // #2540: con la clave apagada la pestaña «Características» queda como en E3.
             'caracteristicas' => \App\Modules\Addons\Inventario\Services\CaracteristicasArticuloService::habilitada(),
         ]);
@@ -111,6 +112,7 @@ class FichaArticuloController extends Controller
     public function crear(Request $request)
     {
         $this->permiso('inventory_item_add_inventory_item');
+        InventoryStore::exigirAltaArticulos(auth()->user()); // #3372
         $item = $this->svc->crear($this->validar($request));
 
         return response()->json(['success' => true, 'message' => 'Artículo guardado.', 'id' => $item->id]);

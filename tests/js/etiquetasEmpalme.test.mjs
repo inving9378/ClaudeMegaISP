@@ -44,3 +44,17 @@ test("LineasBanderas usa la etiqueta única y ya no pinta «sin dato» suelto en
     assert.doesNotMatch(vue, /t\.y - 13/);
     assert.doesNotMatch(vue, /cabeTexto/);
 });
+
+test("#4267 una zona ocupada a la derecha manda la etiqueta a la izquierda; a ambos lados no se pinta", () => {
+    const derecha = { x0: 510, x1: 700, y0: 0, y1: 100 };
+    const izquierda = { x0: 300, x1: 490, y0: 0, y1: 100 };
+    assert.deepEqual(colocarEtiquetas([{ x: 500, y: 50, ancho: 40 }], [derecha], { hueco: 12 }), [-1]);
+    assert.deepEqual(colocarEtiquetas([{ x: 500, y: 50, ancho: 40 }], [derecha, izquierda], { hueco: 12 }), [null]);
+});
+
+test("#4267 LineasBanderas mide .mr-band y la pasa a colocarEtiquetas, no a `tarjetas`", () => {
+    const vue = leer("resources/js/components/module/mapared/components/configuration/LineasBanderas.vue");
+    assert.match(vue, /const banderasAbiertas = \[\.\.\.raiz\.querySelectorAll\("\.mr-band"\)\]/);
+    assert.match(vue, /\[\.\.\.tarjetas, \.\.\.banderasAbiertas, \.\.\.rombos\]/);
+    assert.doesNotMatch(vue, /const tarjetas = \[[^\n]*mr-band/);
+});

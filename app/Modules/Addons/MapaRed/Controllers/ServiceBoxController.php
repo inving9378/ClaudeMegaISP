@@ -7,6 +7,8 @@ use App\Models\ClientMainInformation;
 use App\Modules\Addons\MapaRed\Models\MapaRedDevice;
 use App\Modules\Addons\MapaRed\Models\MapaRedDevicePort;
 use App\Modules\Addons\MapaRed\Models\MapaRedDevicePortConnection;
+use App\Modules\Addons\MapaRed\Models\MapaRedDrop;
+use App\Modules\Addons\MapaRed\Models\MapaRedHistorial;
 use App\Modules\Addons\MapaRed\Support\LayerConfig;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -156,11 +158,14 @@ class ServiceBoxController extends Controller
         return response()->json(true);
     }
 
-    public function removeClientFromDrop($id)
+    public function removeClientFromDrop(Request $request, $id)
     {
         $drop = MapaRedDevicePort::find($id);
-        DB::transaction(function () use ($drop) {
+        // #3522 — «¿se retiró el cable?» (opcional): sí → drop 'retirado', no → 'dejado'. Sin respuesta no cambia nada.
+        $retiro = $request->has('cable_retirado') ? $request->boolean('cable_retirado') : null;
+        DB::transaction(function () use ($drop, $retiro) {
             if ($drop) {
+                $this->registrarRetiroCable($drop, $retiro);
                 $port = MapaRedDevicePort::where('client_id', $drop->client_id)->where('type', 'in')->first();
                 if ($port) {
                     $connection = MapaRedDevicePortConnection::where('from_id', $port->id)->where('from_type', MapaRedDevicePort::class)->orWhere(function ($query) use ($port) {
@@ -176,5 +181,22 @@ class ServiceBoxController extends Controller
             }
         });
         return $this->layerConfig($drop->device->layer);
+    }
+
+    /** #3522 — guarda la respuesta en el drop físico de la caja (mapared_drops.estado) y en el historial de la caja. */
+    private function registrarRetiroCable(MapaRedDevicePort $puerto, ?bool $retirado): void
+    {
+        $layerId = $puerto->device->layer_id ?? null;
+        if ($retirado === null || ! $layerId || ! $puerto->client_id) {
+            return;
+        }
+        $estado = $retirado ? MapaRedDrop::RETIRADO : MapaRedDrop::DEJADO;
+        // El puerto guarda client_main_information.id; el drop guarda clients.id.
+        $clientId = DB::table('client_main_information')->where('id', $puerto->client_id)->value('client_id');
+        if ($clientId) {
+            MapaRedDrop::where('caja_layer_id', $layerId)->where('client_id', $clientId)
+                ->where('estado', MapaRedDrop::ACTIVO)->update(['estado' => $estado]);
+        }
+        MapaRedHistorial::registrarEdicion('caja_servicio', (int) $layerId, 'drop_cable_retirado', null, $retirado ? 'si' : 'no');
     }
 }

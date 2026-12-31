@@ -120,7 +120,7 @@ class FleetVehicleController extends FleetBaseController
         $this->autorizar('fleet.manage');
 
         $vehicle = $this->vehicleForClient($id);
-        $vehicle->update($request->except(['client_id']));
+        $vehicle->update($request->validate(FleetVehicleRules::update()));
 
         return response()->json(['vehicle' => $vehicle->fresh()]);
     }

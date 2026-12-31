@@ -4,11 +4,11 @@
 
             <q-card-section class="wr-quick-header">
                 <div class="wr-quick-title">
-                    <i class="ti ti-checkbox me-2"></i>
+                    <i class="fas fa-check-square me-2"></i>
                     Nueva tarea
                     <span class="wr-quick-section-badge">{{ sectionLabel }}</span>
                 </div>
-                <q-btn flat dense icon="ti ti-x" @click="open = false" class="wr-setup-close" />
+                <q-btn flat dense icon="fas fa-times" @click="open = false" class="wr-setup-close" />
             </q-card-section>
 
             <q-card-section class="wr-quick-body">
@@ -73,7 +73,7 @@
                 <q-btn
                     unelevated
                     label="Crear tarea"
-                    icon="ti ti-plus"
+                    icon="fas fa-plus"
                     :loading="loading"
                     :disable="!form.description.trim()"
                     @click="submit"

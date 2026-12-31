@@ -218,6 +218,8 @@ Route::middleware(['web', 'auth', 'check_route_permission'])->prefix('inventory'
     Route::prefix('inventory_item_custom_model')->group(function () {
         Route::get('/', [InventoryItemCustomModelController::class, 'index']);
         Route::post('/add', [InventoryItemCustomModelController::class, 'store']);
+        Route::post('/update/{id}', [InventoryItemCustomModelController::class, 'update']);
+        Route::post('/destroy/{id}', [InventoryItemCustomModelController::class, 'destroy']);
         Route::post('/table', [InventoryItemCustomModelController::class, 'table']);
     });
 

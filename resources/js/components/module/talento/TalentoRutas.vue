@@ -189,6 +189,7 @@
 <script>
 import { fechaLocal } from "../../../helpers/fechaLocal.js";
 import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
 import { darkMode } from "../../../hook/appConfig.js";
 import Permission from "../../../helpers/Permission.js";
 import { allViewHasPermission } from "../../../helpers/Request.js";

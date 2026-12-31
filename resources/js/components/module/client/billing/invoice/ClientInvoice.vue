@@ -114,7 +114,7 @@ import { showLoading, hideLoading } from "../../../../../helpers/loading";
 import { filters } from "../../../../../helpers/filters";
 import Form from "../../../../../helpers/Form";
 import Datatable from "../../../../base/shared/Datatable.vue";
-import InputVuePickerMultiple from "../../../../../shared/InputVuePickerMultiple.vue";
+import { InputVuePickerMultiple } from "../../../../../shared/camposDiferidos";
 import SelectLongOptions from "../../../../../shared/SelectLongOptions.vue";
 import Modal from "../../../../../helpers/modal";
 import ClientCrudPayment from "../../../finance/invoice/components/ClientCrudPayment.vue";

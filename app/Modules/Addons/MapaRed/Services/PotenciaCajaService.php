@@ -61,6 +61,11 @@ class PotenciaCajaService
 
     public function calcular(int $layerId, bool $enVivo = true): array
     {
+        // #3525 — fase 1: solo se lee lo almacenado salvo que el interruptor de lectura en vivo esté encendido.
+        if (! config('mapared.potencia_lectura_vivo', false)) {
+            $enVivo = false;
+        }
+
         // #3023 — enfriamiento + candado por caja: dentro de los 2 min o con otra lectura en curso se usa lo guardado.
         $candado = null;
         $enEnfriamiento = false;

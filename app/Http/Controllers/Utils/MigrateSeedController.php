@@ -555,11 +555,12 @@ class MigrateSeedController extends Controller
             $populate_client[] = $input;
 
             $value = collect($value);
-            $main_information = $value->only(['user_id','user','password','estado','type_of_billing_id','ift','name','email','phone','partner_id','street','zip','town','city','location_id','geo_data','discharge_date','phone2','father_last_name','mother_last_name','external_number','internal_number']);
+            $main_information = $value->only(['user_id','user','password','estado','type_of_billing_id','ift','name','email','phone','partner_id','street','zip','town','city','location_id','discharge_date','phone2','father_last_name','mother_last_name','external_number','internal_number']);
             $additional_information = $value->only(['amount_technician_and_why','nif_pasaport','technician_attencion','modem_sn','doubt_signed_contract','user_film','power_dbm','reinstatement','gpon_ont','comment','password_wifi','installation_on_time','box_nomenclator','social_id','vendor','last_time_online','password_film','category','original_password']);
 
             $input = $main_information->toArray();
             $input['client_id'] = $clientId;
+            $input['geodata'] = $value['geo_data'] ?? null; // #3127/#4447: el origen trae geo_data; aquí solo existe geodata
             $populate_main_information[] = $input;
 
             $input = $additional_information->toArray();

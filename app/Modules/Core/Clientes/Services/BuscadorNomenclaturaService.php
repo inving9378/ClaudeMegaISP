@@ -65,10 +65,11 @@ class BuscadorNomenclaturaService
         $catalogo = DB::table('nomenclatures')->whereIn('mapared_layer_id', $cajas)->orderBy('id')
             ->get(['id', 'name', 'client_id', 'mapared_layer_id'])->groupBy('mapared_layer_id');
         $mios = $clientId ? $this->mapa->idsEnMapa($clientId) : [];
+        $enFichas = $this->filasEnFichasDeOtros($catalogo->flatten(1)->pluck('id')->all(), $clientId);
 
-        $data = $pagina->map(function ($f) use ($enMapa, $catalogo, $mios, $clientId) {
+        $data = $pagina->map(function ($f) use ($enMapa, $catalogo, $mios, $clientId, $enFichas) {
             $splitter = $enMapa[(int) $f->layer_id] ?? [];
-            $puertos = $this->ofrecibles($catalogo[$f->layer_id] ?? collect(), $splitter, $clientId, $mios);
+            $puertos = $this->ofrecibles($catalogo[$f->layer_id] ?? collect(), $splitter, $clientId, $mios, $enFichas);
             $libres = count(array_filter($puertos, fn ($p) => ! $p['propio']));
             $total = count($splitter);
             $codigo = explode(':', (string) $f->primer_nombre)[0];
@@ -150,19 +151,49 @@ class BuscadorNomenclaturaService
     }
 
     /**
+     * #3281 — «un cliente por puerto» también contra las fichas: filas que la ficha de OTRO cliente vigente tiene
+     * puestas (`box_nomenclator`), aunque el catálogo no las marque. Es validación de aplicación, sin índice único, y
+     * no corrige nada de lo ya duplicado (eso lo lista `mapared:descuadres-nomenclatura`). La fila que la ficha del
+     * propio cliente ya tiene no cuenta: lo existente no se bloquea. Con el interruptor apagado, ninguna.
+     *
+     * @param  int[]  $filaIds
+     * @return array<int,true>
+     */
+    public function filasEnFichasDeOtros(array $filaIds, ?int $clientId): array
+    {
+        if (! $filaIds || ! config('mapared.un_cliente_por_puerto')) {
+            return [];
+        }
+        $valores = array_map('strval', $filaIds);
+        $propia = $clientId ? (string) DB::table('client_additional_information')->where('client_id', $clientId)
+            ->whereNull('deleted_at')->value('box_nomenclator') : '';
+
+        return DB::table('client_additional_information as a')
+            ->join('client_main_information as m', 'm.client_id', '=', 'a.client_id')
+            ->whereNull('a.deleted_at')->whereNull('m.deleted_at')
+            ->whereIn('m.estado', ['Activo', 'Bloqueado', 'Inactivo'])
+            ->whereIn('a.box_nomenclator', array_diff($valores, [$propia]))
+            ->when($clientId, fn ($q) => $q->where('a.client_id', '<>', $clientId))
+            ->pluck('a.box_nomenclator')
+            ->mapWithKeys(fn ($v) => [(int) $v => true])
+            ->all();
+    }
+
+    /**
      * Puertos que se pueden dar: fila del catálogo sin cliente (o del propio cliente), con salida «N» en el
      * splitter y sin otro ocupante en el mapa. Una fila por puerto, en orden.
      *
      * @param  array<int,int[]>  $splitter  puerto N => ocupantes en el mapa
+     * @param  array<int,true>  $enFichas  filas puestas en la ficha de otro cliente (`filasEnFichasDeOtros`)
      * @return array<int,array{id:int,puerto:int,nombre:string,etiqueta:string,propio:bool}>
      */
-    private function ofrecibles(iterable $catalogo, array $splitter, ?int $clientId, array $mios): array
+    private function ofrecibles(iterable $catalogo, array $splitter, ?int $clientId, array $mios, array $enFichas): array
     {
         $out = [];
         $tomados = [];
         foreach ($catalogo as $fila) {
             $n = PuertoClienteService::puertoDeNombre($fila->name);
-            if ($n !== null && $fila->client_id !== null && (int) $fila->client_id !== $clientId) {
+            if ($n !== null && (isset($enFichas[(int) $fila->id]) || ($fila->client_id !== null && (int) $fila->client_id !== $clientId))) {
                 $tomados[$n] = true;
             }
         }
@@ -202,7 +233,8 @@ class BuscadorNomenclaturaService
             $anterior = Nomenclature::where('client_id', $clientId)->first();
             $splitter = $this->mapa->puertosDeCajas([$layerId])[$layerId] ?? [];
             $catalogo = Nomenclature::where('mapared_layer_id', $layerId)->orderBy('id')->lockForUpdate()->get();
-            $puertos = $this->ofrecibles($catalogo, $splitter, $clientId, $this->mapa->idsEnMapa($clientId));
+            $puertos = $this->ofrecibles($catalogo, $splitter, $clientId, $this->mapa->idsEnMapa($clientId),
+                $this->filasEnFichasDeOtros($catalogo->pluck('id')->all(), $clientId));
 
             if ($filaId) {
                 $elegido = collect($puertos)->firstWhere('id', $filaId);
@@ -231,6 +263,47 @@ class BuscadorNomenclaturaService
             }
 
             return $fila->fresh();
+        });
+    }
+
+    /**
+     * #3128 — asigna una fila concreta del catálogo (Configuración y «Nomenclatura ONU») con el mismo candado que
+     * ocupar(): bloqueo de la caja y de la fila, UPDATE condicional y ficha al día. A diferencia de ocupar(),
+     * admite filas sin caja o de cajas sin splitter en el mapa. Las validaciones de «reservada» son del llamador.
+     *
+     * @return ?Nomenclature la nomenclatura que el cliente tenía antes
+     */
+    public function asignarFila(int $filaId, int $clientId): ?Nomenclature
+    {
+        $this->aviso = null;
+
+        return DB::transaction(function () use ($filaId, $clientId) {
+            $layerId = (int) Nomenclature::where('id', $filaId)->value('mapared_layer_id');
+            if ($layerId) {
+                DB::table('mapared_layers')->where('id', $layerId)->lockForUpdate()->exists();
+            }
+            $fila = Nomenclature::where('id', $filaId)->lockForUpdate()->first();
+            if (! $fila || ($fila->client_id !== null && (int) $fila->client_id !== $clientId)) {
+                throw PuertoNoDisponible::withMessages(['nomenclatura_id' => ['Esta Nomenclatura esta siendo Usada']]);
+            }
+            $splitter = $layerId ? ($this->mapa->puertosDeCajas([$layerId])[$layerId] ?? []) : [];
+            if ($splitter) {
+                $catalogo = Nomenclature::where('mapared_layer_id', $layerId)->orderBy('id')->lockForUpdate()->get();
+                $libres = $this->ofrecibles($catalogo, $splitter, $clientId, $this->mapa->idsEnMapa($clientId));
+                if (! collect($libres)->firstWhere('id', $fila->id)) {
+                    throw PuertoNoDisponible::withMessages(['nomenclatura_id' => [$this->porQueNoSePuede($fila, $splitter)]]);
+                }
+            }
+
+            $anterior = Nomenclature::where('client_id', $clientId)->where('id', '<>', $fila->id)->first();
+            Nomenclature::where('id', $fila->id)->update(['client_id' => $clientId]);
+            Nomenclature::where('client_id', $clientId)->where('id', '<>', $fila->id)->update(['client_id' => null]);
+            if ($anterior) {
+                $this->aviso = $this->mapa->alQuitarNomenclatura($anterior, $clientId);
+            }
+            DB::table('client_additional_information')->where('client_id', $clientId)->update(['box_nomenclator' => (string) $fila->id]);
+
+            return $anterior;
         });
     }
 

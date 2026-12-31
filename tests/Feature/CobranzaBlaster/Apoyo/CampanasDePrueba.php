@@ -138,7 +138,9 @@ trait CampanasDePrueba
             'created_at' => now(), 'updated_at' => now(),
         ]);
         $u = User::findOrFail($id);
-        $u->givePermissionTo($permisos);
+        $modelos = array_map(fn ($n) => \Spatie\Permission\Models\Permission::findOrCreate($n, 'web'), $permisos);
+        app(\Spatie\Permission\PermissionRegistrar::class)->forgetCachedPermissions();
+        $u->givePermissionTo($modelos);
 
         return $u;
     }

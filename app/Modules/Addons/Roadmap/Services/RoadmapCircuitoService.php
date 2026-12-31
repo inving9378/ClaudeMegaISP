@@ -45,6 +45,8 @@ class RoadmapCircuitoService
 
     /** Flag del agente REVISOR (#338): '1' = ON. Default OFF (arranque conservador). Control de Irving. */
     public const REVISOR_KEY = 'circuito_revisor';
+    /** #3877 — Revisor preciso (mención vs acción, 2 módulos, timeout sin commits). Default OFF; solo Irving lo prende. */
+    public const REVISOR_CONTEXTO_KEY = 'circuito_revisor_contexto';
 
     /**
      * #336: modelo del ejecutor CLI (`claude -p` en vuelta.sh) para la vuelta RUTINARIA
@@ -128,6 +130,9 @@ class RoadmapCircuitoService
 
     /** #1724 — igual que la de B/C pero para el auto-merge de nivel A: '1' = A también lo integra una persona. */
     public const AUTOMERGE_A_PAUSA_KEY = 'circuito_automerge_a_pausado';
+
+    /** #3576 — bandera: el mezclador automático toma también items B (apagada si no existe). */
+    public const AUTOMERGE_B_HABILITADO_KEY = 'circuito_automerge_b_habilitado';
 
     /** #1805 — interruptor «opción recomendada (dev-only)»: '1' encendido, '0' apagado; sin llave rige el default de config. */
     public const OPCION_RECOMENDADA_DEV_KEY = 'circuito_opcion_recomendada_dev';
@@ -342,6 +347,17 @@ class RoadmapCircuitoService
     public function revisorEnabled(): bool
     {
         return (string) DB::table('settings')->where('key', self::REVISOR_KEY)->value('value') === '1';
+    }
+
+    /** #3877 — ¿está ON la bandera del Revisor preciso? Default OFF (apagable con un valor). */
+    public function revisorContextoEnabled(): bool
+    {
+        return (string) DB::table('settings')->where('key', self::REVISOR_CONTEXTO_KEY)->value('value') === '1';
+    }
+
+    public function setRevisorContextoEnabled(bool $on): void
+    {
+        $this->putSetting(self::REVISOR_CONTEXTO_KEY, $on ? '1' : '0');
     }
 
     /** Enciende/apaga el flag del revisor (control de Irving; el ejecutor no lo toca). */
@@ -1196,6 +1212,16 @@ class RoadmapCircuitoService
                 . 'Reactiva el circuito desde la Torre de control para volver a ejecutar.';
         }
 
+        // (0.c) #3245: 'en_progreso' es el RECLAMO de una terminal (con worker_sid y claimed_at), no
+        // una orden de despacho. Escrito desde fuera ninguna terminal lo toma y `circuito:reap-stuck`
+        // lo libera a los 25 min como "worker murió", sumando reclamos fallidos hasta sacar el item
+        // del pool. Reescribirlo sobre un item que ya está en_progreso no cambia nada y sí se permite.
+        if (($data['estado_aprobacion'] ?? null) === 'en_progreso' && $item->estado_aprobacion !== 'en_progreso') {
+            return "La vía externa/MCP no puede fijar 'en_progreso': no despacha el item, ninguna "
+                . 'terminal lo toma así. El reclamo lo hace el despachador sobre items aprobados. '
+                . 'Guarda tu decisión en comentarios_claude y omite estado_aprobacion.';
+        }
+
         $rank = fn (?string $n): int => match ($n) {
             'A'     => 0,
             'B'     => 1,
@@ -1308,6 +1334,28 @@ class RoadmapCircuitoService
         }
 
         return array_values(array_unique($ids));
+    }
+
+    /** Latido máximo (seg) para considerar viva a una terminal en `itemEnManoDeOtraTerminalViva`. */
+    public const LIVE_VIVA_SEG = 180;
+
+    /**
+     * #4261 — ¿alguna terminal distinta de `$sid`, viva (no terminada, latido < LIVE_VIVA_SEG),
+     * tiene `$itemId` como current_item? Si el worker murió o terminó, deja de bloquear.
+     */
+    public function itemEnManoDeOtraTerminalViva(int $itemId, string $sid): bool
+    {
+        $now = time();
+        foreach ($this->allLiveSessions() as $otroSid => $d) {
+            if ((string) $otroSid === $sid || ! empty($d['finished'])) {
+                continue;
+            }
+            if ((int) ($d['current_item'] ?? 0) === $itemId && ($now - (int) ($d['heartbeat_at'] ?? 0)) <= self::LIVE_VIVA_SEG) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function allLiveSessions(): array
@@ -2198,9 +2246,34 @@ class RoadmapCircuitoService
         }
     }
 
-    /** #1391/#1724 — ¿la pausa retiene el auto-merge de este item? A mira su pausa; todo lo demás, la de B/C. */
+    /** #3576 — ¿está encendida la bandera que deja al mezclador automático tomar items B? Fail-closed (apagada). */
+    public function autoMergeBHabilitado(): bool
+    {
+        try {
+            return (string) DB::table('settings')->where('key', self::AUTOMERGE_B_HABILITADO_KEY)->value('value') === '1';
+        } catch (\Throwable $e) {
+            return false;
+        }
+    }
+
+    /** #3576 — enciende/apaga la bandera y deja registro en el log del circuito. */
+    public function setAutoMergeBHabilitado(bool $on, string $por): void
+    {
+        $this->putSetting(self::AUTOMERGE_B_HABILITADO_KEY, $on ? '1' : '0');
+        $this->putSetting(self::AUTOMERGE_B_HABILITADO_KEY . '_meta', json_encode([
+            'habilitado' => $on, 'at' => now()->toIso8601String(), 'por' => $por,
+        ], JSON_UNESCAPED_UNICODE));
+        Log::channel('roadmap_externo')->warning('automerge-b-' . ($on ? 'habilitado' : 'deshabilitado'), ['por' => $por]);
+    }
+
+    /** #1391/#1724 — ¿la pausa retiene el auto-merge de este item? A mira su pausa; todo lo demás, la de B/C.
+     *  #3576 — con la bandera de B encendida, un B no lo retiene la pausa B/C (lo filtran las exclusiones). */
     public function autoMergeRetenidoPorPausaBC(RoadmapItem $item): bool
     {
+        if ($item->nivel_riesgo === 'B' && $this->autoMergeBHabilitado()) {
+            return false;
+        }
+
         return $item->nivel_riesgo === 'A' ? $this->autoMergeAPausado() : $this->autoMergeBCPausado();
     }
 
@@ -2223,10 +2296,18 @@ class RoadmapCircuitoService
      * seguridad/contraseñas, ni módulos Seguridad/GestionRed. B (y sin nivel): no en fase 1 salvo el
      * interruptor `automerge.nivel_b.enabled` (fase 2, apagado). `$diff` = archivos de la rama.
      */
-    public function candadoFase1(RoadmapItem $item, array $diff): ?string
+    public function candadoFase1(RoadmapItem $item, array $diff, ?string $repo = null): ?string
     {
-        if ($item->nivel_riesgo !== 'A' && ! config('circuito.jarvis.automerge.nivel_b.enabled', false)) {
+        $bHabilitado = $item->nivel_riesgo === 'B' && $this->autoMergeBHabilitado();
+        if ($item->nivel_riesgo !== 'A' && ! $bHabilitado && ! config('circuito.jarvis.automerge.nivel_b.enabled', false)) {
             return 'Fase 1 de la mezcla automática: solo nivel A (B queda manual hasta la fase 2).';
+        }
+        // #3576 — un B que entra por la bandera pasa además el filtro de exclusiones (permisos, dinero,
+        // llaves, migraciones no aditivas): si falla, queda con una persona.
+        if ($bHabilitado && ! empty($item->branch)) {
+            if ($m = app(ExclusionesAutoMergeService::class)->motivo((string) $item->branch, $repo)) {
+                return $m;
+            }
         }
         $modulo = mb_strtolower((string) $item->modulo . ' ' . (string) $item->modulo_slug);
         foreach ((array) config('circuito.jarvis.automerge.modulos_manuales', []) as $m) {
@@ -2601,6 +2682,15 @@ class RoadmapCircuitoService
                 'sid_recibido' => $workerSid,
                 'motivo' => 'reclamar sin worker_sid deja un claim que ninguna red puede soltar',
             ]);
+
+            return null;
+        }
+        // #4261 — CANDADO ANTI-DOBLE-TOMA: si OTRA terminal viva (latido reciente, vuelta no
+        // terminada) tiene este item como `current_item`, no se reclama. Reanudar tras una colisión
+        // regresa el item a `aprobado_*` y suelta su worker_sid aunque su worker siga trabajándolo;
+        // sin este guard, el siguiente worker del pool lo tomaba a la vez (#3127: wt-4 y wt-5).
+        if ($this->itemEnManoDeOtraTerminalViva($id, $sid)) {
+            Log::channel('roadmap_externo')->info('claim-frenado-item-en-mano-de-otra-terminal', ['item' => $id, 'sid' => $sid]);
 
             return null;
         }
@@ -3822,13 +3912,13 @@ class RoadmapCircuitoService
      * que no toca prod" no es verificable; "el diff no toca `deploy/`" sí. Devuelve null si no se
      * puede leer (rama inexistente, git que falla) → el llamador debe tratarlo como fail-closed.
      */
-    public function archivosDeRama(string $branch): ?array
+    public function archivosDeRama(string $branch, ?string $repo = null): ?array
     {
         if (! preg_match('#^[\w./-]+$#', $branch)) {
             return null;   // nunca construir un comando con una ref arbitraria
         }
 
-        $p = $this->git(['diff', '--name-only', '-z', 'main...' . $branch]);
+        $p = $this->git(['diff', '--name-only', '-z', 'main...' . $branch], $repo);
 
         if (! $p->isSuccessful()) {
             return null;
@@ -3966,7 +4056,7 @@ class RoadmapCircuitoService
         }
     }
 
-    private function git(array $args): \Symfony\Component\Process\Process
+    private function git(array $args, ?string $repo = null): \Symfony\Component\Process\Process
     {
         // Env con safe.directory inyectado (GIT_CONFIG_KEY_0): el repo es meganet:www-data y
         // php-fpm corre como www-data; SIN esto git rehúsa por "dubious ownership" y CADA llamador
@@ -3981,9 +4071,9 @@ class RoadmapCircuitoService
             'LANG'               => 'C',
             'GIT_CONFIG_COUNT'   => '1',
             'GIT_CONFIG_KEY_0'   => 'safe.directory',
-            'GIT_CONFIG_VALUE_0' => base_path(),
+            'GIT_CONFIG_VALUE_0' => $repo ?? base_path(),
         ];
-        $p = new \Symfony\Component\Process\Process(array_merge(['git'], $args), base_path(), $env);
+        $p = new \Symfony\Component\Process\Process(array_merge(['git'], $args), $repo ?? base_path(), $env);
         $p->setTimeout(30);
         $p->run();
 

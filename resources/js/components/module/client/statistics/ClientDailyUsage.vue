@@ -73,12 +73,12 @@
 <script>
 import { ref, computed, onMounted } from 'vue';
 import axios from 'axios';
-import VueApexCharts from "vue3-apexcharts";
+import { Apexchart } from "../../../../helpers/graficas";
 import { darkMode } from "../../../../hook/appConfig.js";
 
 export default {
     name: 'ClientDailyUsage',
-    components: { apexchart: VueApexCharts },
+    components: { apexchart: Apexchart },
     props: ['clientId'],
     setup(props) {
         const loading = ref(false);

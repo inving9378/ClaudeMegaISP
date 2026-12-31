@@ -168,6 +168,35 @@ class InventoryStore extends Model
         abort_unless($store && $store->tieneNivel($user, $minimo), 403, 'Tu nivel en este almacén no permite esta acción.');
     }
 
+    /**
+     * #3372 — el alta de artículos (catálogo general, sin almacén concreto) es de quien sea responsable en al menos
+     * un almacén. Sigue la salvaguarda de la V1.126: quien no tiene nivel en ningún almacén conserva el acceso de hoy.
+     * No sustituye al permiso de la pantalla: se exige además.
+     */
+    public static function puedeDarDeAltaArticulos(?User $user): bool
+    {
+        if (! self::candadoPorNivel()) {
+            return true;
+        }
+        if (! $user) {
+            return false;
+        }
+        if ($user->isAdmin() || self::withoutGlobalScopes()->where('user_id', $user->id)->exists()) {
+            return true;
+        }
+        $niveles = InventoryStoreMember::where('user_id', $user->id)->pluck('level');
+        if ($niveles->contains('responsable')) {
+            return true;
+        }
+
+        return $niveles->isEmpty() && (bool) config('inventario.candado_sin_nivel_conserva_acceso', true);
+    }
+
+    public static function exigirAltaArticulos(?User $user): void
+    {
+        abort_unless(self::puedeDarDeAltaArticulos($user), 403, 'Solo el responsable de un almacén puede dar de alta artículos.');
+    }
+
     public function puedeEntrar(?User $user): bool
     {
         return self::puedeVerTodos($user) || $this->nivelDe($user) !== null;

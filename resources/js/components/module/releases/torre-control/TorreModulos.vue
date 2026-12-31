@@ -1,5 +1,35 @@
 <template>
   <div>
+    <div class="card mb-3">
+      <div class="card-body py-2">
+        <div class="d-flex align-items-center gap-2 flex-wrap">
+          <i class="bi bi-search" style="color:#1E88E5"></i>
+          <input v-model="bq" type="text" class="form-control form-control-sm w-auto" style="min-width:280px"
+            placeholder="Buscar item por número o título" @input="buscarDebounce" @keyup.enter="buscarEnter" />
+          <button v-if="bq" class="btn btn-sm btn-link" @click="limpiarBusqueda">Limpiar</button>
+        </div>
+        <div v-if="bq.trim()" class="mt-2">
+          <div v-if="bCargando" class="small text-muted">Buscando…</div>
+          <div v-else-if="!bItems.length" class="small text-muted">Sin resultados para «{{ bq.trim() }}».</div>
+          <table v-else class="table table-sm mb-1 align-middle">
+            <tbody>
+              <tr v-for="it in bItems" :key="it.id">
+                <td class="text-muted">#{{ it.id }}</td>
+                <td><span class="badge" style="background:#1E88E5">{{ it.nivel_riesgo || '—' }}</span></td>
+                <td>{{ it.title }}</td>
+                <td class="small text-muted">{{ it.estado_aprobacion || '—' }}</td>
+                <td><a :href="'/roadmap/item/' + it.id">Abrir detalle</a></td>
+              </tr>
+            </tbody>
+          </table>
+          <div v-if="bUltima > 1" class="d-flex align-items-center gap-2 small">
+            <button class="btn btn-sm btn-outline-primary" :disabled="bPagina <= 1" @click="buscar(bPagina - 1)">‹</button>
+            <span>Página {{ bPagina }} de {{ bUltima }}</span>
+            <button class="btn btn-sm btn-outline-primary" :disabled="bPagina >= bUltima" @click="buscar(bPagina + 1)">›</button>
+          </div>
+        </div>
+      </div>
+    </div>
     <div class="d-flex align-items-center gap-2 mb-3 flex-wrap">
       <div class="btn-group btn-group-sm" role="group" aria-label="Vista de módulos">
         <button type="button" class="btn" :class="vista === 'modulo' ? 'btn-primary' : 'btn-outline-primary'" @click="vista = 'modulo'">
@@ -110,8 +140,42 @@ export default {
       } finally { guardando.value = false; }
     };
 
+    // Buscador de items (lista general, todos los estados) — reusa GET /api/roadmap/items/buscar.
+    const bq = ref("");
+    const bItems = ref([]);
+    const bPagina = ref(1);
+    const bUltima = ref(1);
+    const bCargando = ref(false);
+    let bTimer = null;
+    let bSeq = 0;
+    const buscar = async (pagina = 1) => {
+      const q = bq.value.trim();
+      if (!q) { bItems.value = []; return; }
+      const seq = ++bSeq;
+      bCargando.value = true;
+      try {
+        const { data } = await axios.get("/api/roadmap/items/buscar", { params: { q, todos: 1, page: pagina } });
+        if (seq !== bSeq) return;
+        bItems.value = data.data || [];
+        bPagina.value = data.current_page || 1;
+        bUltima.value = data.last_page || 1;
+      } catch (e) {
+        if (seq === bSeq) bItems.value = [];
+      } finally { if (seq === bSeq) bCargando.value = false; }
+    };
+    const buscarDebounce = () => {
+      clearTimeout(bTimer);
+      if (!bq.value.trim()) { bSeq++; bItems.value = []; bCargando.value = false; return; }
+      bTimer = setTimeout(() => buscar(1), 250);
+    };
+    const buscarEnter = () => {
+      const q = bq.value.trim();
+      if (/^#?\d+$/.test(q)) window.location.href = "/roadmap/item/" + q.replace("#", "");
+    };
+    const limpiarBusqueda = () => { bq.value = ""; bSeq++; bItems.value = []; bCargando.value = false; };
+
     onMounted(cargarModulos);
-    return { vista, modulos, moduloSel, texto, vigenteTexto, historial, puede, cargando, guardando, mensaje, error, verHistorial, cargarFuncionamiento, guardar };
+    return { bq, bItems, bPagina, bUltima, bCargando, buscar, buscarDebounce, buscarEnter, limpiarBusqueda, vista, modulos, moduloSel, texto, vigenteTexto, historial, puede, cargando, guardando, mensaje, error, verHistorial, cargarFuncionamiento, guardar };
   },
 };
 </script>

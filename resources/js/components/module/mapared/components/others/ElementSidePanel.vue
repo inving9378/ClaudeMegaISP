@@ -123,6 +123,8 @@
                         <span v-if="textoFusionesPorEstado">· Fusiones: {{ textoFusionesPorEstado }}</span>
                     </div>
 
+                    <OrdenesElemento :key="sidePanelNode.id" :layer-id="sidePanelNode.id" />
+
                     <div class="element-side-panel__tarjetas">
                         <div class="element-side-panel__tarjeta mr-fn-puertos" title="Puertos ocupados / total">
                             <q-icon name="settings_input_hdmi" size="16px" />
@@ -544,6 +546,7 @@ import ImpactoPanel from "./ImpactoPanel.vue";
 import FotosPanel from "./FotosPanel.vue";
 import HistorialPanel from "./HistorialPanel.vue";
 import FichaCajaPanel from "./FichaCajaPanel.vue";
+import OrdenesElemento from "./OrdenesElemento.vue";
 
 defineOptions({
     name: "ElementSidePanel",

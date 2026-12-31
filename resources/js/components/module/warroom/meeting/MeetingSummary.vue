@@ -4,7 +4,7 @@
 
             <q-card-section class="wr-summary-header">
                 <div class="wr-summary-title">
-                    <i class="ti ti-flag-check me-2"></i>
+                    <i class="fas fa-flag-checkered me-2"></i>
                     Junta finalizada
                 </div>
                 <div class="wr-summary-duration">
@@ -43,7 +43,7 @@
                 <!-- Tabla de secciones -->
                 <div class="wr-summary-block mt-3">
                     <div class="wr-setup-section-title">
-                        <i class="ti ti-list me-1"></i>Secciones
+                        <i class="fas fa-list me-1"></i>Secciones
                     </div>
                     <table class="wr-table">
                         <thead>
@@ -74,7 +74,7 @@
                 <!-- Tareas por prioridad -->
                 <div class="wr-summary-block mt-3" v-if="summary.action_items_count > 0">
                     <div class="wr-setup-section-title">
-                        <i class="ti ti-checkbox me-1"></i>Distribución de tareas
+                        <i class="fas fa-check-square me-1"></i>Distribución de tareas
                     </div>
                     <div class="wr-summary-priorities">
                         <div v-for="(count, prio) in summary.action_items_by_priority" :key="prio"
@@ -87,7 +87,7 @@
                 <!-- Listado de tareas agrupadas por asignado -->
                 <div class="wr-summary-block mt-3" v-if="meeting.action_items?.length">
                     <div class="wr-setup-section-title">
-                        <i class="ti ti-users me-1"></i>Tareas por asignado
+                        <i class="fas fa-users me-1"></i>Tareas por asignado
                     </div>
                     <div v-for="(tasks, userName) in tasksByUser" :key="userName" class="wr-summary-user-group">
                         <div class="wr-summary-user-header">{{ userName }}</div>

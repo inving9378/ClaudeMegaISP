@@ -12,11 +12,11 @@ use Carbon\Carbon;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Foundation\Testing\TestCase;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
 use Spatie\Permission\PermissionRegistrar;
 use Tests\CreatesApplication;
+use Tests\Feature\Talento\Concerns\EspiaAvisosApp;
 
 /**
  * 20-nov-2026: el encargado de planta externa revisa desde la app los pines que le mandan (los ve, saca la
@@ -24,7 +24,7 @@ use Tests\CreatesApplication;
  */
 class PinesEncargadoAppTest extends TestCase
 {
-    use CatalogoDeCarpetasDePrueba, CreatesApplication, DatabaseTransactions;
+    use CatalogoDeCarpetasDePrueba, CreatesApplication, DatabaseTransactions, EspiaAvisosApp;
 
     private TalentoWorkOrderType $tipo;
 
@@ -283,8 +283,7 @@ class PinesEncargadoAppTest extends TestCase
         foreach ([$supervisor, $otroAdmin] as $u) {
             DB::table('talento_device_tokens')->insert(['user_id' => $u->id, 'token' => 'tok_' . $u->id, 'platform' => 'android', 'created_at' => now(), 'updated_at' => now()]);
         }
-        config(['services.firebase.server_key' => 'clave-de-prueba']);
-        Http::fake();
+        $avisos = $this->espiarAvisos();
 
         Sanctum::actingAs(User::find($this->tecnico->user_id));
         $carpeta = $this->postJson('/talento/api/carpetas')->assertCreated()->json('carpeta.id');
@@ -295,8 +294,8 @@ class PinesEncargadoAppTest extends TestCase
         ]);
         $this->postJson("/talento/api/carpetas/{$carpeta}/enviar")->assertOk();
 
-        Http::assertSent(fn ($r) => $r['to'] === 'tok_' . $supervisor->id && $r['notification']['title'] === 'Pines por revisar');
-        Http::assertNotSent(fn ($r) => $r['to'] === 'tok_' . $otroAdmin->id);
+        $this->assertTrue($avisos->salio('tok_' . $supervisor->id, 'Pines por revisar'));
+        $this->assertFalse($avisos->salio('tok_' . $otroAdmin->id));
         $this->area->forceFill(['supervisor_colaborador_id' => $anterior])->save();
     }
 }

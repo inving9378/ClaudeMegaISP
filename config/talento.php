@@ -192,4 +192,13 @@ return [
         'max_fotos_por_revision' => 8,
     ],
 
+    /*
+    | Retención de fotos de evidencia (item #4172, decisión 4 de #3816). SOLO REPORTA: nunca borra.
+    | El plazo cuenta desde la captura (captured_at, o created_at si falta). El borrado real no existe
+    | en el código: requiere OK de Irving y su propio item.
+    */
+    'retencion_fotos' => [
+        'meses' => (int) env('TALENTO_RETENCION_FOTOS_MESES', 24),
+    ],
+
 ];

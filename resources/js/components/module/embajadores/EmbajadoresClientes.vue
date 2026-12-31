@@ -5,18 +5,18 @@
             <div class="card-body py-2">
                 <div class="row g-2 align-items-center">
                     <div class="col-md-4">
-                        <input type="text" class="form-control form-control-sm" placeholder="Buscar nombre o teléfono…"
+                        <input type="text" class="form-control form-control-sm" placeholder="Buscar nombre, teléfono o código…"
                                v-model="filters.search" @input="debounceSearch">
                     </div>
                     <div class="col-md-3">
-                        <select class="form-select form-select-sm" v-model="filters.plan_type" @change="cargar">
+                        <select class="form-select form-select-sm" v-model="filters.plan_type" @change="aplicarFiltro">
                             <option value="">Todos los planes</option>
                             <option value="single_reward">Mensualidad gratis</option>
                             <option value="multilevel">Multinivel</option>
                         </select>
                     </div>
                     <div class="col-md-3">
-                        <select class="form-select form-select-sm" v-model="filters.eligible" @change="cargar">
+                        <select class="form-select form-select-sm" v-model="filters.eligible" @change="aplicarFiltro">
                             <option value="">Todos los estados</option>
                             <option value="1">Elegibles</option>
                             <option value="0">En espera de umbral</option>
@@ -30,11 +30,15 @@
         </div>
 
         <div v-if="loading" class="text-muted">Cargando embajadores…</div>
+        <div v-else-if="error" class="alert alert-danger d-flex justify-content-between align-items-center">
+            <span>No se pudo cargar la información.</span>
+            <button type="button" class="btn btn-sm btn-outline-danger" @click="cargar">Reintentar</button>
+        </div>
         <div v-else-if="embajadores.length === 0" class="alert alert-info">Sin resultados.</div>
         <div v-else>
             <div class="table-responsive">
                 <table class="table table-hover align-middle">
-                    <thead class="table-light">
+                    <thead>
                         <tr>
                             <th>Embajador</th>
                             <th>Plan</th>
@@ -56,7 +60,7 @@
                                 <span v-if="e.plan_type" class="badge" :class="planBadge(e.plan_type)">
                                     {{ planLabel(e.plan_type) }}
                                 </span>
-                                <span v-else class="badge bg-light text-dark">Sin plan</span>
+                                <span v-else class="badge bg-secondary">Sin plan</span>
                             </td>
                             <td>
                                 <span class="badge" :class="e.is_eligible ? 'bg-success' : 'bg-warning text-dark'">
@@ -70,11 +74,11 @@
                                 {{ e.activated_at ? formatDate(e.activated_at) : '—' }}
                             </td>
                             <td class="text-center">
-                                <button class="btn btn-sm btn-outline-primary me-1" @click="verDetalle(e)" title="Ver detalle">
-                                    <i class="fa fa-eye"></i>
+                                <button class="btn btn-sm btn-outline-primary me-1" @click="verDetalle(e)" title="Ver detalle" aria-label="Ver detalle">
+                                    <i class="fa fa-eye" aria-hidden="true"></i>
                                 </button>
-                                <button class="btn btn-sm btn-outline-secondary" @click="verArbol(e)" title="Ver árbol de red">
-                                    <i class="fa fa-sitemap"></i>
+                                <button class="btn btn-sm btn-outline-secondary" @click="verArbol(e)" title="Ver árbol de red" aria-label="Ver árbol de red">
+                                    <i class="fa fa-sitemap" aria-hidden="true"></i>
                                 </button>
                             </td>
                         </tr>
@@ -100,7 +104,7 @@
                         <i class="fa fa-sitemap me-2 text-primary"></i>
                         Red de {{ arbol.nombre }}
                     </h5>
-                    <button class="btn btn-sm btn-outline-secondary" @click="arbol.open = false">✕</button>
+                    <button class="btn btn-sm btn-outline-secondary" @click="arbol.open = false" title="Cerrar" aria-label="Cerrar"><span aria-hidden="true">✕</span></button>
                 </div>
                 <embajadores-arbol
                     :base-url="baseUrl"
@@ -115,10 +119,14 @@
             <div class="modal-box card p-4" style="max-width:680px;width:100%;max-height:85vh;overflow-y:auto;">
                 <div class="d-flex justify-content-between align-items-start mb-3">
                     <h5 class="mb-0">{{ clientName(detalle.profile) }}</h5>
-                    <button class="btn btn-sm btn-outline-secondary" @click="detalle.open = false">✕</button>
+                    <button class="btn btn-sm btn-outline-secondary" @click="detalle.open = false" title="Cerrar" aria-label="Cerrar"><span aria-hidden="true">✕</span></button>
                 </div>
 
                 <div v-if="detalle.loading" class="text-muted">Cargando…</div>
+                <div v-else-if="detalle.error" class="alert alert-danger d-flex justify-content-between align-items-center">
+                    <span>No se pudo cargar la información.</span>
+                    <button type="button" class="btn btn-sm btn-outline-danger" @click="verDetalle(detalle.profile)">Reintentar</button>
+                </div>
                 <div v-else>
                     <div class="row mb-3">
                         <div class="col-sm-6">
@@ -138,6 +146,19 @@
                             <strong>{{ detalle.red_size }}</strong> referidos
                         </div>
                     </div>
+
+                    <h6 class="mt-3">Referidos directos</h6>
+                    <div v-if="!detalle.profile.referred_clients || detalle.profile.referred_clients.length === 0" class="text-muted small">Sin referidos directos.</div>
+                    <table v-else class="table table-sm">
+                        <thead><tr><th>Nombre</th><th>Estado</th><th>Alta</th></tr></thead>
+                        <tbody>
+                            <tr v-for="r in detalle.profile.referred_clients" :key="r.id">
+                                <td class="small">{{ referidoNombre(r) }}</td>
+                                <td><span class="badge" :class="referidoBadge(r.status)">{{ referidoEstado(r.status) }}</span></td>
+                                <td class="small">{{ formatDate(r.created_at) }}</td>
+                            </tr>
+                        </tbody>
+                    </table>
 
                     <h6 class="mt-3">Últimas comisiones</h6>
                     <div v-if="!detalle.profile.commissions || detalle.profile.commissions.length === 0" class="text-muted small">Sin comisiones aún.</div>
@@ -159,6 +180,8 @@
 </template>
 
 <script>
+import { referidoNombre, referidoEstado } from './referidosDetalle.js';
+
 let searchTimer = null;
 
 export default {
@@ -170,10 +193,11 @@ export default {
     data() {
         return {
             loading:     true,
+            error:       false,
             embajadores: [],
             pagination:  {},
             filters:     { search: '', plan_type: '', eligible: '', page: 1 },
-            detalle:     { open: false, loading: false, profile: {}, red_size: 0 },
+            detalle:     { open: false, loading: false, error: false, profile: {}, red_size: 0 },
             arbol:       { open: false, clienteId: null, nombre: '' },
         };
     },
@@ -183,6 +207,7 @@ export default {
     methods: {
         async cargar() {
             this.loading = true;
+            this.error = false;
             try {
                 const params = { ...this.filters, per_page: 25 };
                 const { data } = await axios.get(`${this.baseUrl}/clientes/data`, { params });
@@ -190,9 +215,14 @@ export default {
                 this.pagination  = { current_page: data.current_page, last_page: data.last_page, total: data.total };
             } catch (e) {
                 console.error(e);
+                this.error = true;
             } finally {
                 this.loading = false;
             }
+        },
+        aplicarFiltro() {
+            this.filters.page = 1;
+            this.cargar();
         },
         debounceSearch() {
             clearTimeout(searchTimer);
@@ -210,13 +240,14 @@ export default {
             };
         },
         async verDetalle(profile) {
-            this.detalle = { open: true, loading: true, profile, red_size: 0 };
+            this.detalle = { open: true, loading: true, error: false, profile, red_size: 0 };
             try {
                 const { data } = await axios.get(`${this.baseUrl}/clientes/${profile.id}`);
                 this.detalle.profile  = data.profile;
                 this.detalle.red_size = data.red_size;
             } catch (e) {
                 console.error(e);
+                this.detalle.error = true;
             } finally {
                 this.detalle.loading = false;
             }
@@ -225,6 +256,11 @@ export default {
             const info = e?.client?.client_main_information;
             if (!info) return `#${e?.client_id ?? e?.id}`;
             return `${info.name || ''} ${info.father_last_name || ''}`.trim();
+        },
+        referidoNombre(r) { return referidoNombre(r); },
+        referidoEstado(s) { return referidoEstado(s); },
+        referidoBadge(s) {
+            return { pending_threshold: 'bg-warning text-dark', active: 'bg-success', completed: 'bg-secondary', cancelled: 'bg-danger' }[s] || 'bg-light text-dark';
         },
         clientPhone(e) {
             return e?.client?.client_main_information?.phone || '';

@@ -171,7 +171,6 @@ Route::middleware(['web', 'auth'])->prefix('megafamilia')->group(function () {
         Route::prefix('solicitudes')->group(function () {
             Route::get('/', [SolicitudesController::class, 'index']);
             Route::get('/data', [SolicitudesController::class, 'data']);
-            Route::post('/bulk-read', [SolicitudesController::class, 'bulkRead']);
             Route::post('/{id}/approve', [SolicitudesController::class, 'approve'])->whereNumber('id');
             Route::post('/{id}/reject', [SolicitudesController::class, 'reject'])->whereNumber('id');
         });
@@ -308,6 +307,9 @@ Route::prefix('api/megafamilia')->middleware(['log_api_mobile', 'force_json'])->
         // Geocercas del Panel del Padre (item roadmap #32), scoped por perfil.
         Route::get('/profiles/{id}/geofences', [ApiController::class, 'profileGeofences'])->whereNumber('id');
         Route::post('/profiles/{id}/geofences', [ApiController::class, 'storeProfileGeofence'])->whereNumber('id');
+        // Apps permitidas del hijo, scoped por perfil (item #703).
+        Route::get('/profiles/{id}/apps', [ApiController::class, 'profileApps'])->whereNumber('id');
+        Route::put('/profiles/{id}/apps', [ApiController::class, 'updateProfileApps'])->whereNumber('id');
         Route::put('/geofences/{id}', [ApiController::class, 'updateProfileGeofence'])->whereNumber('id');
         Route::delete('/geofences/{id}', [ApiController::class, 'destroyProfileGeofence'])->whereNumber('id');
 

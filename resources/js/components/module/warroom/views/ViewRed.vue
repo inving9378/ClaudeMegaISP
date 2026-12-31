@@ -15,7 +15,7 @@
         <!-- ── Tickets de red semanales ──────────────────────────────────────── -->
         <div class="wr-panel mt-3">
             <div class="wr-section-title mb-2">
-                <i class="ti ti-chart-line me-1"></i>
+                <i class="fas fa-chart-line me-1"></i>
                 Tickets de red por semana — comparativo 3 meses
             </div>
             <warroom-line-series
@@ -33,7 +33,7 @@
                 label="Clientes activos en red"
                 :value="kpis?.clientes_activos"
                 accent="green"
-                icon="ti-network"
+                icon="fa-network-wired"
                 size="hero"
                 :loading="loading"
             />
@@ -43,7 +43,7 @@
                 :delta="kpis?.onus?.pct_up != null ? `${kpis.onus.pct_up}% uptime` : null"
                 :deltaDirection="onusDeltaDir"
                 accent="green"
-                icon="ti-wifi"
+                icon="fa-wifi"
                 size="hero"
                 :loading="loading"
             />
@@ -53,7 +53,7 @@
                 :delta="kpis?.onus?.offline > 0 ? 'Requieren revisión' : 'Sin incidencias'"
                 :deltaDirection="(kpis?.onus?.offline ?? 0) > 0 ? 'down' : 'neutral'"
                 accent="orange"
-                icon="ti-wifi-off"
+                icon="fa-wifi"
                 :loading="loading"
             />
             <KpiCard
@@ -62,7 +62,7 @@
                 :delta="kpis?.olts?.activas != null ? `${kpis.olts.activas}/${kpis.olts.total} OLTs activas` : null"
                 delta-direction="neutral"
                 accent="blue"
-                icon="ti-server"
+                icon="fa-server"
                 :loading="loading"
             />
         </div>
@@ -70,7 +70,7 @@
         <!-- ── Estado de ONUs ────────────────────────────────────────────────── -->
         <div class="wr-panel mt-3">
             <div class="wr-section-title mb-2">
-                <i class="ti ti-server me-1"></i>
+                <i class="fas fa-server me-1"></i>
                 Estado de ONUs en red
             </div>
             <template v-if="loading">
@@ -96,7 +96,7 @@
 
             <div v-if="!loading && kpis?.tickets_sin_internet != null" class="mt-3">
                 <div class="wr-section-title mb-2">
-                    <i class="ti ti-alert-triangle me-1"></i>
+                    <i class="fas fa-exclamation-triangle me-1"></i>
                     Tickets sin servicio (mes)
                 </div>
                 <div class="wr-kpi-grid wr-kpi-grid-1">
@@ -104,7 +104,7 @@
                         label="Tickets sin internet reportados"
                         :value="kpis.tickets_sin_internet"
                         accent="orange"
-                        icon="ti-plug-x"
+                        icon="fa-plug"
                         :loading="loading"
                     />
                 </div>
@@ -114,7 +114,7 @@
         <!-- ── Uso por OLT ───────────────────────────────────────────────────── -->
         <div class="wr-panel mt-3">
             <div class="wr-section-title mb-2">
-                <i class="ti ti-server me-1"></i>
+                <i class="fas fa-server me-1"></i>
                 Uso por OLT — ONUs activas / total
             </div>
             <template v-if="loading">

@@ -92,7 +92,7 @@ class EntregaController extends Controller
                 $apartado = DcApartado::deEmpresa($empresa->id)->activos()
                     ->where('clave', $clave)->first();
 
-                return $apartado && auth()->user()->can($apartado->permiso());
+                return $apartado && auth()->user()?->can($apartado->permiso());
             })
             ->values();
 

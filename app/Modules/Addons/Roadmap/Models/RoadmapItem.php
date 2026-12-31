@@ -231,7 +231,9 @@ un item A puede quedar `aprobado_claude` y saltarse al supervisor), y
 Máximo UNO por item origen: varias preguntas se consolidan en una lista.
 Cuerpo: Contexto · Qué se hizo · Qué NO se hizo y por qué · La decisión
 pendiente · Opciones con recomendación · Qué se bloquea · Qué validar con
-screenshot. La recomendación es obligatoria.
+screenshot. La recomendación es obligatoria. Redáctalo con la estructura de
+docs/circuito/guia-items-autoejecutables.md (un módulo, un cambio verificable,
+criterio de terminado con prueba por archivo).
 TXT;
 
     /**
@@ -257,6 +259,18 @@ TXT;
         }
 
         return rtrim($prompt);
+    }
+
+    /**
+     * #4299 — `$texto` sin el bloque «## Canal de respuesta» (con o sin «(obligatorio)»): desde ese
+     * encabezado hasta el siguiente «## » o el final. Lo usa la frontera dura del auto-merge: ese
+     * párrafo nombra «producción», «dinero», etc. como ejemplos de cuándo preguntar, no como alcance.
+     */
+    public static function sinBloqueCanalDeRespuesta(string $texto): string
+    {
+        $limpio = preg_replace('/^##[ \t]+Canal de respuesta[^\n]*(?:\n.*?)?(?=^##[ \t]|\z)/msu', '', $texto);
+
+        return $limpio ?? $texto;
     }
 
     // Enums del circuito (fuente de verdad para validación en el endpoint externo)

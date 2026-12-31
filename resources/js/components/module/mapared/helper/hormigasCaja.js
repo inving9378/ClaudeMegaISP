@@ -40,8 +40,9 @@ export const parDeLado = (uniones, lado, cf) => {
  */
 export const hormigasDeLinea = (l, cf) => {
     if (!l?.luz || l.paso) return null;
-    const a = parDeLado(l.uniones, "a", cf);
-    const b = parDeLado(l.uniones, "b", cf);
+    const us = l.unionesLuz?.length ? l.unionesLuz : l.uniones;
+    const a = parDeLado(us, "a", cf);
+    const b = parDeLado(us, "b", cf);
     return a.tipo === "dos" && b.tipo === "dos" ? { a, b } : null;
 };
 

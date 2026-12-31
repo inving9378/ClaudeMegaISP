@@ -50,7 +50,7 @@
                             <div class="mb-3">
                                 <label class="form-label fw-600">Plantilla de mensaje para compartir</label>
                                 <textarea class="form-control" v-model="form.share_template_default" rows="3"></textarea>
-                                <div class="form-text">Usa <code>{referral_link}</code> para insertar el link del embajador.</div>
+                                <div class="form-text">Usa <code>{code}</code> para el código y <code>{referral_link}</code> para el link.</div>
                             </div>
 
                             <div class="mb-4">
@@ -81,8 +81,7 @@
                         <ul class="small mb-0">
                             <li class="mb-2">El <strong>umbral de activación</strong> aplica tanto al embajador (para poder recomendar) como a cada referido (para que genere comisiones).</li>
                             <li class="mb-2">Desactivar el programa <strong>no cancela</strong> comisiones ya generadas — solo detiene nuevas.</li>
-                            <li class="mb-2">Los porcentajes de comisión se configuran en la pantalla <strong>Porcentajes</strong>.</li>
-                            <li>El nombre del programa en UI siempre debe ser <strong>"Embajadores Meganet"</strong>.</li>
+                            <li class="mb-2">Los porcentajes de comisión se configuran en la pantalla <a href="/embajadores/tiers"><strong>Porcentajes</strong></a>.</li>
                         </ul>
                     </div>
                 </div>

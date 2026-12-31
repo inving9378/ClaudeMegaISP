@@ -56,7 +56,7 @@
 @if(!$hayDatos)
 <div class="card" style="text-align:center; padding:3rem">
     <div style="font-size:3rem; margin-bottom:1rem">📊</div>
-    <h3>Sin datos de consumo disponibles</h3>
+    <h3>Aún no hay consumo registrado</h3>
     <p style="color:var(--text-muted); margin-top:.5rem; font-size:.875rem">
         No encontramos registros de consumo para tu cuenta.<br>
         Esto puede deberse a que tu tipo de conexión no registra consumo individualizado.
@@ -83,6 +83,49 @@
         </div>
     </div>
 </div>
+
+@if(count($mesesDisponibles) > 0)
+<div class="card" style="margin-bottom:1rem">
+    <form method="GET" style="display:flex; gap:.5rem; align-items:center; flex-wrap:wrap">
+        <label for="mes" class="card-title" style="margin:0">Ver otro mes</label>
+        <select id="mes" name="mes" onchange="this.form.submit()">
+            <option value="">— Elegir mes —</option>
+            @foreach($mesesDisponibles as $m)
+            <option value="{{ $m }}" @selected($m === $mesElegido)>{{ ucfirst(\Carbon\Carbon::createFromFormat('Y-m-d', $m . '-01')->translatedFormat('F Y')) }}</option>
+            @endforeach
+        </select>
+        <noscript><button type="submit">Ver</button></noscript>
+    </form>
+    @if($mesElegido)
+    @php
+        $selIn  = $consumoMesElegido->bytes_in ?? 0;
+        $selOut = $consumoMesElegido->bytes_out ?? 0;
+    @endphp
+    <div style="margin-top:.75rem">
+        <div class="card-title">Total de {{ ucfirst(\Carbon\Carbon::createFromFormat('Y-m-d', $mesElegido . '-01')->translatedFormat('F Y')) }}</div>
+        <div style="font-size:1.75rem; font-weight:700; color:var(--pcolor)">{{ round(($selIn + $selOut) / (1024**3), 2) }} <span style="font-size:.9rem; font-weight:400">GB</span></div>
+        <div style="font-size:.8rem; color:var(--text-muted); margin-top:.25rem">
+            ⬇ {{ round($selIn / (1024**3), 2) }} GB · ⬆ {{ round($selOut / (1024**3), 2) }} GB
+        </div>
+    </div>
+    <div style="overflow-x:auto; margin-top:.75rem">
+    <table class="portal-table">
+        <thead><tr><th>Fecha</th><th>Descarga</th><th>Subida</th><th>Total</th></tr></thead>
+        <tbody>
+            @foreach($historicoMes as $d)
+            <tr>
+                <td>{{ \Carbon\Carbon::parse($d->date)->format('d/m/Y') }}</td>
+                <td>{{ round($d->bytes_in / (1024**3), 2) }} GB</td>
+                <td>{{ round($d->bytes_out / (1024**3), 2) }} GB</td>
+                <td style="font-weight:600">{{ round(($d->bytes_in + $d->bytes_out) / (1024**3), 2) }} GB</td>
+            </tr>
+            @endforeach
+        </tbody>
+    </table>
+    </div>
+    @endif
+</div>
+@endif
 
 @if($historico->isNotEmpty())
 <div class="card">

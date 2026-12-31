@@ -101,3 +101,10 @@ test("espejo con origen der no cambia los números, solo el orden de dibujo", ()
 test("sin overflow-x: la placa se escala al ancho disponible", () => {
     assert.doesNotMatch(placa, /overflow-x:\s*(auto|scroll)/);
 });
+
+test("#2974: el encabezado inferior es espejo — línea de color pegada a la última fila y siglas debajo", () => {
+    assert.match(placa, /\.mr-fibras--abajo \.mr-fibra \{[^}]*flex-direction: column-reverse/);
+    assert.match(placa, /\.mr-fibras--abajo \.mr-fibra__codigo \{[^}]*margin: 1px 0 0/);
+    // el encabezado inferior reutiliza el mismo marcado que el superior (mismo orden de colores)
+    assert.match(placa, /v-if="b\.fibras && fibrasAbajo" class="mr-fibras mr-fibras--abajo"/);
+});

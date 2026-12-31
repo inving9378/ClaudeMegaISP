@@ -10,7 +10,8 @@ CANDADO="$PRINC/deploy/circuito/candado-worktree.sh"
 LOCKS="$(bash "$CANDADO" estado 2>/dev/null || true)"
 echo "| carpeta | MB | tipo | sin guardar | commits fuera de main | en uso | último cambio | candidato | motivo |"
 echo "|---|---:|---|---|---|---|---|---|---|"
-grep -E '^\| `/' "$BIT" | while IFS='|' read -r _ c mb _ _ _ tipo _; do
+# Solo la tabla de la fase 1 (primera sección «## »): las secciones posteriores traen otras tablas.
+awk '/^## /{n++} n<=1' "$BIT" | grep -E '^\| `/' | while IFS='|' read -r _ c mb _ _ _ tipo _; do
   dir=$(echo "$c" | tr -d ' `'); mb=$(echo "$mb" | tr -d ' '); tipo=$(echo "$tipo" | sed 's/^ *//;s/ *$//')
   [ -d "$dir" ] || { echo "| \`$dir\` | $mb | $tipo | ? | ? | ? | — | no | ya no existe |"; continue; }
   ult=$(date -r "$dir" +%F 2>/dev/null)
@@ -32,9 +33,9 @@ grep -E '^\| `/' "$BIT" | while IFS='|' read -r _ c mb _ _ _ tipo _; do
   else
     fuera=$(git -C "$dir" --no-optional-locks log main..HEAD --oneline 2>/dev/null | wc -l)
   fi
-  case "$tipo" in
-    "clon propio") cand=no; mot="clon: borrarlo puede perder historia";;
-    "slot del circuito") cand=no; mot="slot del circuito (solo cachés regenerables)";;
+  case "$tipo:$dir" in
+    "clon propio:"*) cand=no; mot="clon: borrarlo puede perder historia";;
+    "slot del circuito:"*) cand=no; mot="slot del circuito (solo cachés regenerables)";;
     *merge-runner*) cand=no; mot="usado por el merge-runner del circuito";;
     *)
       if [ "$uso" != no ]; then cand=no; mot="en uso ($uso)"

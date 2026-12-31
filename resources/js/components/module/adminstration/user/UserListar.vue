@@ -709,7 +709,7 @@ const exportar = async () => {
     showLoading();
     try {
         const { data } = await getAll(1, 0, filter.value, parametrosServidor(pagination.value));
-        exportarFilas(
+        await exportarFilas(
             columns.value,
             data,
             "Administradores",

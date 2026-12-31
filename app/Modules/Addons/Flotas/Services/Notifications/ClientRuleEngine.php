@@ -96,8 +96,10 @@ class ClientRuleEngine
             $vehicles = FleetVehicle::where('client_id', $rule->client_id)
                 ->when(!empty($rule->vehicle_ids), fn ($q) => $q->whereIn('id', $rule->vehicle_ids))->get();
 
+            $pre = $this->precargar($rule, $vehicles);
+
             foreach ($vehicles as $v) {
-                foreach ($this->checkSweep($rule, $v) as [$key, $msg]) {
+                foreach ($this->checkSweep($rule, $v, $pre) as [$key, $msg]) {
                     $n += $this->alert($rule, $v, $key, $msg) ? 1 : 0;
                 }
             }
@@ -105,30 +107,46 @@ class ClientRuleEngine
         return $n;
     }
 
+    /** Datos del barrido de una regla para todas sus unidades, en una consulta por tipo. */
+    private function precargar(FleetGeofenceRule $rule, Collection $vehicles): array
+    {
+        $ids = $vehicles->pluck('id')->all();
+        if (!$ids) {
+            return [];
+        }
+        if ($rule->tipo === 'sin_conexion') {
+            return ['last' => FleetDevice::whereIn('vehicle_id', $ids)->groupBy('vehicle_id')
+                ->selectRaw('vehicle_id, max(last_seen_at) as last')->pluck('last', 'vehicle_id')->all()];
+        }
+        if ($rule->tipo === 'documento') {
+            $dias = (int) ($rule->params['dias_antes'] ?? 0);
+            return ['docs' => FleetDocument::whereIn('vehicle_id', $ids)->whereNotNull('expiration_date')
+                ->whereDate('expiration_date', '>=', today())
+                ->whereDate('expiration_date', '<=', today()->addDays($dias))->get()->groupBy('vehicle_id')];
+        }
+        return ['pred' => app(ServicePredictionService::class)->predictMany($vehicles)];
+    }
+
     /** @return array<int,array{0:string,1:string}> */
-    private function checkSweep(FleetGeofenceRule $rule, FleetVehicle $v): array
+    private function checkSweep(FleetGeofenceRule $rule, FleetVehicle $v, array $pre): array
     {
         $out = [];
         $name = $v->display_name;
         if ($rule->tipo === 'sin_conexion') {
             $min = (int) ($rule->params['minutos'] ?? 0);
-            $last = FleetDevice::where('vehicle_id', $v->id)->max('last_seen_at');
+            $last = $pre['last'][$v->id] ?? null;
             if ($min > 0 && $last && Carbon::parse($last)->lt(now()->subMinutes($min))) {
                 $out[] = ['', "{$name} lleva más de {$min} min sin reportar su GPS (último: " . Carbon::parse($last)->format('d/m H:i') . ').'];
             }
         } elseif ($rule->tipo === 'documento') {
-            $dias = (int) ($rule->params['dias_antes'] ?? 0);
-            $docs = FleetDocument::where('vehicle_id', $v->id)->whereNotNull('expiration_date')
-                ->whereDate('expiration_date', '>=', today())
-                ->whereDate('expiration_date', '<=', today()->addDays($dias))->get();
-            foreach ($docs as $d) {
+            foreach ($pre['docs'][$v->id] ?? [] as $d) {
                 $out[] = ['doc' . $d->id, \App\Modules\Addons\Flotas\Mail\FleetDocumentAlertMail::typeLabel($d->document_type)
                     . " de {$name} vence el " . $d->expiration_date->format('d/m/Y') . '.'];
             }
         } elseif ($rule->tipo === 'mantenimiento') {
             $kmAntes = (int) ($rule->params['km_antes'] ?? 0);
             $diasAntes = (int) ($rule->params['dias_antes'] ?? 0);
-            foreach (app(ServicePredictionService::class)->predict($v) as $p) {
+            foreach ($pre['pred'][$v->id] ?? [] as $p) {
                 $porKm = $kmAntes && $p['km_remaining'] !== null && $p['km_remaining'] <= $kmAntes;
                 $porDias = $diasAntes && $p['days_remaining'] !== null && $p['days_remaining'] <= $diasAntes;
                 if ($porKm || $porDias) {

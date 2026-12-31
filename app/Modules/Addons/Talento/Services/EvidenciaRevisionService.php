@@ -559,7 +559,8 @@ class EvidenciaRevisionService
         };
         $cliente = function () use ($ctx) {
             if (! $ctx->infoId) return null;
-            $g = DB::table('client_main_information')->where('id', $ctx->infoId)->value('geo_data');
+            $g = DB::table('client_main_information')->where('id', $ctx->infoId)
+                ->selectRaw(\App\Modules\Core\Clientes\Models\ClientMainInformation::sqlCoordenadas().' AS punto')->value('punto');
             if (! $g || ! preg_match('/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/', $g, $m)) return null;
             return ['clave' => 'cliente', 'nombre' => 'ubicación del cliente', 'lat' => (float) $m[1], 'lng' => (float) $m[2]];
         };

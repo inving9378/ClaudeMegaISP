@@ -2,6 +2,7 @@ const toastr = require("toastr");
 // Su CSS va con él: antes salía de la tabla `packages` y las páginas sin ella (el Dashboard) no lo tenían.
 require("toastr/build/toastr.min.css");
 window._ = require('lodash');
+// #3435: "jquery" es externo (webpack.mix.js): require da la window.jQuery que el layout carga antes de app.js.
 try {
     window.$ = window.jQuery = require('jquery');
 } catch (e) {}

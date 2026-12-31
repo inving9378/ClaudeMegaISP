@@ -11,11 +11,11 @@ use Carbon\Carbon;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Foundation\Testing\TestCase;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
 use Spatie\Permission\PermissionRegistrar;
 use Tests\CreatesApplication;
+use Tests\Feature\Talento\Concerns\EspiaAvisosApp;
 
 /**
  * 21-nov-2026 (David): el técnico cancela la orden desde la app («No puedo completar») con el motivo escrito; la
@@ -24,7 +24,7 @@ use Tests\CreatesApplication;
  */
 class CancelarOrdenTecnicoTest extends TestCase
 {
-    use CreatesApplication, DatabaseTransactions;
+    use CreatesApplication, DatabaseTransactions, EspiaAvisosApp;
 
     private TalentoWorkOrderType $tipo;
 
@@ -77,8 +77,7 @@ class CancelarOrdenTecnicoTest extends TestCase
         DB::table('tasks')->where('id', $taskId)->update(['geo_data' => '19.73,-99.09']);
         DB::table('talento_device_tokens')->insert(['user_id' => $this->supervisor->id, 'token' => 'tok_sup', 'platform' => 'android', 'created_at' => now(), 'updated_at' => now()]);
         DB::table('talento_device_tokens')->insert(['user_id' => $this->tecnico->user_id, 'token' => 'tok_tec', 'platform' => 'android', 'created_at' => now(), 'updated_at' => now()]);
-        config(['services.firebase.server_key' => 'clave-de-prueba']);
-        Http::fake();
+        $avisos = $this->espiarAvisos();
 
         Sanctum::actingAs(User::find($this->tecnico->user_id));
         $hoy = now()->toDateString();
@@ -92,12 +91,12 @@ class CancelarOrdenTecnicoTest extends TestCase
         $this->assertNotContains($taskId, collect($this->getJson('/talento/api/mapa/ordenes')->json('ordenes'))->pluck('id')->all(), 'Sale del mapa.');
         $this->getJson("/talento/api/ots/{$taskId}")->assertOk()->assertJsonPath('ot.incidencia.nota', 'El cliente ya no quiere el servicio');
 
-        Http::assertSent(fn ($r) => $r['to'] === 'tok_sup' && $r['notification']['title'] === 'Orden cancelada por el técnico'
-            && str_contains($r['notification']['body'], 'El cliente canceló: El cliente ya no quiere el servicio'));
+        $this->assertTrue($avisos->salio('tok_sup', 'Orden cancelada por el técnico',
+            'El cliente canceló: El cliente ya no quiere el servicio'));
 
         // El supervisor rechaza la cancelación: vuelve a salirle al técnico y se le avisa.
         $this->actingAs($this->supervisor)->postJson("/talento/api/ordenes/{$taskId}/incidencia/regresar")->assertOk();
-        Http::assertSent(fn ($r) => $r['to'] === 'tok_tec' && $r['notification']['title'] === 'No se aprobó la cancelación');
+        $this->assertTrue($avisos->salio('tok_tec', 'No se aprobó la cancelación'));
         Sanctum::actingAs(User::find($this->tecnico->user_id));
         $this->assertContains($taskId, $this->idsDe($this->getJson('/talento/api/ots/hoy')->json('ots')));
     }

@@ -13,6 +13,27 @@
 - El cron corre **`circuito:scheduler` cada minuto** (no cada 30). Cada corrida busca slots libres
   (`wt-1..wt-N`, flock por slot), toma items módulo-disjuntos y lanza `deploy/circuito/vuelta.sh` en
   el worktree del slot, **una vuelta por item**.
+- **Orden de cada corrida de `circuito:scheduler`** (`SchedulerCommand::handle`, todo dentro de
+  `scheduler.lock`; si otra corrida lo tiene, esta sale sin hacer nada):
+  1. sella el latido `circuito_scheduler_beat` (antes del candado, así el cron se ve vivo aunque esté pausado);
+  2. en pausa (`circuito_pausado`) → sale sin repartir;
+  3. **`MergeRunner::drain()` — vacía la cola de merges ANTES de repartir** (hallazgo de #3511).
+     Va dentro del candado del scheduler, así que lo recién integrado ya está en `main` cuando se
+     reparten items nuevos. `drain()` toma su propio `merge.lock` (si ya hay otro drain devuelve
+     `null`), respeta la pausa dentro de sí (devuelve `[]` sin mergear) y dispara UN solo rebuild del
+     bundle por drain, desacoplado (`triggerRebuildAsync`), para no retener el candado ~4 min.
+     Un fallo del merge no tumba al scheduler. El mismo drain se puede lanzar a mano con `circuito:merge-run`;
+  4. consume la bandera del disparo manual (`clearDisparo`);
+  5. colisiones en vuelo (#438), tick de Jarvis, destrabe de la bandeja (#547, con su intervalo),
+     auditor (#559) y cuello de botella: todo best-effort, nunca frena el reparto;
+  6. **recién entonces reparte**: slots libres (`wt-1..wt-N` sin flock), recortados por el **ritmo**
+     (`RitmoCircuitoService`, según la cuota del plan; sin medición cae a 4), items módulo-disjuntos
+     (`ejecutablesParalelo`), reclamo atómico y `vuelta.sh` por item. Si no hay slots, ritmo o items
+     elegibles, deja un `VEREDICTO: 0 vueltas — …` y registra la ociosidad.
+- **«Disparar» / «Jalar trabajo ahora» no reparte por sí mismo.** Solo deja una bandera;
+  `circuito:disparo-check --watch=58 --poll=3` (cron, como `meganet`) la ve en ≤3 s e invoca a
+  `circuito:scheduler`, que sigue siendo el ÚNICO despachador: el botón solo adelanta la corrida
+  del minuto (y por tanto también el drain de merges). En pausa no adelanta nada.
 - Una terminal que termina **jala el siguiente sin esperar a nadie** (`circuito:claim-next`,
   serializado por `claim.lock`).
 - **NO existe cron de rondas ni ventana de tiempo.** `config('circuito.interval_min')` está
@@ -230,6 +251,31 @@ circuito: denylist del revisor, escalamiento de Thomas, clasificador, señales m
   bloqueo hasta que `circuito:reap-stuck` lo libera, y el reaper exige **25 min con AMBAS señales
   frías**. Media hora con la flota entera parada por un item que ya no se está trabajando.
 - Es el mayor freno de throughput que queda y es territorio del item **#526** (drift de `modulo`).
+
+### 8.4-sexies La cola de la Torre — causas de lo que NO sale (`ColaCircuitoService`)
+
+Una sola definición para el despachador, el Panorama, Integración y Jarvis. Cada item vivo (no
+cerrado ni archivado) cae en exactamente uno: **en curso** (`en_progreso`/`in_progress`/trabajo humano),
+**tomable** (lo que `RoadmapCircuitoService::queSigue()` dice: `ronda` = sale ya, `en_turno` = espera
+terminal o tope de módulo) o **bloqueado** con UNA causa, evaluada en este orden (`causa()`):
+
+| Causa | Qué significa | Quién la destraba |
+|---|---|---|
+| `decision` / `insumo` | `requiere_irving`; `insumo` si trae `motivo_espera` distinto de `decision` | Irving |
+| `paraguas` | tiene sub-items abiertos; cierra solo al terminar sus partes | solo |
+| `espera_merge` | terminado, `esperando_merge_irving` sin `merge_commit` | Irving (Torre → Integración) |
+| `dependencia` | `depende_de` o su posición en la fase aún abiertos | solo |
+| `espera_creciente` | terminó vacío; reintenta tras una espera que crece | solo |
+| `anti_bucle` | `bloqueado_por_bucle`: se repetía sin avanzar | Irving |
+| `sesion` | pide trabajarse con Irving presente | Irving |
+| `agendado` | `agendado_para` en el futuro | solo |
+| `apartado` | fuera del pool (`no_despachable`/`fuera_del_pool`) | Irving |
+| `sin_aprobar` | `pendiente_revision` o `aprobado_revisor` sin visto bueno final | Irving |
+| `otra` | cualquier otro motivo de `motivoNoDespachable()` | Irving |
+
+(`freno_humano` se cuenta como `decision`.) La foto se cachea 15 s (`circuito.cola_foto`); la lista
+«lo que solo Irving puede mover» se ordena por cuántos pendientes libera. `incoherencias` lista los
+items donde la Hoja de ruta («en_cola») y el despachador no coinciden.
 
 ### 8.5 UI de la Torre (`/releases`)
 

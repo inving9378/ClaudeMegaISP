@@ -6,6 +6,7 @@ use App\Models\Task;
 use App\Models\User;
 use App\Modules\Addons\Talento\Models\TalentoColaborador;
 use App\Modules\Addons\Talento\Models\TalentoWorkOrderType;
+use App\Services\Supervision\AlcanceSupervisionService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Foundation\Testing\TestCase;
 use Illuminate\Support\Facades\DB;
@@ -29,6 +30,8 @@ class OrdenIncidenciaSupervisorTest extends TestCase
     private TalentoColaborador $tecnico;
 
     private Task $orden;
+
+    private ?User $gestor = null;
 
     protected function setUp(): void
     {
@@ -67,6 +70,20 @@ class OrdenIncidenciaSupervisorTest extends TestCase
         return $user;
     }
 
+    /**
+     * Supervisor del técnico con los permisos de la bandeja. Desde #1915 (20-nov) solo se atienden las órdenes
+     * del propio equipo: un gestor sin equipo recibe 403 «Esa orden no es de tu equipo».
+     */
+    private function gestor(): User
+    {
+        if (! $this->gestor) {
+            $this->gestor = $this->usuario(self::GESTOR);
+            app(AlcanceSupervisionService::class)->asignar($this->tecnico->user_id, $this->gestor->id);
+        }
+
+        return $this->gestor;
+    }
+
     private function comoTecnico(): void
     {
         Sanctum::actingAs(User::find($this->tecnico->user_id));
@@ -100,7 +117,7 @@ class OrdenIncidenciaSupervisorTest extends TestCase
         $this->comoTecnico();
         $this->postJson("/talento/api/ots/{$this->orden->id}/iniciar")->assertStatus(422);
 
-        $gestor = $this->usuario(self::GESTOR);
+        $gestor = $this->gestor();
         // Desde la web tampoco se inicia mientras la incidencia no se atienda.
         $this->actingAs($gestor)->putJson("/talento/api/ordenes/{$this->orden->id}/status", ['status' => 'in_progress'])
             ->assertStatus(422);
@@ -117,7 +134,7 @@ class OrdenIncidenciaSupervisorTest extends TestCase
     {
         $this->reportarCancelacion();
 
-        $this->actingAs($this->usuario(self::GESTOR))
+        $this->actingAs($this->gestor())
             ->postJson("/talento/api/ordenes/{$this->orden->id}/incidencia/regresar")
             ->assertOk()
             ->assertJsonPath('incidencia', null);
@@ -128,7 +145,7 @@ class OrdenIncidenciaSupervisorTest extends TestCase
         $this->postJson("/talento/api/ots/{$this->orden->id}/iniciar")->assertSuccessful();
 
         // Ya no hay nada que regresar.
-        $this->actingAs($this->usuario(self::GESTOR))
+        $this->actingAs($this->gestor())
             ->postJson("/talento/api/ordenes/{$this->orden->id}/incidencia/regresar")->assertStatus(422);
     }
 
@@ -136,7 +153,7 @@ class OrdenIncidenciaSupervisorTest extends TestCase
     {
         $this->reportarCancelacion();
 
-        $this->actingAs($this->usuario(self::GESTOR))
+        $this->actingAs($this->gestor())
             ->deleteJson("/talento/api/ordenes/{$this->orden->id}", ['motivo' => 'cliente_cancelo'])
             ->assertOk();
 
@@ -149,7 +166,7 @@ class OrdenIncidenciaSupervisorTest extends TestCase
         $this->reportarCancelacion();
         $manana = now()->addDay()->format('Y-m-d');
 
-        $this->actingAs($this->usuario(self::GESTOR))
+        $this->actingAs($this->gestor())
             ->postJson("/talento/api/ordenes/{$this->orden->id}/reprogramar", ['fecha' => $manana, 'motivo' => 'El cliente pidió otro día'])
             ->assertOk();
 

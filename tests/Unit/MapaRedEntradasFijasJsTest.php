@@ -55,4 +55,9 @@ class MapaRedEntradasFijasJsTest extends TestCase
         $this->assertSame([9, null], $this->r()['lineas200']);
         $this->assertSame([['a' => '#1e88e5', 'b' => '#fb8c00'], ['a' => null, 'b' => '#1e88e5']], $this->r()['colores']);
     }
+
+    public function test_la_vista_fija_es_solo_para_charolas_nuevas(): void
+    {
+        $this->assertSame([false, true, true], $this->r()['fijas']);
+    }
 }

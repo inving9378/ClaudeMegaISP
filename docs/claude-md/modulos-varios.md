@@ -5,6 +5,17 @@
 
 ## BASE DE DATOS
 
+### Paso obligatorio después de cada carga de producción en dev (#3156, 2026-12-21)
+La carga reemplaza `nomenclatures` y se puede perder la liga del catálogo con sus cajas: la nomenclatura del cliente
+pasa a ofrecer solo unas pocas cajas (pasó con la carga del 10-dic). Después de cargar, **solo en dev**:
+
+1. Simular: `php artisan mapared:ligar-nomenclatura-cajas --distrito-por-carpeta` y revisar «Cajas a ligar».
+2. Si hay cajas por ligar, repetir con `--aplicar` y anotar en la bitácora de la carga la tabla de respaldo
+   (reversa: `--revertir=<tabla>`).
+3. Si da 0 por ligar, no hay nada que hacer.
+
+Producción no entra en este paso.
+
 ### Importación de BD de producción (proceso activo al 2026-05-23)
 - Errores esperados/controlados:
   - `bundles` — `Field 'title' doesn't have a default value` → fila rechazada, sin daño
@@ -37,5 +48,5 @@
 - **Pendiente:** ocultar mini-sidebar duplicado (`.dt-sidebar`) sin romper layout
 
 ### MegaFamilia (`app/Modules/Addons/MegaFamilia/`)
-- 16 tablas `parental_*` creadas
+- 21 tablas creadas (19 `parental_*` + `app_versions` + `megafamilia_settings`)
 - Rutas cargadas via `ModuleServiceProvider`

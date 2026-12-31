@@ -10,6 +10,7 @@ Route::middleware(['web', 'auth'])->prefix('monitoreo-oficial')->group(function 
     Route::get('/configuracion', [MonitoringController::class, 'configuracion'])->name('monitoreo-oficial.configuracion');
 
     // Expedientes (monitoring_cases) — Fase 2
+    Route::get('/expedientes/exportar', [MonitoringController::class, 'exportarExpedientes'])->name('monitoreo-oficial.expedientes.exportar');
     Route::get('/expedientes/crear', [MonitoringController::class, 'crearExpediente'])->name('monitoreo-oficial.expedientes.crear');
     Route::post('/expedientes', [MonitoringController::class, 'guardarExpediente'])->name('monitoreo-oficial.expedientes.guardar');
     Route::get('/expedientes/{id}/editar', [MonitoringController::class, 'editarExpediente'])->whereNumber('id')->name('monitoreo-oficial.expedientes.editar');

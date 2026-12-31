@@ -22,7 +22,7 @@
                 </div>
             </div>
 
-            <q-banner v-if="avisos.length" dense class="bg-orange-1 text-orange-10 q-mb-md rounded-borders">
+            <q-banner v-if="avisos.length" dense class="mr-material__aviso bg-orange-1 text-orange-10 q-mb-md rounded-borders">
                 <div v-for="a in avisos" :key="a">{{ a }}</div>
                 <!-- #2706: lleva a «Dispositivos y conexiones», donde cada equipo asigna el tipo a sus puertos -->
                 <template v-if="m.estimado_incompleto" #action>
@@ -49,7 +49,7 @@
                         </thead>
                         <tbody>
                             <template v-for="cat in categorias" :key="cat.clave">
-                                <tr class="bg-grey-2">
+                                <tr class="mr-material__cat">
                                     <td colspan="4" class="text-weight-medium">{{ cat.nombre }}</td>
                                     <td class="text-right text-weight-medium">{{ money(m.por_categoria[cat.clave]) }}</td>
                                 </tr>
@@ -161,7 +161,7 @@ const avisos = computed(() => {
     const r = [];
     if (a.sin_escala_cuarto) r.push("El site no tiene cuarto con escala: los metros de las conexiones cuentan como 0.");
     else if (a.conexiones_sin_largo) r.push(`${a.conexiones_sin_largo} conexión(es) sin largo calculable.`);
-    if (a.puertos_sin_tipo_conector) r.push(`${a.puertos_sin_tipo_conector} extremo(s) con puerto sin tipo de conector.`);
+    if (a.puertos_sin_tipo_conector) r.push(`${a.puertos_sin_tipo_conector} extremo(s) con puerto sin tipo de conector${a.puertos_tipo_supuesto ? ` (${a.puertos_tipo_supuesto} contados como SC/APC o LC/APC supuesto)` : ''}.`);
     if (a.conceptos_sin_precio) r.push(`${a.conceptos_sin_precio} concepto(s) sin precio: no entran al total.`);
     return r;
 });
@@ -207,5 +207,15 @@ watch(() => props.siteId, cargar);
 <style scoped>
 .mr-material { font-family: Inter, sans-serif; }
 .mr-material__kpi { border-top: 3px solid var(--mn-principal); }
+/* #3385: el texto del aviso usa todo el ancho; el botón queda a la derecha con ancho fijo y baja si no cabe */
+.mr-material__aviso :deep(.q-banner__content) { flex: 1 1 18rem; min-width: 0; white-space: normal; word-break: normal; overflow-wrap: break-word; }
+.mr-material__aviso :deep(.q-banner__actions) { flex: 0 0 auto; }
+.mr-material__aviso { flex-wrap: wrap; }
+[data-layout-mode="dark"] .mr-material__aviso:not(#_) { background: #3a2a14; color: #ffcc80; }
+[data-layout-mode="dark"] .mr-material:not(#_) { background: var(--bg-surface); color: var(--text-primary); }
+.mr-material__cat { background: #eeeeee; }
+[data-layout-mode="dark"] .mr-material__cat:not(#_) { background: #2a2a2a; color: var(--text-primary); }
+[data-layout-mode="dark"] .mr-material .text-grey-7:not(#_) { color: var(--text-secondary); }
+[data-layout-mode="dark"] .mr-material:not(#_) :deep(.q-btn--outline) { color: var(--mn-principal); }
 .mr-material__barra { height: 12px; border-radius: 3px; min-width: 2px; }
 </style>

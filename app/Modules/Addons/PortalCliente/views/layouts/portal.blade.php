@@ -6,8 +6,6 @@
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>@yield('title', 'Portal Cliente') — Meganet</title>
 
-    {{-- Quasar UMD + Vue 3 --}}
-    <link href="/plugins/quasar/js/quasar.umd.prod.js" rel="preload" as="script">
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap">
 
     <style>

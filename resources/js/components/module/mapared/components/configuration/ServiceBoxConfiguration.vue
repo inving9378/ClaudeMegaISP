@@ -110,11 +110,11 @@
                         <!-- #2807 — solo Esperada y Salida del splitter (línea vertical fina entre ambas). -->
                         <span class="mr-potencia-etq">Esperada</span>
                         <b v-if="barraEsperada != null" class="mr-potencia-valor">{{ barraEsperada.toFixed(1) }} dBm</b>
-                        <span v-else class="mr-potencia-valor">{{ barraEsperadaTexto }}</span>
+                        <span v-else class="mr-potencia-valor">{{ cargandoPotencia && !calculoCaja ? "Calculando…" : barraEsperadaTexto }}</span>
                         <span class="mr-potencia-sep"></span>
                         <span class="mr-potencia-etq">Salida del splitter</span>
                         <b v-if="barraSalida != null" class="mr-potencia-valor">{{ barraSalida.toFixed(1) }} dBm</b>
-                        <span v-else class="mr-potencia-valor">Sin datos suficientes</span>
+                        <span v-else class="mr-potencia-valor">{{ cargandoPotencia && !calculoCaja ? "Calculando…" : "Sin datos suficientes" }}</span>
                         <q-btn flat round dense size="xs" icon="refresh" :loading="cargandoPotencia" @click.stop="cargarPotencia(true)">
                             <q-tooltip>Actualizar potencia</q-tooltip>
                         </q-btn>
@@ -184,7 +184,7 @@
                             <q-tooltip>Agregar entrada o charola</q-tooltip>
                             <q-menu>
                                 <q-list dense style="min-width: 180px">
-                                    <q-item v-close-popup clickable @click="agregarEntrada">
+                                    <q-item v-if="!currentCharole?.sin_entradas_fijas" v-close-popup clickable @click="agregarEntrada">
                                         <q-item-section>Agregar entrada</q-item-section>
                                     </q-item>
                                     <q-item v-close-popup clickable @click="createCharole">
@@ -882,22 +882,19 @@ const cargandoPotencia = ref(false);
 
 const cargarPotencia = async (enVivo = true) => {
     cargandoPotencia.value = true;
+    // #3390 — el cálculo no depende de la lectura en vivo (lenta): se pide en paralelo
+    // para que la barra se llene al abrir la ventana sin esperar al equipo.
+    const id = props.object.id;
+    const pVivo = axios
+        .get(`/mapa-red/api/service-box/${id}/potencia`, { params: enVivo ? {} : { sin_vivo: 1 } })
+        .then(({ data }) => { potencia.value = data; })
+        .catch(() => { potencia.value = null; });
+    const pCalculo = axios
+        .get(`/mapa-red/api/service-box/${id}/potencia-calculo`)
+        .then(({ data }) => { calculoCaja.value = data; })
+        .catch(() => { calculoCaja.value = null; });
     try {
-        const { data } = await axios.get(
-            `/mapa-red/api/service-box/${props.object.id}/potencia`,
-            { params: enVivo ? {} : { sin_vivo: 1 } }
-        );
-        potencia.value = data;
-    } catch (e) {
-        potencia.value = null;
-    }
-    try {
-        const { data } = await axios.get(
-            `/mapa-red/api/service-box/${props.object.id}/potencia-calculo`
-        );
-        calculoCaja.value = data;
-    } catch (e) {
-        calculoCaja.value = null;
+        await Promise.all([pVivo, pCalculo]);
     } finally {
         cargandoPotencia.value = false;
     }

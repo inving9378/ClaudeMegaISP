@@ -10,6 +10,7 @@ use App\Modules\Addons\Talento\Support\PermisosApp;
 use App\Modules\Addons\Talento\Support\SeccionesApp;
 use App\Modules\Addons\Talento\Models\TalentoWorkSite;
 use App\Modules\Addons\Talento\Services\AttendanceService;
+use App\Modules\Addons\Talento\Services\CajaTrabajadaService;
 use App\Modules\Addons\Talento\Services\CorreccionEvidenciasService;
 use App\Modules\Addons\Talento\Models\TalentoCompensationRule;
 use App\Modules\Addons\Talento\Models\TalentoColaborador;
@@ -24,6 +25,7 @@ use App\Modules\Addons\Talento\Services\RevisionOrdenesAppService;
 use App\Modules\Addons\Talento\Services\MapaCampoService;
 use App\Modules\Addons\Talento\Services\EvaluacionHallazgosService;
 use App\Modules\Addons\Talento\Services\TalentoColaboradorSyncService;
+use App\Services\Core\FcmV1Service;
 use App\Services\Security\PasswordService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -651,6 +653,36 @@ class TalentoMobileApiController extends Controller
         return response()->json(['ok' => true, 'cambio' => $r['cambio']] + $this->notaEditable($request, $id));
     }
 
+    /** GET /ots/{id}/cajas?q= — cajas del mapa para «Caja trabajada» (#3305); solo a quien puede cambiarla en esa orden. */
+    public function cajas(Request $request, int $id, CajaTrabajadaService $cajas)
+    {
+        $this->ordenConCajaEditable($request, $id, $cajas);
+
+        return response()->json(['cajas' => $cajas->buscar((string) $request->query('q', ''))]);
+    }
+
+    /** PUT /ots/{id}/caja — ligar o quitar (null) la caja trabajada (#3305). */
+    public function caja(Request $request, int $id, CajaTrabajadaService $cajas)
+    {
+        $task = $this->ordenConCajaEditable($request, $id, $cajas);
+        $data = $request->validate(['caja_id' => 'present|nullable|integer']);
+        $cajaId = $data['caja_id'] !== null ? (int) $data['caja_id'] : null;
+        if ($cajaId && ! $cajas->esCaja($cajaId)) {
+            return response()->json(['message' => 'Eso no es una caja del mapa.'], 422);
+        }
+        $cajas->guardar($task, $cajaId, $request->user());
+
+        return response()->json($cajas->resumen($task->refresh(), $request->user()));
+    }
+
+    private function ordenConCajaEditable(Request $request, int $id, CajaTrabajadaService $cajas): \App\Models\Task
+    {
+        $task = \App\Models\Task::whereNotNull('talento_type_id')->findOrFail($id);
+        abort_unless($cajas->puedeEditar($task, $request->user()), 403, 'No puedes cambiar la caja de esta orden.');
+
+        return $task;
+    }
+
     /** 2-dic-2026: ¿la app le ofrece «Cambiar a quién está asignada»? La regla completa está en reasignarEnApp. */
     private function puedeReasignar(Request $request, int $id): bool
     {
@@ -1062,6 +1094,8 @@ class TalentoMobileApiController extends Controller
             'nota_tecnico'    => 'nullable|string|max:1000',
             // 2-dic-2026: por qué tardó más de lo estimado (si se pasó, es obligatorio).
             'motivo_excedido' => 'nullable|string|max:2000',
+            // #3149: cambio de domicilio, ¿se retiró el drop anterior?
+            'drop_anterior_retirado' => 'nullable|boolean',
         ]);
 
         $colaborador = $this->resolveColaborador($request);
@@ -1072,7 +1106,7 @@ class TalentoMobileApiController extends Controller
         $result = $this->unified->completar(
             $id,
             $colaborador->id,
-            $request->only(['nota_tecnico', 'motivo_excedido'])
+            $request->only(['nota_tecnico', 'motivo_excedido', 'drop_anterior_retirado']) + ['canal' => 'app']
         );
 
         if (! $result['success']) {
@@ -1554,6 +1588,9 @@ class TalentoMobileApiController extends Controller
 
         $userId = $request->user()->id;
 
+        // El teléfono es de quien inició sesión al final: el usuario anterior deja de recibir aquí.
+        DB::table('talento_device_tokens')->where('token', $request->token)->where('user_id', '!=', $userId)->delete();
+
         DB::table('talento_device_tokens')->updateOrInsert(
             ['user_id' => $userId, 'token' => $request->token],
             [
@@ -1568,6 +1605,7 @@ class TalentoMobileApiController extends Controller
 
     // ── Push helper (disparo interno al asignar OT) ───────────────────────────
 
+    /** Aviso al teléfono (FCM v1). Sin Firebase configurado no sale: queda GET /talento/api/avisos. */
     public static function sendPushToUser(int $userId, string $title, string $body, array $data = []): void
     {
         $tokens = DB::table('talento_device_tokens')
@@ -1577,31 +1615,17 @@ class TalentoMobileApiController extends Controller
 
         if (empty($tokens)) return;
 
-        // FCM v1 API — las credenciales (service account JSON) se configuran
-        // en el servidor de cada empresa. Esta implementación es el esqueleto
-        // de disparo; el adaptador FCM real va en un servicio dedicado.
-        $fcmKey = config('services.firebase.server_key');
+        $fcm = app(FcmV1Service::class);
 
-        if (! $fcmKey) {
-            // Sin clave FCM configurada — log y salir (no lanzar excepción)
-            \Illuminate\Support\Facades\Log::warning('FCM_SERVER_KEY no configurada — push no enviado', compact('userId'));
+        if (! $fcm->configurado()) {
+            \Illuminate\Support\Facades\Log::warning('Firebase (FIREBASE_*) no configurado — push no enviado', compact('userId'));
             return;
         }
 
-        foreach ($tokens as $token) {
-            try {
-                \Illuminate\Support\Facades\Http::withHeaders([
-                    'Authorization' => "key={$fcmKey}",
-                    'Content-Type'  => 'application/json',
-                ])->post('https://fcm.googleapis.com/fcm/send', [
-                    'to'           => $token,
-                    'notification' => ['title' => $title, 'body' => $body],
-                    'data'         => $data,
-                    'priority'     => 'high',
-                ]);
-            } catch (\Throwable $e) {
-                \Illuminate\Support\Facades\Log::warning("FCM push fallido para token={$token}: " . $e->getMessage());
-            }
+        $invalidos = $fcm->enviar($tokens, $title, $body, $data)['invalidos'];
+
+        if ($invalidos) {
+            DB::table('talento_device_tokens')->whereIn('token', $invalidos)->delete();
         }
     }
 

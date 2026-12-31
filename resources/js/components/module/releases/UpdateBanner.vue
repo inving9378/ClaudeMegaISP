@@ -207,9 +207,12 @@
 import { ref, computed, onMounted, nextTick } from "vue";
 import axios from "axios";
 import Swal from "sweetalert2";
+// #3177: el registro de app.js es local de la app raíz; sin declararlo aquí el modal no se monta.
+import DeployProgressModal from "./DeployProgressModal.vue";
 
 export default {
     name: "UpdateBanner",
+    components: { DeployProgressModal },
 
     setup() {
         const enabled         = ref(false);
@@ -282,7 +285,16 @@ export default {
             pollActive();
         };
 
-        const reopenModal  = () => { if (activeDeploy.value) progressModal.value?.open(activeDeploy.value.id, activeDeploy.value.version); };
+        // Si el modal falla, la actualización ya corre: no se avisa error (queda el banner de progreso).
+        const openModal = (id, version) => {
+            try {
+                progressModal.value?.open(id, version);
+            } catch (e) {
+                console.warn("No se pudo abrir el detalle de la actualización:", e);
+            }
+        };
+
+        const reopenModal  = () => { if (activeDeploy.value) openModal(activeDeploy.value.id, activeDeploy.value.version); };
         const reloadPage   = () => window.location.reload();
         const dismissActive = () => { clearTimeout(activePollTimer); activePollTimer = null; activeDeploy.value = null; };
 
@@ -314,7 +326,7 @@ export default {
                     if (autoOpenedId !== ad.id) {
                         autoOpenedId = ad.id;
                         await nextTick();
-                        progressModal.value?.open(ad.id, ad.version);
+                        openModal(ad.id, ad.version);
                     }
                 }
             } catch {
@@ -345,21 +357,34 @@ export default {
             }
         };
 
+        const attachDeploy = (id, version) => {
+            updateAvailable.value = false;
+            autoOpenedId = id;                          // ya lo abrimos aquí → no re-abrir en el reenganche
+            startActive(id, version, "running");
+            openModal(id, version);
+        };
+
         const applyUpdate = async () => {
             if (applying.value) return;
             applying.value = true;
             try {
-                const { data } = await axios.post("/api/updates/apply");
+                let data;
+                try {
+                    ({ data } = await axios.post("/api/updates/apply"));
+                } catch (e) {
+                    // 409 = ya hay una en curso: engancharse a ella (la versión la desconoce este banner).
+                    if (e.response?.status === 409 && e.response.data?.deployment_id) {
+                        attachDeploy(e.response.data.deployment_id, null);
+                    } else {
+                        Swal.fire("Error", e.response?.data?.message || "No se pudo iniciar la actualización.", "error");
+                    }
+                    return;
+                }
                 if (data.success) {
-                    updateAvailable.value = false;
-                    autoOpenedId = data.deployment_id;          // ya lo abrimos aquí → no re-abrir en el reenganche
-                    startActive(data.deployment_id, data.version, "running");
-                    progressModal.value?.open(data.deployment_id, data.version);
+                    attachDeploy(data.deployment_id, data.version);
                 } else {
                     Swal.fire("Error", data.message || "No se pudo iniciar la actualización.", "error");
                 }
-            } catch (e) {
-                Swal.fire("Error", e.response?.data?.message || "No se pudo iniciar la actualización.", "error");
             } finally {
                 applying.value = false;
             }

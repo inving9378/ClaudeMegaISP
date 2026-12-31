@@ -81,6 +81,7 @@ class SupervisorService
             // #9990977 (Fase 5a de #9990895): ociosidad real de las terminales + elegibles reales,
             // para poder ver la "alerta contradictoria" (terminal libre + trabajo elegible a la vez).
             'ociosas_minutos_hoy'        => $this->ociosasMinutosHoy(),
+            'relanzo_segundos_hoy'       => $this->relanzoSegundosHoy(),
             'terminales_ociosas_ahora'   => $terminalesOciosasAhora = $this->terminalesOciosasAhora(),
             'elegibles_reales'           => $elegiblesReales = $this->elegiblesReales(),
             'alerta_contradictoria'      => count($terminalesOciosasAhora) > 0 && $elegiblesReales > 0,
@@ -178,6 +179,35 @@ class SupervisorService
 
             return $entradas;
         });
+    }
+
+    /**
+     * #3960 — segundos REALES que cada terminal estuvo libre entre soltar el slot por tope y tomar el
+     * siguiente item (eventos `slot_relanzado … libre_seg=N` del log de despacho de hoy). Suma por sid.
+     *
+     * @return array<string,int>
+     */
+    public function relanzoSegundosHoy(): array
+    {
+        $path = config('circuito.pool.log_despacho')
+            ?: storage_path('logs/circuito-despacho-' . now()->format('Y-m-d') . '.log');
+        if (! is_file($path)) {
+            return [];
+        }
+        $max = max(1, (int) config('circuito.paralelismo', 6));
+        $conteo = [];
+        foreach (file($path, FILE_IGNORE_NEW_LINES) ?: [] as $linea) {
+            if (preg_match('/\bslot_relanzado (wt-(\d+)) libre_seg=(\d+)/', $linea, $m)) {
+                // #4056 — slots que no existen (wt-N fuera de 1..paralelismo) se ignoran.
+                if ((int) $m[2] < 1 || (int) $m[2] > $max) {
+                    continue;
+                }
+                $m = [$m[0], $m[1], $m[3]];
+                $conteo[$m[1]] = ($conteo[$m[1]] ?? 0) + (int) $m[2];
+            }
+        }
+
+        return $conteo;
     }
 
     /** #9990977.1 — minutos ociosos de HOY por terminal (1 línea del log = 1 minuto = 1 ciclo del cron). */

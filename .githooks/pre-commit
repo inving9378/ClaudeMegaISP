@@ -69,6 +69,21 @@ while IFS= read -r linea; do
     done
 done < <(git diff --cached -U0 --no-color --diff-filter=ACMR)
 
+# 3) Términos de clientes reales (#1051). La lista vive FUERA del repo (una expresión por línea,
+#    «#» comenta): ~/.config/megaisp/terminos-reales.txt o la ruta de MEGAISP_TERMINOS_REALES.
+#    Sin la lista este paso se omite. Nunca se imprime el término hallado, solo el archivo.
+lista="${MEGAISP_TERMINOS_REALES:-$HOME/.config/megaisp/terminos-reales.txt}"
+if [ -f "$lista" ]; then
+    archivo=""
+    while IFS= read -r linea; do
+        if [[ "$linea" == "+++ b/"* ]]; then archivo="${linea#+++ b/}"; continue; fi
+        [[ "$linea" == +* && "$linea" != "+++"* ]] || continue
+        if printf '%s\n' "${linea:1}" | grep -qiEf <(grep -vE '^[[:space:]]*(#|$)' "$lista"); then
+            fallos+=("$archivo: contiene un término de la lista de clientes reales")
+        fi
+    done < <(git diff --cached -U0 --no-color --diff-filter=ACMR)
+fi
+
 if [ ${#fallos[@]} -gt 0 ]; then
     {
         echo "✋ Commit bloqueado: el repositorio es público y esto no debe subir."

@@ -4,6 +4,7 @@ use App\Modules\Addons\PortalPago\Controllers\Admin\ConciliacionController;
 use App\Modules\Addons\PortalPago\Controllers\Admin\CuentasController;
 use App\Modules\Addons\PortalPago\Controllers\Admin\DashboardController;
 use App\Modules\Addons\PortalPago\Controllers\Admin\LinksController;
+use App\Modules\Addons\PortalPago\Controllers\Admin\RecurrenciasController;
 use App\Modules\Addons\PortalPago\Controllers\PublicPagoController;
 use Illuminate\Support\Facades\Route;
 
@@ -35,11 +36,15 @@ Route::middleware(['web', 'auth'])->name('admin.pagos.')->group(function () {
     Route::get('/pagos/cuentas', [CuentasController::class, 'index'])->middleware('can:pagos.cuentas.manage')->name('cuentas');
     Route::get('/pagos/links', [LinksController::class, 'index'])->middleware('can:pagos.links.manage')->name('links');
 
+    // Recurrencias (solo lectura; el permiso se valida en el controlador: pagos.view o pagos.links.manage)
+    Route::get('/pagos/recurrencias', [RecurrenciasController::class, 'index'])->name('recurrencias');
+
     // Descarga protegida de comprobante (nunca expone storage/app/private)
     Route::get('/pagos/comprobante/{report}', [ConciliacionController::class, 'comprobante'])->middleware('can:pagos.conciliar')->name('comprobante');
 
     // API JSON (axios)
     Route::prefix('api/pagos')->group(function () {
+        Route::get('/recurrencias', [RecurrenciasController::class, 'list']);
         Route::get('/kpis', [DashboardController::class, 'kpis'])->middleware('can:pagos.view');
 
         Route::middleware('can:pagos.conciliar')->group(function () {

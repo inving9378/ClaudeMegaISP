@@ -23,7 +23,7 @@
       <li class="nav-item"><a class="nav-link" :class="{active:tab==='produccion'}" href="#" @click.prevent="tab='produccion'"><i class="fa fa-chart-bar me-1"></i>Producción diaria (unidades reconocidas)</a></li>
       <li class="nav-item"><a class="nav-link" :class="{active:tab==='tecnico'}" href="#" @click.prevent="tab='tecnico'"><i class="fa fa-hard-hat me-1"></i>Mi panel</a></li>
       <li class="nav-item"><a class="nav-link" :class="{active:tab==='calculadora'}" href="#" @click.prevent="tab='calculadora'"><i class="fa fa-calculator me-1"></i>Calculadora de pago</a></li>
-      <li class="nav-item"><a class="nav-link" :class="{active:tab==='supervisor'}" href="#" @click.prevent="tab='supervisor'"><i class="fa fa-users me-1"></i>Mi equipo</a></li>
+      <li v-if="puedeVerEquipo" class="nav-item"><a class="nav-link" :class="{active:tab==='supervisor'}" href="#" @click.prevent="tab='supervisor'"><i class="fa fa-users me-1"></i>Mi equipo</a></li>
     </ul>
 
     <!-- TAB: Producción diaria -->
@@ -151,7 +151,7 @@
     </div>
 
     <!-- TAB: Equipo del supervisor -->
-    <div v-if="tab==='supervisor'">
+    <div v-if="tab==='supervisor' && puedeVerEquipo">
       <div class="mb-3 d-flex gap-2 align-items-center">
         <label class="small text-muted">Supervisor:</label>
         <select v-model="supervisorId" @change="loadEquipo" class="form-select tc-select form-select-sm" style="width:240px">
@@ -234,6 +234,10 @@ export default {
     };
   },
   computed: {
+    // Solo supervisores (soloMiEquipo) y dirección (talento.employees.view); el backend ya filtra, esto solo oculta.
+    puedeVerEquipo() {
+      return this.soloMiEquipo || this.$store.getters.hasPermission('talento.employees.view');
+    },
     infoCards() {
       if (!this.infoCardData) return [];
       const d = this.infoCardData;

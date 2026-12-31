@@ -80,6 +80,7 @@ Route::middleware(['web', 'auth', 'check_route_permission'])
             Route::get('/{id}/gps',          [FleetGpsController::class, 'status'])->whereNumber('id');
             Route::get('/{id}/gps/history',  [FleetGpsController::class, 'history'])->whereNumber('id');
             Route::post('/{id}/gps/device',  [FleetGpsController::class, 'activateDevice'])->whereNumber('id');
+            Route::delete('/{id}/gps/device', [FleetGpsController::class, 'deactivateDevice'])->whereNumber('id');
             Route::get('/{id}/geofence-events', [FleetGpsController::class, 'geofenceEvents'])->whereNumber('id');
 
             // Preferencias de alerta del usuario (Sub-fase 3.3)

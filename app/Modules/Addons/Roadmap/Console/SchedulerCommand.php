@@ -74,8 +74,16 @@ class SchedulerCommand extends Command
             // 1-a-la-vez, eliminado) drena la cola de merges y consume el disparo manual: el botón
             // "Disparar" solo adelanta esta corrida; el reparto real es SIEMPRE en paralelo abajo.
             if (! $this->option('dry')) {
+                // #3971 — el drain corre en proceso aparte: antes tenía tomado scheduler.lock
+                // (28 min con 13 ramas) y ninguna corrida repartía. El reparto sigue de inmediato.
+                // #3511 — `circuito.drain_aparte`=false restaura el drain síncrono anterior.
                 try {
-                    app(MergeRunner::class)->drain();
+                    if (config('circuito.drain_aparte', true)) {
+                        $estado = app(MergeRunner::class)->lanzarDrainAparte();
+                        $this->logCircuitoDespacho($estado === 'lanzado' ? 'drain lanzado aparte' : 'drain ya en curso');
+                    } else {
+                        app(MergeRunner::class)->drain();
+                    }
                 } catch (\Throwable $e) {
                     // un fallo de merge no tumba el scheduler; queda registrado en su propio log.
                 }

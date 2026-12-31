@@ -14,17 +14,26 @@ class TicketsController extends Controller
      * Filtro de aislamiento: customer_lead = client_id (condición #9 satisfecha).
      * La tabla tickets reutiliza el mismo modelo que el admin (no se duplica).
      */
-    public function index()
+    public function index(Request $request)
     {
         $cmi      = Auth::guard('cliente')->user();
         $clientId = $cmi->client_id;
 
+        // Filtro ?estado= abiertos (por defecto) | cerrados. Cerrados = Resuelto / Cerrado.
+        $filtro = $request->query('estado') === 'cerrados' ? 'cerrados' : 'abiertos';
+        $cerrados = ['Resuelto', 'Cerrado'];
+
         $tickets = DB::table('tickets')
             ->where('customer_lead', $clientId)
+            ->when($filtro === 'cerrados',
+                fn ($q) => $q->whereIn('estado', $cerrados),
+                fn ($q) => $q->where(fn ($w) => $w->whereNull('estado')->orWhereNotIn('estado', $cerrados)))
             ->orderByDesc('id')
-            ->get(['id', 'topic', 'estado', 'group', 'type', 'priority', 'created_at']);
+            ->select(['id', 'topic', 'estado', 'group', 'type', 'priority', 'created_at'])
+            ->paginate(20)
+            ->withQueryString();
 
-        return view('addon-portal-cliente::tickets.index', compact('cmi', 'tickets'));
+        return view('addon-portal-cliente::tickets.index', compact('cmi', 'tickets', 'filtro'));
     }
 
     /**
@@ -156,5 +165,47 @@ class TicketsController extends Controller
 
         return redirect()->route('portal.tickets.show', $id)
             ->with('success', 'Respuesta enviada.');
+    }
+
+    /**
+     * El cliente indica que su problema ya se resolvió: deja un hilo y pasa el ticket a «Resuelto».
+     * Solo tickets propios (404 si es ajeno) y no cerrados (si ya lo está, no cambia nada).
+     */
+    public function resuelto(int $id)
+    {
+        $clientId = Auth::guard('cliente')->user()->client_id;
+
+        $ticket = DB::table('tickets')
+            ->where('id', $id)
+            ->where('customer_lead', $clientId)
+            ->first();
+
+        if (! $ticket) {
+            abort(404);
+        }
+
+        if (in_array($ticket->estado, ['Cerrado', 'Resuelto', 'Reciclado'])) {
+            return redirect()->route('portal.tickets.show', $id);
+        }
+
+        DB::transaction(function () use ($id, $clientId) {
+            DB::table('ticket_threads')->insert([
+                'ticket_id'  => $id,
+                'edited_by'  => null,
+                'client_id'  => $clientId,
+                'message'    => 'El cliente indica que ya se resolvió',
+                'hidden'     => false,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+
+            DB::table('tickets')->where('id', $id)->update([
+                'estado'     => 'Resuelto',
+                'updated_at' => now(),
+            ]);
+        });
+
+        return redirect()->route('portal.tickets.show', $id)
+            ->with('success', 'Marcamos tu ticket como resuelto. Gracias por avisarnos.');
     }
 }

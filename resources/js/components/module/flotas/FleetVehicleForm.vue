@@ -113,6 +113,7 @@
                                 <option :value="null">Sin asignar</option>
                                 <option v-for="u in users" :key="u.id" :value="u.id">{{ u.name }}</option>
                             </select>
+                            <input v-if="modo === 'portal'" class="form-control mt-2" v-model="assignment.operator_name" placeholder="o escribe el nombre" maxlength="150" />
                         </div>
                         <div class="col-md-4">
                             <label class="form-label fw-semibold">Departamento / Área</label>
@@ -130,47 +131,10 @@
                 </div>
             </div>
 
-            <!-- ── Sección 3: GPS ───────────────────────────────────────── -->
-            <div class="flt-section">
-                <div class="flt-section-header" @click="toggleSection('gps')">
-                    <span><i class="bi bi-broadcast me-2 text-info"></i>Tracking GPS <span class="text-muted fw-normal">(Fase 2)</span></span>
-                    <i :class="['bi', openSections.gps ? 'bi-chevron-up' : 'bi-chevron-down']"></i>
-                </div>
-                <div v-show="openSections.gps" class="flt-section-body">
-                    <div class="form-check mb-3">
-                        <input class="form-check-input" type="checkbox" id="hasGps" v-model="form.has_gps" />
-                        <label class="form-check-label fw-semibold" for="hasGps">
-                            Este vehículo tiene GPS instalado
-                        </label>
-                    </div>
-                    <div v-if="form.has_gps" class="row g-3">
-                        <div class="col-md-3">
-                            <label class="form-label fw-semibold">Marca GPS</label>
-                            <input class="form-control" v-model="form.gps_brand" placeholder="Ruptela, Concox..." />
-                        </div>
-                        <div class="col-md-3">
-                            <label class="form-label fw-semibold">Modelo GPS</label>
-                            <input class="form-control" v-model="form.gps_model" placeholder="FM-Pro3" />
-                        </div>
-                        <div class="col-md-3">
-                            <label class="form-label fw-semibold">IMEI</label>
-                            <input class="form-control" v-model="form.gps_imei" placeholder="350000000000000" maxlength="20" />
-                        </div>
-                        <div class="col-md-3">
-                            <label class="form-label fw-semibold">SIM / No. chip</label>
-                            <input class="form-control" v-model="form.gps_sim" maxlength="20" />
-                        </div>
-                        <div class="col-md-3">
-                            <label class="form-label fw-semibold">Operadora</label>
-                            <input class="form-control" v-model="form.gps_carrier" placeholder="Telcel, AT&T..." />
-                        </div>
-                    </div>
-                    <p v-else class="text-muted small mt-1">
-                        <i class="bi bi-info-circle me-1"></i>
-                        Los campos GPS se completarán en Fase 2 cuando se configure el tracking.
-                    </p>
-                </div>
-            </div>
+            <p class="text-muted small mb-3">
+                <i class="bi bi-info-circle me-1"></i>
+                El GPS se vincula después, desde la pestaña Tracking GPS de la ficha.
+            </p>
 
             <!-- ── Botones ──────────────────────────────────────────────── -->
             <div class="flt-form-footer">
@@ -200,14 +164,17 @@
 </template>
 
 <script>
+import './flotas-oscuro.css';
 import { ref, reactive, onMounted } from 'vue';
 import axios from 'axios';
+import { fechaLocal } from '../../../helpers/fechaLocal.js';
 
 export default {
     name: 'FleetVehicleForm',
     props: {
         baseUrl: { type: String, default: '/flotas' },
         vehicleId: { type: [Number, String], default: null },
+        modo: { type: String, default: 'panel' },
     },
     setup(props) {
         const editMode = ref(!!props.vehicleId);
@@ -217,18 +184,17 @@ export default {
         const errors   = ref({});
         const toast    = ref({ visible: false, message: '', type: 'success', icon: '', timer: null });
 
-        const openSections = reactive({ basic: true, assignment: true, gps: false });
+        const openSections = reactive({ basic: true, assignment: true });
 
         const defaultForm = () => ({
             plates: '', brand: '', model: '', year: new Date().getFullYear(),
             color: '', vehicle_type: 'car', fuel_type: 'gasoline',
             tank_capacity_liters: '', current_km: 0, vin: '', motor_number: '',
             status: 'active', habitual_location: '', notes: '',
-            has_gps: false, gps_brand: '', gps_model: '', gps_imei: '', gps_sim: '', gps_carrier: '',
-        });
+                    });
 
         const defaultAssignment = () => ({
-            user_id: null, department: '', since: new Date().toISOString().split('T')[0], notes: '',
+            user_id: null, operator_name: '', department: '', since: fechaLocal(), notes: '',
         });
 
         const form       = reactive(defaultForm());
@@ -263,10 +229,18 @@ export default {
 
                 // Asignar operador si se especificó (no bloquea el guardado del vehículo)
                 let operadorAsignado = true;
-                if (assignment.user_id && vehicleId) {
+                const portal = props.modo === 'portal';
+                const nombreLibre = (assignment.operator_name || '').trim();
+                if ((assignment.user_id || (portal && nombreLibre)) && vehicleId) {
                     const asignEndpoint = `${props.baseUrl}/api/vehiculos/${vehicleId}/asignaciones`;
                     try {
-                        await axios.post(asignEndpoint, { ...assignment, vehicle_id: vehicleId });
+                        const payload = { ...assignment, vehicle_id: vehicleId };
+                        if (portal) {
+                            payload.client_operator_id = payload.user_id || null;
+                            delete payload.user_id; delete payload.department;
+                            if (payload.client_operator_id || !nombreLibre) delete payload.operator_name;
+                        } else { delete payload.operator_name; }
+                        await axios.post(asignEndpoint, payload);
                     } catch (e) {
                         operadorAsignado = false;
                         console.error('Flotas: fallo al asignar el operador', e.response?.status, asignEndpoint);
@@ -303,6 +277,11 @@ export default {
 
         async function loadUsers() {
             try {
+                if (props.modo === 'portal') {
+                    const { data } = await axios.get(`${props.baseUrl}/api/operadores`).catch(() => ({ data: null }));
+                    users.value = (data?.operadores ?? []).filter(o => o.activo !== false && o.activo !== 0).map(o => ({ id: o.id, name: o.nombre }));
+                    return;
+                }
                 const { data } = await axios
                     .get(`${props.baseUrl}/api/vehiculos/data/operadores`)
                     .catch(() => ({ data: null }));

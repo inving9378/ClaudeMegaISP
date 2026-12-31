@@ -22,6 +22,13 @@ class MarketingPublishDueCommand extends Command
 
         $dispatched = 0;
         foreach ($due as $pub) {
+            // Marca atómica: solo la corrida que logra pasar queued→publishing despacha; otra corrida
+            // (cada minuto) que llegue antes de que el worker tome el job ya no la encuentra en 'queued'.
+            $tomada = Publication::where('id', $pub->id)->where('status', 'queued')->update(['status' => 'publishing']);
+            if ($tomada !== 1) {
+                continue;
+            }
+            $pub->status = 'publishing';
             PublishPostJob::dispatch($pub);
             $dispatched++;
         }

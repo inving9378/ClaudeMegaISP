@@ -591,7 +591,8 @@ class MapaCampoService
 
         $clientes = $tareas->whereNotNull('client_main_information_id')->pluck('client_main_information_id', 'id')->all();
         if ($clientes) {
-            $geo = DB::table('client_main_information')->whereIn('id', array_unique($clientes))->pluck('geo_data', 'id');
+            $geo = DB::table('client_main_information')->whereIn('id', array_unique($clientes))
+                ->selectRaw('id, '.\App\Modules\Core\Clientes\Models\ClientMainInformation::sqlCoordenadas().' AS punto')->pluck('punto', 'id');
             foreach ($clientes as $tareaId => $infoId) {
                 if ($par = $this->par($geo->get($infoId))) {
                     $poner((int) $tareaId, $par[0], $par[1]);

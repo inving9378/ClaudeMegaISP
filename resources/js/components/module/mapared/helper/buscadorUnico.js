@@ -45,3 +45,31 @@ export const indiceAlEnter = (filas, texto, resaltado, movidoConFlechas) => {
     if (exacta >= 0) return exacta;
     return resaltado >= 0 && resaltado < total ? resaltado : 0;
 };
+
+// #4141: el desplegable (filtros + resultados) de la barra se cierra al elegir, con Escape o con clic fuera;
+// el texto queda en la caja y un clic/foco en ella lo reabre.
+// Escape: con el desplegable abierto solo lo cierra (el texto queda); con él ya cerrado, limpia (#3210).
+export const accionEscape = (listaAbierta) => (listaAbierta ? "cerrar" : "limpiar");
+// Clic fuera: el objetivo no está dentro de la raíz del buscador.
+export const esClicFuera = (raiz, objetivo) => !!raiz && !!objetivo && !raiz.contains(objetivo);
+
+// #4142 — orden estable de los resultados: por nombre y luego por ruta (localeCompare, sin
+// distinguir acentos ni números como texto), y sufijo (1), (2)… SOLO a duplicados exactos de
+// nombre+ruta, calculado al renderizar. El nombre original no se toca (Enter compara contra él).
+const comparar = (a, b) => String(a ?? "").localeCompare(String(b ?? ""), "es", { numeric: true, sensitivity: "base" });
+
+export const ordenarPorNombreYRuta = (filas) =>
+    [...(filas || [])].sort((a, b) => comparar(a.nombre, b.nombre) || comparar(a.detalle, b.detalle));
+
+export const etiquetarDuplicados = (filas) => {
+    const clave = (f) => `${f.nombre}\u0000${f.detalle ?? ""}`;
+    const total = new Map();
+    (filas || []).forEach((f) => total.set(clave(f), (total.get(clave(f)) || 0) + 1));
+    const vistos = new Map();
+    return (filas || []).map((f) => {
+        if (total.get(clave(f)) < 2) return { ...f, etiqueta: f.nombre };
+        const n = (vistos.get(clave(f)) || 0) + 1;
+        vistos.set(clave(f), n);
+        return { ...f, etiqueta: `${f.nombre} (${n})` };
+    });
+};

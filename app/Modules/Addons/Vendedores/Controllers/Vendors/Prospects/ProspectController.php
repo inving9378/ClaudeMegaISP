@@ -7,9 +7,12 @@ use App\Models\Seller;
 use Illuminate\Http\Request;
 use App\Modules\Core\CRM\Models\CrmLeadInformation;
 use Illuminate\Support\Facades\DB;
+use App\Modules\Addons\Vendedores\Controllers\Vendors\ValidaRangoFechas;
 
 class ProspectController extends Controller
 {
+    use ValidaRangoFechas;
+
     /**
      * #2126: revisión de dueño. `null` = rol de administración (ve todo); en cualquier otro caso,
      * el `users.id` autenticado, que es lo que guarda `crm_lead_information.owner_id`.
@@ -70,6 +73,10 @@ class ProspectController extends Controller
     // Obtener los prospectos por status 
     public function statusProspects($startDate = null, $endDate = null)
     {
+        if ($startDate || $endDate) {
+            $this->validarRangoFechas($startDate, $endDate);
+        }
+
         $dueno = $this->soloDuenoId();
         $query = CrmLeadInformation::query()
             ->when($dueno !== null, fn ($query) => $query->where('owner_id', $dueno));

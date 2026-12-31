@@ -76,7 +76,7 @@ return [
                 'position' => 9
             ],
             'upload_speed' => [
-                'label' => 'Velocidad de Subida',
+                'label' => 'Velocidad de subida (kbps)',
                 'placeholder' => 'velocidad de subida',
                 'inputGroup' => 'kbps',
                 'type' => 'input-group-text',

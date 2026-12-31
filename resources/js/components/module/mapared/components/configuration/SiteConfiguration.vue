@@ -58,7 +58,7 @@
                             unelevated
                             no-caps
                             dense
-                            :color="lineasVisibles ? 'deep-purple-7' : 'grey-7'"
+                            :color="lineasVisibles ? 'primary' : 'grey-7'"
                             :icon="lineasVisibles ? 'visibility' : 'visibility_off'"
                             :label="textoBotonLineas"
                             :title="textoBotonLineas"
@@ -148,7 +148,7 @@
                     <q-space />
                     <span class="mr-grupo">
                         <q-btn class="mr-btn34" unelevated color="grey-7" icon="mdi-sync" title="Actualizar" aria-label="Actualizar" @click="loadData" />
-                        <q-btn v-if="hasEdit" class="mr-btn34" unelevated color="primary" icon="door_back" title="Agregar rack" aria-label="Agregar rack" @click="createDevice" />
+                        <q-btn v-if="hasEdit" class="mr-btn34" unelevated color="primary" icon="door_back" title="Agregar rack" aria-label="Agregar rack" @click="abrirNuevoRack" />
                         <q-btn v-if="hasEdit && !cuartoGuardado" class="mr-btn34" unelevated color="primary" icon="crop_free" title="Definir el cuarto del site" aria-label="Definir el cuarto del site" @click="pedirCuarto = { metros: null, holgura: 1 }" />
                         <q-btn
                             v-if="hasEdit"
@@ -665,6 +665,21 @@
         </q-layout>
     </q-dialog>
 
+    <!-- #3388: «Agregar rack» pide nombre y alto en U antes de crear. -->
+    <q-dialog v-model="nuevoRack.abierto">
+        <q-card style="min-width: 300px">
+            <q-card-section class="q-pb-sm"><div class="text-subtitle1">Agregar rack</div></q-card-section>
+            <q-card-section class="q-pt-none q-gutter-sm">
+                <q-input v-model="nuevoRack.nombre" outlined dense label="Nombre" maxlength="60" autofocus @keyup.enter="confirmarNuevoRack" />
+                <q-input v-model.number="nuevoRack.alto" outlined dense type="number" label="Alto en U" :min="1" :max="99" @keyup.enter="confirmarNuevoRack" />
+            </q-card-section>
+            <q-card-actions align="right">
+                <q-btn flat no-caps color="primary" label="Cancelar" v-close-popup />
+                <q-btn unelevated no-caps color="primary" label="Guardar" :disable="!nuevoRack.nombre.trim()" @click="confirmarNuevoRack" />
+            </q-card-actions>
+        </q-card>
+    </q-dialog>
+
     <mover-equipo-rack
         :equipo="equipoAMover"
         :alto="equipoAMover ? altoEfectivo(equipoAMover) : 1"
@@ -850,7 +865,7 @@ import MaterialSite from "./MaterialSite.vue";
 import ReconfigurarDisposicion from "../ReconfigurarDisposicion.vue";
 import MoverEquipoRack from "./MoverEquipoRack.vue";
 import UnidadesLibresRack from "./UnidadesLibresRack.vue";
-import { apiladoSinHuecos, franjaDeU, motivoNoCabe, rackBajo, textoRango, uDeArrastre } from "../../helper/moverEquipo";
+import { apiladoSinHuecos, cascadaRack, franjaDeU, rackBajo, textoEmpuje, textoRango, uDeArrastre } from "../../helper/moverEquipo";
 import SiteRejillas from "../others/SiteRejillas.vue";
 import PanelConectarCable from "../others/PanelConectarCable.vue";
 import BandejaLlegada from "../others/BandejaLlegada.vue";
@@ -1054,7 +1069,19 @@ const onHide = () => {
     currentNode.value = null;
 };
 
-const createDevice = async () => {
+const nuevoRack = ref({ abierto: false, nombre: "Rack", alto: 42 });
+const abrirNuevoRack = () => {
+    nuevoRack.value = { abierto: true, nombre: "Rack", alto: capacidadDe(null, cfgDisposicion.value) };
+};
+const confirmarNuevoRack = () => {
+    const nombre = nuevoRack.value.nombre.trim();
+    if (!nombre) return;
+    const alto = Math.min(99, Math.max(1, parseInt(nuevoRack.value.alto, 10) || 1));
+    nuevoRack.value.abierto = false;
+    createDevice(nombre, alto);
+};
+
+const createDevice = async (nombre = "Rack", alto = null) => {
     showLoading();
     // #1332: el rack nuevo nace en el primer hueco libre, no encima de otro en la esquina.
     const cfg = cfgDisposicion.value;
@@ -1066,7 +1093,7 @@ const createDevice = async () => {
         anchoMax: workspace.value?.clientWidth || Infinity,
     });
     const object = await saveDevice({
-        name: "Rack",
+        name: nombre,
         layer_id: props.object.id,
         position_x: lugar.x,
         position_y: lugar.y,
@@ -1074,6 +1101,10 @@ const createDevice = async () => {
     });
     hideLoading();
     if (object) {
+        if (alto && alto !== capacidadDe(object, cfgDisposicion.value)) {
+            const r = await saveDisposicion(props.object.id, { racks: [{ id: object.id, capacidad_u: alto }] });
+            if (r.ok) object.capacidad_u = alto;
+        }
         addDevice(object);
         message("Rack agregado correctamente", "success");
     } else {
@@ -2313,7 +2344,7 @@ const cambiarCapacidad = async (rack, valor) => {
 };
 
 // ── #2182: mover un equipo a otro rack (o a otra U), arrastrando o con «Mover a otro rack» ──────
-// Solo cambian su rack y su U: puertos, cables, fusiones y rutas no se tocan. Nunca empuja a los demás.
+// Solo cambian su rack y su U: puertos, cables, fusiones y rutas no se tocan. Si se encima con otro, los vecinos se empujan en cascada (#4298, igual que el servidor).
 const equipoMovido = ref(null);
 const desplazamientoEquipo = ref({ x: 0, y: 0 });
 const rackOrigen = ref(null);
@@ -2380,8 +2411,8 @@ const moverUnaU = async (rack, device, delta) => {
     const actual = uPorEquipo.value[device.id]?.rack_u;
     if (!actual) return;
     const u = actual + delta;
-    const motivo = motivoNoCabe(otrosDe(rack, device.id), u, altoEfectivo(device), capacidadDe(rack, cfgDisposicion.value));
-    if (motivo) return avisoLienzo(motivo, "warning", 5000);
+    const cascada = cascadaRack(otrosDe(rack, device.id), u, altoEfectivo(device), capacidadDe(rack, cfgDisposicion.value));
+    if (!cascada.ok) return avisoLienzo(cascada.motivo, "warning", 5000);
     await moverEquipo(device, rack.id, u);
 };
 
@@ -2461,13 +2492,14 @@ const destinoDe = (device, dx, dy) => {
         })
         .filter(Boolean);
     const u = uDeArrastre(segmentos, movida, alto);
-    const motivo = motivoNoCabe(otrosDe(cuerpo.rack, device.id), u, alto, capacidadDe(cuerpo.rack, cfgDisposicion.value));
+    const cascada = cascadaRack(otrosDe(cuerpo.rack, device.id), u, alto, capacidadDe(cuerpo.rack, cfgDisposicion.value));
+    const motivo = cascada.ok ? null : cascada.motivo;
     const franja = franjaDeU(segmentos, u, alto);
     return {
         rackId: cuerpo.id,
         u,
         motivo,
-        texto: motivo ? `${textoRango(Math.max(1, u), alto)} · no cabe` : textoRango(u, alto),
+        texto: motivo ? `${textoRango(Math.max(1, u), alto)} · no cabe` : `${textoRango(u, alto)}${textoEmpuje(cascada.empujados)}`,
         estilo: { left: `${cuerpo.x + 6}px`, top: `${franja.y}px`, width: `${Math.max(0, cuerpo.w - 12)}px`, height: `${franja.h}px` },
     };
 };

@@ -35,32 +35,39 @@ export const filasVisibles = (raices, abiertas, cargadas = new Set()) => {
  */
 export const casillas = (raices, marcadas, cargadas = new Set()) => {
     const mapa = new Map();
-    const bajar = (node, padre) => {
-        const hijos = hijosDe(node);
-        const esRama = hijos.length > 0;
-        const c = {
-            key: node.key,
-            esRama,
-            sinCasilla: node.noTick === true || sinPedir(node, cargadas),
-            marcable: !node.disabled && node.tickable !== false && (!padre || padre.marcable),
-            marcado: !esRama && marcadas.has(node.key),
-            parcial: false,
-            hijos: [],
-        };
-        mapa.set(node.key, c);
-        if (!esRama) return c;
-        c.hijos = hijos.map((h) => bajar(h, c));
-        if (!c.sinCasilla && c.hijos.every((h) => h.sinCasilla)) c.sinCasilla = true;
-        c.marcable = c.marcable && c.hijos.some((h) => h.marcable);
-        c.parcial = c.hijos.some((h) => h.parcial);
-        if (!c.parcial) {
-            const n = c.hijos.reduce((total, h) => total + (h.marcado ? 1 : 0), 0);
-            if (n === c.hijos.length) c.marcado = true;
-            else if (n > 0) c.parcial = true;
+    // #3461: un solo recorrido, sin reduce/some/every/map por nodo (los tres recorrían los hijos otra vez).
+    const bajar = (node, padreMarcable) => {
+        const hijos = node.children;
+        const n = hijos ? hijos.length : 0;
+        const sinCasilla = node.noTick === true || (node.lazy === true && !cargadas.has(node.key));
+        const marcableBase = !node.disabled && node.tickable !== false && padreMarcable;
+        if (n === 0) {
+            const c = { key: node.key, esRama: false, sinCasilla, marcable: marcableBase, marcado: marcadas.has(node.key), parcial: false, hijos: [] };
+            mapa.set(node.key, c);
+            return c;
         }
+        const c = { key: node.key, esRama: true, sinCasilla, marcable: marcableBase, marcado: false, parcial: false, hijos: new Array(n) };
+        mapa.set(node.key, c);
+        let todosSin = true;
+        let algunMarcable = false;
+        let algunParcial = false;
+        let marcados = 0;
+        for (let i = 0; i < n; i++) {
+            const h = bajar(hijos[i], marcableBase);
+            c.hijos[i] = h;
+            if (!h.sinCasilla) todosSin = false;
+            if (h.marcable) algunMarcable = true;
+            if (h.parcial) algunParcial = true;
+            if (h.marcado) marcados++;
+        }
+        if (!c.sinCasilla && todosSin) c.sinCasilla = true;
+        c.marcable = marcableBase && algunMarcable;
+        if (algunParcial) c.parcial = true;
+        else if (marcados === n) c.marcado = true;
+        else if (marcados > 0) c.parcial = true;
         return c;
     };
-    raices.forEach((r) => bajar(r, null));
+    for (const r of raices) bajar(r, true);
     return mapa;
 };
 

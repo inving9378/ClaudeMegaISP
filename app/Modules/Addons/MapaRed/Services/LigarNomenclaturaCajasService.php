@@ -66,6 +66,10 @@ class LigarNomenclaturaCajasService
         if ($clave === null) {
             return ['formato_no_reconocido', []];
         }
+        if ($dist !== null && config('mapared.ligar_nomenclatura_clave_con_distrito')) {
+            // #3375: identidad = distrito+zona+caja. Una caja sin distrito conocido sigue siendo candidata (la ambigüedad se revisa a mano).
+            $candidatas = array_values(array_filter($candidatas, fn ($c) => $c['dist'] === null || $c['dist'] === (string) (int) $dist));
+        }
         if (! $candidatas) {
             return ['sin_caja', []];
         }

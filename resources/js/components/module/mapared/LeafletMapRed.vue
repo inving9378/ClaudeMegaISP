@@ -69,6 +69,7 @@
                         @limpiar-marca="quitarMarcaBusqueda"
                         @arbol="alternarArbol"
                         @capas="cambiarCapas"
+                        @exportar="showDialog = true"
                     >
                         <template #proyecto>
                             <selector-proyecto-activo
@@ -763,7 +764,6 @@ import "leaflet.markercluster/dist/MarkerCluster.Default.css";
 import "leaflet-contextmenu";
 import "leaflet-contextmenu/dist/leaflet.contextmenu.min.css";
 
-import html2canvas from "html2canvas";
 import "leaflet-editable";
 import "leaflet.export";
 
@@ -775,7 +775,8 @@ import "leaflet.gridlayer.googlemutant";
 import "leaflet-groupedlayercontrol";
 
 import tokml from "@maphubs/tokml";
-import { jsPDF } from "jspdf";
+// jsPDF y JSZip bajan solo al exportar (#3436).
+import { cargarPdf, cargarZip } from "../../../helpers/exportarMapa";
 
 import { distance, length, sector as turfSector } from "@turf/turf";
 
@@ -911,7 +912,6 @@ import {
 
 // #1850: useNodeMap usa el estado propio del Mapa de Red mientras este mapa esté montado.
 usarEstadoMapa(mapaRedUtils);
-import JSZip from "jszip";
 import FichaPuertoPon from "./components/FichaPuertoPon.vue";
 import PendientesNombreCaja from "./components/PendientesNombreCaja.vue";
 import CadenaLuzAuditoria from "./components/CadenaLuzAuditoria.vue";
@@ -2028,7 +2028,8 @@ const pintarZonasCobertura = () => {
     }
     const features = zonasDeRutas(zonasVisibles(zonasCoberturaDatos?.features), {
         activo: soloDeRutas.value && hayRutasEncendidas.value,
-        puntos: [...Object.values(puntosEncendidos.value ?? {}), ...Object.values(clientesEncendidos.value ?? {})],
+        // #2677: la zona de una ruta es la de sus clientes; las cajas del trayecto (troncal) cruzan zonas ajenas y solo cuentan si no hay clientes.
+        puntos: Object.keys(clientesEncendidos.value ?? {}).length ? Object.values(clientesEncendidos.value) : Object.values(puntosEncendidos.value ?? {}),
     });
     L.geoJSON({ type: "FeatureCollection", features }, {
         pane: PANE_ZONAS_COBERTURA.nombre, // #3113: debajo de los trazos y sin eventos
@@ -4008,6 +4009,11 @@ const localLang = () => {
                         start: "Haz clic y arrastra para dibujar rectángulo.",
                     },
                 },
+                simpleshape: {
+                    tooltip: {
+                        end: "Suelta el ratón para terminar el dibujo.",
+                    },
+                },
             },
         },
         edit: {
@@ -4439,7 +4445,28 @@ const enfocarSinRuta = async (id, r, cliente, mia, silencioso) => {
     if (punto || caja) map.setView(punto || caja, 18);
     if (!silencioso) message(avisoSinRuta(r?.motivo || avisoTramoFinal(r?.puertos), { cliente: !!punto, caja: !!caja }), "warning");
 };
+// #3465: al pintar una ruta de luz se encienden Clientes y Postes (se pueden apagar a mano); al cerrarla vuelven a
+// como estaban, salvo lo que el usuario haya tocado. Snapshot solo en memoria.
+let capasAntesDeRutaLuz = null;
+const encenderCapasDeRutaLuz = () => {
+    if (capasAntesDeRutaLuz) return;
+    capasAntesDeRutaLuz = {};
+    ["clientes", "postes"].forEach((k) => {
+        capasAntesDeRutaLuz[k] = capasEncendidas[k];
+        capasEncendidas[k] = true;
+        reflejarCapaEnPanel(k);
+    });
+};
+const restaurarCapasDeRutaLuz = () => {
+    if (!capasAntesDeRutaLuz) return;
+    ["clientes", "postes"].forEach((k) => {
+        if (capasEncendidas[k] === true) capasEncendidas[k] = capasAntesDeRutaLuz[k];
+        reflejarCapaEnPanel(k);
+    });
+    capasAntesDeRutaLuz = null;
+};
 const limpiarRutaLuz = () => {
+    restaurarCapasDeRutaLuz();
     rutaLuzSolicitud++;
     rutaLuzGrupo?.remove();
     rutaLuzGrupo = null;
@@ -4522,6 +4549,7 @@ const verRutaLuz = async (tipo, id, silencioso = false) => {
     rutaLuzGrupo.addTo(map);
     rutaLuzNiveles.value = [...new Set(tramos.map((t) => Math.min(t.nivel, 3)))].sort();
     rutaLuzActiva.value = true;
+    encenderCapasDeRutaLuz();
     const avisoFinal = tipo === "cliente" ? avisoTramoFinal(r.puertos) : "";
     if (avisoFinal && !silencioso) message(avisoFinal, "warning");
     map.fitBounds(L.latLngBounds(puntosDeEncuadre([...tramos, ...finales], cliente?.punto)), { padding: [40, 40], maxZoom: 18 });
@@ -5514,13 +5542,20 @@ const exportToKml = async () => {
 const exportToKmz = async () => {
     updateLoadingExport("kmz", true);
     loadingExport.value.loading = true;
-    const kmlString = tokml(getGeoJsonFeatureCollection());
-    const zip = new JSZip();
-    zip.file("doc.kml", kmlString);
-    const blob = await zip.generateAsync({ type: "blob" });
-    const data = URL.createObjectURL(blob);
-    exportMap(data, "mapa.kmz");
-    updateLoadingExport("kmz", false);
+    try {
+        const kmlString = tokml(getGeoJsonFeatureCollection());
+        const JSZip = await cargarZip();
+        const zip = new JSZip();
+        zip.file("doc.kml", kmlString);
+        const blob = await zip.generateAsync({ type: "blob" });
+        const data = URL.createObjectURL(blob);
+        exportMap(data, "mapa.kmz");
+    } catch (error) {
+        console.error(error);
+        alert("No se pudo exportar el mapa. Recarga la página e inténtalo de nuevo.");
+    } finally {
+        updateLoadingExport("kmz", false);
+    }
 };
 
 const exportToImage = () => {
@@ -5557,6 +5592,9 @@ const exportToImage = () => {
 
 const exportToPdf = () => {
     updateLoadingExport("pdf", true);
+    // La librería baja mientras se toma la imagen del mapa.
+    const libreria = cargarPdf();
+    libreria.catch(() => {});
     const mapPane = map.getPanes().mapPane;
     const originalParent = mapPane.parentNode;
     const clipper = document.createElement("div");
@@ -5574,7 +5612,8 @@ const exportToPdf = () => {
 
     domtoimage
         .toPng(clipper)
-        .then(function (dataUrl) {
+        .then(async function (dataUrl) {
+            const jsPDF = await libreria;
             const pdf = new jsPDF({
                 orientation: "landscape",
                 unit: "mm",
@@ -5601,6 +5640,10 @@ const exportToPdf = () => {
             const y = (pageHeight - imgHeight) / 2;
             pdf.addImage(dataUrl, "PNG", x, y, imgWidth, imgHeight);
             pdf.save("mapa.pdf");
+        })
+        .catch(function (error) {
+            console.error(error);
+            alert("No se pudo exportar el mapa. Recarga la página e inténtalo de nuevo.");
         })
         .finally(() => {
             updateLoadingExport("pdf", false);
@@ -5631,7 +5674,7 @@ const toKmlColor = (hexColor, opacity = 1) => {
     return alpha + blue + green + red;
 };
 </script>
-<style scope>
+<style>
 .buscador-ocupado { position: absolute; top: 56px; left: 50%; transform: translateX(-50%); z-index: 1200; background: #fff; color: #333; padding: 6px 14px; border-radius: 16px; box-shadow: 0 2px 8px rgba(0,0,0,.3); font-size: 13px; pointer-events: none; }
 /* #2436: cabecera del árbol, pestaña vertical al minimizarlo y «Mi red» oculta (solo con la barra nueva). */
 .mapared-arbol-cab { display: flex; align-items: center; justify-content: space-between; height: 32px; padding: 0 8px; font-weight: 700; background: #fff; color: #1f2937; border-bottom: 1px solid #cbd5e1; }
@@ -5644,7 +5687,7 @@ const toKmlColor = (hexColor, opacity = 1) => {
 .ruta-luz-cliente { display: flex; align-items: center; justify-content: center; background: #1E88E5; color: #fff; border: 3px solid #fff; border-radius: 50%; box-shadow: 0 1px 6px rgba(0,0,0,.45); font-size: 17px; }
 .mapared-red-oculta .leaflet-overlay-pane, .mapared-red-oculta .leaflet-marker-pane, .mapared-red-oculta .leaflet-shadow-pane, .mapared-red-oculta .leaflet-tooltip-pane { visibility: hidden; }
 </style>
-<style scope>
+<style>
 /* #1703: la X del corte de hilo en el punto de la caja. */
 .corte-x { background: none; border: 0; }
 .corte-x span { display: block; width: 14px; height: 14px; line-height: 12px; text-align: center; font-weight: 700; font-size: 9px; color: #fff; background: #dc2626; border: 1px solid #fff; border-radius: 50%; opacity: .6; }

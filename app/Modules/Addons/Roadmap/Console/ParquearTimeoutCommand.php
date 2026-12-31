@@ -47,12 +47,22 @@ class ParquearTimeoutCommand extends Command
         {--segundos=600 : duración de la vuelta que se cortó (sólo para el motivo)}
         {--causa=timeout : cómo terminó la vuelta: timeout|max_turns|error|sigkill|limite_cuenta (sólo para el motivo, #927/#9990416)}
         {--hora-reset= : hora de reset del límite de cuenta si se conoce (sólo con causa=limite_cuenta, #9990416); dato informativo, nunca bloqueante}
+        {--sid= : slot cuya vuelta se cortó (#4301): si otro slot vivo tiene el item, no se re-encola}
         {--dry : no escribe, sólo dice qué haría}';
 
     protected $description = 'Decide si un item que timeouteó se reanuda (avanzó) o pasa a la bandeja de Irving.';
 
     /** Tope de reanudaciones automáticas antes de escalar. Conserva la protección de quemado. */
     public const TOPE_REANUDACIONES = 2;
+
+    private function contextoActivo(RoadmapCircuitoService $circuito): bool
+    {
+        try {
+            return $circuito->revisorContextoEnabled();
+        } catch (\Throwable) {
+            return false;   // falla-segura: sin bandera, comportamiento de siempre
+        }
+    }
 
     public function handle(RoadmapCircuitoService $circuito): int
     {
@@ -130,6 +140,34 @@ class ParquearTimeoutCommand extends Command
             $item->save();
 
             return self::SUCCESS;
+        }
+
+        // #4301 — GUARDA POR item_id: si la vuelta que se cortó es de `--sid` pero el item lo tiene
+        // OTRO slot (worker_sid distinto) o una terminal viva distinta lo trae como current_item,
+        // esta vuelta ya no es la dueña: re-encolarlo provocaba doble reclamo (#4286, wt-4 y wt-3).
+        // Se compara por item_id, no por nombre de rama (las ramas -AAMMDDHHMM son el mismo item).
+        $sidCorte = trim((string) $this->option('sid'));
+        if ($sidCorte !== '') {
+            $dueno = (string) $item->worker_sid;
+            if (($dueno !== '' && $dueno !== $sidCorte) || $circuito->itemEnManoDeOtraTerminalViva($id, $sidCorte)) {
+                $this->info("#{$id}: otro slot vivo lo tiene ({$dueno}); no se re-encola ni se escala.");
+                if ($dry) {
+                    return self::SUCCESS;
+                }
+                $log   = $item->log ?: [];
+                $log[] = [
+                    'ts'     => now()->toIso8601String(),
+                    'por'    => 'timeout',
+                    'evento' => 'timeout_no_reencolado_otro_slot_vivo',
+                    'estado' => $item->estado_aprobacion,
+                    'causa'  => $causa,
+                    'motivo' => "{$comoTermino} en {$sidCorte}, pero otro slot vivo trabaja el item; no se re-encola (#4301).",
+                ];
+                $item->log = $log;
+                $item->save();
+
+                return self::SUCCESS;
+            }
         }
 
         // #9990855 — GUARDA DE PARAGUAS (spec punto 5). Un item con sub-items abiertos NUNCA se
@@ -245,6 +283,13 @@ class ParquearTimeoutCommand extends Command
             && $usadas < self::TOPE_REANUDACIONES
             && in_array($destino, ['aprobado_irving', 'aprobado_revisor', 'aprobado_claude'], true);
 
+        // #3877 — con la bandera del Revisor preciso ON, una vuelta sin commits NO escala a Irving
+        // de entrada: se re-encola UNA vez con la instrucción de partirlo en pasos más chicos; solo
+        // tras dos vueltas sin avance pasa a requiere_irving. Nunca para `sigkill`.
+        $reencolaVacia = ! $avance && $causa !== 'sigkill' && (int) $item->veces_timeouteo < 1
+            && in_array($destino, ['aprobado_irving', 'aprobado_revisor', 'aprobado_claude'], true)
+            && $this->contextoActivo($circuito);
+
         $this->line(sprintf(
             '#%d · rama=%s · commits=%s · reanudaciones=%d/%d · destino=%s',
             $id, $item->branch ?: '—', $commits === null ? '¿?' : $commits,
@@ -258,6 +303,30 @@ class ParquearTimeoutCommand extends Command
         }
 
         $log = $item->log ?: [];
+
+        if ($reencolaVacia) {
+            $item->veces_timeouteo   = (int) $item->veces_timeouteo + 1;
+            $item->estado_aprobacion = $destino;
+            $item->aprobado_por      = 'timeout:reencolado';
+            $item->worker_sid        = null;
+            $item->claimed_at        = null;
+            $item->comentarios_claude = (string) $item->comentarios_claude
+                . "\n\n--- TIMEOUT SIN COMMITS (#3877) " . now()->toDateTimeString() . " ---\n"
+                . 'La vuelta anterior no dejó commits. Parte el trabajo en pasos más chicos: un commit por paso, empezando por el más pequeño.' . "\n";
+            $log[] = [
+                'ts'     => now()->toIso8601String(),
+                'por'    => 'timeout:reencolado',
+                'evento' => 'timeout_reencolado_sin_avance',
+                'estado' => $destino,
+                'causa'  => $causa,
+                'motivo' => "{$comoTermino} sin commits: se re-encola una vez con la instrucción de partirlo en pasos más chicos; si vuelve a fallar sin avance, pasa a Irving.",
+            ];
+            $item->log = $log;
+            $item->save();
+            $this->info("#{$id}: RE-ENCOLADO una vez como {$destino} (sin avance, bandera #3877).");
+
+            return self::SUCCESS;
+        }
 
         if ($puedeReanudar) {
             $item->reanudaciones_timeout = $usadas + 1;

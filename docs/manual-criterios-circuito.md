@@ -37,6 +37,7 @@ abre sin token.
 - **Nivel B**: solo en sesión con Irving confirmando.
 - **Nivel C**: jamás sin decisión de Irving.
 - Al trabajar un item: `en_progreso` al arrancar → `completado` al cerrar, **con el hash del commit referenciado en el item**.
+- Por la API externa/MCP **no** se fija `en_progreso`: ese estado es el reclamo de una terminal, no una orden de despacho (#3245). La decisión se guarda en `comentarios_claude`.
 
 ---
 

@@ -68,11 +68,11 @@
                     </div>
                 </div>
                 <div v-else v-for="e in [f.cable]" :key="e.route_id" class="mr-ban__entrada" :class="[`mr-ban__entrada--${lado}`, { 'mr-ban__entrada--resaltada': resaltadas.has(e.route_id) }]" :data-route="e.route_id">
-                    <div class="mr-ban__cable" :class="[`mr-ban__cable--${estados.get(e.route_id).tipo}`, { 'mr-ban__cable--abierto': e.abierto }]" :style="estados.get(e.route_id).color ? { borderLeftColor: estados.get(e.route_id).color } : null" :data-ancla="e.route_id" data-suelta :data-route="e.route_id">
+                    <div class="mr-ban__cable" :class="[estados.has(e.route_id) && `mr-ban__cable--${estados.get(e.route_id).tipo}`, { 'mr-ban__cable--abierto': e.abierto }]" :style="estados.get(e.route_id)?.color ? { borderLeftColor: estados.get(e.route_id).color } : null" :data-ancla="e.route_id" data-suelta :data-route="e.route_id">
                         <span v-if="puedeJalar('cable', e)" class="mr-ban__punta mr-ban__punta--cable" title="Jalar: lleva el cable completo" @pointerdown.stop.prevent="jalar($event, { route_id: e.route_id, buffer: null, n: null }, GRIS)"></span>
                         <button type="button" class="mr-ban__tarjeta" :aria-expanded="e.abierto" :title="distancia(e.cable)" @click="emit('update:abiertas', alternarCable(abiertas, e.route_id))">
                             <span class="mr-ban__entradaNum">Entrada {{ e.input }}</span>
-                            <span class="mr-ban__estado">{{ estados.get(e.route_id).subtitulo }}</span>
+                            <span v-if="estados.has(e.route_id)" class="mr-ban__estado">{{ estados.get(e.route_id).subtitulo }}</span>
                             <span class="mr-ban__nombre" :title="e.nombre">{{ e.nombre }}</span>
                             <span class="mr-ban__sub">{{ e.total }} hilos</span>
                             <span class="mr-ban__dist" aria-label="Distancias del cable">
@@ -251,7 +251,7 @@ import { leerListasDelUsuario } from "../../helper/rutasEncendidasMapa";
 import { UMBRALES_DB, alternarCable, banderas, claveCable, conLuz, elegirBuffer, estiloBuffersCerrados, lineas, pendientesDeCable } from "../../helper/banderasCaja";
 import { AYUDA_MODO, MODOS, empalmesComoConexiones, resumenCables } from "../../helper/fusionesCaja";
 import { capacidadEntradas, connections, devices, inputs, routes, isAvaiableConnection } from "../../../../../composables/useMapConnections";
-import { coloresDeLinea, columnaConLibres, entradasLibres, estadoEntrada, fusionesDeCharola, usoPorEntrada } from "../../helper/entradasFijas";
+import { coloresDeLinea, columnaConLibres, entradasLibres, estadoEntrada, fusionesDeCharola, usaEntradasFijas, usoPorEntrada } from "../../helper/entradasFijas";
 import { OTRO_LADO, columnas, mover, paso, siguienteEntrada } from "../../helper/colocacionEntradas";
 import { guardarColocacionEntradas, saveDisposicion } from "../../helper/layers-request";
 import { message } from "../../../../../helpers/toastMsg";
@@ -320,13 +320,15 @@ watch(
     },
     { immediate: true }
 );
+// #3311 — entradas fijas solo en charolas nuevas; las que ya existían se ven como antes de #3277.
+const fijas = computed(() => usaEntradasFijas(devices.value, props.charolaId));
 // #3277 — las fusiones capturadas en otra charola no se dibujan en esta.
-const deEstaCharola = computed(() => fusionesDeCharola(todas.value, props.completa, props.charolaId));
+const deEstaCharola = computed(() => (fijas.value ? fusionesDeCharola(todas.value, props.completa, props.charolaId) : todas.value));
 const trazos = computed(() =>
     estiloBuffersCerrados(
         conLuz(
             [
-                ...lineas(routes.value, deEstaCharola.value, props.abiertas, umbrales.value).map((l) => ({ ...l, colores: coloresDeLinea(l.uniones, colorPorNumero) })),
+                ...lineas(routes.value, deEstaCharola.value, props.abiertas, umbrales.value).map((l) => (fijas.value ? { ...l, colores: coloresDeLinea(l.uniones, colorPorNumero) } : l)),
                 ...lineasSplitter(splitters.value, routes.value, todas.value, props.abiertas, umbrales.value, potenciaDe),
             ],
             routes.value,
@@ -349,11 +351,12 @@ const NOMBRE_LADO = { izq: "izquierdo", der: "derecho" };
 const cols = computed(() => columnas(routes.value));
 const nueva = computed(() => siguienteEntrada(routes.value, inputs.value));
 // ── #3277 — entradas fijas 1..N, iguales en todas las charolas ──
-const libres = computed(() => entradasLibres(routes.value, inputs.value));
+const libres = computed(() => (fijas.value ? entradasLibres(routes.value, inputs.value) : []));
 const filas = computed(() => Object.fromEntries(LADOS.map((lado) => [lado, columnaConLibres(vista.value[lado], libres.value, lado)])));
 const posicion = (lado, e) => cols.value[lado].indexOf(e.route_id);
 const hayDibujo = computed(() => routes.value.length > 0 || splitters.value.length > 0 || libres.value.length > 0);
 const estados = computed(() => {
+    if (!fijas.value) return new Map();
     const uso = usoPorEntrada(routes.value, todas.value, devices.value, props.completa);
     const charolas = devices.value.filter((d) => d.type === "charole").map((d) => d.id);
     return new Map(routes.value.map((r) => [r.route_id, estadoEntrada(uso.get(r.route_id), props.charolaId, charolas, colorPorNumero)]));

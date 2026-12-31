@@ -43,7 +43,7 @@ test('con la clave apagada el listado sigue con el modal de siempre', () => {
     assert.ok(blade.includes(":ficha=\"{{ config('inventario.ficha_articulo_completa') ? 'true' : 'false' }}\""));
     const listar = leer('resources/js/components/module/inventory/inventory_item_stock/InventoryItemStockListar.vue');
     assert.match(listar, /ficha: \{ type: Boolean, default: false \}/);
-    assert.match(listar, /v-if="ficha"[\s\S]*href="\/inventory\/articulo\/nuevo"/);
+    assert.match(listar, /v-if="puedeCrear && ficha"[\s\S]*href="\/inventory\/articulo\/nuevo"/);
     assert.match(listar, /if \(props\.ficha\) \{\s*window\.location\.href = `\/inventory\/articulo\/\$\{id\}`/);
 });
 

@@ -2,11 +2,12 @@
 
 namespace App\Services;
 
-use App\Http\Repository\TaskRepository;
-use Carbon\Carbon;
+use App\Http\Traits\NotificationTrait;
 
 class UnreadNotificationService
 {
+    use NotificationTrait;
+
     protected $user;
     public function __construct()
     {
@@ -16,7 +17,7 @@ class UnreadNotificationService
     public function unreadTask($id)
     {
         $notifications = $this->user->unreadNotifications->map(function ($notification) {
-            $data = $notification->data[0] ?? [];
+            $data = $this->getNotificationAttributes($notification) ?? [];
             return [
                 'id' => $notification->id,
                 'model' => $data,

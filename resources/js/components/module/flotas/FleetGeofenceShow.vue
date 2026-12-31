@@ -31,13 +31,6 @@
                 </div>
             </div>
 
-            <!-- Banner Sub-fase 3.2 pendiente -->
-            <div class="flt-gs-banner mb-3">
-                <i class="bi bi-cone-striped me-2"></i>
-                Esta geocerca está creada pero la detección automática de entrada/salida está pendiente
-                (Sub-fase 3.2). Por ahora sirve como referencia visual.
-            </div>
-
             <div class="row g-3">
                 <!-- Mapa solo lectura -->
                 <div class="col-lg-8">
@@ -96,6 +89,7 @@
 </template>
 
 <script>
+import './flotas-oscuro.css';
 import { ref, reactive, onMounted, onBeforeUnmount, nextTick } from 'vue';
 import axios from 'axios';
 import L from 'leaflet';
@@ -189,7 +183,6 @@ export default {
 .flt-gs-wrap { padding: 4px; }
 .flt-gs-swatch { width: 46px; height: 46px; border-radius: 10px; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 1.3rem; text-shadow: 0 1px 2px rgba(0,0,0,.3); }
 .flt-gs-badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
-.flt-gs-banner { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; border-radius: 10px; padding: 12px 16px; font-size: .9rem; }
 .flt-gs-mapbox { border: 1px solid #e5e7eb; border-radius: 12px; overflow: hidden; }
 .flt-gs-map { width: 100%; height: 460px; }
 .flt-gs-card { background: #fff; border: 1px solid #e5e7eb; border-radius: 12px; padding: 16px; }

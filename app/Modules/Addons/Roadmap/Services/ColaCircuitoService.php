@@ -45,6 +45,9 @@ class ColaCircuitoService
     {
     }
 
+    private const CLAVE_GUARDADA = 'circuito.cola_foto_guardada';
+    private const VIGENTE_SEG    = 60;
+
     /** Foto de la cola (15 s de caché: la Torre la pide seguido y el cálculo recorre todo lo vivo). */
     public function foto(bool $fresca = false): array
     {
@@ -52,14 +55,68 @@ class ColaCircuitoService
             Cache::forget('circuito.cola_foto');
         }
 
-        return Cache::remember('circuito.cola_foto', 15, fn () => $this->calcular());
+        return Cache::remember('circuito.cola_foto', 15, function () {
+            $f = $this->calcular();
+            Cache::put(self::CLAVE_GUARDADA, $f, now()->addDay());
+
+            return $f;
+        });
+    }
+
+    /**
+     * #3952 — foto para la petición web: NUNCA calcula. Devuelve la última guardada y, si tiene más
+     * de 60 s (o no hay), recalcula después de responder con un candado para que sea uno solo.
+     * Sin foto todavía devuelve null (el llamador responde «cargando»).
+     */
+    public function fotoGuardada(): ?array
+    {
+        $f = Cache::get(self::CLAVE_GUARDADA);
+        $edad = $f ? now()->diffInSeconds(\Illuminate\Support\Carbon::parse($f['at']), true) : null;
+        if ($f === null || $edad > self::VIGENTE_SEG) {
+            $this->recalcularAparte();
+        }
+
+        return $f;
+    }
+
+    /** Recalcula tras enviar la respuesta; un solo recálculo a la vez (candado de 5 min). */
+    public function recalcularAparte(): void
+    {
+        $lock = Cache::lock('circuito.cola_recalculo', 300);
+        if (! $lock->get()) {
+            return;
+        }
+        app()->terminating(function () use ($lock) {
+            try {
+                $this->foto(true);
+            } catch (\Throwable $e) {
+                \Log::warning('cola de la Torre: el recálculo en segundo plano falló: ' . $e->getMessage());
+            } finally {
+                $lock->release();
+            }
+        });
+    }
+
+    /** Resumen sin esperar el cálculo: lo guardado + `cargando` si aún no hay foto. */
+    public function resumenGuardado(): array
+    {
+        $f = $this->fotoGuardada();
+        if ($f === null) {
+            return ['cargando' => true, 'tomables' => 0, 'salen_ya' => 0, 'esperan_turno' => 0, 'bloqueados' => 0,
+                'en_curso' => 0, 'causas' => [], 'requiere_irving' => [], 'incoherencias' => [], 'at' => null];
+        }
+
+        return $this->aResumen($f) + ['cargando' => false, 'dato_de_hace_s' => now()->diffInSeconds(\Illuminate\Support\Carbon::parse($f['at']), true)];
     }
 
     /** Lo que se pinta y se cuenta: totales + causas, sin las listas completas. */
     public function resumen(): array
     {
-        $f = $this->foto();
+        return $this->aResumen($this->foto());
+    }
 
+    private function aResumen(array $f): array
+    {
         return [
             'tomables'        => $f['tomables']['total'],
             'salen_ya'        => $f['tomables']['salen_ya'],
@@ -74,7 +131,7 @@ class ColaCircuitoService
         ];
     }
 
-    private function calcular(): array
+    protected function calcular(): array
     {
         $vivos = RoadmapItem::query()->whereNull('archivado_at')
             ->whereNotIn('estado_aprobacion', self::CERRADOS)

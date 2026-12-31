@@ -8,10 +8,11 @@
 </div>
 
 {{-- CLABE --}}
-@if($clabes->isNotEmpty())
+@php $clabesActivas = $clabes->where('is_active', true); @endphp
+@if($clabesActivas->isNotEmpty())
 <div class="card">
     <div class="card-title">🏦 Cuenta CLABE para transferencia</div>
-    @foreach($clabes->where('is_active', true) as $clabe)
+    @foreach($clabesActivas as $clabe)
     <div style="background:var(--surface); border-radius:10px; padding:1.25rem; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:1rem; margin-bottom:.75rem">
         <div>
             <div style="font-size:.75rem; color:var(--text-muted); margin-bottom:.25rem">CLABE interbancaria</div>
@@ -29,7 +30,7 @@
 <div class="card">
     <div class="card-title">🏦 CLABE de pago</div>
     <div style="color:var(--text-muted); font-size:.875rem; text-align:center; padding:1.5rem">
-        No tienes una CLABE asignada aún. Contacta a soporte para obtenerla.
+        Aún no tienes una CLABE asignada. Contacta a soporte para obtenerla.
     </div>
 </div>
 @endif
@@ -39,7 +40,7 @@
     <div class="card-title">📋 Historial de pagos</div>
     @if($pagos->isEmpty())
         <div style="text-align:center; color:var(--text-muted); padding:2rem">
-            No hay pagos registrados aún.
+            Aún no tienes pagos registrados.
         </div>
     @else
         <div style="overflow-x:auto">
@@ -62,6 +63,11 @@
             </tbody>
         </table>
         </div>
+        @if($pagos->hasMorePages())
+            <div style="text-align:center; margin-top:.75rem">
+                <a href="{{ $pagos->nextPageUrl() }}" class="btn btn-outline">Ver más</a>
+            </div>
+        @endif
     @endif
 </div>
 

@@ -782,7 +782,7 @@ class TaskController extends Controller
         try {
             // --- Normalizar ruta ---
             $path = $file->path;
-            $relativePath = ltrim(str_replace(['/storage/', 'storage/'], '', parse_url($path, PHP_URL_PATH)), '/');
+            $relativePath = ltrim(str_replace(['/storage/app/', 'storage/app/', '/storage/', 'storage/'], '', parse_url($path, PHP_URL_PATH)), '/');
 
             // --- Intentar eliminar en disco "public" ---
             $disk = Storage::disk('public');

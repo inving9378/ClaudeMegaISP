@@ -175,6 +175,7 @@
 </template>
 
 <script>
+import './flotas-oscuro.css';
 import { ref, reactive, computed } from 'vue';
 import axios from 'axios';
 import { useFleetFormatters } from './useFleetFormatters.js';

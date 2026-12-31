@@ -119,8 +119,10 @@
 </template>
 
 <script>
+import './flotas-oscuro.css';
 import { ref, computed, onMounted } from 'vue';
 import axios from 'axios';
+import { fechaLocal } from '../../../helpers/fechaLocal.js';
 
 export default {
     name: 'FleetExpenseComparison',
@@ -135,7 +137,7 @@ export default {
         const period = ref('this_month');
         const vehicleFilter = ref('');
         const today = new Date();
-        const toIso = (d) => d.toISOString().slice(0, 10);
+        const toIso = (d) => fechaLocal(d);
         const customStart = ref(toIso(new Date(today.getFullYear(), today.getMonth(), 1)));
         const customEnd = ref(toIso(today));
 

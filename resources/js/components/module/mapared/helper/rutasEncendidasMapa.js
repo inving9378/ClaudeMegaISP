@@ -216,7 +216,9 @@ export function dropsDeRuta(datos, tope = TOPE_DROPS) {
             const fin = pos.get(id);
             if (!fin) continue;
             total++;
-            if (out.length < tope) out.push({ caja: caja.id, cliente: id, coords: porPostes.get(`${caja.id}:${id}`) ?? [origen, fin], estimado: true });
+            // #4366 — sin camino por postes: línea recta marcada `sin_poste` (el mapa la pinta distinta)
+            const porPoste = porPostes.get(`${caja.id}:${id}`);
+            if (out.length < tope) out.push({ caja: caja.id, cliente: id, coords: porPoste ?? [origen, fin], estimado: true, sin_poste: !porPoste });
         }
     }
     return { drops: out, total, omitidos: total - out.length };
@@ -556,7 +558,7 @@ export function crearCapaRutasEncendidas(L, map, opciones) {
             const base = { renderer, interactive: false };
             const g = L.layerGroup([
                 L.polyline(x.coords, { ...base, color: "#ffffff", weight: 5, opacity: 0.9, className: "ruta-encendida-borde" }),
-                L.polyline(x.coords, { ...base, color: r.color, weight: 3, opacity: 1, lineCap: "butt", className: "ruta-encendida-drop" }),
+                L.polyline(x.coords, { ...base, color: r.color, weight: 3, opacity: 1, lineCap: "butt", className: x.sin_poste ? "ruta-encendida-drop ruta-encendida-drop--sin-poste" : "ruta-encendida-drop", ...(x.sin_poste ? { dashArray: "2 8" } : {}) }),
             ]);
             g.addTo(grupoCajas); r.marcas.push(g);
             todos.push(x.coords[x.coords.length - 1]);

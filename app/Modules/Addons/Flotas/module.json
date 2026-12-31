@@ -108,11 +108,6 @@
                     "permission": "fleet.documents.manage"
                 },
                 {
-                    "label": "Proveedores",
-                    "url": "/flotas/proveedores",
-                    "permission": "fleet.providers.manage"
-                },
-                {
                     "label": "Geocercas",
                     "url": "/flotas/geocercas",
                     "permission": "fleet.geofences.view"

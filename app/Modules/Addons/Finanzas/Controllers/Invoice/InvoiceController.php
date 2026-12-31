@@ -601,7 +601,16 @@ class InvoiceController extends CrudModalController
     {
         $this->verificarPermisoAccion('finanzas.invoice.cancelar', 'invoice.destroy');
 
-        return  $this->data['model']::findOrFail($id)->delete();
+        $factura = $this->data['model']::findOrFail($id);
+
+        // #3913: una factura con pago ligado no se borra (el pago quedaría huérfano).
+        if (!empty($factura->payment_id)) {
+            return response()->json([
+                'message' => 'No se puede borrar: la factura tiene un pago ligado.',
+            ], 422);
+        }
+
+        return $factura->delete();
     }
 
 

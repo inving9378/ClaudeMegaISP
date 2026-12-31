@@ -61,6 +61,11 @@
               <span v-if="accionOt" class="spinner-border spinner-border-sm me-1"></span><i v-else class="fa fa-play me-1"></i>Iniciar orden
             </button>
             <template v-else-if="detalle.ot.status === 'in_progress'">
+              <div v-if="preguntaDrop" class="alert alert-warning small mb-2">
+                <div class="mb-2"><strong>¿Se retiró el drop del domicilio anterior?</strong></div>
+                <button type="button" class="tc-btn tc-btn-ok btn-xs me-2" :disabled="accionOt" @click="responderDrop(true)">Sí</button>
+                <button type="button" class="tc-btn tc-btn-bad btn-xs" :disabled="accionOt" @click="responderDrop(false)">No</button>
+              </div>
               <button class="tc-btn tc-btn-ok" :disabled="accionOt" @click="completarOt">
                 <span v-if="accionOt" class="spinner-border spinner-border-sm me-1"></span><i v-else class="fa fa-check-circle me-1"></i>Completar orden
               </button>
@@ -409,6 +414,7 @@ export default {
       detalle: null,
       cargandoDetalle: false,
       accionOt: false,
+      preguntaDrop: false,
       firmantes: [
         { tipo: "technician", label: "Firma del técnico" },
         { tipo: "client", label: "Firma del cliente" },
@@ -529,16 +535,18 @@ export default {
     otUrl(sufijo) {
       return `/talento/portal/ot/${this.detalle.ot.origen}/${this.detalle.ot.id}${sufijo}`;
     },
-    async accion(sufijo, exito, porDefecto) {
+    async accion(sufijo, exito, porDefecto, cuerpo = {}) {
       if (!this.detalle || this.accionOt) return;
       this.accionOt = true;
       try {
-        const { data } = await axios.post(this.otUrl(sufijo), {});
+        const { data } = await axios.post(this.otUrl(sufijo), cuerpo);
+        this.preguntaDrop = false;
         this.avisar("success", data?.message || exito);
         await this.cargarDetalle();
         this.cargarOts();
       } catch (e) {
         let msg = this.error(e, porDefecto);
+        if (e?.response?.data?.code === "PREGUNTA_DROP_ANTERIOR") this.preguntaDrop = true;
         const faltan = e?.response?.data?.faltantes;
         if (Array.isArray(faltan) && faltan.length) msg += " Faltan: " + faltan.map((f) => f.name).join(", ") + ".";
         this.avisar("warning", msg);
@@ -552,8 +560,12 @@ export default {
       if (this.detalle?.plantilla && this.cierreEditable && !(await this.guardarCierre(true))) return;
       this.accion("/completar", "Orden completada.", "No se pudo completar la orden.");
     },
+    responderDrop(retirado) {
+      this.accion("/completar", "Orden completada.", "No se pudo completar la orden.", { drop_anterior_retirado: retirado });
+    },
     // ── Datos de la orden al cerrar (#1202) ───────────────────────────
     prepararCierre() {
+      this.preguntaDrop = false;
       const p = this.detalle?.plantilla;
       this.datosCierre = { ...(p?.valores || {}) };
       this.materiales = (p?.checklist || []).map((m) => ({ ...m, cantidad_usada: m.cantidad_usada ?? "", excedente_motivo: m.excedente?.motivo ?? null, excedente_texto: m.excedente?.texto ?? "" }));

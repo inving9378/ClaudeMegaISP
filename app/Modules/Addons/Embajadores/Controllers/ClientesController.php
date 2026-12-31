@@ -19,16 +19,18 @@ class ClientesController extends Controller
     public function data(Request $request): JsonResponse
     {
         $query = ClientReferralProfile::with([
-                'client:id',
-                'client.client_main_information:client_id,name,father_last_name,phone,email,estado',
+                'client' => fn ($q) => $q->withoutEagerLoads()->select('id')
+                    ->with('client_main_information:client_id,name,father_last_name,phone,email,estado'),
             ])
             ->whereNotNull('plan_type');
 
         if ($search = $request->input('search')) {
-            $query->whereHas('client.client_main_information', function ($q) use ($search) {
-                $q->where('name', 'like', "%{$search}%")
-                  ->orWhere('father_last_name', 'like', "%{$search}%")
-                  ->orWhere('phone', 'like', "%{$search}%");
+            $query->where(function ($w) use ($search) {
+                $w->whereHas('client.client_main_information', function ($q) use ($search) {
+                    $q->where('name', 'like', "%{$search}%")
+                      ->orWhere('father_last_name', 'like', "%{$search}%")
+                      ->orWhere('phone', 'like', "%{$search}%");
+                })->orWhere('referral_code', $search);
             });
         }
 
@@ -36,12 +38,17 @@ class ClientesController extends Controller
             $query->where('plan_type', $plan);
         }
 
-        if ($eligible = $request->input('eligible')) {
-            $query->where('is_eligible', (bool) $eligible);
+        if ($request->filled('eligible')) {
+            $query->where('is_eligible', $request->boolean('eligible'));
         }
 
         $perPage = min((int) $request->input('per_page', 25), 100);
         $embajadores = $query->orderByDesc('total_commissions_earned')->paginate($perPage);
+
+        $embajadores->getCollection()->each(function ($p) {
+            $p->client?->setAppends([]);
+            $p->client?->client_main_information?->setAppends([]);
+        });
 
         return response()->json($embajadores);
     }
@@ -53,12 +60,15 @@ class ClientesController extends Controller
             return response()->json(['error' => 'Embajador no encontrado'], 404);
         }
 
-        // Todos los referrals del subárbol, máximo 5 niveles
+        // chain_depth es absoluto (desde la raíz de la red): se cuentan 5 niveles desde ESTE embajador.
+        $propia = (int) (Referral::where('referred_client_id', $id)->value('chain_depth') ?? 0);
+
+        // Todos los referrals del subárbol, máximo 5 niveles bajo el embajador
         $referrals = Referral::where(function ($q) use ($id) {
                 $q->where('embajador_id', $id)
                   ->orWhere('chain_path', 'like', "%/{$id}/%");
             })
-            ->where('chain_depth', '<=', 5)
+            ->where('chain_depth', '<=', $propia + 5)
             ->select('embajador_id', 'referred_client_id', 'chain_depth')
             ->get();
 
@@ -148,13 +158,25 @@ class ClientesController extends Controller
     public function show(int $id): JsonResponse
     {
         $profile = ClientReferralProfile::with([
-                'client:id',
-                'client.client_main_information:client_id,name,father_last_name,phone,email,estado',
-                'referredClients' => fn($q) => $q->with('referredClient:id')->limit(20),
+                'client' => fn($q) => $q->withoutEagerLoads()->select('id')
+                    ->with('client_main_information:client_id,name,father_last_name,phone,email,estado'),
+                'referredClients' => fn($q) => $q->orderByDesc('id')->limit(20)
+                    ->with(['referredClient' => fn($c) => $c->withoutEagerLoads()->select('id')
+                        ->with('client_main_information:client_id,name,father_last_name')]),
                 'commissions' => fn($q) => $q->orderByDesc('id')->limit(12),
                 'rewards' => fn($q) => $q->orderByDesc('id')->limit(12),
             ])
             ->findOrFail($id);
+
+        // Sin los $appends de Client (seller_name, etc. disparan consultas por cada cliente).
+        $limpiar = function ($cliente) {
+            $cliente?->setAppends([]);
+            $cliente?->client_main_information?->setAppends([]);
+        };
+        $limpiar($profile->client);
+        foreach ($profile->referredClients as $ref) {
+            $limpiar($ref->referredClient);
+        }
 
         $redSize = Referral::where('chain_path', 'like', "%/{$profile->client_id}/%")->count();
 

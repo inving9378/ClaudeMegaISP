@@ -74,6 +74,11 @@
         </div>
         <button type="submit" class="btn btn-primary">Enviar respuesta</button>
     </form>
+    <form method="POST" action="{{ route('portal.tickets.resuelto', $ticket->id) }}" style="margin-top:.75rem"
+          onsubmit="return confirm('¿Confirmas que tu problema ya se resolvió?')">
+        @csrf
+        <button type="submit" class="btn btn-outline">✅ Ya se resolvió</button>
+    </form>
 </div>
 @else
 <div class="alert alert-info">

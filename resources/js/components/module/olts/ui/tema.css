@@ -1,0 +1,137 @@
+/* Tokens de color de las pantallas de OLTs (#2074). Azul fijo #1E88E5 (orden de Irving, 29-dic: sin morado):
+   no hereda --mn-principal, que sigue la paleta del sistema. */
+.olt-ui {
+    --olt-primario: #1e88e5;
+    --olt-primario-claro: #64b5f6;
+    --olt-primario-suave: #dceefc;
+    --olt-primario-texto: #1565c0;
+    --q-primary: var(--olt-primario);
+    --olt-fondo: #ffffff;
+    --olt-superficie: #ffffff;
+    --olt-borde: #e2e8f0;
+    --olt-texto: #1f2933;
+    --olt-texto-tenue: #5b6775;
+    --olt-pista: #edf1f5;
+    --olt-verde: #1b7f3b;
+    --olt-verde-fondo: #e3f4e8;
+    --olt-rojo: #c62828;
+    --olt-rojo-fondo: #fdeaea;
+    --olt-ambar: #8a5300;
+    --olt-ambar-fondo: #fff1d6;
+    --olt-gris: #55606d;
+    --olt-gris-fondo: #eceff2;
+    color: var(--olt-texto);
+}
+
+/* El modo oscuro lo manda el atributo del sistema en <body>; la clase cubre lo que no cuelga de él. */
+[data-layout-mode="dark"] .olt-ui,
+.olt-ui.olt-oscuro {
+    --olt-primario-suave: var(--mn-principal-suave, #17324a);
+    --olt-primario-texto: var(--mn-principal-texto, #64b5f6);
+    --olt-fondo: #161b22;
+    --olt-superficie: #1f2630;
+    --olt-borde: #353f4d;
+    --olt-texto: #e6ebf2;
+    --olt-texto-tenue: #a3afbf;
+    --olt-pista: #2c3542;
+    --olt-verde: #6fd08c;
+    --olt-verde-fondo: #17341f;
+    --olt-rojo: #ff8a80;
+    --olt-rojo-fondo: #3d1c1c;
+    --olt-ambar: #ffc766;
+    --olt-ambar-fondo: #3a2c10;
+    --olt-gris: #b6c0cc;
+    --olt-gris-fondo: #303845;
+}
+
+.olt-tono-primario { --olt-tono: var(--olt-primario-texto); --olt-tono-fondo: var(--olt-primario-suave); }
+.olt-tono-verde { --olt-tono: var(--olt-verde); --olt-tono-fondo: var(--olt-verde-fondo); }
+.olt-tono-rojo { --olt-tono: var(--olt-rojo); --olt-tono-fondo: var(--olt-rojo-fondo); }
+.olt-tono-ambar { --olt-tono: var(--olt-ambar); --olt-tono-fondo: var(--olt-ambar-fondo); }
+.olt-tono-gris { --olt-tono: var(--olt-gris); --olt-tono-fondo: var(--olt-gris-fondo); }
+
+/* El tema del sistema fija .text-primary / .bg-primary con un color literal e !important:
+   dentro de OLTs mandan los tokens de arriba. */
+.olt-ui .text-primary { color: var(--olt-primario-texto) !important; }
+.olt-ui .bg-primary { background: var(--olt-primario) !important; }
+
+/* Bootstrap define `.row > *` (ancho 100 %, relleno lateral, position: relative) y Quasar usa
+   `.row` dentro de botones, campos y listas. Se neutraliza solo bajo .olt-ui. */
+.olt-ui .q-btn__content > *,
+.olt-ui .q-field__control > *,
+.olt-ui .q-field__control-container > *,
+.olt-ui .q-field__native > *,
+.olt-ui .q-item > *,
+.olt-ui .q-table__bottom > *,
+.olt-ui .q-table__control > * {
+    width: auto;
+    max-width: 100%;
+    margin-top: 0;
+    padding-right: 0;
+    padding-left: 0;
+}
+.olt-ui .q-field__control-container > .q-field__native,
+.olt-ui .q-field__native > .q-field__input { width: 100%; }
+.olt-ui .q-field__control-container > .q-field__label { position: absolute; max-width: 100%; }
+.olt-ui .q-item > .q-item__section--side { padding-right: 16px; }
+.olt-ui .q-item > .q-item__section--main ~ .q-item__section--side { padding-right: 0; padding-left: 16px; }
+.olt-ui .q-checkbox > * { margin-top: 0; padding-right: 0; padding-left: 0; }
+.olt-ui .q-card__actions > * { width: auto; margin-top: 0; }
+.olt-ui .q-card__actions > .q-btn { padding-right: 14px; padding-left: 14px; }
+
+/* Los mismos elementos de Quasar reciben de Bootstrap un margen lateral negativo por llevar .row. */
+.olt-ui .q-btn,
+.olt-ui .q-btn-group,
+.olt-ui .q-card__actions,
+.olt-ui .q-btn__content,
+.olt-ui .q-field__control,
+.olt-ui .q-field__control-container,
+.olt-ui .q-field__native,
+.olt-ui .q-field__prepend,
+.olt-ui .q-field__append {
+    --bs-gutter-x: 0;
+    --bs-gutter-y: 0;
+    margin-right: 0;
+    margin-left: 0;
+}
+.olt-ui .q-field--outlined .q-field__control { padding-right: 12px !important; padding-left: 12px !important; }
+.olt-ui .q-field__control > .q-field__prepend { padding-right: 8px; }
+.olt-ui .q-field__control > .q-field__append { padding-left: 6px; }
+.olt-ui .q-btn-dropdown--split > .q-btn-dropdown__arrow-container { flex: 0 0 auto; min-width: 36px; padding-right: 8px; padding-left: 8px; }
+
+/* Panel y pestañas con los colores del tema, también en oscuro. */
+.olt-panel { background: var(--olt-fondo); }
+[data-layout-mode="dark"] .olt-ui.q-tabs,
+.olt-ui.olt-oscuro.q-tabs { background: var(--olt-superficie) !important; color: var(--olt-texto-tenue) !important; }
+/* El botón principal del desplegable partido es hijo de un .row y perdía su relleno. */
+.olt-ui .q-btn-dropdown--split > .q-btn:first-child { padding-right: 14px; padding-left: 14px; }
+
+/* Campos con su etiqueta fija arriba: nunca se encima con el icono ni con el valor, y todos miden
+   igual con o sin valor. */
+.olt-campo { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.olt-ui .olt-campo__etiqueta {
+    margin: 0;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 16px;
+    color: var(--olt-texto-tenue);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.olt-campo__vacio { color: var(--olt-texto-tenue); }
+/* Quasar usa <label> como raíz del campo y Bootstrap le agrega margen inferior. */
+.olt-ui .q-field { margin-bottom: 0; }
+.olt-ui .olt-campo .q-field__control,
+.olt-ui .olt-campo .q-field__native,
+.olt-ui .olt-campo .q-field__marginal { height: 40px; min-height: 40px; }
+.olt-ui .olt-campo .q-field__native {
+    display: flex !important;
+    flex-wrap: nowrap;
+    align-items: center;
+    padding-top: 0;
+    padding-bottom: 0;
+}
+.olt-ui .olt-campo .q-select__focus-target { position: absolute; width: 1px; }
+.olt-ui .olt-campo input.q-field__native { color: var(--olt-texto); }
+.olt-ui .olt-campo input::placeholder { color: var(--olt-texto-tenue); opacity: 1; }

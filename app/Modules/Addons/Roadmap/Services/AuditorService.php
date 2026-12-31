@@ -2062,7 +2062,8 @@ class AuditorService
             . "pantalla, qué política aplica), NO la inventes: consulta a Jarvis.\n"
             . "- Verifica: `php -l` de lo que toques + `php artisan --version` (que bootee). Si tocas "
             . "frontend, compila con `bash deploy/circuito/npm-build.sh`.\n"
-            . "- DoD del item: el gap ya no aparece si se vuelve a correr `php artisan circuito:auditor --dry`.";
+            . "- DoD del item: el gap ya no aparece si se vuelve a correr `php artisan circuito:auditor --dry`.\n\n"
+            . \App\Modules\Addons\Roadmap\Support\GuiaItems::BLOQUE;
     }
 
     // ═══════════════════════════════════════════════════════════════════════════════════════════

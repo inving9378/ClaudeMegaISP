@@ -71,6 +71,8 @@ class CrmDatatableHelper extends HelperDatatable
             $arrayData = collect([]);
         } else {
             $arrayData = $query->skip($start)->limit($limit)->get();
+            // #4476: precarga del vendedor (evita N+1 en Crm::getSellerNameAttribute)
+            $arrayData->load('crm_lead_information.seller.user');
         }
         $param_resource = collect([
             'array' => $arrayData,

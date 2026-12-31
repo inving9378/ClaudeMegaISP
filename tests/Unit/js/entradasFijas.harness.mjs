@@ -45,6 +45,8 @@ console.log(JSON.stringify({
     movida: vista([cable(2, 2, { orden: 1 })], 6, "izq"),
     charola100: estados(100),
     charola200: estados(200),
+    // #3311: la charola 100 ya existía (marcada), la 200 es nueva y la 300 aún no trae el dato.
+    fijas: [100, 200, 300].map((id) => E.usaEntradasFijas([{ id: 100, sin_entradas_fijas: 1 }, { id: 200, sin_entradas_fijas: 0 }, { id: 300 }], id)),
     lineas100: E.fusionesDeCharola(connections, completa, 100).length,
     lineas200: E.fusionesDeCharola(connections, completa, 200).map((c) => c.id),
     colores: [

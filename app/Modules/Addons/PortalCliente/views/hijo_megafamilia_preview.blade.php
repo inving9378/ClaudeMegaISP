@@ -80,7 +80,7 @@
             @forelse($catalogo as $r)
                 <div style="background:var(--card); padding:1rem; border-radius:.5rem; margin-bottom:.75rem; display:flex; justify-content:space-between; align-items:center; gap:.5rem">
                     <div><strong>{{ $r->detail }}</strong><p style="font-size:.82rem; color:var(--text-muted); margin:.25rem 0 0">Cuesta {{ (int) $r->value }} pts</p></div>
-                    <button class="btn btn-primary btn-sm" disabled style="opacity:.5; cursor:not-allowed">🔁 Canjear (en app)</button>
+                    <button class="btn btn-primary btn-sm" disabled style="opacity:.5; cursor:not-allowed">🔁 Canjear (desde el portal)</button>
                 </div>
             @empty
                 <p style="color:var(--text-muted); text-align:center; padding:1.5rem">No hay recompensas disponibles.</p>

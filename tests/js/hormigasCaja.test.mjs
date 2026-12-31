@@ -85,3 +85,31 @@ test('#3265: buffer e hilo del mismo color llevan rayas de contraste; los demás
     for (const c of ['Blanco', 'Amarillo', 'Gris']) assert.equal(rayas(c, c), '#212121', c);
     assert.equal(rayas('Azul', 'Naranja'), hex('Azul'));
 });
+
+test('#4251: línea con 12 uniones y luz en una sola usa el par de esa unión (unionesLuz)', () => {
+    const colorN = ['Azul', 'Naranja', 'Verde', 'Café', 'Gris', 'Blanco', 'Rojo', 'Negro', 'Amarillo', 'Violeta', 'Rosa', 'Aqua'];
+    const uniones = colorN.map((c, i) => ({ a: extremo(1, i + 1, c), b: extremo(2, i + 1, c) }));
+    const sinLuz = hormigasDeLinea(linea(uniones), cf);
+    assert.equal(sinLuz, null);
+    const h = hormigasDeLinea({ ...linea(uniones), unionesLuz: [uniones[2]] }, cf);
+    assert.equal(h.a.hilo, hex('Verde'));
+    assert.equal(h.b.hilo, hex('Verde'));
+});
+
+test('#4251: luz en dos uniones de colores distintos -> null (ámbar)', () => {
+    const u1 = { a: extremo(1, 1, 'Azul'), b: extremo(2, 1, 'Azul') };
+    const u2 = { a: extremo(1, 2, 'Naranja'), b: extremo(2, 2, 'Naranja') };
+    assert.equal(hormigasDeLinea({ ...linea([u1, u2]), unionesLuz: [u1, u2] }, cf), null);
+});
+
+test('#4251: conLuz llena unionesLuz solo con las uniones en los pasos', async () => {
+    const { conLuz } = await import('../../resources/js/components/module/mapared/helper/banderasCaja.js');
+    const hilo = (id) => ({ fibra: { id }, cable: { current_input: 1 } });
+    const mk = (i) => ({ a: hilo(i), b: hilo(100 + i), conexion: {} });
+    const uniones = [mk(1), mk(2), mk(3)];
+    const [l] = conLuz([{ paso: false, uniones }], [], [{ de: 'F2@1', a: 'F102@1' }]);
+    assert.deepEqual(l.unionesLuz, [uniones[1]]);
+    assert.equal(l.luz, 1);
+    const [p] = conLuz([{ paso: true, uniones }], [], [{ de: 'F2@1', a: 'F102@1' }]);
+    assert.deepEqual(p.unionesLuz, []);
+});

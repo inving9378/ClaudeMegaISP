@@ -50,8 +50,10 @@
 </template>
 
 <script>
+import './flotas-oscuro.css';
 import { ref, reactive, computed } from 'vue';
 import axios from 'axios';
+import { fechaLocal } from '../../../helpers/fechaLocal.js';
 import { useFleetFormatters } from './useFleetFormatters.js';
 
 export default {
@@ -80,7 +82,7 @@ export default {
 
         const showForm = ref(false); const saving = ref(false);
         const defaultForm = () => ({
-            refuel_date: new Date().toISOString().split('T')[0],
+            refuel_date: fechaLocal(),
             liters: null, cost: null,
             km_at_refuel: props.vehicle?.current_km ?? null,
             octane: '', station_name: '',

@@ -1,5 +1,10 @@
 <template>
     <div class="embajadores-dashboard">
+        <div v-if="error" class="alert alert-danger d-flex justify-content-between align-items-center mt-3">
+            <span>No se pudo cargar la información.</span>
+            <button type="button" class="btn btn-sm btn-outline-danger" @click="fetchSummary">Reintentar</button>
+        </div>
+
         <div class="row mt-3">
             <div class="col-md-3 col-sm-6 mb-3" v-for="kpi in kpiList" :key="kpi.key">
                 <div class="card stat-card">
@@ -21,6 +26,7 @@
                     <div class="card-body">
                         <h5 class="card-title">Embajadores por plan</h5>
                         <div v-if="loading" class="text-muted">Cargando…</div>
+                        <div v-else-if="error" class="text-muted small">—</div>
                         <div v-else-if="!porPlan || Object.keys(porPlan).length === 0" class="text-muted small">Sin embajadores aún.</div>
                         <div v-else>
                             <div v-for="(total, plan) in porPlan" :key="plan" class="mb-3">
@@ -43,6 +49,7 @@
                     <div class="card-body">
                         <h5 class="card-title">Comisiones pendientes de aprobación</h5>
                         <div v-if="loading" class="text-muted">Cargando…</div>
+                        <div v-else-if="error" class="text-muted small">—</div>
                         <div v-else-if="recentComisiones.length === 0" class="text-muted small">Sin comisiones pendientes.</div>
                         <div v-else class="table-responsive">
                             <table class="table table-sm">
@@ -82,6 +89,7 @@ export default {
     data() {
         return {
             loading: true,
+            error: false,
             kpis: {},
             porPlan: {},
             recentComisiones: [],
@@ -120,6 +128,8 @@ export default {
     },
     methods: {
         async fetchSummary() {
+            this.loading = true;
+            this.error = false;
             try {
                 const { data } = await axios.get(`${this.baseUrl}/dashboard/summary`);
                 this.kpis             = data.kpis || {};
@@ -127,6 +137,7 @@ export default {
                 this.recentComisiones = data.recent_comisiones || [];
             } catch (e) {
                 console.error('EmbajadoresDashboard: error cargando resumen', e);
+                this.error = true;
             } finally {
                 this.loading = false;
             }
@@ -157,6 +168,6 @@ export default {
 </script>
 
 <style scoped>
-.stat-card { border: 1px solid #eef0f4; }
+.stat-card { border: 1px solid var(--border-default); }
 .fw-600 { font-weight: 600; }
 </style>

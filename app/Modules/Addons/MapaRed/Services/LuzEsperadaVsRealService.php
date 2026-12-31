@@ -148,7 +148,7 @@ class LuzEsperadaVsRealService
     private function esperadasDelPon(int $ponPuertoId): array
     {
         $arbol = $this->ruta->desdePuertoPon($ponPuertoId);
-        $pot = $this->potencia->calcular($arbol);
+        $pot = $this->potencia->delArbol($arbol);
         $porNodo = [];
         foreach ($pot['nodos'] as $n) {
             $porNodo[$n['id']] = $n['bajada']['potencia_dbm'] ?? null;

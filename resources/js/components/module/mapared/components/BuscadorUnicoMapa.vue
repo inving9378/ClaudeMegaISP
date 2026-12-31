@@ -1,5 +1,5 @@
 <template>
-    <div class="bu-raiz" :class="{ 'bu-oscuro': dark, 'bu-angosto': angosto, 'bu-enbarra': enBarra, 'bu-con-texto': !!texto }" @keydown.esc.stop="alEscape">
+    <div ref="raiz" class="bu-raiz" :class="{ 'bu-oscuro': dark, 'bu-angosto': angosto, 'bu-enbarra': enBarra, 'bu-con-texto': !!texto, 'bu-cerrado': !listaAbierta }" @keydown.esc.stop="alEscape">
         <button v-if="angosto && !abierto" type="button" class="bu-lupa" aria-label="Buscar caja, cliente o dirección" @click="abrir">
             <q-icon name="search" size="20px" />
         </button>
@@ -17,6 +17,7 @@
                     autocomplete="off"
                     @input="alEscribir"
                     @focus="alEnfocar"
+                    @click="alEnfocar"
                     @keydown="alTecla"
                 />
                 <q-spinner v-if="cargando" size="16px" color="primary" />
@@ -65,7 +66,7 @@
                         >
                             <q-icon :name="f.icono" size="18px" class="bu-fila-icono" />
                             <span class="bu-fila-txt">
-                                <span class="bu-fila-nombre">{{ f.nombre }}</span>
+                                <span class="bu-fila-nombre">{{ f.etiqueta ?? f.nombre }}</span>
                                 <span v-if="f.detalle" class="bu-fila-detalle">{{ f.detalle }}</span>
                             </span>
                         </button>
@@ -94,6 +95,10 @@ import {
     moverIndice,
     elegirExacta,
     indiceAlEnter,
+    accionEscape,
+    esClicFuera,
+    ordenarPorNombreYRuta,
+    etiquetarDuplicados,
 } from "../helper/buscadorUnico";
 import { conTope, ESPERA_MAXIMA_DIRECCION_MS } from "../helper/estadoBusqueda";
 
@@ -133,7 +138,7 @@ const grupos = computed(() => {
     const armar = (clave, titulo, items, icono, mapear) => ({
         clave,
         titulo,
-        filas: items.map((x) => ({ ...mapear(x), icono, indice: i++ })),
+        filas: etiquetarDuplicados(clave === "direccion" ? items.map((x) => mapear(x)) : ordenarPorNombreYRuta(items.map((x) => mapear(x)))).map((f) => ({ ...f, icono, indice: i++ })),
     });
     const salida = [];
     if (red.value.length) {
@@ -253,8 +258,12 @@ const reintentar = () => {
     campo.value?.focus();
 };
 const alEscape = () => {
-    limpiar();
+    if (accionEscape(listaAbierta.value) === "limpiar") limpiar();
     cerrarLista();
+};
+const raiz = ref(null);
+const alClicFuera = (e) => {
+    if (listaAbierta.value && esClicFuera(raiz.value, e.target)) cerrarLista();
 };
 
 const elegir = (f) => {
@@ -324,10 +333,12 @@ onMounted(() => {
     if (props.enBarra) quitarEscucha = alAbrirOtroMenu("buscador", cerrarLista);
     consulta = window.matchMedia(props.enBarra ? "(max-width: 1100px)" : "(max-width: 640px)");
     consulta.addEventListener?.("change", medir);
+    document.addEventListener("pointerdown", alClicFuera, true);
     medir();
 });
 onBeforeUnmount(() => {
     quitarEscucha();
+    document.removeEventListener("pointerdown", alClicFuera, true);
     buscarConEspera.cancel();
     cancelarBusquedaEnMapa("barra");
     consulta?.removeEventListener?.("change", medir);
@@ -373,6 +384,7 @@ onBeforeUnmount(() => {
 .bu-enbarra .bu-lista { top: 74px; width: 320px; margin-top: 0; }
 .bu-enbarra:focus-within .bu-chips, .bu-enbarra.bu-con-texto .bu-chips, .bu-enbarra:focus-within .bu-lista, .bu-enbarra.bu-con-texto .bu-lista { display: flex; }
 .bu-enbarra:focus-within .bu-lista, .bu-enbarra.bu-con-texto .bu-lista { display: block; }
+.bu-enbarra.bu-cerrado .bu-chips, .bu-enbarra.bu-cerrado .bu-lista { display: none !important; } /* #4141 */
 .bu-raiz.bu-enbarra.bu-angosto { width: auto; }
 .bu-enbarra.bu-angosto .bu-lupa { box-shadow: none; border: 0; width: 34px; }
 .bu-enbarra.bu-angosto .bu-panel { position: absolute; top: 40px; left: 0; width: 280px; background: var(--bu-bg); border: 1px solid var(--bu-borde); box-shadow: 0 4px 12px rgba(0,0,0,.35); padding: 4px; z-index: 1004; }

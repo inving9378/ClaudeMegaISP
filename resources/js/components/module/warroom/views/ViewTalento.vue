@@ -2,7 +2,7 @@
     <div class="wr-view wr-view-talento">
 
         <div v-if="!kpis?.available && !loading" class="wr-empty-muted">
-            <i class="ti ti-users me-1"></i>
+            <i class="fas fa-users me-1"></i>
             Módulo Talento no disponible en esta instancia.
         </div>
 
@@ -22,7 +22,7 @@
             <!-- ── OTs validadas semanales ───────────────────────────────────── -->
             <div class="wr-panel mt-3">
                 <div class="wr-section-title mb-2">
-                    <i class="ti ti-chart-line me-1"></i>
+                    <i class="fas fa-chart-line me-1"></i>
                     OTs validadas por semana — comparativo 3 meses
                 </div>
                 <warroom-line-series
@@ -36,33 +36,33 @@
 
             <!-- ── KPIs ──────────────────────────────────────────────────────── -->
             <div class="wr-kpi-grid wr-kpi-grid-4 mt-3">
-                <KpiCard label="Colaboradores activos"  :value="kpis?.active_colaboradores" accent="blue"   icon="ti-users"  size="hero" :loading="loading" />
-                <KpiCard label="Asistencia hoy"         :value="kpis?.checked_in_today"     accent="green"  icon="ti-clock"  size="hero" :loading="loading" />
-                <KpiCard label="Órdenes hoy"            :value="kpis?.orders_today"         accent="yellow" icon="ti-tools"  size="hero" :loading="loading" />
-                <KpiCard label="OTs validadas hoy"      :value="kpis?.validated_today"      accent="teal"   icon="ti-check"  size="hero" :loading="loading" />
+                <KpiCard label="Colaboradores activos"  :value="kpis?.active_colaboradores" accent="blue"   icon="fa-users"  size="hero" :loading="loading" />
+                <KpiCard label="Asistencia hoy"         :value="kpis?.checked_in_today"     accent="green"  icon="fa-clock"  size="hero" :loading="loading" />
+                <KpiCard label="Órdenes hoy"            :value="kpis?.orders_today"         accent="yellow" icon="fa-tools"  size="hero" :loading="loading" />
+                <KpiCard label="OTs validadas hoy"      :value="kpis?.validated_today"      accent="teal"   icon="fa-check"  size="hero" :loading="loading" />
             </div>
 
             <!-- ── Alertas ───────────────────────────────────────────────────── -->
             <div class="wr-panel mt-3">
                 <template v-if="totalAlerts > 0">
                     <div class="wr-section-title mb-2" style="color: #e05252;">
-                        <i class="ti ti-alert-triangle me-1"></i>
+                        <i class="fas fa-exclamation-triangle me-1"></i>
                         Alertas activas
                     </div>
                     <div class="wr-talento-alerts">
                         <div v-if="kpis?.alerts?.credentials" class="wr-talento-badge wr-talento-badge-danger">
-                            <i class="ti ti-id me-1"></i>
+                            <i class="fas fa-id-card me-1"></i>
                             {{ kpis.alerts.credentials }} credencial(es) vencida(s)/por vencer
                         </div>
                         <div v-if="kpis?.alerts?.desvios" class="wr-talento-badge wr-talento-badge-warning">
-                            <i class="ti ti-route-x me-1"></i>
+                            <i class="fas fa-route me-1"></i>
                             {{ kpis.alerts.desvios }} desvío(s) sin notificar
                         </div>
                     </div>
                 </template>
                 <template v-else-if="kpis && !loading">
                     <div class="wr-section-title" style="color: #1D9E75;">
-                        <i class="ti ti-circle-check me-1"></i>
+                        <i class="fas fa-check-circle me-1"></i>
                         Sin alertas activas
                     </div>
                 </template>
@@ -71,7 +71,7 @@
             <!-- ── Top performers ────────────────────────────────────────────── -->
             <div class="wr-panel mt-3" v-if="kpis?.top_performers?.length">
                 <div class="wr-section-title mb-2">
-                    <i class="ti ti-trophy me-1"></i>
+                    <i class="fas fa-trophy me-1"></i>
                     Top performers del mes
                 </div>
                 <table class="wr-table">
@@ -91,10 +91,10 @@
             <!-- ── Links externos ────────────────────────────────────────────── -->
             <div class="mt-3 d-flex gap-2">
                 <a href="/talento/dashboard" target="_blank" class="wr-ext-link">
-                    <i class="ti ti-external-link me-1"></i>Dashboard Talento
+                    <i class="fas fa-external-link-alt me-1"></i>Dashboard Talento
                 </a>
                 <a href="/talento/escalafon" target="_blank" class="wr-ext-link">
-                    <i class="ti ti-trophy me-1"></i>Ver escalafón
+                    <i class="fas fa-trophy me-1"></i>Ver escalafón
                 </a>
             </div>
 

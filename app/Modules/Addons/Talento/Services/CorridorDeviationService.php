@@ -36,7 +36,7 @@ class CorridorDeviationService
         // Colaboradores participantes en el proyecto (via activity_report_participants)
         $colaboradorIds = DB::table('talento_activity_report_participants as p')
             ->join('talento_project_activity_reports as r', 'r.id', '=', 'p.report_id')
-            ->join('talento_project_activities as a', 'a.id', '=', 'r.activity_id')
+            ->join('talento_project_activities as a', 'a.id', '=', 'r.project_activity_id')
             ->where('a.project_id', $project->id)
             ->distinct()
             ->pluck('p.colaborador_id');

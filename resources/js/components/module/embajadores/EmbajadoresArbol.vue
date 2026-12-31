@@ -4,7 +4,7 @@
             <i class="fa fa-spinner fa-spin me-2"></i>Cargando árbol…
         </div>
         <div v-else-if="error" class="alert alert-danger py-2">{{ error }}</div>
-        <div v-else-if="flatNodes.length === 0" class="text-muted small">Sin referidos aún.</div>
+        <div v-else-if="arbolVacio(flatNodes)" class="text-muted small">Sin referidos aún.</div>
         <div v-else>
             <div class="mb-2 d-flex justify-content-between align-items-center">
                 <span class="text-muted small">{{ flatNodes.length }} nodo(s) en el árbol</span>
@@ -20,8 +20,11 @@
 
                         <!-- Toggle colapsar/expandir -->
                         <button v-if="nodo._hasChildren" class="btn btn-xs btn-link text-muted p-0"
-                                style="width:18px;min-width:18px;" @click="toggleNodo(nodo)">
-                            <i class="fa" :class="nodo._open ? 'fa-chevron-down' : 'fa-chevron-right'"></i>
+                                style="width:18px;min-width:18px;" @click="toggleNodo(nodo)"
+                                :title="nodo._open ? 'Colapsar' : 'Expandir'"
+                                :aria-label="nodo._open ? 'Colapsar' : 'Expandir'"
+                                :aria-expanded="nodo._open ? 'true' : 'false'">
+                            <i class="fa" aria-hidden="true" :class="nodo._open ? 'fa-chevron-down' : 'fa-chevron-right'"></i>
                         </button>
                         <span v-else style="width:18px;min-width:18px;display:inline-block;"></span>
 
@@ -37,7 +40,7 @@
                         </span>
 
                         <!-- Plan -->
-                        <span v-if="nodo.plan_type" class="badge bg-light text-secondary border" style="font-size:.65rem;">
+                        <span v-if="nodo.plan_type" class="badge border text-secondary" style="font-size:.65rem;">
                             {{ planLabel(nodo.plan_type) }}
                         </span>
 
@@ -58,6 +61,8 @@
 </template>
 
 <script>
+import { arbolVacio } from './helper/arbolVacio.js';
+
 export default {
     name: 'EmbajadoresArbol',
     props: {
@@ -76,6 +81,7 @@ export default {
         this.cargar();
     },
     methods: {
+        arbolVacio,
         async cargar() {
             this.loading = true;
             this.error   = null;
@@ -134,7 +140,7 @@ export default {
             return ['text-primary', 'text-success', 'text-warning', 'text-danger', 'text-secondary'][d] ?? 'text-muted';
         },
         depthBadge(d) {
-            return ['bg-primary', 'bg-success', 'bg-warning text-dark', 'bg-danger', 'bg-secondary'][d] ?? 'bg-light text-dark';
+            return ['bg-primary', 'bg-success', 'bg-warning text-dark', 'bg-danger', 'bg-secondary'][d] ?? 'bg-secondary';
         },
         planLabel(plan) {
             return plan === 'single_reward' ? 'Mensualidad' : plan === 'multilevel' ? 'Multinivel' : plan;
@@ -149,7 +155,7 @@ export default {
 <style scoped>
 .fw-600 { font-weight: 600; }
 .btn-xs { padding: 0 3px; font-size: .75rem; }
-.arbol-nodo { background: #f8f9fa; border: 1px solid #eef0f4; transition: background .15s; }
-.arbol-nodo:hover { background: #e9ecef; }
+.arbol-nodo { background: var(--bg-secondary); border: 1px solid var(--border-default); transition: background .15s; }
+.arbol-nodo:hover { background: var(--bg-hover); }
 .arbol-lista { max-height: 480px; overflow-y: auto; }
 </style>

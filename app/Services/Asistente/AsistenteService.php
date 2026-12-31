@@ -184,7 +184,12 @@ class AsistenteService
             : trim(($r['mensaje'] ?? 'Listo, quedó hecho.') . (!empty($r['enlace']) ? " [Ver aquí]({$r['enlace']})" : ''));
         $this->guardar($conversacion, 'assistant', $mensaje);
 
-        return ['mensaje' => $mensaje, 'accion_pendiente' => null, 'ok' => !isset($r['error'])];
+        return [
+            'mensaje'          => $mensaje,
+            'accion_pendiente' => null,
+            'ok'               => !isset($r['error']),
+            'resultado'        => isset($r['error']) ? null : ['id' => $r['id'] ?? null, 'enlace' => $r['enlace'] ?? null],
+        ];
     }
 
     private function resultadoDeCancelacion(User $user, Conversacion $conversacion, Accion $accion): array

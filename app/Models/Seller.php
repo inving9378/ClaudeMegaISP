@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Spatie\Activitylog\LogOptions;
 
 class Seller extends BaseModel
 {
@@ -40,6 +41,19 @@ class Seller extends BaseModel
             })->get();
         }
         return $this->paymentByRuleDetailsCache;
+    }
+
+    /**
+     * Historial del vendedor (#4379): solo estado y tipo (las columnas son status_id/type_id),
+     * únicamente cuando cambian; el saldo y demás campos no se registran aquí.
+     */
+    public function getActivitylogOptions(): LogOptions
+    {
+        return LogOptions::defaults()
+            ->useLogName('vendedor')
+            ->logOnly(['status_id', 'type_id'])
+            ->logOnlyDirty()
+            ->dontSubmitEmptyLogs();
     }
 
     public static function boot()

@@ -4,6 +4,7 @@ namespace App\Modules\Addons\Flotas\Controllers;
 
 use App\Modules\Addons\Flotas\Models\FleetGeofence;
 use App\Modules\Addons\Flotas\Models\FleetGeofenceEvent;
+use App\Modules\Addons\Flotas\Models\FleetClientAlertDelivery;
 use App\Modules\Addons\Flotas\Models\FleetNotificationLog;
 use App\Modules\Addons\Flotas\Models\FleetNotificationPreference;
 use App\Modules\Addons\Flotas\Models\FleetVehicle;
@@ -103,6 +104,11 @@ class FleetNotificationController extends FleetBaseController
     {
         $this->autorizar('fleet.notifications.view');
 
+        // Portal: los envíos al cliente (unidades de cliente, P5) viven en fleet_client_alert_deliveries.
+        if ($this->enPortal()) {
+            return $this->logPortal($request);
+        }
+
         $logs = FleetNotificationLog::with(['event.vehicle', 'event.geofence', 'user'])
             ->whereHas('event.vehicle', fn ($v) => $v->forClient($this->clientId()))
             ->when($request->filled('status'), fn ($q) => $q->where('status', $request->input('status')))
@@ -124,6 +130,37 @@ class FleetNotificationController extends FleetBaseController
             'destination'   => $portal ? null : $l->destination,
             'status'        => $l->status,
             'error_message' => $portal ? null : $l->error_message,
+        ]);
+
+        return response()->json([
+            'items' => $items,
+            'total' => $logs->total(),
+            'page'  => $logs->currentPage(),
+            'last_page' => $logs->lastPage(),
+        ]);
+    }
+
+    /** Bitácora del portal: envíos de alertas al cliente, misma forma de fila; sin destino ni error interno. */
+    private function logPortal(Request $request): JsonResponse
+    {
+        $logs = FleetClientAlertDelivery::with(['vehicle', 'rule'])
+            ->where('client_id', $this->clientId())
+            ->when($request->filled('status'), fn ($q) => $q->where('status', $request->input('status')))
+            ->orderByDesc('id')
+            ->paginate(30);
+
+        $items = collect($logs->items())->map(fn ($d) => [
+            'id'            => $d->id,
+            'created_at'    => $d->created_at?->toIso8601String(),
+            'vehicle'       => $d->vehicle?->display_name ?? '—',
+            'vehicle_id'    => $d->vehicle_id,
+            'geofence'      => $d->rule?->name ?? '—',
+            'event_type'    => $d->rule?->tipo,
+            'user'          => null,
+            'channel'       => $d->channel,
+            'destination'   => null,
+            'status'        => $d->status,
+            'error_message' => null,
         ]);
 
         return response()->json([

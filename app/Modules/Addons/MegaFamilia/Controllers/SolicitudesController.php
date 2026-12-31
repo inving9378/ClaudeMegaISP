@@ -45,6 +45,12 @@ class SolicitudesController extends Controller
     public function approve(Request $request, int $id): JsonResponse
     {
         $r = ParentalRequest::with('device')->findOrFail($id);
+        if ($r->status !== 'pending') {
+            return response()->json(['success' => false, 'code' => 'ya_respondida', 'message' => 'La solicitud ya fue respondida.'], 409);
+        }
+        if ($r->type === 'redemption') {
+            return response()->json(['success' => false, 'code' => 'canje_en_portal', 'message' => 'Los canjes se responden en el portal.'], 422);
+        }
 
         $data = $request->validate([
             'minutes'  => 'sometimes|nullable|integer|min:1|max:1440',
@@ -74,6 +80,12 @@ class SolicitudesController extends Controller
         $data = $request->validate(['reason' => 'sometimes|nullable|string|max:500']);
 
         $r = ParentalRequest::with('device')->findOrFail($id);
+        if ($r->status !== 'pending') {
+            return response()->json(['success' => false, 'code' => 'ya_respondida', 'message' => 'La solicitud ya fue respondida.'], 409);
+        }
+        if ($r->type === 'redemption') {
+            return response()->json(['success' => false, 'code' => 'canje_en_portal', 'message' => 'Los canjes se responden en el portal.'], 422);
+        }
         $r->update([
             'status'       => 'rejected',
             'responded_at' => Carbon::now(),
@@ -84,14 +96,6 @@ class SolicitudesController extends Controller
         $this->pushToDevice($r, 'Solicitud rechazada', $body);
 
         return response()->json(['success' => true, 'request' => $r]);
-    }
-
-    public function bulkRead(): JsonResponse
-    {
-        $count = ParentalRequest::whereNull('responded_at')
-            ->where('status', 'pending')
-            ->update(['responded_at' => null]); // soft-marker
-        return response()->json(['success' => true, 'updated' => $count]);
     }
 
     private function pushToDevice(ParentalRequest $r, string $title, string $body): void

@@ -102,7 +102,12 @@ class ProjectController extends Controller
      */
     public function destroy($id)
     {
-        $this->data['model']::findOrFail($id)->delete();
+        $proyecto = $this->data['model']::findOrFail($id);
+        // Tareas activas y archivadas (soft-deleted) cuentan: borrar el proyecto las dejaría huérfanas.
+        if (\App\Models\Task::withTrashed()->where('project_id', $proyecto->id)->exists()) {
+            return redirect()->back()->with('error', 'No se puede eliminar el proyecto porque tiene tareas ligadas (activas o archivadas)');
+        }
+        $proyecto->delete();
         return redirect()->back()->with('message', $this->data['module'] . ' Eliminado Correctamente');
     }
 

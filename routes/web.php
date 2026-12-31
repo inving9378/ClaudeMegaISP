@@ -273,6 +273,8 @@ Route::get('/ia/suggestions', [\App\Http\Controllers\IA\IAChatController::class,
 // JARVIS (robotsito): memoria persistente por usuario + cambios que solo aplica el "sí" del usuario.
 Route::middleware(['auth', 'can:usar-ia-chat'])->prefix('/ia/asistente')->group(function () {
     Route::get('/conversacion', [\App\Http\Controllers\IA\IAChatController::class, 'conversacion'])->name('ia.asistente.conversacion');
+    Route::get('/historial', [\App\Http\Controllers\IA\IAChatController::class, 'historial'])->name('ia.asistente.historial');
+    Route::get('/historial/{id}', [\App\Http\Controllers\IA\IAChatController::class, 'historialVer'])->whereNumber('id')->name('ia.asistente.historial.ver');
     Route::post('/nueva', [\App\Http\Controllers\IA\IAChatController::class, 'nueva'])->name('ia.asistente.nueva');
     Route::post('/acciones/{id}/confirmar', [\App\Http\Controllers\IA\IAChatController::class, 'confirmar'])->whereNumber('id')->name('ia.asistente.confirmar');
     Route::post('/acciones/{id}/cancelar', [\App\Http\Controllers\IA\IAChatController::class, 'cancelar'])->whereNumber('id')->name('ia.asistente.cancelar');

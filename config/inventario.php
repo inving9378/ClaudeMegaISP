@@ -37,11 +37,11 @@ return [
     |--------------------------------------------------------------------------
     | Corregir movimientos (#2615)
     |--------------------------------------------------------------------------
-    | Apagado por defecto. Encendido: en Inventario › Movimientos aparece «Corregir» para quien administra
+    | Encendido por defecto (#3372): es la forma normal de corregir. En Inventario › Movimientos aparece «Corregir» para quien administra
     | movimientos (y, con el candado por nivel, solo el responsable del almacén). No edita ni borra: crea un
     | movimiento contrario que dice cuál corrige y por qué, y ese movimiento es el único que ajusta la existencia.
     */
-    'corregir_movimientos' => filter_var(env('INVENTARIO_CORREGIR_MOVIMIENTOS', false), FILTER_VALIDATE_BOOLEAN),
+    'corregir_movimientos' => filter_var(env('INVENTARIO_CORREGIR_MOVIMIENTOS', true), FILTER_VALIDATE_BOOLEAN),
 
     /*
     |--------------------------------------------------------------------------

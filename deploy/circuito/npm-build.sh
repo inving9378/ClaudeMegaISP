@@ -53,6 +53,17 @@ if [ "$MIX_CACHE" = "1" ]; then
   rm -rf "public/$STAGE"
 fi
 export MIX_JS_STAGE_DIR="$STAGE"
+# #3162: con el modo revisión activo (modo-revision.sh), compilaciones y pruebas van de una en una.
+# Espera máximo 10 min y sigue igual. Va después del candado de caché para que quien tiene este
+# turno no espere nada más.
+TFD=""
+if bash "$(dirname "$0")/modo-revision.sh" estado >/dev/null 2>&1 && exec {TFD}>>"$RUNTIME/pesado.lock"; then
+  for _ in $(seq 1 300); do
+    flock -n "$TFD" && break
+    bash "$(dirname "$0")/modo-revision.sh" estado >/dev/null 2>&1 || break
+    sleep 2
+  done
+fi
 find public -maxdepth 1 -name 'build-staging-*' -mmin +60 -exec rm -rf {} + 2>/dev/null
 
 # 2026-11-09 (Irving, lentitud de dev): el build corre con la prioridad MÍNIMA de CPU y de disco.

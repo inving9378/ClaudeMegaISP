@@ -6,9 +6,13 @@ use App\Http\Controllers\Controller;
 use App\Http\Traits\DatatableCoreTrait;
 use App\Models\ClientPlanPromotion;
 use App\Models\OltOnu;
+use App\Modules\Core\Clientes\Requests\ActualizarPromocionPlanRequest;
+use App\Modules\Core\Clientes\Requests\GuardarPromocionMasivaRequest;
+use App\Modules\Core\Clientes\Requests\GuardarPromocionPlanRequest;
 use App\Services\OLTsService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 class ClientPlanPromotionController extends Controller
@@ -47,7 +51,7 @@ class ClientPlanPromotionController extends Controller
         );
     }
 
-    public function store(Request $request)
+    public function store(GuardarPromocionPlanRequest $request)
     {
         $data = $request->only((new ClientPlanPromotion())->getFillable());
         $onu = OltOnu::firstWhere('client_id', $data['client_id']);
@@ -94,15 +98,9 @@ class ClientPlanPromotionController extends Controller
         ]);
     }
 
-    public function bulkStore(Request $request)
+    public function bulkStore(GuardarPromocionMasivaRequest $request)
     {
         $clients = $request->input('clients', []);
-        if (empty($clients)) {
-            return response()->json([
-                'success' => false,
-                'message' => 'No se permite la operación solicitada. No existen clientes'
-            ]);
-        }
         $data = $request->only((new ClientPlanPromotion())->getFillable());
         $clientIds = collect($clients)->pluck('id');
 
@@ -124,13 +122,14 @@ class ClientPlanPromotionController extends Controller
         $onus = OltOnu::whereIn('client_id', $clientIds)->get();
         $promotions = [];
         $externals_id = [];
-        $skipped = array_merge($alreadyActive); // clientes omitidos (activa previa + sin external_id/ports)
+        $skipped = array_merge($alreadyActive); // clientes omitidos por tener ya una promoción activa
+        $invalid = $clientIds->diff($onus->pluck('client_id'))->values()->all(); // sin ONU
         $end_at = Carbon::createFromFormat('Y-m-d', Str::substr($data['end_at'], 0, 10));
         $now = now();
         foreach ($onus as $o) {
             // Validar que la ONU tenga unique_external_id antes de incluirla en el bulk
             if (empty($o->unique_external_id)) {
-                $skipped[] = $o->client_id;
+                $invalid[] = $o->client_id;
                 continue;
             }
             $portData = $o->service_ports;
@@ -149,8 +148,17 @@ class ClientPlanPromotionController extends Controller
                 ];
                 $externals_id[] = $o->unique_external_id;
             } else {
-                $skipped[] = $o->client_id;
+                $invalid[] = $o->client_id;
             }
+        }
+        // Atómico: si algún cliente no tiene ONU/ID externo/perfil, no se crea nada.
+        if (!empty($invalid)) {
+            $invalid = array_values(array_unique($invalid));
+            return response()->json([
+                'success' => false,
+                'message' => 'Clientes sin ONU o sin perfiles configurados: ' . implode(', ', $invalid),
+                'invalid' => $invalid,
+            ], 422);
         }
         if (empty($promotions)) {
             return response()->json([
@@ -166,7 +174,7 @@ class ClientPlanPromotionController extends Controller
             'download_speed_profile_name' => $data['current_download_profile']
         ]);
         if ($response['success']) {
-            ClientPlanPromotion::insert($promotions);
+            DB::transaction(fn () => ClientPlanPromotion::insert($promotions));
             $onusToSync = OltOnu::whereIn('client_id', collect($promotions)->pluck('client_id'))->get();
             $response = $service->syncSpeedProfilesFromOnus($onusToSync);
             $msg = '';
@@ -227,7 +235,7 @@ class ClientPlanPromotionController extends Controller
         ]);
     }
 
-    public function update(Request $request, $id)
+    public function update(ActualizarPromocionPlanRequest $request, $id)
     {
         $object = ClientPlanPromotion::find($id);
         if ($object) {

@@ -4,7 +4,7 @@
         dense
         no-caps
         inline-label
-        class="bg-grey-3 text-grey-7"
+        :class="nuevo ? ['olt-ui', { 'olt-oscuro': darkMode }] : 'bg-grey-3 text-grey-7'"
         active-color="primary"
         indicator-color="primary"
         align="justify"
@@ -21,7 +21,7 @@
         <q-tab name="profiles" label="Perfiles de velocidad" />
         <q-tab name="olts" label="OLTs" />
         <q-tab name="billings" label="Subscripciones" />
-        <q-tab name="credentials" label="Credenciales SmartOLT" />
+        <q-tab v-if="!nuevo" name="credentials" label="Credenciales SmartOLT" />
     </q-tabs>
 
     <q-separator />
@@ -45,7 +45,7 @@
         <q-tab-panel name="billings" style="padding: 0">
             <billings :has-permission="hasPermission" />
         </q-tab-panel>
-        <q-tab-panel name="credentials" style="padding: 0">
+        <q-tab-panel v-if="!nuevo" name="credentials" style="padding: 0">
             <smartolt-config />
         </q-tab-panel>
     </q-tab-panels>
@@ -60,15 +60,18 @@ import Profiles from "./Profiles.vue";
 import Olts from "./Olts.vue";
 import Billings from "./Billings.vue";
 import SmartoltConfig from "./SmartoltConfig.vue";
-import { setActiveTab } from "../../../../../hook/appConfig";
+import { darkMode, setActiveTab } from "../../../../../hook/appConfig";
 
 defineOptions({
     name: "SettingsPanel",
 });
 
-defineProps({
+const props = defineProps({
     hasPermission: Object,
+    // Diseño nuevo (#2074, etapa 4): sin la subpestaña de credenciales de SmartOLT.
+    nuevo: { type: Boolean, default: false },
 });
 
-const tab = ref(localStorage.getItem("tab-olt-settings") || "zones");
+const guardada = localStorage.getItem("tab-olt-settings");
+const tab = ref(guardada === "credentials" && props.nuevo ? "zones" : guardada || "zones");
 </script>

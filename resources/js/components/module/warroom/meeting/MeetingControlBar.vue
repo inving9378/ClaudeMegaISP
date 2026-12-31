@@ -14,7 +14,7 @@
 
         <!-- Sección actual -->
         <span class="wr-mbar-section">
-            <i :class="`ti ${sectionIcon} me-1`"></i>{{ sectionLabel }}
+            <i :class="`fas ${sectionIcon} me-1`"></i>{{ sectionLabel }}
         </span>
 
         <!-- Spacer -->
@@ -22,31 +22,31 @@
 
         <!-- Reloj total elapsed -->
         <span class="wr-mbar-timer" title="Tiempo transcurrido">
-            <i class="ti ti-clock me-1"></i>{{ formatTime(elapsedTotalSeconds) }}
+            <i class="fas fa-clock me-1"></i>{{ formatTime(elapsedTotalSeconds) }}
         </span>
 
         <!-- Countdown total -->
         <span class="wr-mbar-countdown" :class="countdownClass" title="Tiempo restante de la agenda">
-            <i class="ti me-1" :class="countdownSeconds < 0 ? 'ti-alarm' : 'ti-hourglass'"></i>
+            <i class="fas me-1" :class="countdownSeconds < 0 ? 'fa-bell' : 'fa-hourglass-half'"></i>
             {{ formatCountdown(countdownSeconds) }}
         </span>
 
         <!-- Controles compactos -->
         <button class="wr-mbar-ctrl" @click="$emit('previous-section')"
             :disabled="loading" title="Punto anterior">
-            <i class="ti ti-chevron-left"></i>
+            <i class="fas fa-chevron-left"></i>
         </button>
         <button class="wr-mbar-ctrl" @click="$emit('pause')"
             :disabled="loading" :title="meeting.status === 'paused' ? 'Reanudar' : 'Pausar'">
-            <i :class="`ti ${meeting.status === 'paused' ? 'ti-player-play' : 'ti-player-pause'}`"></i>
+            <i :class="`fas ${meeting.status === 'paused' ? 'fa-play' : 'fa-pause'}`"></i>
         </button>
         <button class="wr-mbar-ctrl wr-mbar-ctrl-next" @click="$emit('next-section')"
             :disabled="loading" title="Siguiente punto">
-            <i class="ti ti-chevron-right me-1"></i>Siguiente
+            <i class="fas fa-chevron-right me-1"></i>Siguiente
         </button>
         <button class="wr-mbar-ctrl wr-mbar-ctrl-end" @click="$emit('end')"
             :disabled="loading" title="Finalizar junta">
-            <i class="ti ti-flag-3"></i>
+            <i class="fas fa-flag"></i>
         </button>
 
     </div>
@@ -70,17 +70,17 @@ const props = defineProps({
 defineEmits(['next-section', 'previous-section', 'pause', 'end']);
 
 const SECTION_META = {
-    resumen:     { label: 'Resumen ejecutivo',     icon: 'ti-target-arrow' },
-    finanzas:    { label: 'Finanzas',              icon: 'ti-coin' },
-    operaciones: { label: 'Operaciones',           icon: 'ti-tools' },
-    ventas:      { label: 'Ventas y Embajadores',  icon: 'ti-trending-up' },
-    red:         { label: 'Red e Infraestructura', icon: 'ti-network' },
-    marketing:   { label: 'Marketing',             icon: 'ti-brand-whatsapp' },
-    talento:     { label: 'Talento',               icon: 'ti-users' },
+    resumen:     { label: 'Resumen ejecutivo',     icon: 'fa-bullseye' },
+    finanzas:    { label: 'Finanzas',              icon: 'fa-coins' },
+    operaciones: { label: 'Operaciones',           icon: 'fa-tools' },
+    ventas:      { label: 'Ventas y Embajadores',  icon: 'fa-arrow-up' },
+    red:         { label: 'Red e Infraestructura', icon: 'fa-network-wired' },
+    marketing:   { label: 'Marketing',             icon: 'fa-whatsapp' },
+    talento:     { label: 'Talento',               icon: 'fa-users' },
 };
 
 const sectionLabel = computed(() => SECTION_META[props.currentSection?.section_key]?.label ?? 'Junta en curso');
-const sectionIcon  = computed(() => SECTION_META[props.currentSection?.section_key]?.icon  ?? 'ti-broadcast');
+const sectionIcon  = computed(() => SECTION_META[props.currentSection?.section_key]?.icon  ?? 'fa-broadcast-tower');
 
 const WARNING_THRESHOLD = 5 * 60;
 const countdownClass = computed(() => {

@@ -47,6 +47,11 @@
                         <div class="flt-gps-row"><span>Marca</span><strong>{{ (device && device.brand) || vehicle.gps_brand || '—' }}</strong></div>
                         <div class="flt-gps-row"><span>IMEI</span><strong>{{ (device && device.imei) || vehicle.gps_imei || '—' }}</strong></div>
                         <div class="flt-gps-row"><span>SIM</span><strong>{{ (device && device.sim_number) || vehicle.gps_sim || '—' }}</strong></div>
+                        <div v-if="!isPortal" class="text-end mt-2">
+                            <button class="btn btn-sm btn-outline-danger" :disabled="quitandoGps" @click="quitarGps">
+                                <i class="bi bi-x-circle me-1"></i>{{ quitandoGps ? 'Quitando…' : 'Quitar GPS' }}
+                            </button>
+                        </div>
                     </div>
                     <div class="flt-gps-card">
                         <h6><i class="bi bi-graph-up me-1 text-primary"></i>Estadísticas hoy</h6>
@@ -72,7 +77,10 @@
                         <a v-else :href="`${baseUrl}/reglas`" class="text-muted small text-decoration-none">
                             <i class="bi bi-funnel me-1"></i>Sin reglas — recibes todas las alertas
                         </a>
-                        <button class="btn btn-sm btn-outline-primary" @click="openAlertModal">
+                        <a v-if="isPortal" :href="`${baseUrl}/contactos`" class="btn btn-sm btn-outline-primary">
+                            <i class="bi bi-bell me-1"></i>Configurar mis alertas
+                        </a>
+                        <button v-else class="btn btn-sm btn-outline-primary" @click="openAlertModal">
                             <i class="bi bi-bell me-1"></i>Configurar mis alertas
                         </button>
                     </div>
@@ -97,11 +105,12 @@
         <div v-else class="flt-empty">
             <i class="bi bi-broadcast-pin"></i>
             <h6>Este vehículo no tiene GPS</h6>
-            <p class="text-muted">Activa el tracking registrando el dispositivo instalado.</p>
-            <button v-if="!showActivateForm" class="btn btn-primary" @click="showActivateForm = true">
+            <p v-if="isPortal" class="text-muted">Para vincular un GPS a esta unidad, comunícate con Meganet.</p>
+            <p v-else class="text-muted">Activa el tracking registrando el dispositivo instalado.</p>
+            <button v-if="!isPortal && !showActivateForm" class="btn btn-primary" @click="showActivateForm = true">
                 <i class="bi bi-plus-lg me-1"></i>Activar tracking GPS
             </button>
-            <div v-if="showActivateForm" class="flt-inline-form mt-3 text-start mx-auto" style="max-width:640px">
+            <div v-if="!isPortal && showActivateForm" class="flt-inline-form mt-3 text-start mx-auto" style="max-width:640px">
                 <div class="row g-3">
                     <div class="col-md-6">
                         <label class="form-label fw-semibold">Marca</label>
@@ -109,7 +118,7 @@
                             <option value="ruptela">Ruptela</option>
                             <option value="concox">Concox</option>
                             <option value="gt06_generic">GT06 genérico</option>
-                            <option value="mock">Mock (para pruebas)</option>
+                            <option value="mock">Mock (solo pruebas)</option>
                         </select>
                     </div>
                     <div class="col-md-6"><label class="form-label fw-semibold">Modelo</label><input class="form-control" v-model="gpsForm.model" /></div>
@@ -127,7 +136,7 @@
         </div>
 
         <!-- Modal: mis alertas -->
-        <div v-if="alertModal" class="modal fade show flt-delete-modal" tabindex="-1" style="display:block" @click.self="alertModal = false">
+        <div v-if="!isPortal && alertModal" class="modal fade show flt-delete-modal" tabindex="-1" style="display:block" @click.self="alertModal = false">
             <div class="modal-dialog modal-dialog-centered">
                 <div class="modal-content">
                     <div class="modal-header">
@@ -220,10 +229,12 @@
 </template>
 
 <script>
+import './flotas-oscuro.css';
 import { ref, reactive, computed, watch, onBeforeUnmount, nextTick } from 'vue';
 import axios from 'axios';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
+import { initBaseLeafletMap } from '../maps/helper/sharedMapInit';
 
 export default {
     name: 'FleetTabGps',
@@ -232,9 +243,11 @@ export default {
         vehicleId: { type: [String, Number], required: true },
         baseUrl:   { type: String, default: '/flotas' },
         active:    { type: Boolean, default: false },
+        modo:      { type: String, default: 'panel' },
     },
     emits: ['reload', 'toast'],
     setup(props, { emit }) {
+        const isPortal = props.modo === 'portal';
         const GPS_COLORS = { moving: '#22c55e', stopped: '#f59e0b', idle: '#9ca3af', offline: '#ef4444' };
         const GPS_LABELS = { moving: 'En movimiento', stopped: 'Detenido', idle: 'Inactivo', offline: 'Sin señal' };
 
@@ -291,13 +304,16 @@ export default {
 
         let map = null; let marker = null; let path = null; let timer = null;
 
+        let iniciandoMapa = false;
         function ensureMap() {
             if (!props.vehicle?.has_gps) return;
-            nextTick(() => {
+            nextTick(async () => {
                 if (!mapEl.value) return;
                 if (!map) {
-                    map = L.map(mapEl.value).setView([19.4326, -99.1332], 12);
-                    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(map);
+                    if (iniciandoMapa) return;
+                    iniciandoMapa = true;
+                    try { map = await initBaseLeafletMap(mapEl.value, { zoom: 12 }); }
+                    finally { iniciandoMapa = false; }
                     refresh();
                     timer = setInterval(() => { if (!paused.value) loadStatus(); }, 30000);
                 } else { map.invalidateSize(); }
@@ -347,7 +363,7 @@ export default {
         }
 
         async function loadRulesCount() {
-            try { const { data } = await axios.get(`${props.baseUrl}/api/reglas`); rulesCount.value = (data?.rules ?? []).filter((r) => r.active).length; }
+            try { const { data } = await axios.get(`${props.baseUrl}/api/reglas`); rulesCount.value = ((isPortal ? data?.reglas : data?.rules) ?? []).filter((r) => r.active).length; }
             catch { rulesCount.value = 0; }
         }
 
@@ -378,8 +394,19 @@ export default {
 
         // Wizard de activación
         const showActivateForm = ref(false); const savingGps = ref(false);
-        const gpsForm = reactive({ brand: 'mock', model: '', imei: '', sim_number: '', sim_carrier: '' });
+        const gpsForm = reactive({ brand: 'ruptela', model: '', imei: '', sim_number: '', sim_carrier: '' });
         const instructions = ref(null);
+
+        const quitandoGps = ref(false);
+        async function quitarGps() {
+            if (!window.confirm('¿Quitar el GPS de esta unidad? Se conserva el historial y el dispositivo queda sin asignar.')) return;
+            quitandoGps.value = true;
+            try {
+                await axios.delete(`${props.baseUrl}/api/vehiculos/${props.vehicleId}/gps/device`);
+                emit('reload'); emit('toast', { message: 'GPS quitado de la unidad.', type: 'success' });
+            } catch (e) { emit('toast', { message: e.response?.data?.message || 'No se pudo quitar el GPS.', type: 'error' }); }
+            finally { quitandoGps.value = false; }
+        }
 
         async function activateGps() {
             if (!gpsForm.imei?.trim()) { emit('toast', { message: 'El IMEI es obligatorio.', type: 'error' }); return; }
@@ -431,7 +458,7 @@ export default {
             refreshing, paused, mapError, geoEvents, rulesCount,
             statusColor, statusLabel, lastSeen, cardinal, relTime,
             setRange, refresh, loadHistory, center, togglePause, focusEvent, downloadGpx,
-            showActivateForm, savingGps, gpsForm, activateGps, instructions,
+            showActivateForm, savingGps, gpsForm, activateGps, instructions, isPortal, quitandoGps, quitarGps,
             alertModal, alertPrefs, openAlertModal, saveAlertPrefs,
         };
     },

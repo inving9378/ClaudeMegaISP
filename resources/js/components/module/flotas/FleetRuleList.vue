@@ -183,6 +183,7 @@
 </template>
 
 <script>
+import './flotas-oscuro.css';
 import { ref, reactive, onMounted } from 'vue';
 import axios from 'axios';
 

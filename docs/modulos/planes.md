@@ -42,5 +42,35 @@ Le sirve al equipo comercial/administrativo para definir la oferta de productos 
 - **`ImportdDBService`** — importación de filas de planes desde un dump/BD anterior (import legacy, no SmartImport).
 - **Ficha del cliente** — las relaciones `client_internet_services`/`client_custom_services`/`client_bundle_services` en `App\Models\Internet` ligan estos planes al servicio contratado de un cliente real (fuera de este módulo).
 
+## 5. Campos de cada catálogo
+Columnas reales de las tablas (verificadas contra la base de dev el 2026-12-30). Los modelos usan `$guarded = []`; qué campos pide cada formulario lo define la base (`table_filed_modules`), no el controller.
+
+- **Internet** (`internets`): `title`, `service_name`, `update_description`, `price`, **`a_la_venta`**, `update_service`, `tax_include`, `tax`, `download_speed`/`upload_speed` (**en kbps**), `guaranteed_speed_limit`, `priority`, `aggregation`, `burst`/`burt_umbral`/`burt_time`, `rates_to_change`, `prepaid_period`, `transaction_category`, `amount_days`, `available_when_register_by_social_network`, `cost_activation`, `cost_instalation` (+ `cost_instalation_enable`), y los campos de promoción (`promotion_enable`, `init_date_discount`, `end_date_discount`, `discount_value_fixed`, `discount_value`, `discount_period`). Relaciones múltiples: `partners`, `types_of_billing`.
+- **VoIP** (`voises`): lo común (título, precio, impuestos, `prepaid_period`, `amount_days`, costos de activación/instalación, promoción) más `type`, `partners`, `bandwidth`, `priority`, `available_in_self_registration` y tres categorías de transacción (`transaction_category_for_calls`/`_messages`/`_data`).
+- **Custom** (`customs`): lo común más `partners`, `bandwidth`, `available_in_self_registration` y las casillas que deciden qué datos se piden al contratarlo (`cost_activation_enable`, `bandwidth_enable`, `password_enable`, `user_enable`, `serial_number_enable`, `router_id_enable`, `mac_enable`).
+- **Paquetes** (`bundles`): `title`, `service_description`, `price`, impuestos, `transaction_category`, `amount_days`, `activation_fee`, `get_activation_fee_when`, `emit_invoice`, `contract_duration`, `automatic_renewal`, `auto_reactivate`, `cancellation_fee`, `prior_cancellation_fee`, promoción. Relaciones: `partners`, `types_of_billing`; planes incluidos con cantidad (`planes_internet`, `planes_voz`, `planes_custom`) e izquierda/derecha de bundle (`BundleLeft`/`BundleRight`).
+- **Servicios contratables**: ver §3 (`contratable_services` + `contratable_packages` por rango).
+
+## 6. Flujo de contratación
+1. El equipo da de alta el plan en su catálogo (`/internet`, `/voz`, `/custom`, `/paquetes`). Al guardar Internet, el precio se **trunca** a 2 decimales y `PromotionService` crea o actualiza la promoción si está encendida.
+2. En la ficha del cliente se elige un plan del catálogo; queda en `client_internet_services` / `client_custom_services` / `client_bundle_services` (fuera de este módulo).
+3. Los servicios contratables (Flotas, MegaFamilia) se activan desde la pestaña «Servicios contratados» (`/cliente/contratables/{clientId}/*`); el precio sale del paquete que cubre el conteo real de unidades. No facturan por sí solos.
+4. **Borrar un plan de Internet** (`InternetController::destroy`) también borra los `ClientInternetService` ligados, es decir, quita el servicio a los clientes que lo tenían; Voz, Custom y Paquetes solo borran el plan. No hay aviso de «plan en uso».
+
+## 7. Interruptor «A la venta» (#2363)
+- Solo existe en **Internet**: columna `internets.a_la_venta` (migración `2026_12_10_100000_planes_internet_a_la_venta.php`, aditiva). Un plan nuevo nace encendido; al crearse la columna se encendieron los de precio mayor a $0 salvo los que dicen EMPLEADO, y la migración repetida no pisa lo ajustado a mano.
+- Regla única en `Services/CatalogoPlanesInternet::soloALaVenta`: se vende si `price > 0` **y** `a_la_venta = true` (si la columna aún no existe, basta el precio).
+- Consumidores: `GET /internet/catalogo` (permiso `plan_view_internet`; planes a la venta con precio, IVA, Mbps y clientes, y los demás aparte), JARVIS (`LectorPlanes`) y los bots de WhatsApp de Soporte y Ventas.
+- No afecta a quién puede contratarlo desde la ficha ni a los clientes que ya lo tienen: solo a lo que se **ofrece**.
+
+## 8. Pruebas existentes
+- `tests/Feature/Planes/PlanesALaVentaTest.php` (7 casos): migración inicial (precio y EMPLEADO), casilla en formulario y lista, catálogo separado, bots de WhatsApp, JARVIS, permiso del catálogo y tablas vacías por falta de columnas.
+- No hay pruebas de los CRUD de Voz, Custom, Paquetes, del catálogo/pestaña de contratables ni de la validación de velocidad; están propuestas en la auditoría `docs/auditoria/completitud/planes.md` (ej. `InternetValidacionVelocidadTest`). Correr siempre por nombre de archivo y contra `megaisp_test`.
+
+## 9. Referencias en la Hoja de Ruta
+- **#2363** — JARVIS decía «no encontré planes» y ofrecía planes internos → interruptor «A la venta» y catálogo (`docs/bitacora/2026-12-10-item-2363.md`).
+- **#1169** — corrigió datos de velocidad (kbps vs Mbps) de planes existentes; la **captura** todavía no se valida (`docs/auditoria/completitud/planes.md`, fila 14). Las velocidades se guardan en kbps y `CatalogoPlanesInternet::mbps()` las anuncia en Mbps.
+- #6 motor de contratables, #223, #387, #391, #393, #1004: completados (ver auditoría de completitud).
+
 ---
 _Doc viva generada por el Circuito CC (pool de documentación del sistema). Read-only sobre el código, aditiva. Sin secretos._

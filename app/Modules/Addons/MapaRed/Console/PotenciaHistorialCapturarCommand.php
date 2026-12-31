@@ -13,7 +13,8 @@ class PotenciaHistorialCapturarCommand extends Command
 
     protected $signature = 'mapared:potencia-historial-capturar
         {--aplicar : escribe (en producción exige el candado #2461)}
-        {--confirmar-produccion= : en entorno protegido: "APLICAR EN PRODUCCION" (#2461)}';
+        {--confirmar-produccion= : en entorno protegido: "APLICAR EN PRODUCCION" (#2461)}
+        {--programada : solo la usa Kernel.php: la corrida trimestral aplica sin el candado (#3307)}';
 
     protected $description = '#2874: guarda la primera medición de potencia de cada caja y una por trimestre (vista previa por defecto, no borra nada).';
 
@@ -35,15 +36,17 @@ class PotenciaHistorialCapturarCommand extends Command
 
             return self::SUCCESS;
         }
-        if (! $filas) {
+        // #3307/#3336: excepción solo para la corrida programada; este comando solo agrega filas y no las duplica.
+        $programada = (bool) $this->option('programada');
+        if (! $filas && ! $programada) {
             return self::SUCCESS;
         }
-        if (! $this->abrirCandado()) {
+        if (! $programada && ! $this->abrirCandado()) {
             return self::FAILURE;
         }
         $n = $svc->aplicar($filas);
         $this->info("Registradas: {$n}");
-        $this->bitacoraCandado(['filas_tocadas' => $n, 'reversa' => 'solo agrega filas; no hay nada que revertir']);
+        $this->bitacoraCandado(['filas_tocadas' => $n, 'programada' => $programada, 'reversa' => 'solo agrega filas; no hay nada que revertir']);
 
         return self::SUCCESS;
     }

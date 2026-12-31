@@ -1202,9 +1202,10 @@ class RoadmapController extends Controller
             // decisión — los de insumo material ya no cuentan como "pendiente de Irving" aquí.
             'espera_decision'  => RoadmapItem::bandejaDecision()->count(),
             'espera_insumo'    => RoadmapItem::bandejaInsumo()->count(),   // #9990906: nuevo
+            'espera_dependencia' => $this->contarEsperanDependencia(),     // #4402
             'sin_clasificar'   => RoadmapItem::backlog()->count(),       // #432: intake = lo que vive en la Hoja de ruta
             'intake'           => RoadmapItem::backlog()->count(),
-        ], ['auto_ejecutables' => null, 'sale_ahora' => null, 'frenados' => null, 'espera_decision' => null, 'espera_insumo' => null, 'sin_clasificar' => null, 'intake' => null]);
+        ], ['auto_ejecutables' => null, 'sale_ahora' => null, 'frenados' => null, 'espera_decision' => null, 'espera_insumo' => null, 'espera_dependencia' => null, 'sin_clasificar' => null, 'intake' => null]);
 
         // #958 (Fase 3 de #921) — "N items agendados" con su LISTA (título + fecha), para que dejen
         // de vivir invisibles en la BD. Usa `scopeAgendados()` (el mismo predicado que ya excluye
@@ -1308,6 +1309,8 @@ class RoadmapController extends Controller
             // #343: salvaguarda de "pausa olvidada" — null si no está pausado.
             'circuito_pausado_info' => $this->svc->pausedInfo(),
             'circuito_modo'        => $this->svc->getModo(),
+            'modo_revision_vence'  => $this->modoRevisionVence(),
+            'can_pausar'           => (bool) auth()->user()?->can('circuito.pause'),
             'resumen'              => $this->bloque('resumen', fn () => $this->svc->resumen(), null),
             'cola_requiere_irving' => $cola,
             'cola_espera_insumo'   => $colaInsumo,        // #9990906: agrupado por motivo_espera
@@ -1790,6 +1793,19 @@ class RoadmapController extends Controller
     }
 
     /**
+     * #4402 — items en cola (`estado_cola = en_espera`) cuyo motivo empieza con «espera a #»:
+     * esperan a que cierre otro item (`depende_de` abierto). NO son de la bandeja de Irving.
+     */
+    private function contarEsperanDependencia(): int
+    {
+        return RoadmapItem::query()->whereNotNull('depende_de')->where('depende_de', '!=', '')
+            ->noArchivado()->get()
+            ->filter(fn ($i) => $i->estado_cola === 'en_espera'
+                && str_starts_with((string) $i->motivoEsperaCola(), 'espera a #'))
+            ->count();
+    }
+
+    /**
      * GET /api/roadmap/torre/decisiones/contadores — cuántas decisiones te esperan, POR MÓDULO.
      * (#507 sub-paso 5) Alimenta las "bombitas" del sidebar interno de la Torre.
      *
@@ -1902,6 +1918,39 @@ class RoadmapController extends Controller
         $this->svc->setPaused($nuevo);
 
         return response()->json(['circuito_pausado' => $nuevo]);
+    }
+
+    private const MODO_REVISION_WEB = '/var/www/megaisp/storage/app/circuito/modo-revision';
+    private const MODO_REVISION_RUNTIME = '/home/meganet/circuito/modo-revision';
+
+    /** Hora (epoch) en que vence el modo revisión, o null si está apagado. Cuenta el archivo de la web y el del script. */
+    private function modoRevisionVence(): ?int
+    {
+        $v = max((int) @file_get_contents(self::MODO_REVISION_WEB), (int) @file_get_contents(self::MODO_REVISION_RUNTIME));
+
+        return $v > time() ? $v : null;
+    }
+
+    /**
+     * POST /api/roadmap/circuito/modo-revision (#3170) — enciende (30 min) o apaga el modo revisión.
+     * Mismo permiso que pausar el circuito (circuito.pause): no crea permisos nuevos.
+     */
+    public function modoRevision(): JsonResponse
+    {
+        $this->authorize('circuito.pause');
+
+        if ($this->modoRevisionVence() !== null) {
+            @unlink(self::MODO_REVISION_WEB);
+            @unlink(self::MODO_REVISION_RUNTIME);   // si lo encendió el script, la web puede no poder borrarlo
+            $vence = $this->modoRevisionVence();
+        } else {
+            @mkdir(dirname(self::MODO_REVISION_WEB), 0775, true);
+            $vence = time() + 30 * 60;
+            file_put_contents(self::MODO_REVISION_WEB, (string) $vence);
+        }
+        \Illuminate\Support\Facades\Log::info('Modo revisión '.($vence ? 'activo' : 'apagado').' desde la Torre', ['por' => auth()->user()?->login_user]);
+
+        return response()->json(['modo_revision_vence' => $vence]);
     }
 
     /**
@@ -3521,6 +3570,32 @@ class RoadmapController extends Controller
         $p = new Process(array_merge(['git'], $args), base_path());
         $p->run();
         return $p;
+    }
+
+    // GET /api/roadmap/items/buscar?q=&todos=0|1&page= — #3116. Buscador de «Tu bandeja»:
+    // por número exacto o parte del título. Solo lectura; no cambia estados ni permisos.
+    public function buscar(Request $request): JsonResponse
+    {
+        $this->authorize('roadmap_view');
+
+        $q = trim((string) $request->query('q', ''));
+        $todos = $request->boolean('todos');
+        $query = $todos ? RoadmapItem::query() : RoadmapItem::bandejaDecision();
+
+        if ($q !== '') {
+            $like = '%' . str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], mb_substr($q, 0, 100)) . '%';
+            $query->where(function ($w) use ($q, $like) {
+                $w->where('title', 'like', $like);
+                if (ctype_digit(ltrim($q, '#'))) {
+                    $w->orWhere('id', (int) ltrim($q, '#'));
+                }
+            });
+        }
+
+        $p = $query->orderByDesc('id')
+            ->paginate(15, ['id', 'title', 'estado_aprobacion', 'nivel_riesgo', 'worker_sid', 'modulo']);
+
+        return response()->json($p);
     }
 
     // GET /api/roadmap/items

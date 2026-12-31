@@ -18,7 +18,7 @@
 
 <div id="portal-flotas-app" @if(! $privacidad['aceptada']) style="display:none" @endif>
     @if($vista === 'nuevo')
-        <fleet-vehicle-form base-url="/portal/flotas"></fleet-vehicle-form>
+        <fleet-vehicle-form base-url="/portal/flotas" modo="portal"></fleet-vehicle-form>
     @elseif($vista === 'ficha')
         <fleet-vehicle-show :vehicle-id="{{ (int) $vehicleId }}" base-url="/portal/flotas" modo="portal"></fleet-vehicle-show>
     @else

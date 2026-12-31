@@ -157,37 +157,60 @@ class AislamientoTest extends PortalTestCase
 
     public function test_cliente_a_no_ve_parental_account_de_b(): void
     {
-        // Usamos user_id=1 (admin real) como "usuario de B" — el FK existe en prod.
-        // El test verifica que A (sin user vinculado) nunca ve la cuenta de otro user_id.
-        // DatabaseTransactions revierte la fila al terminar el test.
-        $realUserIdB = 1; // usuario admin existente en BD
+        $clienteA = $this->crearClientePortal(['user' => 'mfa' . uniqid()]);
+        $clienteB = $this->crearClientePortal(['user' => 'mfb' . uniqid()]);
+        $hijoB = 'HijoDeB-' . uniqid();
+        $this->crearCuentaMegaFamilia($clienteB, $hijoB);
 
-        DB::table('parental_accounts')->insert([
-            'user_id'                => $realUserIdB,
-            'plan_id'                => 1,
-            'status'                 => 'active',
-            'licensed_at'            => now(),
-            'terms_accepted_at'      => now(),
-            'terms_ip'               => '127.0.0.1',
-            'terms_version_accepted' => 1,
-            'created_at'             => now(),
-            'updated_at'             => now(),
+        // A sin cuenta propia: 200 con estado vacío y sin rastro del hijo de B.
+        $respuesta = $this->actingAs($clienteA, 'cliente')->get('/portal/megafamilia');
+        $respuesta->assertStatus(200);
+        $respuesta->assertDontSee($hijoB);
+
+        // B sí ve a su propio hijo.
+        $this->actingAs($clienteB, 'cliente')->get('/portal/megafamilia')
+            ->assertStatus(200)->assertSee($hijoB);
+    }
+
+    public function test_cliente_con_cuenta_propia_ve_su_hijo_y_no_el_de_b(): void
+    {
+        $clienteA = $this->crearClientePortal(['user' => 'mfa' . uniqid()]);
+        $clienteB = $this->crearClientePortal(['user' => 'mfb' . uniqid()]);
+        $hijoA = 'HijoDeA-' . uniqid();
+        $hijoB = 'HijoDeB-' . uniqid();
+        $this->crearCuentaMegaFamilia($clienteA, $hijoA);
+        $this->crearCuentaMegaFamilia($clienteB, $hijoB);
+
+        $this->actingAs($clienteA, 'cliente')->get('/portal/megafamilia')
+            ->assertStatus(200)
+            ->assertSee($hijoA)
+            ->assertDontSee($hijoB);
+    }
+
+    /** Crea usuario (login_user = CMI.user), cuenta MegaFamilia y un perfil con datos inventados. */
+    private function crearCuentaMegaFamilia($cmi, string $nombrePerfil): int
+    {
+        $userId = DB::table('users')->insertGetId([
+            'name' => 'Usuario ' . $cmi->user, 'login_user' => $cmi->user,
+            'email' => $cmi->user . '@example.test', 'password' => 'x',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $planId = DB::table('parental_plans')->insertGetId([
+            'name' => 'Plan prueba', 'slug' => 'plan-prueba-' . uniqid(),
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $cuentaId = DB::table('parental_accounts')->insertGetId([
+            'user_id' => $userId, 'client_isp_id' => $cmi->client_id, 'plan_id' => $planId,
+            'status' => 'active', 'licensed_at' => now(), 'terms_accepted_at' => now(),
+            'terms_ip' => '127.0.0.1', 'terms_version_accepted' => 1,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        DB::table('parental_profiles')->insert([
+            'account_id' => $cuentaId, 'client_isp_id' => $cmi->client_id, 'name' => $nombrePerfil,
+            'created_at' => now(), 'updated_at' => now(),
         ]);
 
-        // A no tiene user vinculado → resolveUserId() retorna null
-        $userIdA = null;
-        $megafamiliaActivaParaA = false;
-        if ($userIdA) {
-            $megafamiliaActivaParaA = DB::table('parental_accounts')
-                ->where('user_id', $userIdA)
-                ->where('status', 'active')
-                ->exists();
-        }
-
-        $this->assertFalse(
-            $megafamiliaActivaParaA,
-            'A (sin user) no debe ver la parental_account de otro user como propia'
-        );
+        return $cuentaId;
     }
 
     // ── Auth — redirección sin sesión ────────────────────────────────────

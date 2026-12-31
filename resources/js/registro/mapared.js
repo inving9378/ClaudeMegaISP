@@ -10,5 +10,6 @@ export const raiz = {
     MapaRedCatalogos: diferido(() => import(/* webpackChunkName: "mapared" */ "../components/module/mapared/MapaRedCatalogos.vue")),
     ZonasCoberturaVista: diferido(() => import(/* webpackChunkName: "mapared" */ "../components/module/mapared/ZonasCoberturaVista.vue")),
     FichaCajaMovil: diferido(() => import(/* webpackChunkName: "mapared" */ "../components/module/mapared/FichaCajaMovil.vue")),
+    DropsSinCliente: diferido(() => import(/* webpackChunkName: "mapared" */ "../components/module/mapared/DropsSinCliente.vue")),
     MapaRedEquiposCatalogo: diferido(() => import(/* webpackChunkName: "mapared" */ "../components/module/mapared/MapaRedEquiposCatalogo.vue")),
 };

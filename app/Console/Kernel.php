@@ -43,6 +43,10 @@ class Kernel extends ConsoleKernel
         // para que esa corrida ya la retome normal en el mismo día.
         $schedule->command('billing:procesar-pausas')->dailyAt('02:00')->withoutOverlapping();
         $schedule->command('invoice:create-proformas')->dailyAt('03:00')->withoutOverlapping();
+        // #3775: aviso de tareas por vencer; apagado por default (config/scheduling.php).
+        if (config('scheduling.aviso_por_vencer')) {
+            $schedule->command('scheduling:avisar-por-vencer')->hourly()->withoutOverlapping();
+        }
         // FR-06 (#540): estado de cuenta mensual de bloqueados e inactivos con adeudo. Solo con el
         // interruptor (BILLING_ESTADO_CUENTA_MENSUAL, apagado por default); genera, no envía.
         if (config('billing.estado_cuenta_mensual')) {
@@ -82,17 +86,29 @@ class Kernel extends ConsoleKernel
         $schedule->command('smartolt:sync-inventory')->dailyAt('05:00')->withoutOverlapping();
         $schedule->command('smartolt:sync-clients-with-ont')->dailyAt('05:30')->withoutOverlapping();
         // #2104: el candado vence solo (sin argumento duraba 24 h y una corrida muerta frenaba a las demás).
-        $schedule->command('smartolt:sync-critical')->everyTenMinutes()
-            ->withoutOverlapping((int) config('services.smartolt.sync_lock_minutes', 15));
+        // #4345: interruptor en settings (smartolt_lectura_diaria='1') para leer SmartOLT una vez al día (pruebas en dev).
+        $smartoltDiario = false;
+        try {
+            $smartoltDiario = \Illuminate\Support\Facades\DB::table('settings')->where('key', 'smartolt_lectura_diaria')->value('value') === '1';
+        } catch (\Throwable $e) {
+            $smartoltDiario = false;
+        }
+        $syncCritical = $schedule->command('smartolt:sync-critical');
+        $smartoltDiario ? $syncCritical->dailyAt('05:15') : $syncCritical->everyTenMinutes();
+        $syncCritical->withoutOverlapping((int) config('services.smartolt.sync_lock_minutes', 15));
         // Huawei Telnet scan — una sesión por corrida, TTL lock 900s (scan ≈7-10 min).
         // Si duration_s > 8 min en los logs, subir el intervalo a 15 min y ajustar withoutOverlapping.
         $schedule->command('gestionred:sync-huawei')->everyTenMinutes()->withoutOverlapping(15);
         // Revertir promos vencidas: hourly para revertir el mismo día del vencimiento con reintentos automáticos
-        $schedule->command('smartolt:sync-promotions')->hourly()->withoutOverlapping()->onOneServer();
+        $syncPromos = $schedule->command('smartolt:sync-promotions');
+        $smartoltDiario ? $syncPromos->dailyAt('05:45') : $syncPromos->hourly();
+        $syncPromos->withoutOverlapping()->onOneServer();
         // Revisión diaria 6 AM: reversiones residuales + reconciliación BD vs ONU + aviso de promos que vencen hoy
         $schedule->command('promociones:revision-diaria')->dailyAt('06:00')->withoutOverlapping()->onOneServer();
         // Backup diario de la base de datos (mysqldump + gzip, retención 14 días)
         $schedule->command('backup_db:process')->dailyAt('02:00')->withoutOverlapping();
+        // #4415 — alerta en el log si el disco pasa de 90 %
+        $schedule->command('disco:alerta')->hourly()->withoutOverlapping();
         // #2376 — reporte semanal de almacén (el comando decide por día/hora/activo; en dev no envía)
         $schedule->command('inventario:reporte-semanal')->hourlyAt(0)->withoutOverlapping()->onOneServer();
 
@@ -104,7 +120,7 @@ class Kernel extends ConsoleKernel
         $schedule->command('mapared:potencia-capturar')->dailyAt('04:30')->withoutOverlapping();
         // #3072: lectura automática por caja; cada noche en su ventana, solo actúa si la bandera está encendida y la caja venció
         $schedule->command('mapared:potencia-auto-capturar')->dailyAt('01:00')->withoutOverlapping(360);
-        $schedule->command('mapared:potencia-historial-capturar --aplicar')->cron('30 5 1 1,4,7,10 *')->withoutOverlapping(); // #2874: una vez por trimestre
+        $schedule->command('mapared:potencia-historial-capturar --aplicar --programada')->cron('30 5 1 1,4,7,10 *')->withoutOverlapping(); // #2874: una vez por trimestre; --programada = fuera del candado #2461 (#3307)
         $schedule->command('crme:propuestas-vencer')->dailyAt('01:10')->withoutOverlapping();
 
         // #1154 (Fase 1b de #576) — modo APRENDER MAC PPPoE: radacct + caller-id de /ppp/active.
@@ -140,6 +156,12 @@ class Kernel extends ConsoleKernel
         // JARVIS: los archivos del chat se borran solos al vencer (limites.json → adjuntos.horas_de_vida).
         $schedule->command('asistente:purgar-adjuntos')->hourly()->withoutOverlapping();
 
+        // JARVIS (#4292): purga de memoria sin uso a 12 meses. Solo se registra tras validar el --dry-run
+        // (ASISTENTE_PURGA_PROGRAMADA=true); respalda en storage/app/asistente/respaldo-purga antes de borrar.
+        if (config('asistente.purga_memoria.programada')) {
+            $schedule->command('asistente:purgar-memoria --ejecutar')->dailyAt('03:20')->withoutOverlapping();
+        }
+
         // Base de conocimiento (2026-12-03): pasa al historial central los chats que ya existían
         // (cuando termina ya no hace nada) y aprende de los chats de las IAs cada hora.
         $schedule->command('ia:historial-importar')->everyFiveMinutes()->withoutOverlapping();
@@ -158,6 +180,12 @@ class Kernel extends ConsoleKernel
         // 15 min (cadencia q3 ya decidida por Irving). Solo categoriza en el log de cada item, no
         // toca git ni la BD fuera de eso.
         $schedule->command('circuito:auditar-huerfanos')->everyFifteenMinutes()->withoutOverlapping()->onOneServer();
+
+        // #4421 — la bandeja de Irving solo debe recibir nivel C: los A/B solo-dev salen solos cada 15 min.
+        // Cada corrida deja su resumen en storage/logs/vaciar-bandeja-ab.log (el estado previo de cada item
+        // queda en su propio log para revertir).
+        $schedule->command('circuito:vaciar-bandeja-ab --apply')->everyFifteenMinutes()->withoutOverlapping()
+            ->appendOutputTo(storage_path('logs/vaciar-bandeja-ab.log'));
 
         // #1887 — renueva la medición de cuota del plan sin depender de una vuelta (solo lee archivos locales).
         $schedule->command('circuito:cuota-renovar')->everyFiveMinutes()->withoutOverlapping()->onOneServer();

@@ -17,7 +17,7 @@ use Illuminate\Validation\ValidationException;
  *
  * Quién guarda existencia: almacén, técnico (un usuario que tenía o recibió material) y cliente. Un proveedor, una
  * orden o el usuario que solo registró un ingreso no guardan existencia: de ese lado no se suma ni se resta.
- * Detrás de la clave inventario.corregir_movimientos (apagada por defecto).
+ * Detrás de la clave inventario.corregir_movimientos (encendida por defecto desde #3372).
  */
 class CorreccionMovimientoService
 {

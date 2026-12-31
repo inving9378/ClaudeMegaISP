@@ -75,4 +75,23 @@ class CatalogoArticulosTest extends TestCase
         $this->assertCount(0, $s->listar($otro, ['q' => $sufijo])['data']);
         $this->assertSame(0.0, $s->ficha($otro, $ok->id)['existencia']);
     }
+
+    public function test_busca_por_codigo_art_n_que_muestra_la_ficha(): void
+    {
+        $this->actingAs($this->usuario());
+        $alm = InventoryStore::create(['name' => 'Alm codigo', 'description' => 'x']);
+        $a = $this->articulo('Zzq ' . Str::lower(Str::random(6)), 'material', 5, 20, $alm);
+
+        $admin = $this->usuario();
+        $admin->givePermissionTo(\Spatie\Permission\Models\Permission::firstOrCreate(['name' => 'inventory_store_view_inventory_store', 'guard_name' => 'web']));
+        $this->actingAs($admin);
+        $s = new CatalogoArticulosService();
+
+        foreach (['ART-' . $a->id, 'art-' . $a->id, 'art' . $a->id, 'art ' . $a->id, (string) $a->id] as $q) {
+            $ids = collect($s->listar($admin, ['q' => $q])['data'])->pluck('id')->all();
+            $this->assertContains($a->id, $ids, "q=$q");
+        }
+        $ids = collect($s->listar($admin, ['q' => 'ARTICULO'])['data'])->pluck('id')->all();
+        $this->assertNotContains($a->id, $ids);
+    }
 }

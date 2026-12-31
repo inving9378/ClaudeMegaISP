@@ -16,10 +16,10 @@
             </div>
 
             <div class="wlp-block">
-                <div class="wlp-block-title"><i class="ti ti-list-check me-1"></i>Agenda disponible</div>
+                <div class="wlp-block-title"><i class="fas fa-tasks me-1"></i>Agenda disponible</div>
                 <div class="wlp-agenda">
                     <div v-for="sec in IDLE_SECTIONS" :key="sec.key" class="wlp-agenda-item wlp-agenda-idle">
-                        <span class="wlp-agenda-icon"><i class="ti ti-circle"></i></span>
+                        <span class="wlp-agenda-icon"><i class="fas fa-circle"></i></span>
                         <span class="wlp-agenda-label">{{ sec.label }}</span>
                         <span class="wlp-agenda-mins">{{ sec.mins }}m</span>
                     </div>
@@ -29,7 +29,7 @@
             <div class="wlp-block wlp-block-grow wlp-idle-cta">
                 <p class="wlp-idle-hint">Inicia una junta para controlar tiempos, tomar notas y registrar acuerdos.</p>
                 <button class="wlp-btn-start-meeting" @click="$emit('start-meeting')">
-                    <i class="ti ti-broadcast me-1"></i>
+                    <i class="fas fa-broadcast-tower me-1"></i>
                     Iniciar junta
                 </button>
             </div>
@@ -83,7 +83,7 @@
 
             <!-- ── Puntos a tratar ─────────────────────────────────────────── -->
             <div class="wlp-block">
-                <div class="wlp-block-title"><i class="ti ti-list-check me-1"></i>Puntos a tratar</div>
+                <div class="wlp-block-title"><i class="fas fa-tasks me-1"></i>Puntos a tratar</div>
                 <div class="wlp-agenda">
                     <div
                         v-for="sec in meeting?.sections ?? []"
@@ -96,10 +96,10 @@
                         }"
                     >
                         <span class="wlp-agenda-icon">
-                            <i v-if="sec.status === 'completed'" class="ti ti-check"></i>
-                            <i v-else-if="sec.status === 'skipped'" class="ti ti-minus"></i>
-                            <i v-else-if="sec.section_key === meeting.current_section_key" class="ti ti-player-play-filled"></i>
-                            <i v-else class="ti ti-circle"></i>
+                            <i v-if="sec.status === 'completed'" class="fas fa-check"></i>
+                            <i v-else-if="sec.status === 'skipped'" class="fas fa-minus"></i>
+                            <i v-else-if="sec.section_key === meeting.current_section_key" class="fas fa-play"></i>
+                            <i v-else class="fas fa-circle"></i>
                         </span>
                         <span class="wlp-agenda-label">{{ sectionLabel(sec.section_key) }}</span>
                         <span class="wlp-agenda-mins">{{ Math.round((sec.time_planned_seconds ?? 0) / 60) }}m</span>
@@ -109,7 +109,7 @@
 
             <!-- ── Q&A / Notas ─────────────────────────────────────────────── -->
             <div class="wlp-block wlp-block-grow">
-                <div class="wlp-block-title"><i class="ti ti-message-question me-1"></i>Preguntas y notas</div>
+                <div class="wlp-block-title"><i class="fas fa-question-circle me-1"></i>Preguntas y notas</div>
 
                 <!-- Lista de notas -->
                 <div class="wlp-notes-list" ref="notesListEl">
@@ -147,7 +147,7 @@
                             @keydown.enter.ctrl.prevent="submitNote"
                         ></textarea>
                         <button class="wlp-note-send" @click="submitNote" :disabled="!newNote.body.trim() || noteSending">
-                            <i class="ti ti-send"></i>
+                            <i class="fas fa-paper-plane"></i>
                         </button>
                     </div>
                 </div>
@@ -155,7 +155,7 @@
 
             <!-- ── Acuerdos / Action items ─────────────────────────────────── -->
             <div class="wlp-block" v-if="actionItems.length">
-                <div class="wlp-block-title"><i class="ti ti-checkbox me-1"></i>Acuerdos ({{ actionItems.length }})</div>
+                <div class="wlp-block-title"><i class="fas fa-check-square me-1"></i>Acuerdos ({{ actionItems.length }})</div>
                 <div class="wlp-actions-list">
                     <div v-for="item in actionItems" :key="item.id" class="wlp-action-item">
                         <span class="wlp-action-dot" :class="`wlp-prio-${item.priority}`"></span>
@@ -168,13 +168,13 @@
             <!-- ── Controles de navegación ─────────────────────────────────── -->
             <div class="wlp-controls">
                 <button class="wlp-ctrl-btn wlp-ctrl-prev" @click="$emit('prev-section')" :disabled="loading" title="Punto anterior">
-                    <i class="ti ti-chevron-left"></i>
+                    <i class="fas fa-chevron-left"></i>
                 </button>
                 <button class="wlp-ctrl-btn wlp-ctrl-next" @click="$emit('next-section')" :disabled="loading">
-                    <i class="ti ti-chevron-right me-1"></i>Siguiente punto
+                    <i class="fas fa-chevron-right me-1"></i>Siguiente punto
                 </button>
                 <button class="wlp-ctrl-btn wlp-ctrl-end" @click="$emit('end')" :disabled="loading" title="Finalizar junta">
-                    <i class="ti ti-flag"></i>
+                    <i class="fas fa-flag"></i>
                 </button>
             </div>
 

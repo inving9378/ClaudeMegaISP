@@ -45,5 +45,51 @@ El módulo tiene una **arquitectura híbrida por fases** (conviven sin unificar)
 - **Meta Graph API** (`MetaGraphApiService`, `MetaOAuthController`) — API externa de Facebook/Instagram para OAuth, publicación y métricas.
 - **Módulo Clientes/Planes** — las tools del agente IA (`CheckCoverageTool`, `QueryPlansTool`) consultan cobertura y catálogo de planes del sistema; `ScheduleAppointmentTool` agenda citas contra el módulo de Scheduling.
 
+## 5. Multiempresa y equipo
+**En simple:** cada persona que entra a Marketing lo hace «dentro de una empresa» y con un rol; el sistema decide eso solo, antes de dejarla ver nada.
+- **`marketing.empresa`** (`Middleware/ResolverEmpresaActiva`): va después de `auth` en toda ruta autenticada. Fija la empresa activa de la petición. Usuario inactivo → se cierra su sesión (401 en API, login en pantalla). Quien tiene un rol de `marketing.roles_con_acceso` (super-administrator, Administrador, DESARROLLADOR, Mostrador) entra como admin de Meganet. Quien no, necesita la marca del equipo y una fila activa `admin` en Meganet; si no, 403 `sin_empresa` o `sin_acceso`.
+- **Hoy la empresa activa siempre es Meganet (id 1)**: se ignora la elegida en sesión y el selector está oculto. La lógica multiempresa (tablas `marketing_empresas` y `marketing_empresa_usuario`, scope y trait) sigue en el código sin borrarse.
+- **`marketing.rol:admin,marketing,ventas`** (`Middleware/RequiereRolEmpresa`): exige que el rol de la persona en la empresa activa esté en la lista; si no, 403 `sin_permiso_rol`. Roles posibles: `admin`, `marketing`, `ventas`.
+- En `routes.php` hay tres combinaciones: `$V` (admin, marketing y ventas: leads y conversaciones), `$M` (solo admin y marketing) y `$MP` (además exige Meganet como empresa activa: configuración compartida).
+- «Empresas y equipo»: `EmpresaController` y `EmpresaUsuarioController` (permiso `marketing.empresas.gestionar`). Solo escriben en `marketing_empresa_usuario`; nunca dan ni quitan roles o permisos del sistema.
+
+## 6. Campañas 360
+**En simple:** un asistente le pide a la IA una estrategia completa y piezas listas (textos, imágenes, videos) para una campaña; la persona las revisa y las manda a producir.
+- **Asistente** (pantalla `/campanas-360/nueva`, `Campana360Controller`): alta, edición, ficha, borrado y cambio de estado (`POST /api/marketing/campanas-360/{id}/estado`; estados en `CatalogosCampana360::ESTADOS_CAMPANA`).
+- **Generar** (`Campana360GeneracionController`): `POST .../{id}/generar` crea la estrategia y las piezas con IA (`Services/Campanas360/`: `GeneradorEstrategia`, `GeneradorPiezas`, `RepartoPresupuesto`, `ValidadorPiezas`); `GET .../{id}/progreso` informa el avance; `PUT .../{id}/estrategia` guarda ajustes a mano.
+- **Piezas** (`Campana360PiezaController`): `PUT` edita una pieza, `POST .../piezas/{piezaId}/regenerar` la rehace con IA, y `POST .../piezas/{piezaId}/producir` la manda a producir; si es video, `GuionAMvm` y `ProductorVideoCampana` la pasan al motor MVM. Esas tres rutas llevan `throttle:6,1`.
+- **Videos** (`Campana360VideoController`): `.../videos/{videoId}/ver` y `.../miniatura`.
+- Todas las rutas de Campañas 360 son `$M` (admin y marketing).
+
+## 7. Campañas piloto
+**En simple:** antes de mandar una campaña A/B por correo a toda la lista, se prueba con una lista interna y se mide quién abre y quién da clic.
+- API `/api/marketing/pilot-campaigns` (`PilotCampaignController`, `$M`): listar, crear, ver, borrar, `POST /{id}/dry-run`, `POST /{id}/send` y `POST /{id}/sends/{sendId}/mark-converted`.
+- **Dry-run** (`PilotCampaignService::dryRun`): no envía nada; cuenta destinatarios por variante, valida el SMTP y arma una vista previa renderizada.
+- **Tracking** (públicas, sin sesión, `PilotCampaignTrackingController`): `GET /marketing/pilot/track/open/{token}.gif` registra la apertura (pixel) y `GET /marketing/pilot/track/click/{token}` registra el clic y redirige. El token es alfanumérico y único por envío.
+- La ficha muestra por variante: enviados, abiertos, clics y convertidos (la conversión se marca a mano).
+
+## 8. Cronograma automático
+Definido en `app/Console/Kernel.php`; requiere el cron de `schedule:run` y el worker de la cola `default`.
+
+| Tarea | Frecuencia | Qué hace |
+|---|---|---|
+| `marketing:publish-due` (`MarketingPublishDueCommand`) | cada minuto, sin traslape | Toma las publicaciones en estado `queued` sin fecha o con `scheduled_for` vencida y despacha un `PublishPostJob` por cada una |
+| `RefreshMetaTokensJob` | diario 03:45 | Renueva los tokens de Meta antes de que venzan |
+| `FetchAllMetricsJob` | cada 4 horas | Recupera las métricas de las publicaciones ya hechas |
+
+## 9. Rutas de Leads: legacy vs modulares
+Detalle y plan de retiro: `docs/marketing-leads-rutas-legacy-vs-modular.md`.
+
+| | Canónico | Legacy (sin consumidores) |
+|---|---|---|
+| Modelo | `App\Models\Marketing\Lead` | `App\Modules\Addons\Marketing\Models\Lead` |
+| Controller | `MarketingLeadController` | `LeadController` |
+| Prefijo de ruta | `leads`, `lead-forms` | `leads-legacy` |
+| Scoring | `LeadScoringService` vía `ScoreLeadJob` | `LeadQualifierService` |
+| Observer | `LeadObserver` (registrado) | ninguno |
+| Uso en la UI | Sí (Kanban/CRM) | Ninguno |
+
+Las rutas legacy siguen registradas (`leads-legacy/table`, `{id}`, `{id}/qualify`, `{id}/status`, `{id}/assign`); su retiro está pendiente de confirmar con Irving que nada externo las usa.
+
 ---
 _Doc viva generada por el Circuito CC (pool de documentación del sistema). Read-only sobre el código, aditiva. Sin secretos._

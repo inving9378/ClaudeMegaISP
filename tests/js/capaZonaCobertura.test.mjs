@@ -101,3 +101,8 @@ test('las zonas van debajo de los trazos y sin eventos', () => {
     assert.equal(e.weight, 2);
     assert.equal(e.fillOpacity, 0.12);
 });
+
+test('#2677: con clientes encendidos la zona sale de los clientes, no de las cajas del trayecto', () => {
+    const vue = readFileSync(new URL('../../resources/js/components/module/mapared/LeafletMapRed.vue', import.meta.url), 'utf8');
+    assert.match(vue, /Object\.keys\(clientesEncendidos\.value \?\? \{\}\)\.length \? Object\.values\(clientesEncendidos\.value\) : Object\.values\(puntosEncendidos\.value/);
+});

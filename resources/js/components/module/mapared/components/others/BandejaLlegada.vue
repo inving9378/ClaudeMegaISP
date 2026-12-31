@@ -522,18 +522,28 @@ let despues = 0;
 // zoom nuevo y las líneas quedaban un cuadro atrás. Ahora solo deja el aviso y ubica al ver el cambio de estilo que
 // aplica el zoom (MutationObserver, mismo cuadro, antes de pintar). Si la rueda no cambió el zoom, no hay nada que mover.
 let ruedaPendiente = false;
+let enRueda = false; // #4410: hay una rueda en curso (hasta que el temporizador de 350 ms mide y muestra todo)
+// #4410: mientras dura la rueda no se miden puertos, renglones ni líneas (en Atrás cada cuadro forzaba un layout extra
+// tras el zoom): se oculta lo anclado (líneas y botones de renglón) y solo se sigue el lugar de la bandeja. Al soltar,
+// el `setTimeout` de 350 ms de `pedirUbicar` mide todo y lo vuelve a mostrar. Reversa: volver a llamar `ubicar()` aquí.
+const anclados = (visible) => document.querySelectorAll(".mr-bll-lineas, .mr-bll-fila").forEach((n) => (n.style.visibility = visible ? "" : "hidden"));
 const trasEstilo = () => {
-    if (!ruedaPendiente) return pedirUbicar();
+    if (!enRueda) return pedirUbicar();
     ruedaPendiente = false;
     cancelAnimationFrame(cuadro);
-    ubicar();
+    cuadro = 0;
+    anclados(false);
+    const equipo = document.querySelector(`[data-mr-equipo="${props.equipoId}"]`);
+    const r = equipo?.getBoundingClientRect();
+    const p = posicionBandeja(r, { ancho: window.innerWidth, alto: window.innerHeight }, 6, 190);
+    lugar.value = { left: `${p.left}px`, top: `${p.top}px`, maxHeight: `calc(100vh - ${p.top + 12}px)` };
 };
 const pedirUbicar = (e) => {
     if (e?.type === "pointermove" && !e.buttons) return;
     if (e?.type === "wheel" && !e.target?.closest?.(".mr-bll")) {
-        ruedaPendiente = true;
+        ruedaPendiente = enRueda = true;
         clearTimeout(despues);
-        despues = setTimeout(() => ((ruedaPendiente = false), ubicarFilas(), ubicarLineas()), 350);
+        despues = setTimeout(() => ((ruedaPendiente = enRueda = false), ubicarFilas(), ubicarLineas(), anclados(true)), 350);
         return;
     }
     // Desplazar la lista de la bandeja solo mueve los renglones.
@@ -541,7 +551,7 @@ const pedirUbicar = (e) => {
     if (!cuadro) cuadro = requestAnimationFrame(ubicar);
     // #2175: cambiar de cara o acercar vuelve a dibujar los puertos un momento después.
     clearTimeout(despues);
-    despues = setTimeout(() => (ubicarFilas(), ubicarLineas()), 350);
+    despues = setTimeout(() => ((enRueda = false), ubicarFilas(), ubicarLineas(), anclados(true)), 350);
 };
 const EVENTOS = ["resize", "wheel", "pointerup", "pointermove", "scroll"];
 // El zoom y el desplazamiento por botones o minimapa solo cambian el estilo del lienzo.

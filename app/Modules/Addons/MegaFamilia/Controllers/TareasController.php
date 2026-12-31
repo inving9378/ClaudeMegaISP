@@ -96,7 +96,14 @@ class TareasController extends Controller
     {
         $task = ParentalTask::findOrFail($id);
         $this->guardProfileAccess($task->profile);
-        $task->update(['status' => 'approved', 'approved_at' => Carbon::now()]);
+
+        // Transición atómica: solo desde pending/completed (evita doble recompensa).
+        $cambio = ParentalTask::whereKey($task->id)
+            ->whereIn('status', ['pending', 'completed'])
+            ->update(['status' => 'approved', 'approved_at' => Carbon::now()]);
+        if (!$cambio) {
+            return $this->yaResuelta();
+        }
 
         ParentalReward::create([
             'profile_id'     => $task->profile_id,
@@ -118,16 +125,29 @@ class TareasController extends Controller
         return response()->json(['success' => true]);
     }
 
+    private function yaResuelta(): JsonResponse
+    {
+        return response()->json([
+            'success' => false,
+            'message' => 'La tarea ya fue aprobada o rechazada.',
+        ], 409);
+    }
+
     public function reject(Request $request, int $id): JsonResponse
     {
         $data = $request->validate(['reason' => 'sometimes|nullable|string|max:500']);
 
         $task = ParentalTask::findOrFail($id);
         $this->guardProfileAccess($task->profile);
-        $task->update([
-            'status' => 'rejected',
-            'notes'  => $data['reason'] ?? null,
-        ]);
+        $cambio = ParentalTask::whereKey($task->id)
+            ->whereIn('status', ['pending', 'completed'])
+            ->update([
+                'status' => 'rejected',
+                'notes'  => $data['reason'] ?? null,
+            ]);
+        if (!$cambio) {
+            return $this->yaResuelta();
+        }
 
         $body = 'Tarea rechazada' . (!empty($data['reason']) ? ': ' . $data['reason'] : '.');
         $this->pushToProfileDevices(

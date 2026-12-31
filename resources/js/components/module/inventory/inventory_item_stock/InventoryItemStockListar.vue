@@ -80,15 +80,16 @@
                 Realiza un Movimiento
             </button>
             <!-- #2518: con la ficha encendida, «Agregar» abre la pantalla completa; el modal queda como respaldo. -->
+            <!-- #3372: el alta es del responsable de un almacén. -->
             <a
-                v-if="ficha"
+                v-if="puedeCrear && ficha"
                 class="btn btn-outline-primary waves-effect waves-light"
                 href="/inventory/articulo/nuevo"
             >
                 Agregar
             </a>
             <button
-                v-else
+                v-else-if="puedeCrear"
                 type="button"
                 class="btn btn-outline-primary waves-effect waves-light"
                 data-bs-toggle="modal"
@@ -230,6 +231,7 @@ export default {
         url_base: String,
         catalogo: { type: Boolean, default: false },
         ficha: { type: Boolean, default: false }, // #2518
+        puedeCrear: { type: Boolean, default: true }, // #3372
     },
     setup(props) {
         const ns = `.leak983-inventoryItemStockListar-${getCurrentInstance().uid}`;

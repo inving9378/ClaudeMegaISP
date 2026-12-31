@@ -59,7 +59,7 @@ import SelectComponentWithCheckbox from "../../../../shared/SelectComponentWithC
 import Form from "../../../../helpers/Form";
 
 import { filters, resetTable } from "../../../../helpers/filters";
-import InputVuePickerMultiple from "../../../../shared/InputVuePickerMultiple.vue";
+import { InputVuePickerMultiple } from "../../../../shared/camposDiferidos";
 
 export default {
     name: "PaymentListar",

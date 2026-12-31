@@ -25,4 +25,4 @@ Llegaba a la pantalla y al log. Ahora dice «No se pudo escribir en la base de d
 (nada llegó a Asterisk); `tests/js/avisoVoip.test.mjs` y `tests/Feature/VoIP/FallaAsteriskSinContrasenaTest.php`, que sin el arreglo falla
 mostrando una contraseña inventada.
 
-**Pendiente:** sin publicar. Va en la siguiente versión.
+**Publicado** en la V1.152-24.12.2026.

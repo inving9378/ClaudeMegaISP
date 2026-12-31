@@ -9,6 +9,7 @@ use App\Modules\Addons\Talento\Models\TalentoColaborador;
 use App\Modules\Addons\Talento\Models\TalentoWorkOrder;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
@@ -16,7 +17,13 @@ class KpiController extends Controller
 {
     public function show(string $view, ?string $period = null): JsonResponse
     {
-        return response()->json($this->raw($view, $period ?? now()->format('Y-m')));
+        $period ??= now()->format('Y-m');
+        // Caché corta (#3892): 60 s el mes en curso, 300 s los meses cerrados. Sin invalidación manual.
+        $ttl = $period === now()->format('Y-m') ? 60 : 300;
+
+        return response()->json(
+            Cache::remember("warroom.kpi.{$view}.{$period}", $ttl, fn () => $this->raw($view, $period))
+        );
     }
 
     /** Retorna el array de KPIs sin envolver en JsonResponse (para uso en comandos/jobs). */
@@ -61,6 +68,7 @@ class KpiController extends Controller
                 'por_vencer' => (float) DB::table('client_invoices')->whereNotIn('estado', array_merge(self::ESTADOS_PAGADO, ['Atrasado', 'impagado', 'Archivado']))->sum('total'),
             ],
             'tickets_abiertos'     => DB::table('tasks')->whereIn('status', ['ToDo', 'InProgress'])->whereNull('deleted_at')->count(),
+            'metas'                => config('warroom.metas', []),
             'daily_current'        => $this->ingresosDaily($current),
             'daily_previous'       => $this->ingresosDaily($previous),
             'daily_series'         => $this->buildDailySeriesBlock($current, $previous),

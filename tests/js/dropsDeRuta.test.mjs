@@ -48,4 +48,7 @@ test('usa el camino por postes del servidor y deja recta a los demás', () => {
     const r = dropsDeRuta({ ...datos, drops_ruta: [{ caja: 1, cliente: 100, coords }] });
     assert.deepEqual(r.drops[0].coords, coords);
     assert.deepEqual(r.drops[1].coords, [[11, 21], [11.1, 21.1]]);
+    // #4366 — la recta de respaldo va marcada «sin poste»; la de postes no
+    assert.equal(r.drops[0].sin_poste, false);
+    assert.equal(r.drops[1].sin_poste, true);
 });

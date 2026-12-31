@@ -47,6 +47,21 @@ class CerrarVueltaCommand extends Command
     /** Vueltas vacías seguidas (sin aprobación humana en medio) antes de mandar el item a la bandeja. */
     public const FALLOS_ANTES_DE_BANDEJA = 2;
 
+    /** #3960 — vueltas vacías extra que se toleran en items de auditoría o de pruebas (cortes por tiempo). */
+    public const FALLOS_ANTES_DE_BANDEJA_AUDITORIA = 4;
+
+    /**
+     * #3960 — una auditoría o un item de pruebas que se corta por tiempo sin commits es trabajo
+     * partible, no una duda para Irving: se re-encola más veces antes de mandarlo a la bandeja.
+     */
+    public static function fallosAntesDeBandeja(RoadmapItem $item): int
+    {
+        $esAuditoriaOPruebas = ($item->tipo === 'auditoria')
+            || preg_match('/auditor[ií]a de completitud|\bpruebas?\b/iu', (string) $item->title) === 1;
+
+        return $esAuditoriaOPruebas ? self::FALLOS_ANTES_DE_BANDEJA_AUDITORIA : self::FALLOS_ANTES_DE_BANDEJA;
+    }
+
     public function handle(): int
     {
         $id   = (int) $this->argument('item');
@@ -126,7 +141,7 @@ class CerrarVueltaCommand extends Command
             // la cola con la espera creciente (1 h; el pool no la salta). Al SEGUNDO fallo sin una
             // aprobación humana de por medio (que reinicia `vueltas_vacias`) va a «Esperan tu decisión»
             // con la causa, y ya no se reintenta solo.
-            if ((int) $item->vueltas_vacias < self::FALLOS_ANTES_DE_BANDEJA) {
+            if ((int) $item->vueltas_vacias < self::fallosAntesDeBandeja($item)) {
                 $destino = in_array($item->estado_previo_claim, ['aprobado_irving', 'aprobado_revisor', 'aprobado_claude'], true)
                     ? $item->estado_previo_claim
                     : 'aprobado_revisor';

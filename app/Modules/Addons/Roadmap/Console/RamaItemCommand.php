@@ -137,7 +137,15 @@ class RamaItemCommand extends Command
      */
     private function reusarRama(RoadmapItem $item, string $branch): int
     {
-        $this->git(['checkout', $branch]);
+        // #3180 — git niega el checkout de una rama tomada por OTRO worktree. Si se ignoraba el
+        // fallo, se rebasaba y commiteaba sobre el HEAD que hubiera (suelto) y el trabajo quedaba
+        // sin rama. Se falla aquí, sin rebasar ni registrar nada.
+        $checkout = $this->git(['checkout', $branch]);
+        if (! $checkout->isSuccessful()) {
+            $this->error("No se pudo hacer checkout de {$branch}; este worktree no cambió de rama. "
+                . 'Git dijo: ' . trim($checkout->getErrorOutput()));
+            return self::FAILURE;
+        }
         if (! $this->git(['merge-base', '--is-ancestor', 'main', $branch])->isSuccessful()) {
             $rebase = $this->git(['rebase', 'main']);
             if ($rebase->isSuccessful()) {

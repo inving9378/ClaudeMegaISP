@@ -15,7 +15,7 @@
         <!-- ── Ingresos diarios — 3 meses ───────────────────────────────────── -->
         <div class="wr-panel mt-3">
             <div class="wr-section-title mb-2">
-                <i class="ti ti-chart-line me-1"></i>
+                <i class="fas fa-chart-line me-1"></i>
                 Ingresos por día — últimos 3 meses
             </div>
 
@@ -52,7 +52,7 @@
             <!-- Toggles de meses -->
             <div class="wr-compare-header mb-3">
                 <span class="wr-section-title">
-                    <i class="ti ti-columns-3 me-1"></i>Comparativa mensual
+                    <i class="fas fa-columns me-1"></i>Comparativa mensual
                 </span>
                 <div class="wr-compare-toggles">
                     <label
@@ -187,18 +187,19 @@
                 :delta="deltaStr(kpis?.ingresos?.current, kpis?.ingresos?.previous)"
                 :deltaDirection="deltaDir(kpis?.ingresos?.current, kpis?.ingresos?.previous)"
                 accent="green"
-                icon="ti-coin"
+                icon="fa-coins"
                 size="hero"
                 :loading="loading"
             />
             <KpiCard
                 label="Clientes nuevos"
+                :meta="kpis?.metas?.clientes_nuevos" :valorMeta="kpis?.clientes_nuevos?.current"
                 :value="kpis?.clientes_nuevos?.current"
                 :previousValue="kpis?.clientes_nuevos?.previous"
                 :delta="deltaStr(kpis?.clientes_nuevos?.current, kpis?.clientes_nuevos?.previous)"
                 :deltaDirection="deltaDir(kpis?.clientes_nuevos?.current, kpis?.clientes_nuevos?.previous)"
                 accent="blue"
-                icon="ti-users"
+                icon="fa-users"
                 size="hero"
                 :loading="loading"
             />
@@ -209,7 +210,7 @@
                 :delta="deltaStr(kpis?.comisiones_embajadores?.current, kpis?.comisiones_embajadores?.previous)"
                 :deltaDirection="deltaDir(kpis?.comisiones_embajadores?.current, kpis?.comisiones_embajadores?.previous)"
                 accent="purple"
-                icon="ti-star"
+                icon="fa-star"
                 size="hero"
                 :loading="loading"
             />
@@ -219,18 +220,20 @@
         <div class="wr-kpi-grid wr-kpi-grid-2 mt-3">
             <KpiCard
                 label="Por cobrar"
+                :meta="kpis?.metas?.por_cobrar" :valorMeta="kpis?.por_cobrar?.amount"
                 :value="formatCurrency(kpis?.por_cobrar?.amount)"
                 :delta="kpis?.por_cobrar?.count ? `${kpis.por_cobrar.count} facturas` : null"
                 delta-direction="neutral"
                 accent="orange"
-                icon="ti-receipt"
+                icon="fa-receipt"
                 :loading="loading"
             />
             <KpiCard
                 label="Tickets abiertos"
+                :meta="kpis?.metas?.tickets_abiertos" :valorMeta="kpis?.tickets_abiertos"
                 :value="kpis?.tickets_abiertos"
                 accent="orange"
-                icon="ti-ticket"
+                icon="fa-ticket-alt"
                 :loading="loading"
             />
         </div>
@@ -241,7 +244,7 @@
             <!-- Top performers -->
             <div class="wr-panel">
                 <div class="wr-section-title mb-2">
-                    <i class="ti ti-trophy me-1"></i>
+                    <i class="fas fa-trophy me-1"></i>
                     Top captadores — {{ periodLabel }}
                 </div>
                 <template v-if="loading">
@@ -267,7 +270,7 @@
             <!-- Riesgos y oportunidades -->
             <div class="wr-panel">
                 <div class="wr-section-title mb-2">
-                    <i class="ti ti-radar me-1"></i>
+                    <i class="fas fa-satellite-dish me-1"></i>
                     Riesgos y oportunidades
                 </div>
                 <template v-if="loading">
@@ -280,7 +283,7 @@
                         class="wr-risk-row"
                         :class="`wr-risk-${item.tipo}`"
                     >
-                        <i :class="`ti ${item.icono}`"></i>
+                        <i :class="`fas ${item.icono}`"></i>
                         <span>{{ item.mensaje }}</span>
                     </div>
                 </template>
@@ -289,10 +292,24 @@
 
         </div>
 
+        <!-- ── Histórico (últimos snapshots guardados) ───────────────────────── -->
+        <div class="wr-panel mt-3" v-if="historial.length > 1">
+            <div class="wr-section-title mb-2">
+                <i class="fas fa-chart-line me-1"></i>
+                Ingresos — últimos {{ historial.length }} meses guardados
+            </div>
+            <svg viewBox="0 0 100 24" preserveAspectRatio="none" style="width:100%;height:60px">
+                <polyline :points="historialPuntos" fill="none" stroke="#534AB7" stroke-width="1.2" vector-effect="non-scaling-stroke" />
+            </svg>
+            <div class="d-flex justify-content-between small text-muted">
+                <span v-for="h in historial" :key="h.period">{{ h.period }}<br>{{ formatCurrency(h.valor) }}</span>
+            </div>
+        </div>
+
         <!-- ── Activity feed ─────────────────────────────────────────────────── -->
         <div class="wr-panel mt-3">
             <div class="wr-section-title mb-2">
-                <i class="ti ti-activity me-1"></i>
+                <i class="fas fa-chart-line me-1"></i>
                 Actividad reciente
             </div>
             <template v-if="loading">
@@ -304,7 +321,7 @@
                     :key="idx"
                     class="wr-feed-row"
                 >
-                    <i :class="`ti ${ev.icon} wr-feed-icon`"></i>
+                    <i :class="`fas ${ev.icon} wr-feed-icon`"></i>
                     <div class="wr-feed-body">
                         <span class="wr-feed-label">{{ ev.label }}</span>
                         <span class="wr-feed-causer">{{ ev.causer }}</span>
@@ -503,6 +520,19 @@ watch(() => props.period, (val) => {
     load();
 });
 
+const historial = ref([]);
+const historialPuntos = computed(() => {
+    const v = historial.value.map((h) => Number(h.valor) || 0);
+    const max = Math.max(...v, 1);
+    return v.map((x, i) => `${(i / (v.length - 1)) * 100},${22 - (x / max) * 20}`).join(' ');
+});
+async function loadHistorial() {
+    try {
+        const { data } = await axios.get('/warroom/api/kpis/resumen/historial');
+        historial.value = (data.puntos || []).filter((p) => p.valor !== null);
+    } catch (e) { historial.value = []; }
+}
+onMounted(loadHistorial);
 onMounted(load);
 </script>
 

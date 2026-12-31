@@ -254,4 +254,29 @@ class CorreccionMovimientoTest extends TestCase
         $this->assertFalse(MovimientoPresentacion::corregible($m, $p));
         $this->assertSame('Entrega ' . $folio . ' cancelada', $m->description, 'el movimiento guardado no cambia');
     }
+
+    /** #3371: borrar un movimiento deja en activity_log quién y la fila completa. */
+    public function test_borrar_movimiento_queda_en_el_historial(): void
+    {
+        $item = $this->item();
+        $store = InventoryStore::create(['name' => 'Alm hist', 'description' => 'x']);
+        $reg = $this->u('RegHist');
+        $m = $this->mov($item, ['movementable_from_id' => $reg->id, 'movementable_from_type' => User::class,
+            'movementable_to_id' => $store->id, 'movementable_to_type' => InventoryStore::class]);
+        $this->actingAs($this->conPermiso($this->u('OpHist')));
+        $antes = \Spatie\Activitylog\Models\Activity::where('log_name', 'inventario')->where('description', 'Movimiento borrado')->count();
+
+        $rc = new \ReflectionClass(\App\Modules\Addons\Inventario\Controllers\InventoryMovement\InventoryMovementController::class);
+        $ctl = $rc->newInstanceWithoutConstructor();
+        $prop = new \ReflectionProperty(\App\Http\Controllers\Base\CrudModalController::class, 'data');
+        $prop->setAccessible(true);
+        $prop->setValue($ctl, ['model' => 'App\Models\InventoryMovement']);
+        $ctl->destroy($m->id);
+
+        $a = \Spatie\Activitylog\Models\Activity::where('log_name', 'inventario')->where('description', 'Movimiento borrado')->latest('id')->first();
+        $this->assertSame($antes + 1, \Spatie\Activitylog\Models\Activity::where('log_name', 'inventario')->where('description', 'Movimiento borrado')->count());
+        $this->assertSame($m->id, $a->properties['movimiento']);
+        $this->assertSame($m->inventory_item_id, $a->properties['antes']['inventory_item_id']);
+        $this->assertNotNull($a->causer_id);
+    }
 }

@@ -2,7 +2,7 @@
     <div class="wvc-bar">
         <!-- Rango fechas -->
         <div class="wvc-group">
-            <label class="wvc-label"><i class="ti ti-calendar me-1"></i>Desde</label>
+            <label class="wvc-label"><i class="fas fa-calendar me-1"></i>Desde</label>
             <input
                 type="date"
                 class="wvc-input"
@@ -25,7 +25,7 @@
 
         <!-- Período (granularidad) -->
         <div class="wvc-group">
-            <label class="wvc-label"><i class="ti ti-calendar-stats me-1"></i>Período</label>
+            <label class="wvc-label"><i class="fas fa-calendar-alt me-1"></i>Período</label>
             <div class="wvc-pills">
                 <button
                     v-for="g in GRANS"
@@ -44,7 +44,7 @@
             :disabled="loading"
             title="Actualizar"
         >
-            <i :class="['ti', loading ? 'ti-loader-2 wvc-spin' : 'ti-refresh']"></i>
+            <i :class="['fas', loading ? 'fa-spinner wvc-spin' : 'fa-sync-alt']"></i>
         </button>
     </div>
 </template>

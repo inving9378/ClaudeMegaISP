@@ -15,7 +15,7 @@
         <!-- ── Clientes nuevos semanales ─────────────────────────────────────── -->
         <div class="wr-panel mt-3">
             <div class="wr-section-title mb-2">
-                <i class="ti ti-chart-line me-1"></i>
+                <i class="fas fa-chart-line me-1"></i>
                 Clientes nuevos por semana — comparativo 3 meses
             </div>
             <warroom-line-series
@@ -36,7 +36,7 @@
                 :delta="deltaStr(kpis?.clientes_nuevos?.current, kpis?.clientes_nuevos?.previous)"
                 :deltaDirection="deltaDir(kpis?.clientes_nuevos?.current, kpis?.clientes_nuevos?.previous)"
                 accent="blue"
-                icon="ti-users"
+                icon="fa-users"
                 size="hero"
                 :loading="loading"
             />
@@ -47,7 +47,7 @@
                 :delta="deltaStr(kpis?.comisiones?.current, kpis?.comisiones?.previous)"
                 :deltaDirection="deltaDir(kpis?.comisiones?.current, kpis?.comisiones?.previous)"
                 accent="purple"
-                icon="ti-star"
+                icon="fa-star"
                 size="hero"
                 :loading="loading"
             />
@@ -55,7 +55,7 @@
                 label="Embajadores activos"
                 :value="kpis?.embajadores_activos"
                 accent="green"
-                icon="ti-award"
+                icon="fa-award"
                 size="hero"
                 :loading="loading"
             />
@@ -66,7 +66,7 @@
                 label="Referidos captados este mes"
                 :value="kpis?.referidos_del_mes"
                 accent="blue"
-                icon="ti-user-plus"
+                icon="fa-user-plus"
                 :loading="loading"
             />
         </div>

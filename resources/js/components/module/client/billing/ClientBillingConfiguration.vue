@@ -202,8 +202,6 @@ export default {
 
         const onSubmit = async () => {
             if (!(await confirmarCambioDia())) return;
-            //TODO: Eliminar esta linea cuando se revise por que lo mandan null si arriba se le asigna el valor
-            /* dataForm.data.originalData.type_billing_id = null; */
             dataForm.data
                 .submit(
                     "post",

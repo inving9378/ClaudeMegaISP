@@ -299,7 +299,7 @@
                             :style="{ color: fila.node.color }"
                         />
                     </q-item-section>
-                    <q-item-section class="mapared-nombre-fila" style="min-width: 7em">
+                    <q-item-section class="mapared-nombre-fila">
                         <q-item-label lines="1" class="q-ml-sm" :title="fila.node.name ?? fila.node.text_node ?? fila.node.text">
                             <span :class="{ 'mapared-coincidencia': coincidencias.has(fila.node.key) }">
                                 {{ fila.node.name ?? fila.node.text_node ?? fila.node.text }}
@@ -1123,9 +1123,19 @@ const destacada = ref(null);
 let destacadaTimer = null;
 onBeforeUnmount(() => clearTimeout(destacadaTimer));
 // Sangría por nivel: la misma que daba el q-tree en cada modo.
-const pasoNivel = computed(() => (arbolCompacto.value ? 34 : 47));
-const filas = computed(() => filasVisibles(treeData.value, new Set(expandedNodes.value), cargadas));
-const casillasArbol = computed(() => casillas(treeData.value, new Set(tickedNodes.value), cargadas));
+// #4294: 16 px por nivel en compacto (antes 34: a ~8 niveles el nombre quedaba fuera del panel de 350 px).
+const pasoNivel = computed(() => (arbolCompacto.value ? 16 : 47));
+// #3460: se recorre el árbol crudo (sin proxies, mucho más barato con miles de nodos). Como así Vue ya no ve
+// cuando una rama perezosa agrega hijos, `arbolVersion` invalida los computed cada vez que llega una rama.
+const arbolVersion = ref(0);
+const filas = computed(() => {
+    arbolVersion.value;
+    return filasVisibles(toRaw(treeData.value), new Set(expandedNodes.value), cargadas);
+});
+const casillasArbol = computed(() => {
+    arbolVersion.value;
+    return casillas(toRaw(treeData.value), new Set(tickedNodes.value), cargadas);
+});
 const conCasilla = (key) => !cargando.has(key) && casillasArbol.value.get(key)?.sinCasilla === false;
 
 const fijarAbiertas = (abiertas) => {
@@ -1417,6 +1427,7 @@ const getParentNodes = (n, keys = []) => {
 // M2 F1c paso 2 (#1546): con el interruptor mapared-zona prendido el árbol carga por ramas.
 const cargarRamaYTildes = async (key) => {
     const hijos = await cargarRama(key);
+    arbolVersion.value++;
     // Una carpeta tildada que aún no estaba cargada se reemplaza por sus hijos: así lo que
     // contiene se pinta en el mapa igual que con el árbol completo (tick-strategy "leaf").
     const i = tickedNodes.value.indexOf(key);
@@ -1466,6 +1477,7 @@ const loadData = async () => {
     if (zonaActiva()) {
         cargadas.clear();
         await cargarRaiz();
+        arbolVersion.value++;
         loading.value = false;
         pedirRamasPendientes();
         emits("loaded", allNodes.value);
@@ -1661,10 +1673,12 @@ const isDescendant = (potentialParent, potentialChild) => {
 };
 
 const isValidDrop = (node) => {
+    // Cualquier carpeta/proyecto sirve de destino (antes una coma descartaba la
+    // condición «classification === project»; el comportamiento real era este).
     return (
-        draggedNode.value && node.classification === "project",
+        !!draggedNode.value &&
         draggedNode.value.key !== node.key &&
-            draggedNode.value.parent_key !== node.key
+        draggedNode.value.parent_key !== node.key
     );
 };
 
@@ -1771,7 +1785,13 @@ const toggleTree = async () => {
     expanded.value = !expanded.value;
     if (expanded.value) {
         // «Expandir todo» necesita todas las ramas (con el interruptor mapared-zona prendido).
-        await asegurarArbolCompleto();
+        try {
+            await asegurarArbolCompleto();
+        } catch (e) {
+            expanded.value = false; // no dejar el botón invertido si falló la carga
+            message("No se pudo cargar todo el árbol", "error");
+            return;
+        }
         fijarAbiertas(todasAbiertas(treeData.value, expandedNodes.value));
     } else {
         fijarAbiertas([]);
@@ -1997,7 +2017,7 @@ const isDropTarget = (node, position) => {
 
 <style lang="scss">
 // #2881: las insignias laterales no deben aplastar el nombre de la fila; la de «sin dibujar» se recorta.
-.mapared-nombre-fila { min-width: 7em; }
+.mapared-nombre-fila { flex: 1 1 auto; min-width: 0; }
 .marca-sin-dibujar { max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; }
 /* #2096: filtro del árbol. La lista de resultados se acorta para dejar a la vista las ramas abiertas. */
 .mapared-buscador-arbol .buscador-mapa-red .buscador-mapa-red__lista {
@@ -2063,7 +2083,7 @@ const isDropTarget = (node, position) => {
 i.q-tree__arrow {
     margin-right: 15px;
 }
-/* #2696: árbol compacto — sangría de 12 px por nivel, filas bajas, 13 px, nombres con puntos suspensivos. */
+/* #2696: árbol compacto — sangría de 16 px por nivel (47 en modo normal), filas bajas, 13 px, nombres con puntos suspensivos. */
 .mapared-arbol--compacto {
     font-size: 13px;
     .q-tree__node-header { padding: 0 2px; min-height: 24px; margin-top: 0; }
@@ -2153,14 +2173,21 @@ i.q-tree__arrow {
     padding-right: 0;
 }
 .mapared-fila .q-tree__node-header > .q-tree__node-header-content {
-    flex: 1 0 auto;
+    flex: 1 1 auto;
+    min-width: 0;
     flex-wrap: nowrap;
-    overflow: visible;
+    overflow: hidden;
 }
 .mapared-fila .node-wrapper {
-    flex: 1 0 auto;
+    flex: 1 1 auto;
+    min-width: 0;
     flex-wrap: nowrap;
     width: auto;
+}
+/* #4273: casilla, ícono, menú ⋮ y botones no se encogen; solo el nombre cede y termina en «…». */
+.mapared-fila .q-item__section--side,
+.mapared-fila .q-item__section--avatar {
+    flex: 0 0 auto;
 }
 .mapared-guia {
     position: absolute;

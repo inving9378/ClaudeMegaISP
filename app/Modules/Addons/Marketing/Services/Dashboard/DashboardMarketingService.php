@@ -176,6 +176,62 @@ class DashboardMarketingService
         return ['ok' => true, 'total' => $total, 'data' => $data];
     }
 
+    // ── Leads por origen ─────────────────────────────────────────────────────
+
+    /**
+     * Leads del mes por origen (`marketing_lead_sources`): total, calificados (los que llegaron a
+     * calificado, en negociación o ganado), convertidos a cliente (ganados) y tasas. Solo conteos y
+     * porcentajes, sin dinero. Los leads sin origen se agrupan como «Sin origen».
+     *
+     * @param  string  $mes  AAAA-MM ya validado
+     */
+    public function porOrigen(int $empresaId, string $mes): array
+    {
+        $desde = CarbonImmutable::createFromFormat('Y-m-d H:i:s', "{$mes}-01 00:00:00", self::ZONA);
+        $hasta = $desde->endOfMonth()->startOfSecond();
+
+        $filas = DB::table('marketing_leads as l')
+            ->leftJoin('marketing_lead_sources as s', 's.id', '=', 'l.source_id')
+            ->where('l.company_id', $empresaId)
+            ->whereNull('l.deleted_at')
+            ->whereBetween('l.captured_at', [$desde->format('Y-m-d H:i:s'), $hasta->format('Y-m-d H:i:s')])
+            ->groupBy('l.source_id', 's.name')
+            ->selectRaw("l.source_id, s.name AS origen, COUNT(*) AS leads,
+                SUM(CASE WHEN l.status IN ('qualified','negotiating','won') THEN 1 ELSE 0 END) AS calificados,
+                SUM(CASE WHEN l.status = 'won' THEN 1 ELSE 0 END) AS convertidos")
+            ->orderByDesc('leads')
+            ->orderByRaw('s.name IS NULL')
+            ->orderBy('origen')
+            ->get();
+
+        $data = $filas->map(function ($f) {
+            $leads = (int) $f->leads;
+            $calificados = (int) $f->calificados;
+            $convertidos = (int) $f->convertidos;
+
+            return [
+                'origen_id'        => $f->source_id === null ? null : (int) $f->source_id,
+                'origen'           => $f->origen ?: 'Sin origen',
+                'leads'            => $leads,
+                'calificados'      => $calificados,
+                'convertidos'      => $convertidos,
+                'tasa_calificados' => $this->numero($leads > 0 ? $this->porcentaje((string) $calificados, (string) $leads) : null),
+                'tasa_conversion'  => $this->numero($leads > 0 ? $this->porcentaje((string) $convertidos, (string) $leads) : null),
+            ];
+        })->values()->all();
+
+        return [
+            'ok'      => true,
+            'periodo' => ['mes' => $mes, 'desde' => $desde->toIso8601String(), 'hasta' => $hasta->toIso8601String()],
+            'data'    => $data,
+            'total'   => [
+                'leads'       => array_sum(array_column($data, 'leads')),
+                'calificados' => array_sum(array_column($data, 'calificados')),
+                'convertidos' => array_sum(array_column($data, 'convertidos')),
+            ],
+        ];
+    }
+
     // ── Piezas ───────────────────────────────────────────────────────────────
 
     /** @return array<string, int> conteo de leads del periodo por estado */

@@ -75,6 +75,7 @@ class VozDatatableHelper extends HelperDatatable
                     'id' => $id,
                     'module' => 'voz',
                     'group' => 'plan',
+                    'duplicar' => true,
                     'submodule' => 'voz'
                 ])->toHtml();
                 $data[] = $nestedData;

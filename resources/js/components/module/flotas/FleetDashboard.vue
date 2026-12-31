@@ -50,8 +50,8 @@
                 <div class="col-6 col-lg">
                     <div class="flt-metric">
                         <div class="flt-metric-label">En movimiento</div>
-                        <div class="flt-metric-value">0</div>
-                        <div class="flt-metric-foot text-muted">Disponible en Fase 2</div>
+                        <div class="flt-metric-value">{{ gpsDisponible ? movingCount : '—' }}</div>
+                        <div class="flt-metric-foot text-muted">{{ gpsDisponible ? 'Unidades con GPS en ruta' : 'GPS no disponible' }}</div>
                     </div>
                 </div>
                 <div class="col-6 col-lg">
@@ -147,18 +147,18 @@
                                         <span><i class="bi bi-credit-card-2-front me-1"></i>{{ v.plates || 'Sin placas' }}</span>
                                         <span><i class="bi bi-speedometer2 me-1"></i>{{ fmtKm(v.current_km) }} km</span>
                                         <span><i class="bi bi-person me-1"></i>{{ operatorOf(v) }}</span>
-                                        <span v-if="v.has_gps"><i class="bi bi-broadcast me-1"></i>Sin tracking</span>
+                                        <span v-if="v.has_gps"><i class="bi bi-broadcast me-1"></i>{{ gpsLabel(v) }}</span>
                                     </div>
                                 </div>
                                 <div class="flt-veh-badges">
                                     <span v-if="alertCountOf(v) > 0" class="badge bg-danger">{{ alertCountOf(v) }} alerta(s)</span>
                                     <span class="badge" :class="v.has_gps ? 'bg-secondary' : 'bg-light text-muted border'">
-                                        {{ v.has_gps ? 'Detenido' : 'Sin GPS' }}
+                                        {{ v.has_gps ? gpsLabel(v) : 'Sin GPS' }}
                                     </span>
                                 </div>
                                 <div class="flt-veh-loc text-muted">
-                                    <div class="small">Sin tracking</div>
-                                    <div class="small">— km/h</div>
+                                    <div class="small">{{ gpsLabel(v) }}</div>
+                                    <div class="small">{{ gpsSpeed(v) }}</div>
                                 </div>
                                 <i class="bi bi-chevron-right text-muted"></i>
                             </a>
@@ -168,13 +168,18 @@
 
                 <!-- ── COLUMNA LATERAL ─────────────────────────────────── -->
                 <div class="col-lg-4">
-                    <!-- Mapa rápido -->
+                    <!-- Estado GPS -->
                     <div class="flt-card mb-4">
-                        <div class="flt-card-head"><span><i class="bi bi-geo-alt me-2"></i>Mapa rápido</span></div>
-                        <div class="flt-map-placeholder">
-                            <i class="bi bi-map"></i>
-                            <p>Mapa con {{ gpsCount }} vehículo(s) GPS</p>
-                            <small class="text-muted">Disponible en Fase 2</small>
+                        <div class="flt-card-head">
+                            <span><i class="bi bi-geo-alt me-2"></i>Estado GPS</span>
+                            <a :href="`${baseUrl}/mapa`" class="btn btn-sm btn-outline-primary">Abrir mapa</a>
+                        </div>
+                        <div class="flt-card-body">
+                            <div class="flt-alert-row" v-for="e in gpsResumen" :key="e.key">
+                                <span class="flt-alert-dot" :style="{ background: e.color }"></span>
+                                <span class="flex-grow-1">{{ e.label }}</span>
+                                <strong>{{ gpsDisponible ? e.count : '—' }}</strong>
+                            </div>
                         </div>
                     </div>
 
@@ -211,8 +216,12 @@
 </template>
 
 <script>
+import './flotas-oscuro.css';
 import { ref, computed, onMounted } from 'vue';
 import axios from 'axios';
+import { fechaLocal } from '../../../helpers/fechaLocal.js';
+import { nombreOperador } from './operadorNombre.js';
+import { GPS_COLORES, GPS_ETIQUETAS, GPS_ESTADOS } from './gpsEstado';
 
 export default {
     name: 'FleetDashboard',
@@ -274,7 +283,7 @@ export default {
         // ── Vehículos: orden / filtro / alertas ───────────────────────────
         const operatorOf = (v) => {
             const a = v.current_assignment || v.currentAssignment;
-            return a?.operator?.name || 'Sin operador';
+            return nombreOperador(a) || 'Sin operador';
         };
         const alertCountOf = (v) => Number(v.expired_documents_count || 0) + Number(v.expiring_documents_count || 0);
         const sortedVehicles = computed(() => {
@@ -325,7 +334,6 @@ export default {
             { key: 'maint', label: 'Mantenimientos', value: yearMaint.value, icon: 'bi-tools', text: 'text-primary', bg: 'bg-primary' },
             { key: 'fuel', label: 'Combustible', value: yearFuel.value, icon: 'bi-fuel-pump-fill', text: 'text-warning', bg: 'bg-warning' },
             { key: 'docs', label: 'Documentos', value: yearDocs.value, icon: 'bi-file-earmark-text', text: 'text-info', bg: 'bg-info' },
-            { key: 'other', label: 'Otros', value: 0, icon: 'bi-three-dots', text: 'text-secondary', bg: 'bg-secondary' },
         ]);
         const yearTotal = computed(() => spendBars.value.reduce((s, c) => s + c.value, 0));
         const barWidth = (v) => (yearTotal.value > 0 ? `${Math.max(2, (v / yearTotal.value) * 100)}%` : '0%');
@@ -341,7 +349,7 @@ export default {
             const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8;' });
             const a = document.createElement('a');
             a.href = URL.createObjectURL(blob);
-            a.download = `flotas_${new Date().toISOString().split('T')[0]}.csv`;
+            a.download = `flotas_${fechaLocal()}.csv`;
             a.click();
             URL.revokeObjectURL(a.href);
             showToast('CSV exportado.', 'success', 'bi bi-download');
@@ -349,11 +357,29 @@ export default {
 
         const plan = ref(null);
 
+        // ── Estado GPS (cruce por vehicle_id con /api/gps/flota) ──────────
+        const gpsVehicles = ref(null); // null = la petición falló
+        const gpsDisponible = computed(() => gpsVehicles.value !== null);
+        const gpsById = computed(() => Object.fromEntries((gpsVehicles.value || []).map((g) => [g.vehicle_id, g])));
+        const movingCount = computed(() => (gpsVehicles.value || []).filter((g) => g.live_status === 'moving').length);
+        const gpsResumen = computed(() => GPS_ESTADOS.map((k) => ({
+            key: k, label: GPS_ETIQUETAS[k], color: GPS_COLORES[k],
+            count: (gpsVehicles.value || []).filter((g) => g.live_status === k).length,
+        })));
+        const gpsLabel = (v) => {
+            const g = gpsById.value[v.id];
+            return g ? (GPS_ETIQUETAS[g.live_status] || GPS_ETIQUETAS.offline) : 'Sin tracking';
+        };
+        const gpsSpeed = (v) => {
+            const sp = gpsById.value[v.id]?.position?.speed;
+            return sp != null ? `${Math.round(sp)} km/h` : '— km/h';
+        };
+
         // ── Carga ─────────────────────────────────────────────────────────
         onMounted(async () => {
             const safe = (p, fallback) => p.then((r) => r.data).catch(() => fallback);
             const b = props.baseUrl;
-            const [m, al, vh, mt, fl, dc, ck] = await Promise.all([
+            const [m, al, vh, mt, fl, dc, ck, gp] = await Promise.all([
                 safe(axios.get(`${b}/api/vehiculos/data/dashboard`), {}),
                 safe(axios.get(`${b}/api/vehiculos/data/alertas`), { alertas: [] }),
                 safe(axios.get(`${b}/api/vehiculos`), { vehicles: [] }),
@@ -361,7 +387,9 @@ export default {
                 safe(axios.get(`${b}/api/combustible`), { fuel_log: [] }),
                 safe(axios.get(`${b}/api/documentos`), { documents: [] }),
                 safe(axios.get(`${b}/api/vehiculos/data/costo-km`), {}),
+                safe(axios.get(`${b}/api/gps/flota`), null),
             ]);
+            gpsVehicles.value = Array.isArray(gp?.vehicles) ? gp.vehicles : null;
             costoKm.value = ck ?? {};
             if (props.modo === 'portal') plan.value = (await safe(axios.get(`${b}/api/plan`), {}))?.plan ?? null;
             metrics.value = m ?? {};
@@ -381,6 +409,7 @@ export default {
             operatorOf, alertCountOf, sortedVehicles,
             spendThisMonth, variationText, variationClass, variationIcon,
             spendBars, yearTotal, barWidth,
+            gpsDisponible, movingCount, gpsResumen, gpsLabel, gpsSpeed,
             exportCsv,
         };
     },
@@ -424,9 +453,6 @@ export default {
 .flt-veh-loc { text-align: right; flex-shrink: 0; min-width: 70px; }
 
 /* Mapa */
-.flt-map-placeholder { text-align: center; padding: 36px 16px; color: #9ca3af; }
-.flt-map-placeholder i { font-size: 42px; display: block; margin-bottom: 8px; }
-.flt-map-placeholder p { margin: 0; font-weight: 600; color: #6b7280; }
 
 /* Barras de gasto */
 .flt-bar-row { margin-bottom: 14px; }

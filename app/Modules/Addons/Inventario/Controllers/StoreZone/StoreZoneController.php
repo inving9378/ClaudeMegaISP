@@ -156,6 +156,7 @@ class StoreZoneController extends Controller
             if (!$store){
                 throw new \Exception("Almacen no encontrado");
             }
+            InventoryStore::exigirNivel(auth()->user(), InventoryStore::class, $store->id, "operador");
             if ($request->filled('zone_old') && $request->zone_old != $request->store_zone_id) {
                 $model = InventoryItemStoreZone::where('inventory_item_id', $request->item_id)
                     ->where('store_zone_id', $request->zone_old)
@@ -186,6 +187,9 @@ class StoreZoneController extends Controller
             }
 
 
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+            DB::rollBack();
+            throw $e;
         } catch (\Exception $e) {
             DB::rollBack();
             return response()->json([

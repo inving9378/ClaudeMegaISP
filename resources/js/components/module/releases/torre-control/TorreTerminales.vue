@@ -18,7 +18,7 @@
     <div v-if="supervisor" class="tt-ocio" :class="{ 'tt-ocio-alert': supervisor.alerta_contradictoria }">
       <div v-if="sesiones.length" class="tt-ocio-badges">
         <span v-for="s in sesiones" :key="'oc' + s.sid" class="tt-ocio-badge" :title="(s.nombre || s.sid) + ' · minutos ociosos hoy'">
-          {{ s.nombre || s.sid }}: {{ ociosoMinutosDe(s.sid) }} min ociosa hoy
+          {{ s.nombre || s.sid }}: {{ ociosoMinutosDe(s.sid) }} min ociosa hoy{{ relanzoSegDe(s.sid) ? " (+" + relanzoSegDe(s.sid) + " s entre vueltas)" : "" }}
         </span>
       </div>
       <span class="tt-ocio-elegibles"><i class="bi bi-stack"></i> Elegibles reales: {{ supervisor.elegibles_reales }}</span>
@@ -280,6 +280,7 @@ export default {
 
         // #9990978: minutos ociosos de HOY de una terminal (supervisor.ociosas_minutos_hoy es un
         // mapa sid → minutos, #9990977.1; 0 si esa terminal no acumuló ociosidad hoy).
+        const relanzoSegDe = (sid) => (supervisor.value && supervisor.value.relanzo_segundos_hoy && supervisor.value.relanzo_segundos_hoy[sid]) || 0;
         const ociosoMinutosDe = (sid) => (supervisor.value && supervisor.value.ociosas_minutos_hoy && supervisor.value.ociosas_minutos_hoy[sid]) || 0;
 
         // #854: item que el supervisor analiza AHORA (mismo payload del poll de 3s, sin llamada nueva).
@@ -580,6 +581,7 @@ export default {
             FASES, POLL_MS, dark: darkMode,
             sesiones, supervisor, recienResueltos, listosParaTerminal, anyRunning, anyActive,
             ociosoMinutosDe,
+            relanzoSegDe,
             itemEnCurso, itemEnCursoEstado,
             secsSince, fmtClock, stepReached, stepClass, hasFaseData, setPre, workerStateText,
             vueltasQuemadas, vueltasQuemadasClass, vueltasQuemadasTip,

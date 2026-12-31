@@ -117,7 +117,10 @@ class ClientInformationController extends Controller
                 }
             } elseif (!empty($input['box_nomenclator'])) {
                 $nomenclature = Nomenclature::find($input['box_nomenclator']);
-                if ($nomenclature->client_id != null && $nomenclature->client_id != $client->id) {
+                // #3281: con el interruptor encendido también cuenta la ficha de otro cliente.
+                if (($nomenclature->client_id != null && $nomenclature->client_id != $client->id)
+                    || app(\App\Modules\Core\Clientes\Services\BuscadorNomenclaturaService::class)
+                        ->filasEnFichasDeOtros([(int) $nomenclature->id], (int) $client->id)) {
                     // Preparamos el mensaje de error con los duplicados
                     $errors = [
                         'box_nomenclator' => ["Esta Nomenclatura esta siendo Usada"]
@@ -287,7 +290,7 @@ class ClientInformationController extends Controller
         if ($clientMainInformation) {
             return response()->json([
                 'address' => $clientMainInformation->address,
-                'geo_data' => $clientMainInformation->geo_data,
+                'geo_data' => $clientMainInformation->coordenadas,
                 'location_id' => $clientMainInformation->location_id,
             ]);
         }

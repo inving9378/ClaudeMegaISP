@@ -48,7 +48,7 @@
 
 <script>
 import { ref, onMounted } from "vue";
-import VueApexCharts from "vue3-apexcharts";
+import { Apexchart } from "../../../../../helpers/graficas";
 import VueDatePicker from "@vuepic/vue-datepicker";
 import "@vuepic/vue-datepicker/dist/main.css";
 import Swal from "sweetalert2";
@@ -56,7 +56,7 @@ import axios from "axios";
 import { format, startOfMonth, endOfMonth } from "date-fns";
 
 export default {
-    components: { apexchart: VueApexCharts, VueDatePicker },
+    components: { apexchart: Apexchart, VueDatePicker },
     setup() {
         const barDateRange = ref(null);
         const donutDateRange = ref([

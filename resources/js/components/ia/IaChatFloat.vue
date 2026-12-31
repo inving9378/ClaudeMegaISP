@@ -13,7 +13,8 @@
     </div>
     <transition name="ia-slide">
         <div v-if="isOpen" class="ia-chat-panel" :class="{ 'ia-expanded': isExpanded }" role="dialog" aria-label="JARVIS, el asistente del sistema"
-            @dragenter.prevent="onDragEnter" @dragover.prevent @dragleave="onDragLeave" @drop.prevent="onDrop">
+            @dragenter.prevent="onDragEnter" @dragover.prevent @dragleave="onDragLeave" @drop.prevent="onDrop"
+            @keydown.esc.stop="cerrarPanel">
             <div class="ia-header">
                 <div class="ia-header-left">
                     <div class="ia-avatar"><i class="fas fa-robot"></i></div>
@@ -24,9 +25,19 @@
                 </div>
                 <div class="ia-header-actions">
                     <button class="ia-btn-icon" @click="isExpanded = !isExpanded" :aria-label="isExpanded ? 'Reducir' : 'Agrandar'" :title="isExpanded ? 'Reducir' : 'Agrandar'"><i :class="isExpanded ? 'fas fa-compress-alt' : 'fas fa-expand-alt'"></i></button>
+                    <button class="ia-btn-icon" @click="toggleHistorial" :disabled="isTyping" aria-label="Historial" title="Conversaciones anteriores"><i class="fas fa-history"></i></button>
+                    <button class="ia-btn-icon" @click="descargarConversacion" :disabled="!messages.length" aria-label="Descargar conversación" title="Descargar conversación (.txt)"><i class="fas fa-download"></i></button>
                     <button class="ia-btn-icon" @click="newConversation" :disabled="isTyping" aria-label="Empezar tema nuevo" title="Empezar tema nuevo (borra los archivos de esta plática)"><i class="fas fa-plus"></i></button>
                     <button class="ia-btn-icon" @click="isOpen = false" aria-label="Cerrar" title="Cerrar"><i class="fas fa-times"></i></button>
                 </div>
+            </div>
+
+            <div v-if="historialAbierto" class="ia-historial">
+                <div v-if="historial.length === 0" class="ia-historial-vacio">Sin conversaciones anteriores.</div>
+                <button v-for="h in historial" :key="h.id" class="ia-historial-item" @click="verConversacion(h)">
+                    <span class="ia-historial-titulo">{{ h.titulo }}</span>
+                    <span class="ia-historial-fecha">{{ fechaCorta(h.fecha) }}</span>
+                </button>
             </div>
 
             <div v-if="loaded && messages.length === 0" class="ia-suggestions">
@@ -62,7 +73,9 @@
                             </template>
                         </div>
                         <div v-if="msg.content" class="ia-msg-text" v-html="fmt(msg.content)"></div>
-                        <div class="ia-msg-time">{{ ft(msg.timestamp) }}</div>
+                        <div class="ia-msg-time">{{ ft(msg.timestamp) }}
+                            <button v-if="msg.role === 'assistant' && msg.content" type="button" class="ia-msg-copy" @click="copiar(msg, i)" :aria-label="'Copiar respuesta'" title="Copiar respuesta"><i :class="copiado === i ? 'fas fa-check' : 'fas fa-copy'"></i> {{ copiado === i ? 'Copiado' : 'Copiar' }}</button>
+                        </div>
                     </div>
                 </div>
 
@@ -107,7 +120,7 @@
                         <i class="fas fa-paperclip"></i>
                     </button>
                     <input ref="fileInput" type="file" multiple class="ia-file-input" :accept="accept" @change="onFileInput" tabindex="-1" aria-hidden="true">
-                    <textarea ref="inputRef" v-model="inputText" @keydown.enter.exact.prevent="send" @input="autoGrow" @paste="onPaste"
+                    <textarea ref="inputRef" v-model="inputText" @keydown.enter="teclaEnCampo" @input="autoGrow" @paste="onPaste"
                         :placeholder="pendientes.length ? 'Dime qué hago con esto…' : 'Escribe o arrastra un archivo…'" :disabled="isTyping" rows="1" class="ia-input" aria-label="Mensaje para JARVIS"></textarea>
                     <button class="ia-send-btn" @click="send" :disabled="!puedeEnviar" :aria-label="esperandoSubida ? 'Se enviará al terminar de subir' : 'Enviar'" :title="esperandoSubida ? 'Se enviará al terminar de subir' : 'Enviar'">
                         <i :class="esperandoSubida ? 'fas fa-cloud-upload-alt' : 'fas fa-paper-plane'"></i>
@@ -134,21 +147,15 @@
 <script>
 import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue';
 import axios from 'axios';
+import {
+    TIPOS, extension, tipoDe, fmt, peso, icono, errorDeArchivo, recortarAdjuntos, contextoDe, armarMensajeUsuario,
+    mensajeDeAccion, accionPendiente, estaSubiendo, textoCabecera, decidirTecla,
+} from '../../helpers/iaChatEstado.js';
+import { textoMensaje, conversacionATexto, nombreArchivoConversacion } from '../../helpers/iaChatExportar.js';
 
 /** Partes de 1 MB: pasan aunque el servidor limite el tamaño de cada subida. */
 const PARTE = 1024 * 1024;
 const SUBIDAS_A_LA_VEZ = 2;
-
-const TIPOS = {
-    imagen: ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'heic', 'heif'],
-    pdf: ['pdf'],
-    hoja: ['xlsx', 'xlsm', 'xls', 'ods', 'csv', 'tsv'],
-    documento: ['docx', 'odt', 'rtf', 'txt', 'md', 'json', 'xml', 'html', 'htm', 'log', 'sql', 'yaml', 'yml', 'ini', 'vcf', 'eml'],
-    video: ['mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mpeg', 'mpg', 'wmv'],
-    audio: ['mp3', 'wav', 'ogg', 'oga', 'opus', 'm4a', 'aac', 'flac', 'amr', 'weba'],
-};
-const extension = (nombre) => (String(nombre).split('.').pop() || '').toLowerCase();
-const tipoDe = (nombre) => Object.keys(TIPOS).find((t) => TIPOS[t].includes(extension(nombre))) || null;
 
 /** crypto.randomUUID solo existe con https; getRandomValues sí está en http (la red interna). */
 const uuid = () => {
@@ -158,102 +165,6 @@ const uuid = () => {
     b[8] = (b[8] & 0x3f) | 0x80;
     const h = [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
     return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
-};
-
-const escapeHtml = (t) => String(t)
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-
-/** Enlaces internos [texto](/ruta). Los archivos del chat abren en otra pestaña y la navegación SPA no los toma. */
-const enlace = (texto, ruta) => {
-    if (/^\/ia\/asistente\/adjuntos\/\d+\/descargar/.test(ruta)) {
-        return `<a class="ia-download" href="${ruta}" download data-spa-skip><i class="fas fa-download"></i> ${texto}</a>`;
-    }
-    if (/^\/ia\/asistente\/adjuntos\//.test(ruta)) {
-        return `<a class="ia-link" href="${ruta}" target="_blank" rel="noopener" data-spa-skip>${texto}</a>`;
-    }
-    return `<a class="ia-link" href="${ruta}">${texto}</a>`;
-};
-
-const inline = (t) => t
-    .replace(/\[([^\]]+)\]\((\/[^)\s]*)\)/g, (m, texto, ruta) => enlace(texto, ruta))
-    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-    .replace(/`([^`]+)`/g, '<code>$1</code>')
-    .replace(/(^|[\s(])_([^_\n]+?)_(?=$|[\s).,;:])/g, '$1<em>$2</em>');
-
-const ES_TABLA = /^\s*\|.*\|\s*$/;
-const SEPARADOR = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
-const VINETA = /^\s*[-*•]\s+/;
-const NUMERADA = /^\s*\d+[.)]\s+/;
-const TITULO = /^\s*#{1,4}\s+/;
-const celdas = (l) => l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
-const esNumero = (c) => /^[-+]?\$?\s?[\d,]+(\.\d+)?\s?%?$/.test(c.replace(/<[^>]+>/g, ''));
-
-/**
- * Texto de JARVIS → HTML seguro: primero se escapa TODO (ningún HTML de la IA o del usuario se
- * ejecuta) y luego se arman párrafos, listas, tablas, negritas, `código` y enlaces internos.
- * Un enlace que no empiece con "/" se queda como texto.
- */
-const fmt = (t) => {
-    if (!t) return '';
-    const lineas = escapeHtml(t).split('\n');
-    const n = lineas.length;
-    const bloque = (i) => ES_TABLA.test(lineas[i]) || VINETA.test(lineas[i]) || NUMERADA.test(lineas[i]) || TITULO.test(lineas[i]);
-    const out = [];
-    let i = 0;
-    while (i < n) {
-        const l = lineas[i];
-        if (ES_TABLA.test(l) && i + 1 < n && SEPARADOR.test(lineas[i + 1])) {
-            const cab = celdas(l);
-            const filas = [];
-            i += 2;
-            while (i < n && ES_TABLA.test(lineas[i])) filas.push(celdas(lineas[i++]));
-            // Una columna es numérica si todas sus celdas con dato lo son: título y celdas a la derecha.
-            const numerica = cab.map((_, k) => {
-                const llenas = filas.map((f) => (f[k] || '').trim()).filter((c) => c !== '' && !/^[—–-]$/.test(c));
-                return llenas.length > 0 && llenas.every(esNumero);
-            });
-            const cls = (k) => (numerica[k] ? ' class="is-num"' : '');
-            const th = cab.map((c, k) => `<th${cls(k)}>${inline(c)}</th>`).join('');
-            const tb = filas.map((f) => '<tr>' + f.map((c, k) => `<td${cls(k)}>${inline(c)}</td>`).join('') + '</tr>').join('');
-            out.push(`<div class="ia-table-wrap"><table class="ia-table"><thead><tr>${th}</tr></thead><tbody>${tb}</tbody></table></div>`);
-            continue;
-        }
-        if (VINETA.test(l) || NUMERADA.test(l)) {
-            const re = VINETA.test(l) ? VINETA : NUMERADA;
-            const tag = re === VINETA ? 'ul' : 'ol';
-            const items = [];
-            while (i < n && re.test(lineas[i])) items.push(`<li>${inline(lineas[i++].replace(re, ''))}</li>`);
-            out.push(`<${tag}>${items.join('')}</${tag}>`);
-            continue;
-        }
-        if (TITULO.test(l)) {
-            out.push(`<p class="ia-h">${inline(l.replace(TITULO, ''))}</p>`);
-            i++;
-            continue;
-        }
-        if (l.trim() === '') {
-            i++;
-            continue;
-        }
-        const parrafo = [];
-        while (i < n && lineas[i].trim() !== '' && !bloque(i)) parrafo.push(inline(lineas[i++]));
-        out.push(`<p>${parrafo.join('<br>')}</p>`);
-    }
-    return out.join('');
-};
-
-const peso = (b) => {
-    if (!b && b !== 0) return '';
-    if (b < 1024) return `${b} B`;
-    if (b < 1048576) return `${Math.round(b / 1024)} KB`;
-    return `${(b / 1048576).toFixed(b < 10485760 ? 1 : 0)} MB`;
-};
-
-const icono = (tipo, nombre) => {
-    if (tipo === 'hoja') return extension(nombre) === 'csv' ? 'fa-file-csv' : 'fa-file-excel';
-    if (tipo === 'documento') return ['docx', 'odt', 'rtf'].includes(extension(nombre)) ? 'fa-file-word' : 'fa-file-alt';
-    return { imagen: 'fa-file-image', pdf: 'fa-file-pdf', video: 'fa-file-video', audio: 'fa-file-audio' }[tipo] || 'fa-file-alt';
 };
 
 export default {
@@ -280,14 +191,12 @@ export default {
         const say = (content) => { messages.value.push({ role: 'assistant', content, timestamp: new Date() }); scroll(); };
 
         const accept = computed(() => limites.extensiones.map((e) => '.' + e).join(','));
-        const subiendo = computed(() => pendientes.value.some((p) => ['en_cola', 'subiendo', 'leyendo'].includes(p.estado)));
+        const subiendo = computed(() => estaSubiendo(pendientes.value));
         const listos = computed(() => pendientes.value.filter((p) => p.estado === 'listo'));
         const esperandoSubida = computed(() => enviarAlTerminar.value && subiendo.value);
         const puedeEnviar = computed(() => !isTyping.value && !esperandoSubida.value && (inputText.value.trim() !== '' || listos.value.length > 0 || subiendo.value));
         const estadoCabecera = computed(() => {
-            if (isTyping.value) return 'Pensando…';
-            if (subiendo.value) return 'Recibiendo archivos…';
-            return 'En línea';
+            return textoCabecera(isTyping.value, subiendo.value);
         });
 
         const loadSuggestions = async () => {
@@ -328,7 +237,20 @@ export default {
             scroll();
         };
         const toggleChat = () => { if (isOpen.value) { isOpen.value = false; } else { abrir(); } };
+        const cerrarPanel = () => { isOpen.value = false; };
+        const teclaEnCampo = (e) => { if (decidirTecla(e) === 'enviar') { e.preventDefault(); send(); } };
         const sendSuggestion = (t) => { inputText.value = t; send(); };
+        const copiado = ref(-1);
+        const copiar = async (msg, i) => {
+            try { await navigator.clipboard.writeText(textoMensaje(msg)); copiado.value = i; setTimeout(() => { if (copiado.value === i) copiado.value = -1; }, 1500); } catch (e) { /* sin permiso de portapapeles */ }
+        };
+        const descargarConversacion = () => {
+            const blob = new Blob([conversacionATexto(messages.value)], { type: 'text/plain;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url; a.download = nombreArchivoConversacion(); document.body.appendChild(a); a.click(); a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        };
         const ft = (d) => d ? new Date(d).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' }) : '';
         const autoGrow = () => {
             const el = inputRef.value;
@@ -343,23 +265,19 @@ export default {
             const archivos = Array.from(lista || []);
             if (!archivos.length) return;
             abrir();
-            for (const f of archivos) {
-                if (pendientes.value.length >= limites.max_por_mensaje) {
-                    say(`Puedo recibir hasta ${limites.max_por_mensaje} archivos por mensaje. Manda los demás en el siguiente.`);
-                    break;
-                }
+            const { aceptados, sobran } = recortarAdjuntos(archivos, pendientes.value.length, limites.max_por_mensaje);
+            for (const f of aceptados) {
                 const tipo = tipoDe(f.name);
-                const maximo = (tipo === 'hoja' ? limites.max_mb_hoja : limites.max_mb) * 1048576;
                 const p = reactive({
                     key: uuid(), file: f, nombre: f.name || 'archivo', bytes: f.size, tipo, progreso: 0, estado: 'en_cola', error: null,
                     adjunto: null, control: null, preview: tipo === 'imagen' && !['heic', 'heif'].includes(extension(f.name)) ? URL.createObjectURL(f) : null,
                 });
-                if (!tipo) Object.assign(p, { estado: 'error', error: 'Este tipo de archivo no lo puedo leer' });
-                else if (f.size === 0) Object.assign(p, { estado: 'error', error: 'El archivo está vacío' });
-                else if (f.size > maximo) Object.assign(p, { estado: 'error', error: `Pesa más de ${maximo / 1048576} MB` });
+                const fallo = errorDeArchivo(f, limites);
+                if (fallo) Object.assign(p, { estado: 'error', error: fallo });
                 pendientes.value.push(p);
                 if (p.estado === 'en_cola') cola.push(p);
             }
+            if (sobran) say(`Puedo recibir hasta ${limites.max_por_mensaje} archivos por mensaje. Manda los demás en el siguiente.`);
             atenderCola();
             nextTick(() => inputRef.value?.focus());
         };
@@ -482,7 +400,7 @@ export default {
             if (!text && !archivos.length) return;
 
             enviarAlTerminar.value = false;
-            messages.value.push({ role: 'user', content: text, adjuntos: archivos, timestamp: new Date() });
+            messages.value.push(armarMensajeUsuario(text, archivos));
             pendientes.value.forEach((p) => { if (p.preview) URL.revokeObjectURL(p.preview); });
             pendientes.value = [];
             inputText.value = '';
@@ -490,13 +408,11 @@ export default {
             isTyping.value = true; pendingAction.value = null; scroll();
             try {
                 // El término buscado en un listado no se comparte con el asistente (#9990815).
-                const query = new URLSearchParams(window.location.search);
-                query.delete('search');
-                const context = window.location.pathname + (query.toString() ? `?${query}` : '');
+                const context = contextoDe(window.location.pathname, window.location.search);
                 const res = await axios.post(`${props.url}/ia/chat`, { message: text, context, adjuntos: archivos.map((a) => a.id) });
                 if (res.data.success) {
                     say(res.data.message);
-                    pendingAction.value = res.data.accion_pendiente || null;
+                    pendingAction.value = accionPendiente(res.data);
                 } else {
                     say('No pude responder: ' + (res.data.error || 'inténtalo de nuevo.'));
                 }
@@ -516,14 +432,42 @@ export default {
             const accion = pendingAction.value;
             if (!accion || isTyping.value) return;
             isTyping.value = true;
-            messages.value.push({ role: 'user', content: que === 'confirmar' ? 'Sí, hazlo' : 'Cancelar', timestamp: new Date() });
+            messages.value.push(mensajeDeAccion(que));
             pendingAction.value = null;
             try {
                 const res = await axios.post(`${props.url}/ia/asistente/acciones/${accion.id}/${que}`);
                 say(res.data.message || 'Listo.');
+                const enlace = res.data.resultado?.enlace;
+                if (enlace && String(enlace).startsWith('/') && !String(res.data.message).includes(enlace)) {
+                    messages.value[messages.value.length - 1].content += ` [Ver aquí](${enlace})`;
+                }
             } catch (e) {
                 say('No pude completar el cambio. Inténtalo de nuevo.');
             } finally { isTyping.value = false; scroll(); }
+        };
+
+        const historialAbierto = ref(false);
+        const historial = ref([]);
+        const fechaCorta = (d) => d ? new Date(d).toLocaleDateString('es-MX', { day: '2-digit', month: 'short' }) : '';
+        const toggleHistorial = async () => {
+            historialAbierto.value = !historialAbierto.value;
+            if (!historialAbierto.value) return;
+            try {
+                const res = await axios.get(`${props.url}/ia/asistente/historial`);
+                historial.value = (res.data && res.data.conversaciones) || [];
+            } catch (e) { historial.value = []; }
+        };
+        // Solo lectura: muestra la plática elegida; "tema nuevo" o cerrar y abrir regresa a la actual.
+        const verConversacion = async (h) => {
+            try {
+                const res = await axios.get(`${props.url}/ia/asistente/historial/${h.id}`);
+                if (res.data && res.data.success) {
+                    messages.value = res.data.messages || [];
+                    pendingAction.value = null;
+                    historialAbierto.value = false;
+                    scroll();
+                }
+            } catch (e) { say('No pude abrir esa conversación.'); }
         };
 
         const newConversation = async () => {
@@ -556,7 +500,7 @@ export default {
         return {
             isOpen, isExpanded, isTyping, inputText, messages, messagesContainer, inputRef, fileInput, suggestions, pendingAction, loaded,
             limites, pendientes, arrastrando, archivoEnCamino, accept, puedeEnviar, esperandoSubida, estadoCabecera,
-            toggleChat, sendSuggestion, send, resolveAction, newConversation, fmt, ft, peso, icono, autoGrow,
+            toggleChat, cerrarPanel, teclaEnCampo, copiado, copiar, descargarConversacion, sendSuggestion, send, resolveAction, newConversation, historialAbierto, historial, fechaCorta, toggleHistorial, verConversacion, fmt, ft, peso, icono, autoGrow,
             elegirArchivos, onFileInput, onPaste, quitar, metaPendiente, onDragEnter, onDragLeave, onDrop, onDragOverBtn, onDropBtn,
         };
     },
@@ -587,6 +531,12 @@ export default {
 .ia-title{color:white;font-weight:600;font-size:14px}.ia-subtitle{color:rgba(255,255,255,.85);font-size:11px;display:flex;align-items:center;gap:4px}
 .ia-dot{width:7px;height:7px;border-radius:50%;background:#4ade80;display:inline-block;animation:blink 1.5s infinite}
 @keyframes blink{0%,100%{opacity:1}50%{opacity:.3}}
+.ia-historial{max-height:200px;overflow:auto;border-bottom:1px solid #e5e7eb;background:#fff;flex-shrink:0}
+.ia-historial-item{display:flex;justify-content:space-between;gap:8px;width:100%;text-align:left;padding:8px 14px;border:0;background:none;cursor:pointer;font-size:13px}
+.ia-historial-item:hover{background:#f3f4f6}
+.ia-historial-titulo{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ia-historial-fecha,.ia-historial-vacio{color:#6b7280;font-size:12px;padding:0 2px}
+.ia-historial-vacio{padding:8px 14px}
 .ia-header-actions{display:flex;gap:4px}
 .ia-btn-icon{background:rgba(255,255,255,.15);border:none;color:white;width:28px;height:28px;border-radius:6px;cursor:pointer;display:flex;align-items:center;justify-content:center;font-size:12px}
 .ia-btn-icon:hover{background:rgba(255,255,255,.3)}
@@ -627,6 +577,8 @@ export default {
 .ia-msg-text :deep(.ia-table tr:last-child td){border-bottom:0}
 .ia-msg-text :deep(.ia-table .is-num){text-align:right;white-space:nowrap}
 .ia-msg-time{font-size:10px;color:#64748b;padding:0 4px}
+.ia-msg-copy{border:0;background:none;color:inherit;font-size:10px;cursor:pointer;margin-left:6px;padding:0 2px;opacity:.8}
+.ia-msg-copy:hover{opacity:1;text-decoration:underline}
 
 /* Archivos dentro de los mensajes */
 .ia-msg-files{display:flex;flex-wrap:wrap;align-items:flex-start;gap:6px;justify-content:flex-end;max-width:100%}
@@ -734,7 +686,7 @@ a.ia-file:hover{border-color:var(--mn-principal, #6366f1);box-shadow:0 2px 10px 
 [data-layout-mode=dark] .ia-messages{scrollbar-color:#3a4155 transparent}
 [data-layout-mode=dark] .ia-messages::-webkit-scrollbar-thumb{background:#3a4155}
 [data-layout-mode=dark] .ia-msg-ai .ia-msg-text{background:#252a3a;border-color:#323849;color:#e2e8f0}
-[data-layout-mode=dark] .ia-msg-text :deep(.ia-link){color:#c4b5fd;text-decoration-color:rgba(196,181,253,.45)}
+[data-layout-mode=dark] .ia-msg-text :deep(.ia-link){color:var(--mn-300, #c4b5fd);text-decoration-color:var(--mn-300, #c4b5fd)}
 [data-layout-mode=dark] .ia-msg-user .ia-msg-text :deep(.ia-link){color:#fff}
 [data-layout-mode=dark] .ia-msg-text :deep(.ia-table-wrap){background:#1f2433;border-color:#363c4f}
 [data-layout-mode=dark] .ia-msg-text :deep(.ia-table th){background:#2a3042;color:#d5dbe6;border-color:#363c4f}

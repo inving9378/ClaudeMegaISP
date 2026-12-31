@@ -186,7 +186,7 @@
 </template>
 
 <script>
-import * as XLSX from 'xlsx';
+import { cargarExcel } from '../../../helpers/excel';
 import { ESTADOS_CLIENTE, nombreZona, NUMEROS, numerosALlamar } from './audiencia.js';
 
 const plano = t => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
@@ -404,7 +404,8 @@ export default {
         alSalirColumnas(e) {
             if (this.columnasAbiertas && !e.currentTarget.contains(e.relatedTarget)) this.cerrarColumnas(false);
         },
-        exportar() {
+        async exportar() {
+            const XLSX = await cargarExcel();
             const cols = this.columnasVisibles;
             const filas = this.filtrados.map(c => {
                 const fila = {};

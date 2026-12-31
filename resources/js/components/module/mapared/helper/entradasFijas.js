@@ -3,6 +3,12 @@
 
 export const AZUL_ENTRADA = "#1E88E5";
 
+/**
+ * #3311 — la vista de entradas fijas es solo para charolas nuevas; las que ya existían llevan `sin_entradas_fijas` y se
+ * ven como antes. Una charola recién creada todavía no trae el dato: es nueva.
+ */
+export const usaEntradasFijas = (devices, charolaId) => !(devices ?? []).find((d) => d.id === charolaId)?.sin_entradas_fijas;
+
 /** Números de la caja que no tienen cable. */
 export const entradasLibres = (routes, total = 0) => {
     const usadas = new Set((routes ?? []).map((r) => Number(r.current_input)));

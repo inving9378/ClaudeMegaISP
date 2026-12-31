@@ -215,9 +215,17 @@ class FleetDocumentController extends FleetBaseController
 
         $this->preprocessMultipart($request);
 
-        $request->validate([
+        $data = $request->validate(FleetVehicleRules::parcial(FleetVehicleRules::document() + [
+            'alert_30_days'    => 'boolean',
+            'alert_7_days'     => 'boolean',
+            'alert_1_day'      => 'boolean',
+            'alert_same_day'   => 'boolean',
+            'alert_channels'   => 'nullable|array',
+            'alert_channels.*' => 'in:email,whatsapp,push,sms',
+        ]) + [
             'file' => 'nullable|file|mimes:pdf,jpg,jpeg,png|max:10240',
         ]);
+        unset($data['file']);
 
         $doc = FleetDocument::forClient($this->clientId())->findOrFail($id);
 
@@ -233,7 +241,7 @@ class FleetDocumentController extends FleetBaseController
             );
         }
 
-        $doc->update($request->except(['vehicle_id', 'file']));
+        $doc->update($data);
 
         return response()->json(['document' => $this->decorate($doc->fresh())]);
     }

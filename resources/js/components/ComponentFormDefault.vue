@@ -531,13 +531,16 @@ import Select2TypeTemplateSelectComponent from "../shared/Select2TypeTemplateSel
 import RouterNetwork from "../shared/RouterNetwork";
 import SelectComponentWithSearch from "../shared/SelectComponentWithSearch.vue";
 import SelectComponentWithSearchClient from "../shared/SelectComponentWithSearchClient.vue";
-import InputVuePickerSingle from "../shared/InputVuePickerSingle.vue";
-import InputVueHourPicker from "../shared/InputVueHourPicker.vue";
-import InputModalWithGoogleMapForm from "../shared/InputModalWithGoogleMapForm.vue";
-import InputVuePickerMultiple from "../shared/InputVuePickerMultiple.vue";
+// Calendario, mapa y color bajan solo si el formulario los usa (#3434): ver shared/camposDiferidos.js.
+import {
+    InputVuePickerSingle,
+    InputVueHourPicker,
+    InputModalWithGoogleMapForm,
+    InputVuePickerMultiple,
+    QColorPicker,
+} from "../shared/camposDiferidos";
 
 import SelectTemplateListVerificationComponent from "../shared/SelectTemplateListVerificationComponent.vue";
-import QColorPicker from "../shared/QColorPicker.vue";
 import SelectComponentTeam from "../shared/SelectComponentTeam.vue";
 import SelectRolUsuario from "../shared/SelectRolUsuario.vue";
 import InputEditor from "../shared/InputEditor.vue";

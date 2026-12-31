@@ -359,3 +359,13 @@ table.dataTable.table-striped>tbody>tr.even>* {
 [data-layout-mode="dark"] .q-chip.bg-primary {
     border-bottom-color: #60a5fa !important;
 }
+
+/* MegaFamilia (#3961): paneles y modales con fondo #fff fijo en sus .vue */
+[data-layout-mode="dark"] .mf-modal-panel,
+[data-layout-mode="dark"] .mf-drawer,
+[data-layout-mode="dark"] .audit-detail,
+[data-layout-mode="dark"] .alert-card,
+[data-layout-mode="dark"] .search-results,
+[data-layout-mode="dark"] .task-card {
+    background-color: #1A1A1A !important;
+}

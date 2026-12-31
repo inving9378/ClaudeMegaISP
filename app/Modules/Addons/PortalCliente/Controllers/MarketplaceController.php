@@ -107,10 +107,17 @@ class MarketplaceController extends Controller
 
         $cmi = Auth::guard('cliente')->user();
 
-        // Solo registra el interés en logs — no toca facturación ni provisioning
-        DB::table('client_logs')->insert([
+        // Solo registra el interés en logs — no toca facturación ni provisioning.
+        // Una sola vez por servicio: repetir el clic no duplica la fila.
+        $descripcion = '[Portal] Interés registrado en: ' . $data['servicio'];
+        $yaRegistrado = DB::table('client_logs')
+            ->where('client_id', $cmi->client_id)
+            ->where('description', $descripcion)
+            ->exists();
+
+        if (! $yaRegistrado) DB::table('client_logs')->insert([
             'client_id'   => $cmi->client_id,
-            'description' => '[Portal] Interés registrado en: ' . $data['servicio'],
+            'description' => $descripcion,
             'add_by'      => 0,
             'created_at'  => now(),
             'updated_at'  => now(),

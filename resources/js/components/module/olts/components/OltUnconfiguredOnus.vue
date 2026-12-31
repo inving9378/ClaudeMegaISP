@@ -227,6 +227,7 @@
 </template>
 
 <script setup>
+import axios from "axios";
 import { tituloSiCorta } from "../../../../helpers/tablaListado.js";
 import { ref, computed, onMounted, onUnmounted, watch } from "vue";
 import { darkMode } from "../../../../hook/appConfig";
@@ -249,6 +250,8 @@ const props = defineProps({
     olt: Object,
     hasPermission: Object,
     client: Object,
+    // config('olts.desconfiguradas_nuevas'): lee la copia local y sincroniza en segundo plano.
+    copiaLocal: { type: Boolean, default: false },
 });
 
 const emits = defineEmits(["created", "reload", "update-columns"]);
@@ -387,6 +390,7 @@ onMounted(() => {
 
 onUnmounted(() => {
     clearInterval(timer);
+    clearTimeout(recarga);
 });
 
 watch(currentOlt, (n) => {
@@ -438,7 +442,37 @@ const visibleColumns = computed(() =>
     columns.value.filter((column) => column.visible)
 );
 
+const loadDataLocal = async (force) => {
+    loading.value = true;
+    try {
+        const { data } = await axios.post("/olts/servicio/desconfiguradas", {
+            olt: currentOlt.value || null,
+        });
+        rows.value = data.filas;
+        if (force === true && props.hasPermission?.data.canView("sync_from_api")) {
+            const r = await axios.post("/olts/servicio/onus/sincronizar", {
+                parte: "sin_configurar",
+                olt: currentOlt.value || null,
+            });
+            message(r.data.mensaje, "info");
+            if (r.data.iniciada) {
+                clearTimeout(recarga);
+                recarga = setTimeout(() => loadDataLocal(false), 20000);
+            }
+        }
+    } catch (e) {
+        rows.value = [];
+        message("No se pudieron leer las ONUs por autorizar.", "error");
+    }
+    loading.value = false;
+};
+
+let recarga = null;
+
 const loadData = async (force = false) => {
+    if (props.copiaLocal) {
+        return loadDataLocal(force);
+    }
     loading.value = true;
     const result = await getUnconfiguredOnus(currentOlt.value, { force });
     if (result.success) {

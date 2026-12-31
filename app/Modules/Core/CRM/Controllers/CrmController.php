@@ -95,6 +95,9 @@ class CrmController extends Controller
             return $model;
         } catch (\Exception $e) {
             DB::rollBack();
+            if (request()->expectsJson()) {
+                return response()->json(['message' => $e->getMessage()], 422);
+            }
             return back()->with('error', $e->getMessage());
         }
     }

@@ -23,14 +23,14 @@
         <div class="wr-header">
             <div class="wr-header-left">
                 <h4 class="wr-title">
-                    <i class="ti ti-target-arrow me-2"></i>
+                    <i class="fas fa-bullseye me-2"></i>
                     War Room Ejecutivo
                 </h4>
                 <PeriodSelector v-model="currentPeriod" />
             </div>
             <div class="wr-header-right">
                 <button class="wr-btn-history" @click="historyOpen = true" title="Ver actas guardadas">
-                    <i class="ti ti-archive me-1"></i>
+                    <i class="fas fa-archive me-1"></i>
                     Actas
                 </button>
                 <button
@@ -39,7 +39,7 @@
                     @click="setupOpen = true"
                     :disabled="meetingLoading"
                 >
-                    <i class="ti ti-broadcast me-1"></i>
+                    <i class="fas fa-broadcast-tower me-1"></i>
                     Iniciar junta
                 </button>
                 <template v-else>
@@ -48,12 +48,12 @@
                         @click="panelOpen = !panelOpen"
                         :title="panelOpen ? 'Ocultar panel de junta' : 'Abrir panel de junta'"
                     >
-                        <i class="ti ti-radio-active me-1"></i>
+                        <i class="fas fa-circle me-1"></i>
                         Junta en curso
-                        <i class="ti ms-1" :class="panelOpen ? 'ti-layout-sidebar-right-collapse' : 'ti-layout-sidebar-right-expand'"></i>
+                        <i class="fas ms-1" :class="panelOpen ? 'fa-angle-double-right' : 'fa-angle-double-left'"></i>
                     </button>
                     <button class="wr-btn-end-meeting" @click="confirmEnd" :disabled="meetingLoading" title="Finalizar junta">
-                        <i class="ti ti-flag-3 me-1"></i>
+                        <i class="fas fa-flag me-1"></i>
                         Finalizar
                     </button>
                 </template>
@@ -69,7 +69,7 @@
                 :class="[`wr-tab-${tab.name}`, { 'wr-tab-active': currentView === tab.name }]"
                 @click="currentView = tab.name"
             >
-                <i :class="`ti ${tab.icon}`"></i>
+                <i :class="`fas ${tab.icon}`"></i>
                 <span class="wr-tab-label">{{ tab.label }}</span>
             </button>
         </div>
@@ -103,11 +103,15 @@
                     <q-tab-panel name="desempeno"   class="wr-panel-content">
                         <ViewDesempeno   :period="currentPeriod" />
                     </q-tab-panel>
+                    <q-tab-panel name="ideas"       class="wr-panel-content">
+                        <ViewIdeas />
+                    </q-tab-panel>
                 </q-tab-panels>
             </div>
 
-            <!-- Panel lateral de junta — siempre visible -->
+            <!-- Panel lateral de junta — visible salvo en «Ideas» (ficha estática; en celular le quitaba el ancho) -->
             <MeetingLivePanel
+                v-show="currentView !== 'ideas'"
                 :meeting="meeting"
                 :current-section="currentSection"
                 :elapsed-section-seconds="elapsedSectionSeconds"
@@ -189,6 +193,7 @@ import ViewRed from './views/ViewRed.vue';
 import ViewMarketing from './views/ViewMarketing.vue';
 import ViewTalento from './views/ViewTalento.vue';
 import ViewDesempeno from './views/ViewDesempeno.vue';
+import ViewIdeas from './views/ViewIdeas.vue';
 
 defineProps({
     csrfToken: String,
@@ -197,14 +202,15 @@ defineProps({
 
 // ── Definición de tabs ───────────────────────────────────────────────────────
 const TABS = [
-    { name: 'resumen',     icon: 'ti-target-arrow', label: 'Resumen' },
-    { name: 'finanzas',    icon: 'ti-coin',          label: 'Finanzas' },
-    { name: 'operaciones', icon: 'ti-tools',          label: 'Operaciones' },
-    { name: 'ventas',      icon: 'ti-trending-up',    label: 'Ventas' },
-    { name: 'red',         icon: 'ti-network',        label: 'Red' },
-    { name: 'marketing',   icon: 'ti-brand-whatsapp', label: 'Marketing' },
-    { name: 'talento',    icon: 'ti-users',          label: 'Talento' },
-    { name: 'desempeno',  icon: 'ti-chart-bar',       label: 'Desempeño' },
+    { name: 'resumen',     icon: 'fa-bullseye', label: 'Resumen' },
+    { name: 'finanzas',    icon: 'fa-coins',          label: 'Finanzas' },
+    { name: 'operaciones', icon: 'fa-tools',          label: 'Operaciones' },
+    { name: 'ventas',      icon: 'fa-arrow-up',    label: 'Ventas' },
+    { name: 'red',         icon: 'fa-network-wired',        label: 'Red' },
+    { name: 'marketing',   icon: 'fa-whatsapp', label: 'Marketing' },
+    { name: 'talento',    icon: 'fa-users',          label: 'Talento' },
+    { name: 'desempeno',  icon: 'fa-chart-bar',       label: 'Desempeño' },
+    { name: 'ideas',      icon: 'fa-lightbulb',      label: 'Ideas' },
 ];
 
 // ── Estado de período y tab ──────────────────────────────────────────────────
@@ -420,6 +426,8 @@ onUnmounted(() => {
 .warroom-container .wr-tab-btn.wr-tab-talento.wr-tab-active::after     { background: #f5c842; }
 .warroom-container .wr-tab-btn.wr-tab-desempeno.wr-tab-active   { color: #a5d4ff; }
 .warroom-container .wr-tab-btn.wr-tab-desempeno.wr-tab-active::after   { background: #4da8e0; }
+.warroom-container .wr-tab-btn.wr-tab-ideas.wr-tab-active       { color: var(--mn-100); }
+.warroom-container .wr-tab-btn.wr-tab-ideas.wr-tab-active::after       { background: var(--mn-principal); }
 
 /* ── Body flex (contenido + panel lateral) ───────────────────────────── */
 .warroom-container .wr-body {

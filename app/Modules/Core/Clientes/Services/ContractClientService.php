@@ -128,7 +128,7 @@ class ContractClientService
             'full_name' => $clientMainInformation->client_name_with_fathers_names,
             'category' => $clientAdditionalInformation->category,
             'partner' => $clientMainInformation->partner_name,
-            'geo_data' => $clientMainInformation->geo_data,
+            'geo_data' => $clientMainInformation->coordenadas,
             'created_at' => $client->created_at,
             'created_by' => $client->created_by,
             'fecha_corte' => $client->fecha_corte,

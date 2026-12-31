@@ -3,6 +3,7 @@
 namespace App\Modules\Addons\PortalCliente\Controllers;
 
 use App\Http\Controllers\Controller;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 
@@ -21,7 +22,7 @@ class ConsumoController extends Controller
      * `mikrotik:sync-consumption` (cada 10min, ver Kernel.php) — sin consultas en vivo
      * al router desde esta pantalla.
      */
-    public function index()
+    public function index(Request $request)
     {
         $cmi      = Auth::guard('cliente')->user();
         $clientId = $cmi->client_id;
@@ -72,10 +73,40 @@ class ConsumoController extends Controller
             ->limit(30)
             ->get(['date', 'bytes_in', 'bytes_out']);
 
+        // Selector de mes: últimos 12 meses con datos; ?mes=YYYY-MM inválido o sin datos se ignora.
+        $mesesDisponibles = DB::table('daily_internet_consumptions')
+            ->whereIn('client_name', $names)
+            ->where('date', '>=', now()->startOfMonth()->subMonths(11)->toDateString())
+            ->selectRaw("DATE_FORMAT(date, '%Y-%m') as mes")
+            ->groupBy('mes')
+            ->orderByDesc('mes')
+            ->pluck('mes')
+            ->all();
+        $mesElegido = null;
+        $consumoMesElegido = null;
+        $historicoMes = collect();
+        $mesParam = (string) $request->query('mes', '');
+        if (preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $mesParam) && in_array($mesParam, $mesesDisponibles, true)) {
+            $mesElegido = $mesParam;
+            $desde = $mesParam . '-01';
+            $hasta = \Carbon\Carbon::parse($desde)->endOfMonth()->toDateString();
+            $consumoMesElegido = DB::table('daily_internet_consumptions')
+                ->whereIn('client_name', $names)
+                ->whereBetween('date', [$desde, $hasta])
+                ->selectRaw('COALESCE(SUM(bytes_in),0) as bytes_in, COALESCE(SUM(bytes_out),0) as bytes_out')
+                ->first();
+            $historicoMes = DB::table('daily_internet_consumptions')
+                ->whereIn('client_name', $names)
+                ->whereBetween('date', [$desde, $hasta])
+                ->orderByDesc('date')
+                ->get(['date', 'bytes_in', 'bytes_out']);
+        }
+
         $hayDatos = $actividad !== null || $historico->isNotEmpty();
 
         return view('addon-portal-cliente::consumo', compact(
-            'cmi', 'plan', 'actividad', 'consumoHoy', 'consumoMes', 'historico', 'hayDatos'
+            'cmi', 'plan', 'actividad', 'consumoHoy', 'consumoMes', 'historico', 'hayDatos',
+            'mesesDisponibles', 'mesElegido', 'consumoMesElegido', 'historicoMes'
         ));
     }
 }

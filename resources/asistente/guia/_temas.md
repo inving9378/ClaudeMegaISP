@@ -6,7 +6,7 @@ por el equipo del mismo tema (clientes, pagos-y-facturacion, tickets, red-y-equi
 hacen las cosas; pero para **qué datos pide** una pantalla usa siempre la guía `modulos/<módulo>`.
 
 - `modulos/auditoria` — **Auditoría**: Es el historial que registra cambios en el sistema.
-- `modulos/clientes` — **Clientes**: Gestiona la información integral de los clientes activos del ISP.
+- `modulos/clientes` — **Clientes**: Es la ficha de cada cliente de Meganet, donde se ven sus datos, servicios, pagos, facturas y estado.
 - `modulos/cobranzablaster` — **Campañas/Blaster (antes «Cobranza»)**: llama por teléfono en automático, con voz generada, a los clientes para recordarles que paguen, avisarles algo o pedirles una calificación.
 - `modulos/configuracion` — **Configuración**: Ajustes globales del sistema MegaISP.
 - `modulos/crm` — **CRM**: Es la herramienta para gestionar prospectos y clientes del ISP.
@@ -22,7 +22,7 @@ hacen las cosas; pero para **qué datos pide** una pantalla usa siempre la guía
 - `modulos/gestionred` — **Gestión de Red**: Es el panel donde se controlan routers, OLTs y se organizan direcciones IP.
 - `modulos/hub` — **Módulo Hub**: Es el lugar donde se gestionan las contraseñas de servicios externos.
 - `modulos/ia` — **Asistente IA**: Es un chat de inteligencia artificial para el equipo interno.
-- `modulos/inventario` — **Inventario**: Módulo para el control y seguimiento del inventario de equipos y materiales del ISP.
+- `modulos/inventario` — **Inventario**: Es la bodega digital de Meganet: lleva la cuenta de routers, ONUs, cable y demás materiales, dónde están, quién los trae y lo que se compra a proveedores.
 - `modulos/localizacion` — **Localización**: Es el catálogo de estados, municipios y colonias de México, así como de sucursales y ubicaciones de la empresa.
 - `modulos/manual` — **Manual de Usuario**: Es la documentación que explica el funcionamiento del sistema MegaISP.
 - `modulos/mapa-de-red-caja-servicio` — **Caja de servicio (Mapa de red)**: La ventana de una caja de servicio o de empalme en el mapa de red, donde se ve su diagrama, sus clientes, sus charolas, sus hilos y sus splitters.
@@ -36,7 +36,7 @@ hacen las cosas; pero para **qué datos pide** una pantalla usa siempre la guía
 - `modulos/portalcliente` — **Portal Cliente**: Es la oficina virtual donde los clientes pueden realizar diversas gestiones.
 - `modulos/portalpago` — **Portal de Pago**: Es la liga para que los clientes realicen pagos por transferencia.
 - `modulos/reportes` — **Reportes**: Permite consultar y exportar reportes operativos y novedades del sistema.
-- `modulos/scheduling` — **Planificación y seguimiento de proyectos y tareas**: Es el módulo para organizar proyectos y tareas del ISP en un solo lugar.
+- `modulos/scheduling` — **Scheduling (proyectos, tareas y calendario)**: Es la lista de pendientes y el calendario donde el equipo organiza qué hay que hacer, quién lo hace y para cuándo.
 - `modulos/smartimportexport` — **Importación y Exportación de Datos**: Herramienta para cargar o descargar grandes volúmenes de datos desde o hacia el sistema.
 - `modulos/talento` — **Talento**: Aquí se administra el personal de campo y de mostrador: sus órdenes de trabajo, asistencia, pago semanal, penalizaciones, cursos y desempeño.
 - `modulos/tickets` — **Tickets (soporte)**: Es el módulo que gestiona las solicitudes de asistencia de los clientes del ISP.

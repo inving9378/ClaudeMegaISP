@@ -3,6 +3,7 @@
 namespace App\Modules\Addons\Roadmap\Services;
 
 use App\Modules\Addons\Roadmap\Models\RoadmapItem;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Process\Process;
 
@@ -87,6 +88,51 @@ class MergeRunner
         return (string) (config('circuito.rebuild_lock') ?: self::BUILD_LOCK);
     }
 
+    /** #3971 — ¿hay un drain vivo? (sonda no bloqueante del candado de mezcla; no lo retiene). */
+    public function drainEnCurso(): bool
+    {
+        $rutaLock = $this->rutaLock();
+        @mkdir(dirname($rutaLock), 0775, true);
+        $lock = @fopen($rutaLock, 'c');
+        if (! $lock) {
+            return false;
+        }
+        if (! flock($lock, LOCK_EX | LOCK_NB)) {
+            fclose($lock);
+
+            return true;
+        }
+        flock($lock, LOCK_UN);
+        fclose($lock);
+
+        return false;
+    }
+
+    /**
+     * #3971 — pide un drain SIN esperarlo: proceso aparte (`circuito:merge-run`), para que el
+     * scheduler no retenga `scheduler.lock` mientras se mezcla la cola. `drain()` tiene su propio
+     * candado, así que nunca hay dos. Devuelve 'lanzado' o 'en_curso'.
+     */
+    public function lanzarDrainAparte(): string
+    {
+        if ($this->drainEnCurso()) {
+            return 'en_curso';
+        }
+        $cierraFds = 'exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- 2>/dev/null';
+        $cmd = "{$cierraFds}; cd " . escapeshellarg(base_path()) . ' && setsid nohup '
+            . escapeshellarg(PHP_BINARY) . ' artisan circuito:merge-run >/dev/null 2>&1 &';
+        $this->lanzarProceso($cmd);
+
+        return 'lanzado';
+    }
+
+    /** Punto de sustitución para pruebas. */
+    protected function lanzarProceso(string $cmd): void
+    {
+        $p = \Symfony\Component\Process\Process::fromShellCommandline($cmd);
+        $p->run();
+    }
+
     /**
      * Drena la cola de merge (serializado por flock). Devuelve la lista de resultados.
      *
@@ -109,6 +155,9 @@ class MergeRunner
             return null; // no se pudo tomar el lock: ya hay un drain en curso
         }
 
+        // #4177 — red de seguridad: si algún merge dejó el checkout principal atrasado, se repara.
+        $this->repararCheckoutPrincipal();
+
         if ($this->svc->isPaused()) {
             flock($lock, LOCK_UN);
             fclose($lock);
@@ -118,6 +167,7 @@ class MergeRunner
 
         $out = [];
         $necesitaRebuild = false;
+        $pendienteDesde = null;
         try {
             while (($req = $this->svc->dequeueMerge()) !== null) {
                 $itemId = (int) ($req['item_id'] ?? 0);
@@ -132,6 +182,14 @@ class MergeRunner
                 $res = $this->performMerge($item, $req);
                 if (! empty($res['necesita_rebuild'])) {
                     $necesitaRebuild = true;
+                    $pendienteDesde ??= time();
+                }
+                // #4270 — con una fila larga el bucle no termina: recompilar el 80 cada N seg.
+                if ($necesitaRebuild && $pendienteDesde !== null
+                    && time() - $pendienteDesde >= (int) config('circuito.rebuild_max_espera_seg', 600)) {
+                    $this->triggerRebuildAsync();
+                    $necesitaRebuild = false;
+                    $pendienteDesde = null;
                 }
                 // Escala a la bandeja de Irving si el merge falló y es escalable (conflicto/regresión).
                 if (! empty($res['escalado'])) {
@@ -219,6 +277,11 @@ class MergeRunner
             }
             $this->markMerged($item, $item->merge_commit ?: $tip, $branch);
 
+            // #4126 — main pudo avanzar en un drain anterior que murió/falló antes de sincronizar el
+            // checkout principal; este camino idempotente también debe dejarlo igual a HEAD (el
+            // two-way read-tree es inocuo si el índice ya está al día).
+            $this->syncTrasRamaYaIntegrada((string) ($item->merge_commit ?: $tip));
+
             return ['estado' => 'ok', 'ok' => true, 'merge_commit' => $item->merge_commit ?: $tip,
                 'salida' => "La rama {$branch} ya estaba integrada en main.", 'escalado' => false, 'at' => time()];
         }
@@ -227,12 +290,14 @@ class MergeRunner
         // (no la solicitud de una persona desde la Torre) pasa por los candados de nivel/migraciones/
         // permisos/seguridad. Fail-closed si no se puede leer el diff.
         if (! RoadmapCircuitoService::solicitudDePersona($req) && $item->nivel_riesgo !== 'C') {
-            $diffF1 = $this->svc->archivosDeRama($branch);
+            $diffF1 = $this->svc->archivosDeRama($branch, $this->repoParaCandados());
             $motivoF1 = $diffF1 === null
                 ? 'No se pudo leer el diff de la rama: fail-closed.'
-                : $this->svc->candadoFase1($item, $diffF1);
+                : $this->svc->candadoFase1($item, $diffF1, $this->repoParaCandados());
             if ($motivoF1 !== null) {
-                return $this->retenerParaPersona($item, 'candado_fase1', "Mezcla automática (fase 1): {$motivoF1}");
+                $evento = ($item->nivel_riesgo === 'B' && $this->svc->autoMergeBHabilitado()) ? 'automerge_b_retenido' : 'candado_fase1';
+
+                return $this->retenerParaPersona($item, $evento, "Mezcla automática (fase 1): {$motivoF1}");
             }
         }
 
@@ -244,6 +309,19 @@ class MergeRunner
         // (bloquear mergeas legítimos por ramas viejas sueltas atoraría el circuito), solo se
         // señala para auditoría (ver también `circuito:auditar-ramas-huerfanas`).
         $this->advertirRamasHermanasIgnoradas($item, $branch);
+
+        // #4426 — la carpeta del mezclador debe arrancar idéntica a su HEAD: restos «A» de una
+        // fusión previa dan falsos «Conflicto». Si tras limpiar sigue sucia, se registra y se
+        // retiene sin marcar conflicto.
+        if (($restoSucio = $this->limpiarWorkDir()) !== null) {
+            $item->log = array_merge($item->log ?: [], [[
+                'ts' => now()->toIso8601String(), 'por' => 'merge-runner',
+                'evento' => 'workdir_sucio', 'branch' => $branch, 'motivo' => $restoSucio,
+            ]]);
+            $item->save();
+
+            return $this->fail("workdir_sucio: la carpeta del mezclador no quedó limpia ({$restoSucio}); se reintenta.", false);
+        }
 
         // El árbol principal no debe tener cambios sin commitear QUE ESTE MERGE VAYA A TOCAR.
         //
@@ -301,6 +379,7 @@ class MergeRunner
         if (! $merge->isSuccessful()) {
             $salida = trim($merge->getErrorOutput() . "\n" . $merge->getOutput());
             $this->git(['merge', '--abort']);
+            $this->limpiarWorkDir();
 
             return $this->fail("Conflicto al mergear {$branch} → abortado, main intacto.\n" . $salida, true);
         }
@@ -384,8 +463,16 @@ class MergeRunner
         // `update-ref` sí puede mover una rama aunque esté checada en /var/www/megaisp. No toca ese
         // checkout en absoluto (solo el puntero compartido); `syncCheckoutPrincipal()` es quien,
         // best-effort y sin arriesgar nada, intenta reflejarlo ahí después.
-        $avance = $this->git(['update-ref', 'refs/heads/main', $sha]);
+        // #4276 — compare-and-swap: solo avanza si main sigue en `$shaAnterior`. Si algo entró a main
+        // durante FASE 1-2 (p. ej. una mezcla hecha a mano), NO se pisa: el commit queda colgado,
+        // main y el checkout no se tocan y el item vuelve a la fila para mezclarse sobre el main nuevo.
+        $avance = $this->git(['update-ref', 'refs/heads/main', $sha, $shaAnterior]);
         if (! $avance->isSuccessful()) {
+            $mainAhora = trim($this->git(['rev-parse', '--verify', 'refs/heads/main'])->getOutput());
+            if ($mainAhora !== '' && $mainAhora !== $shaAnterior) {
+                return $this->reencolarPorMainMovido($item, $branch, $sha, $shaAnterior, $mainAhora, $req);
+            }
+
             $this->registrarFalloAterrizaje($item, 'no_se_pudo_avanzar_main', $branch, $headTrasCommit, $sha);
 
             return $this->fail(
@@ -395,13 +482,26 @@ class MergeRunner
             );
         }
 
-        $this->markMerged($item, $sha, $branch, $req, $reg['detalle'] ?? 'OK');
-
-        // #9990644 (q2, aprobado por Irving) — best-effort: refleja el avance de main en
-        // /var/www/megaisp (lo que sirve www-data) SOLO si ese checkout está en `main` y limpio;
-        // si tiene otra rama o cambios sin commitear, NO SE TOCA (ver docblock del método). Un
-        // fallo aquí nunca revierte el merge, que ya quedó firme en `main`.
+        // #4177 — el sync va ANTES de markMerged(): main ya avanzó, y si el proceso muere o se
+        // corta durante markMerged() (rebuild, notificaciones) el checkout principal se quedaba con
+        // archivos viejos sin dejar rastro. #9990644 (q2, Irving) — best-effort: solo si ese
+        // checkout está en `main` y sin traslape con ediciones locales; un fallo aquí nunca revierte
+        // el merge, que ya quedó firme en `main`.
         $sincronizado = $this->syncCheckoutPrincipal($sha, $shaAnterior);
+
+        // #4126 — y markMerged() ya no puede impedir lo anterior ni lo que sigue si lanza.
+        $errorMarcar = null;
+        try {
+            $this->markMerged($item, $sha, $branch, $req, $reg['detalle'] ?? 'OK');
+        } catch (\Throwable $e) {
+            $errorMarcar = $e;
+            Log::channel('roadmap_externo')->error('markmerged-fallo-antes-del-sync', [
+                'item' => $item->id, 'merge_commit' => $sha, 'error' => $e->getMessage(),
+            ]);
+        }
+        if ($errorMarcar !== null) {
+            throw $errorMarcar;
+        }
 
         // #1750 fase 2 — REVERSA AUTOMÁTICA (apagada por default; solo Irving la enciende).
         if (config('circuito.jarvis.automerge.reversa.enabled', false)) {
@@ -437,6 +537,21 @@ class MergeRunner
         return ['estado' => 'ok', 'ok' => true, 'merge_commit' => $sha,
             'salida' => "Integrada a dev (merge {$sha}). Regresión OK.{$rebuild}", 'escalado' => false,
             'necesita_rebuild' => $necesitaRebuild, 'at' => time()];
+    }
+
+    /** #4276 — main se movió durante la mezcla: no se toca nada y el item vuelve a la fila. */
+    private function reencolarPorMainMovido(RoadmapItem $item, string $branch, string $sha, string $shaAnterior, string $mainAhora, array $req): array
+    {
+        $log = $item->log ?: [];
+        $log[] = ['ts' => now()->toIso8601String(), 'por' => 'merge-runner', 'evento' => 'main_avanzo_durante_merge',
+            'branch' => $branch, 'commit_colgado' => $sha, 'main_esperado' => $shaAnterior, 'main_actual' => $mainAhora];
+        $item->log = $log;
+        $item->save();
+        Log::channel('roadmap_externo')->warning('main-avanzo-durante-merge', ['item' => $item->id, 'main_actual' => $mainAhora]);
+        $this->svc->enqueueMerge($item->id, (string) ($req['by'] ?? 'merge-runner'), (string) ($req['trigger'] ?? 'reintento'));
+
+        return ['estado' => 'reencolado', 'ok' => false, 'merge_commit' => null, 'escalado' => false, 'at' => time(),
+            'salida' => "main avanzó durante la mezcla de {$branch} ({$shaAnterior} → {$mainAhora}); main intacto, el item vuelve a la fila."];
     }
 
     /** @return string|null null = respaldo OK; texto = motivo del fallo. Seam sobrescribible en pruebas. */
@@ -524,6 +639,12 @@ class MergeRunner
      * COMPARTIDO /var/www/megaisp). Un test la sobreescribe para apuntar a un repo temporal
      * aislado, sin tocar ningún checkout real (#9990345).
      */
+    /** #3576 — repo donde se leen los diffs de los candados de fase 1 (null = el del proyecto). Seam de prueba. */
+    protected function repoParaCandados(): ?string
+    {
+        return null;
+    }
+
     protected function workDir(): string
     {
         return self::MERGE_WORKTREE;
@@ -693,7 +814,14 @@ class MergeRunner
             return $this->fail("Mezcla {$sha} de {$branch} falló la verificación posterior y NO se pudo revertir sola: {$motivo}", true);
         }
         $shaRevert = trim($this->git(['rev-parse', 'HEAD'])->getOutput());
-        $this->git(['update-ref', 'refs/heads/main', $shaRevert]);
+        // #4276 — la reversión también es compare-and-swap: el valor esperado es el sha que se revierte.
+        $avanceRev = $this->git(['update-ref', 'refs/heads/main', $shaRevert, $sha]);
+        if (! $avanceRev->isSuccessful()) {
+            $this->retenerParaPersona($item, 'main_avanzo_durante_reversa',
+                "La mezcla {$sha} falló ({$motivo}) pero main avanzó antes de revertirla; el revert {$shaRevert} quedó colgado, main intacto.");
+
+            return $this->fail("Mezcla {$sha} de {$branch} falló la verificación posterior y main avanzó antes de revertirla: {$motivo}", true);
+        }
         $this->syncCheckoutPrincipal($shaRevert, $sha);
 
         $item->estado_aprobacion = 'requiere_irving';
@@ -757,6 +885,105 @@ class MergeRunner
      * el punto de partida correcto — es justo el "tree viejo" que este two-way merge necesita.
      */
     protected function syncCheckoutPrincipal(string $sha, string $shaAnterior): bool
+    {
+        try {
+            return $this->syncCheckoutPrincipalInterno($sha, $shaAnterior);
+        } catch (\Throwable $e) {
+            // #4126 — nunca salir sin dejar rastro (p. ej. timeout de read-tree).
+            Log::channel('roadmap_externo')->warning('sync-checkout-principal-error', [
+                'merge_commit' => $sha, 'error' => $e->getMessage(),
+            ]);
+
+            return false;
+        }
+    }
+
+    /**
+     * #4177 — red de seguridad que se repara sola (se llama en cada drain, bajo merge.lock).
+     * Si el checkout principal está en `main` y su índice y árbol de trabajo (archivos seguidos)
+     * son idénticos al árbol del primer padre de alguno de los últimos merges, pero HEAD ya avanzó,
+     * aplica el mismo two-way `read-tree -u -m <padre> HEAD`. Con ediciones ajenas no toca nada
+     * (solo avisa, máx. 1 vez por hora). Devuelve true si reparó.
+     */
+    public function repararCheckoutPrincipal(): bool
+    {
+        try {
+            $principal = $this->checkoutPrincipalPath();
+            if ($principal === $this->workDir()) {
+                return false;
+            }
+            $run = static function (array $a) use ($principal): Process {
+                $p = new Process(array_merge(['git'], $a), $principal);
+                $p->setTimeout(60);
+                $p->run();
+
+                return $p;
+            };
+            $rama = $run(['rev-parse', '--abbrev-ref', 'HEAD']);
+            if (! $rama->isSuccessful() || trim($rama->getOutput()) !== 'main') {
+                return false;
+            }
+            $head = trim($run(['rev-parse', 'HEAD'])->getOutput());
+            $arbolHead = trim($run(['rev-parse', 'HEAD^{tree}'])->getOutput());
+            $arbolIndice = $run(['write-tree']);
+            if (! $arbolIndice->isSuccessful() || $head === '') {
+                return false;
+            }
+            $arbolIndice = trim($arbolIndice->getOutput());
+            $limpioTrabajo = $run(['diff', '--quiet'])->isSuccessful();
+            if ($arbolIndice === $arbolHead) {
+                return false; // al día en el índice (ediciones humanas normales no se tocan)
+            }
+
+            $merges = $run(['log', '--first-parent', '--merges', '-n', '8', '--format=%H', 'HEAD']);
+            foreach (array_filter(explode("\n", trim($merges->getOutput()))) as $merge) {
+                $padre = trim($run(['rev-parse', $merge.'^1'])->getOutput());
+                $arbolPadre = trim($run(['rev-parse', $padre.'^{tree}'])->getOutput());
+                if ($arbolPadre !== $arbolIndice) {
+                    continue;
+                }
+                if (! $limpioTrabajo) {
+                    break; // índice = padre pero con ediciones sin commitear: no tocar
+                }
+                $rt = $run(['read-tree', '-u', '-m', $padre, $head]);
+                if ($rt->isSuccessful()) {
+                    Log::channel('roadmap_externo')->warning('sync-checkout-principal-reparado', [
+                        'merge_commit' => $merge, 'head' => $head,
+                    ]);
+
+                    return true;
+                }
+                break;
+            }
+
+            if (Cache::add('merge-runner:checkout-desfasado-aviso', 1, 3600)) {
+                Log::channel('roadmap_externo')->warning('sync-checkout-principal-desfasado-con-ediciones', [
+                    'head' => $head, 'motivo' => 'el índice difiere de HEAD y no coincide con el padre de un merge reciente sin ediciones; no se toca',
+                ]);
+            }
+        } catch (\Throwable $e) {
+            Log::channel('roadmap_externo')->warning('sync-checkout-principal-reparar-error', ['error' => $e->getMessage()]);
+        }
+
+        return false;
+    }
+
+    /** #4126 — rama ya en main: sincroniza contra el primer padre del merge (el main de antes). */
+    protected function syncTrasRamaYaIntegrada(string $sha): void
+    {
+        $padre = $sha === '' ? null : $this->git(['rev-parse', '--verify', '--quiet', $sha . '^1']);
+        $segundo = $sha === '' ? null : $this->git(['rev-parse', '--verify', '--quiet', $sha . '^2']);
+        if (! $padre || ! $padre->isSuccessful() || ! $segundo->isSuccessful()) {
+            Log::channel('roadmap_externo')->info('sync-checkout-principal-omitido', [
+                'motivo' => 'rama ya integrada sin commit de merge: nada que reconstruir', 'merge_commit' => $sha,
+            ]);
+
+            return;
+        }
+        $this->syncCheckoutPrincipal($sha, trim($padre->getOutput()));
+    }
+
+    protected function syncCheckoutPrincipalInterno(string $sha, string $shaAnterior): bool
     {
         $principal = $this->checkoutPrincipalPath();
         if ($principal === $this->workDir()) {
@@ -881,7 +1108,7 @@ class MergeRunner
     }
 
     /** Marca el item como integrado + CLASIFICA UI/backend y auto-archiva lo backend. */
-    private function markMerged(RoadmapItem $item, string $sha, string $branch, array $req = [], string $pruebas = 'n/a (rama ya integrada)'): void
+    protected function markMerged(RoadmapItem $item, string $sha, string $branch, array $req = [], string $pruebas = 'n/a (rama ya integrada)'): void
     {
         // #9990732 — GUARDA LO CRÍTICO PRIMERO. `main` ya avanzó (update-ref, en performMerge())
         // cuando se llega aquí; si el proceso muere (timeout/kill/OOM) en cualquier paso de ABAJO
@@ -991,6 +1218,29 @@ class MergeRunner
         Log::channel('roadmap_externo')->info('merge-retenido-para-persona', ['item' => $item->id, 'evento' => $evento]);
 
         return $this->fail($motivo, false);
+    }
+
+    /**
+     * #4426 — deja la carpeta de trabajo idéntica a su HEAD (solo `workDir()`, nunca el checkout
+     * principal ni los slots). Devuelve null si quedó limpia, o un texto con lo que sigue sucio.
+     */
+    protected function limpiarWorkDir(): ?string
+    {
+        $dir = realpath($this->workDir()) ?: $this->workDir();
+        if ($dir === '/var/www/megaisp' || str_starts_with($dir, '/home/meganet/circuito/')) {
+            return null; // jamás tocar el principal ni un slot
+        }
+        $gitDir = trim($this->git(['rev-parse', '--git-dir'])->getOutput());
+        $abs = str_starts_with($gitDir, '/') ? $gitDir : $dir . '/' . $gitDir;
+        if ($gitDir !== '' && is_file($abs . '/MERGE_HEAD')) {
+            $this->git(['merge', '--abort']);
+        }
+        $this->git(['reset', '--hard', 'HEAD']);
+        $this->git(['clean', '-fd']);
+        $st = $this->git(['status', '--porcelain']);
+        $sucio = trim($st->getOutput());
+
+        return (! $st->isSuccessful() || $sucio !== '') ? ($sucio !== '' ? $this->listaCorta(array_slice(preg_split('/\R/', $sucio), 0, 6)) : 'git status falló') : null;
     }
 
     private function fail(string $salida, bool $escalate): array

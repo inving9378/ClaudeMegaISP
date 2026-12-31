@@ -6,6 +6,7 @@ use App\Modules\Addons\MegaFamilia\Models\ParentalAppBlock;
 use App\Modules\Addons\MegaFamilia\Models\ParentalWebBlock;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 
 /**
  * Escrituras de BLOQUEOS (G3) — guard cliente.
@@ -32,14 +33,26 @@ class MegaFamiliaBloqueosController extends MegaFamiliaBaseController
             'category'     => 'nullable|string|max:100',
         ]);
 
-        ParentalAppBlock::create([
-            'profile_id'   => $perfil->id,
-            'app_name'     => $data['app_name'],
-            // package_name es NOT NULL en el schema → '' cuando no se proporciona.
-            'package_name' => $data['package_name'] ?? '',
-            'category'     => $data['category'] ?? null,
-            'blocked'      => true,
-        ]);
+        // package_name es NOT NULL y unique(profile_id, package_name): sin paquete
+        // se usa 'manual.' + slug del nombre para no chocar con otras apps manuales.
+        $paquete = trim((string) ($data['package_name'] ?? ''));
+        if ($paquete === '') {
+            $paquete = 'manual.' . Str::slug($data['app_name'], '.');
+        }
+
+        $bloqueo = ParentalAppBlock::firstOrCreate(
+            ['profile_id' => $perfil->id, 'package_name' => $paquete],
+            [
+                'app_name' => $data['app_name'],
+                'category' => $data['category'] ?? null,
+                'blocked'  => true,
+            ]
+        );
+
+        if (! $bloqueo->wasRecentlyCreated) {
+            return redirect()->route('portal.megafamilia')
+                ->with('info', "«{$data['app_name']}» ya estaba bloqueada.");
+        }
 
         return redirect()->route('portal.megafamilia')
             ->with('success', "App «{$data['app_name']}» bloqueada.");
@@ -73,12 +86,15 @@ class MegaFamiliaBloqueosController extends MegaFamiliaBaseController
         $domain = $this->normalizeDomain($data['url']);
         abort_if($domain === null, 422, 'La dirección web no es válida.');
 
-        ParentalWebBlock::create([
-            'profile_id' => $perfil->id,
-            'domain'     => $domain,
-            'category'   => $data['category'] ?? null,
-            'blocked'    => true,
-        ]);
+        $block = ParentalWebBlock::firstOrCreate(
+            ['profile_id' => $perfil->id, 'domain' => $domain],
+            ['category' => $data['category'] ?? null, 'blocked' => true]
+        );
+
+        if (! $block->wasRecentlyCreated) {
+            return redirect()->route('portal.megafamilia')
+                ->with('info', "«{$domain}» ya estaba bloqueado.");
+        }
 
         return redirect()->route('portal.megafamilia')
             ->with('success', "Sitio «{$domain}» bloqueado.");

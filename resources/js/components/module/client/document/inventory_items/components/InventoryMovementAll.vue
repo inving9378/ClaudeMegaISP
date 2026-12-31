@@ -96,7 +96,6 @@ export default {
 
         const initComponent = async () => {
             await getfieldsJson("InventoryMovementSeller");
-            console.log(dataForm.data);
         };
 
         const getfieldsJson = async (model) => {
@@ -289,7 +288,6 @@ export default {
             );
             dataForm.data["id_item"] = idItem.value;
             dataForm.data["client_from"] = props.user_id;
-            console.log(dataForm.data);
             return;
             dataForm.data
                 .submit(

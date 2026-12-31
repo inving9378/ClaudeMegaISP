@@ -32,9 +32,9 @@ const direction = computed(() => {
 const directionClass = computed(() => `wr-delta-${direction.value}`);
 
 const arrowIcon = computed(() => {
-    if (direction.value === 'up')   return 'ti ti-trending-up';
-    if (direction.value === 'down') return 'ti ti-trending-down';
-    return 'ti ti-minus';
+    if (direction.value === 'up')   return 'fas fa-arrow-up';
+    if (direction.value === 'down') return 'fas fa-arrow-down';
+    return 'fas fa-minus';
 });
 
 const formattedDelta = computed(() => {

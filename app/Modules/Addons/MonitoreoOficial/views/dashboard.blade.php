@@ -109,6 +109,32 @@
                 <div class="alert alert-success">{{ session('success') }}</div>
             @endif
 
+            <form method="GET" action="{{ url()->current() }}" class="row g-2 mb-3">
+                <div class="col-md-4">
+                    <input type="text" name="q" value="{{ $filtros['q'] }}" class="form-control form-control-sm" placeholder="Buscar por nombre o número">
+                </div>
+                <div class="col-md-3">
+                    <select name="authority" class="form-select form-select-sm">
+                        <option value="">Todas las autoridades</option>
+                        @foreach($autoridades as $a)
+                            <option value="{{ $a }}" @selected($filtros['authority'] === $a)>{{ $a }}</option>
+                        @endforeach
+                    </select>
+                </div>
+                <div class="col-md-3">
+                    <select name="monitoring_status" class="form-select form-select-sm">
+                        <option value="">Todos los estados</option>
+                        @foreach($estados as $e)
+                            <option value="{{ $e }}" @selected($filtros['monitoring_status'] === $e)>{{ ucfirst($e) }}</option>
+                        @endforeach
+                    </select>
+                </div>
+                <div class="col-md-2 d-flex gap-1">
+                    <button type="submit" class="btn btn-sm btn-primary">Filtrar</button>
+                    <a href="{{ url()->current() }}" class="btn btn-sm btn-outline-secondary">Limpiar</a>
+                </div>
+            </form>
+
             <div class="table-responsive">
                 <table class="table table-sm align-middle mb-0">
                     <thead>
@@ -166,6 +192,7 @@
                     </tbody>
                 </table>
             </div>
+            <div class="mt-2">{{ $cases->links() }}</div>
         </div>
     </div>
 @endsection

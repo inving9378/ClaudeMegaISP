@@ -3,7 +3,7 @@
 
         <!-- ── Guard: Talento no disponible ─────────────────────────────────── -->
         <div v-if="data && !data.available && !loading" class="wr-empty wr-empty-muted">
-            <i class="ti ti-users me-1"></i>
+            <i class="fas fa-users me-1"></i>
             Módulo Talento no disponible en esta instancia.
         </div>
 
@@ -13,7 +13,7 @@
             <div class="wr-desemp-controls">
                 <!-- Rango de fechas -->
                 <div class="wr-desemp-ctrl-group">
-                    <label class="wr-ctrl-label"><i class="ti ti-calendar me-1"></i>Desde</label>
+                    <label class="wr-ctrl-label"><i class="fas fa-calendar me-1"></i>Desde</label>
                     <input type="date" class="wr-date-input" v-model="from" @change="load" />
                 </div>
                 <div class="wr-desemp-ctrl-group">
@@ -23,7 +23,7 @@
 
                 <!-- Equipo (único) -->
                 <div class="wr-desemp-ctrl-group">
-                    <label class="wr-ctrl-label"><i class="ti ti-building me-1"></i>Equipo</label>
+                    <label class="wr-ctrl-label"><i class="fas fa-building me-1"></i>Equipo</label>
                     <select class="wr-select" v-model="selectedDepartment" @change="onEquipoChange">
                         <option value="">Todos los equipos</option>
                         <option v-for="d in availableDepartments" :key="d" :value="d">{{ d }}</option>
@@ -33,7 +33,7 @@
 
                 <!-- Actividad (factor para la gráfica) -->
                 <div class="wr-desemp-ctrl-group wr-ctrl-grow">
-                    <label class="wr-ctrl-label"><i class="ti ti-chart-line me-1"></i>Actividad</label>
+                    <label class="wr-ctrl-label"><i class="fas fa-chart-line me-1"></i>Actividad</label>
                     <select class="wr-select" v-model="serieFactor" @change="loadSerie">
                         <option value="total">Total (todas)</option>
                         <optgroup label="Órdenes de trabajo">
@@ -57,7 +57,7 @@
 
                 <!-- Período (granularidad para la gráfica) -->
                 <div class="wr-desemp-ctrl-group">
-                    <label class="wr-ctrl-label"><i class="ti ti-calendar-stats me-1"></i>Período</label>
+                    <label class="wr-ctrl-label"><i class="fas fa-calendar-alt me-1"></i>Período</label>
                     <div class="wr-gran-pills">
                         <button
                             v-for="g in granularidades" :key="g.value"
@@ -70,14 +70,14 @@
 
                 <!-- Refresh -->
                 <button class="wr-btn-refresh" @click="load" :disabled="loading" title="Actualizar">
-                    <i :class="['ti', loading ? 'ti-loader-2 wr-spin' : 'ti-refresh']"></i>
+                    <i :class="['fas', loading ? 'fa-spinner wr-spin' : 'fa-sync-alt']"></i>
                 </button>
             </div>
 
             <!-- ── Evolución por equipo ──────────────────────────────────────── -->
             <div class="wr-panel mt-3">
                 <div class="wr-section-title mb-2">
-                    <i class="ti ti-chart-line me-1"></i>
+                    <i class="fas fa-chart-line me-1"></i>
                     Evolución por equipo
                     <span class="wr-dept-inline ms-1" v-if="selectedDepartment && selectedDepartment !== '__none__'">— {{ selectedDepartment }}</span>
                 </div>
@@ -93,7 +93,7 @@
             <!-- ── Tabla comparativa ─────────────────────────────────────────── -->
             <div class="wr-panel mt-3" v-if="!loading && filteredData.length">
                 <div class="wr-section-title mb-2">
-                    <i class="ti ti-table me-1"></i>
+                    <i class="fas fa-table me-1"></i>
                     Todas las métricas del período
                 </div>
                 <div class="table-responsive">
@@ -144,7 +144,7 @@
                                 <template v-for="group in groupedData" :key="group.department">
                                     <tr class="wr-dept-header">
                                         <td colspan="16" class="wr-dept-header-cell">
-                                            <i class="ti ti-building me-1"></i>
+                                            <i class="fas fa-building me-1"></i>
                                             {{ group.department }}
                                             <span class="wr-dept-count ms-2">{{ group.items.length }} colaborador{{ group.items.length !== 1 ? 'es' : '' }}</span>
                                         </td>
@@ -177,7 +177,7 @@
 
                 <!-- Nota fuera de alcance -->
                 <p class="wr-oos-note mt-2">
-                    <i class="ti ti-info-circle me-1"></i>
+                    <i class="fas fa-info-circle me-1"></i>
                     <strong>Fuera de alcance:</strong> tickets cerrados (tabla <code>tasks</code> no
                     tiene <code>closed_by</code>) y activaciones manuales de ONU sin OT asociada.
                 </p>

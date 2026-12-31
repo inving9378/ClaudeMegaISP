@@ -37,7 +37,13 @@ class FleetVehicleRules
     /** Misma lista, pero cada campo es opcional (edición parcial). */
     public static function update(): array
     {
-        return array_map(fn ($r) => 'sometimes|' . $r, self::store());
+        return self::parcial(self::store());
+    }
+
+    /** Antepone 'sometimes|' a cada regla: la edición solo valida lo que llega. */
+    public static function parcial(array $reglas): array
+    {
+        return array_map(fn ($r) => 'sometimes|' . (is_array($r) ? implode('|', $r) : $r), $reglas);
     }
 
     /** Campos comunes de un documento (panel y Portal Cliente). */

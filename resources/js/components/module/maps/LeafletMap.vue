@@ -336,7 +336,6 @@ import "leaflet.markercluster/dist/MarkerCluster.Default.css";
 import "leaflet-contextmenu";
 import "leaflet-contextmenu/dist/leaflet.contextmenu.min.css";
 
-import html2canvas from "html2canvas";
 import "leaflet-editable";
 import "leaflet.export";
 
@@ -348,7 +347,8 @@ import "leaflet.gridlayer.googlemutant";
 import "leaflet-groupedlayercontrol";
 
 import tokml from "@maphubs/tokml";
-import { jsPDF } from "jspdf";
+// jsPDF y JSZip bajan solo al exportar (#3436).
+import { cargarPdf, cargarZip } from "../../../helpers/exportarMapa";
 
 import { distance, length } from "@turf/turf";
 
@@ -417,7 +417,6 @@ import {
     getNodeByKey,
     tickedNodes,
 } from "../../../composables/useNodeMap";
-import JSZip from "jszip";
 
 defineOptions({
     name: "LeafletMap",
@@ -1182,6 +1181,11 @@ const localLang = () => {
                         start: "Haz clic y arrastra para dibujar rectángulo.",
                     },
                 },
+                simpleshape: {
+                    tooltip: {
+                        end: "Suelta el ratón para terminar el dibujo.",
+                    },
+                },
             },
         },
         edit: {
@@ -1527,13 +1531,20 @@ const exportToKml = async () => {
 const exportToKmz = async () => {
     updateLoadingExport("kmz", true);
     loadingExport.value.loading = true;
-    const kmlString = tokml(getGeoJsonFeatureCollection());
-    const zip = new JSZip();
-    zip.file("doc.kml", kmlString);
-    const blob = await zip.generateAsync({ type: "blob" });
-    const data = URL.createObjectURL(blob);
-    exportMap(data, "mapa.kmz");
-    updateLoadingExport("kmz", false);
+    try {
+        const kmlString = tokml(getGeoJsonFeatureCollection());
+        const JSZip = await cargarZip();
+        const zip = new JSZip();
+        zip.file("doc.kml", kmlString);
+        const blob = await zip.generateAsync({ type: "blob" });
+        const data = URL.createObjectURL(blob);
+        exportMap(data, "mapa.kmz");
+    } catch (error) {
+        console.error(error);
+        alert("No se pudo exportar el mapa. Recarga la página e inténtalo de nuevo.");
+    } finally {
+        updateLoadingExport("kmz", false);
+    }
 };
 
 const exportToImage = () => {
@@ -1570,6 +1581,9 @@ const exportToImage = () => {
 
 const exportToPdf = () => {
     updateLoadingExport("pdf", true);
+    // La librería baja mientras se toma la imagen del mapa.
+    const libreria = cargarPdf();
+    libreria.catch(() => {});
     const mapPane = map.getPanes().mapPane;
     const originalParent = mapPane.parentNode;
     const clipper = document.createElement("div");
@@ -1587,7 +1601,8 @@ const exportToPdf = () => {
 
     domtoimage
         .toPng(clipper)
-        .then(function (dataUrl) {
+        .then(async function (dataUrl) {
+            const jsPDF = await libreria;
             const pdf = new jsPDF({
                 orientation: "landscape",
                 unit: "mm",
@@ -1614,6 +1629,10 @@ const exportToPdf = () => {
             const y = (pageHeight - imgHeight) / 2;
             pdf.addImage(dataUrl, "PNG", x, y, imgWidth, imgHeight);
             pdf.save("mapa.pdf");
+        })
+        .catch(function (error) {
+            console.error(error);
+            alert("No se pudo exportar el mapa. Recarga la página e inténtalo de nuevo.");
         })
         .finally(() => {
             updateLoadingExport("pdf", false);

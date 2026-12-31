@@ -57,7 +57,19 @@
         { "method": "GET",  "path": "/portal/app/promociones/imagen/{uuid}",      "description": "Imagen de una promoción vigente (404 si no lo está)", "scope": "publico", "permission": null },
         { "method": "GET",  "path": "/configuracion/portal-cliente/promociones",  "description": "Panel Promociones de la app", "scope": "configuracion", "permission": "portal-cliente.promociones.ver" },
         { "method": "POST", "path": "/configuracion/portal-cliente/promociones",  "description": "Dar de alta o cambiar una promoción de la app", "scope": "configuracion", "permission": "portal-cliente.promociones.editar" },
-        { "method": "DELETE", "path": "/configuracion/portal-cliente/promociones/{promocion}", "description": "Borrar una promoción de la app", "scope": "configuracion", "permission": "portal-cliente.promociones.editar" }
+        { "method": "DELETE", "path": "/configuracion/portal-cliente/promociones/{promocion}", "description": "Borrar una promoción de la app", "scope": "configuracion", "permission": "portal-cliente.promociones.editar" },
+        { "method": "GET", "path": "/portal/app/entrar/{codigo}", "description": "App de clientes: entra con el enlace de un solo uso y abre la sesión del portal", "scope": "publico", "permission": null },
+        { "method": "POST", "path": "/portal/api/app/entrar", "description": "App de clientes: entrar con usuario y contraseña, devuelve la llave de la app", "scope": "auth", "permission": null },
+        { "method": "POST", "path": "/portal/api/app/salir", "description": "App de clientes: cerrar sesión y revocar la llave de la app", "scope": "auth", "permission": null },
+        { "method": "GET", "path": "/portal/api/app/inicio", "description": "App de clientes: pantalla de inicio (saludo, saldo y resumen)", "scope": "dashboard", "permission": null },
+        { "method": "GET", "path": "/portal/api/app/promociones", "description": "App de clientes: promociones vigentes para el cliente según su segmento", "scope": "publico", "permission": null },
+        { "method": "GET", "path": "/portal/api/app/plan", "description": "App de clientes: plan contratado y consumo", "scope": "plan", "permission": null },
+        { "method": "GET", "path": "/portal/api/app/facturas", "description": "App de clientes: lista de facturas", "scope": "facturas", "permission": null },
+        { "method": "GET", "path": "/portal/api/app/facturas/{id}", "description": "App de clientes: detalle de una factura", "scope": "facturas", "permission": null },
+        { "method": "POST", "path": "/portal/api/app/portal", "description": "App de clientes: genera el enlace para abrir el portal web con sesión", "scope": "auth", "permission": null },
+        { "method": "GET", "path": "/configuracion/portal-cliente/promociones/lista", "description": "Promociones de la app: lista para el panel", "scope": "configuracion", "permission": "portal-cliente.promociones.ver" },
+        { "method": "GET", "path": "/configuracion/portal-cliente/promociones/imagenes/{uuid}", "description": "Promociones de la app: imagen de una promoción para el panel", "scope": "configuracion", "permission": "portal-cliente.promociones.ver" },
+        { "method": "POST", "path": "/configuracion/portal-cliente/promociones/{promocion}", "description": "Promociones de la app: cambiar una promoción existente", "scope": "configuracion", "permission": "portal-cliente.promociones.editar" }
     ],
     "config_sections": [
         {

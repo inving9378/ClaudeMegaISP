@@ -23,24 +23,7 @@
 <script>
 import MktEstadoVacio from "./kit/MktEstadoVacio.vue";
 import { formatoFecha } from "./kit/formato";
-
-const ICONOS = {
-  created: "person_add",
-  message_sent: "send",
-  message_received: "inbox",
-  score_updated: "auto_awesome",
-  stage_changed: "swap_horiz",
-  assigned: "assignment_ind",
-  note: "sticky_note_2",
-  call: "call",
-  meeting: "event",
-  conversion: "check_circle",
-  lost: "cancel",
-  custom: "label",
-};
-const TONOS = {
-  created: "exito", conversion: "exito", assigned: "info", score_updated: "primario", stage_changed: "info", lost: "peligro",
-};
+import { iconoActividad, tonoActividad } from "./kit/utilidades";
 
 /** Línea de tiempo de actividades del lead (mismas props que antes: `activities`). */
 export default {
@@ -49,8 +32,8 @@ export default {
   props: { activities: { type: Array, default: () => [] } },
   methods: {
     formatoFecha,
-    icono(t) { return ICONOS[t] || "circle"; },
-    tono(t) { return TONOS[t] || "neutro"; },
+    icono: iconoActividad,
+    tono: tonoActividad,
   },
 };
 </script>

@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\User;
+use App\Modules\Addons\Roadmap\Models\RoadmapItem;
 use App\Modules\Addons\Roadmap\Services\RitmoCircuitoService;
 use App\Notifications\StandardNotification;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
@@ -132,6 +133,18 @@ class RitmoCircuitoLimiteTest extends TestCase
         $this->assertNull($l['tope_temporal']);
         $this->assertSame(80, $l['umbral']);
         $this->assertSame(80, $r->umbralSemana());
+    }
+
+    /** #3078: el aviso de pausa manda al comando del tope temporal, no a la variable del .env (que ya no sube). */
+    public function test_el_aviso_de_pausa_indica_el_comando_del_tope_temporal(): void
+    {
+        Notification::fake();
+        RoadmapItem::query()->where('title', 'like', RitmoCircuitoService::AVISO_TITULO . '%')->delete();
+        $this->medir(5, 85);
+        app(RitmoCircuitoService::class)->evaluar();
+        $texto = RoadmapItem::query()->where('title', 'like', RitmoCircuitoService::AVISO_TITULO . '%')->firstOrFail()->description;
+        $this->assertStringContainsString('php artisan circuito:tope-cuota <porcentaje> --motivo=', $texto);
+        $this->assertStringNotContainsString('CIRCUITO_RITMO_UMBRAL_SEMANA', $texto);
     }
 
     public function test_al_llegar_a_80_avisa_en_la_campana_una_vez_por_semana_sin_frenar(): void

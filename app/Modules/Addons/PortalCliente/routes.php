@@ -139,10 +139,12 @@ $portalRoutes = function () {
         Route::get('/tickets/{id}',         [TicketsController::class, 'show'])->name('tickets.show');
         Route::post('/tickets',             [TicketsController::class, 'store'])->name('tickets.store');
         Route::post('/tickets/{id}/reply',  [TicketsController::class, 'responder'])->name('tickets.reply');
+        Route::post('/tickets/{id}/resuelto', [TicketsController::class, 'resuelto'])->name('tickets.resuelto');
 
         // Perfil
         Route::get('/perfil',                    [PerfilController::class, 'index'])->name('perfil');
         Route::post('/perfil/cambiar-password',  [PerfilController::class, 'cambiarPassword'])->name('perfil.password');
+        Route::post('/perfil/pedir-cambio',      [PerfilController::class, 'pedirCambio'])->name('perfil.pedir-cambio');
         // Edición de datos de contacto retirada: solo el admin modifica desde la ficha.
 
         // Servicios / Marketplace

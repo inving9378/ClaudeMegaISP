@@ -87,7 +87,7 @@
 <script>
 import { ref, computed, onMounted } from "vue";
 import axios from "axios";
-import VueApexCharts from "vue3-apexcharts";
+import { Apexchart } from "../../../../helpers/graficas";
 import { darkMode } from "../../../../hook/appConfig.js";
 import {
     BASE, CLASIFICACION, ESTADO_DIMENSION, PREPARACION, SIN_INFORMACION, estado, mensajeError,
@@ -103,7 +103,7 @@ const estados = (clave, titulo) => ({ clave, titulo, texto: (i) => estado(valor(
 
 export default {
     name: "ControlResumen",
-    components: { apexchart: VueApexCharts },
+    components: { apexchart: Apexchart },
     emits: ["ver", "abrir"],
     setup() {
         const datos = ref(null);

@@ -10,6 +10,10 @@ import { defineAsyncComponent, h } from "vue";
 
 const Cargando = { name: "MegaispCargando", render: () => h("div", { class: "megaisp-cargando" }) };
 
+// Para un campo de formulario: un hueco de la altura de un input en lugar del «Cargando…» de pantalla
+// completa (#3434), para que el formulario no brinque mientras baja la librería del campo.
+const CargandoCampo = { name: "MegaispCargandoCampo", render: () => h("div", { class: "megaisp-cargando-campo", style: "min-height: 2.375rem" }) };
+
 const NoCargo = {
     name: "MegaispNoCargo",
     render: () =>
@@ -19,10 +23,10 @@ const NoCargo = {
         ]),
 };
 
-export function diferido(cargar) {
+export function diferido(cargar, { enLinea = false } = {}) {
     return defineAsyncComponent({
         loader: cargar,
-        loadingComponent: Cargando,
+        loadingComponent: enLinea ? CargandoCampo : Cargando,
         errorComponent: NoCargo,
         delay: 0,
         onError(error, reintentar, fallar, intentos) {

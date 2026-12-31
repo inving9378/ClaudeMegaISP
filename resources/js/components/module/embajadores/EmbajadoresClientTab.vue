@@ -5,14 +5,20 @@
                 <i class="fa fa-user-friends me-2 text-primary"></i>
                 Embajadores Meganet
             </h5>
-            <button class="btn btn-sm btn-outline-secondary" :disabled="loading" @click="fetch">
-                <i class="fa fa-sync" :class="{ 'fa-spin': loading }"></i>
+            <button class="btn btn-sm btn-outline-secondary" :disabled="loading" @click="fetch" title="Actualizar" aria-label="Actualizar">
+                <i class="fa fa-sync" aria-hidden="true" :class="{ 'fa-spin': loading }"></i>
             </button>
         </div>
 
         <!-- Cargando -->
         <div v-if="loading" class="text-center text-muted py-5">
             <div class="spinner-border text-primary"></div>
+        </div>
+
+        <!-- Error de carga -->
+        <div v-else-if="error" class="alert alert-danger d-flex justify-content-between align-items-center">
+            <span>No se pudo cargar la información.</span>
+            <button type="button" class="btn btn-sm btn-outline-danger" @click="fetch">Reintentar</button>
         </div>
 
         <!-- Sin perfil de embajador -->
@@ -74,7 +80,7 @@
                 <div class="card-header py-2"><strong>Comisiones recientes</strong></div>
                 <div class="table-responsive">
                     <table class="table table-sm table-hover align-middle mb-0">
-                        <thead class="table-light">
+                        <thead>
                             <tr>
                                 <th>Nivel</th>
                                 <th>Monto</th>
@@ -119,7 +125,7 @@ export default {
         clientId: { type: Number, default: null },
     },
     data() {
-        return { loading: false, profile: null, redSize: 0 };
+        return { loading: false, error: false, profile: null, redSize: 0 };
     },
     mounted() {
         this.fetch();
@@ -129,6 +135,7 @@ export default {
             const clientId = this.clientId || Number(this.id);
             if (!clientId) return;
             this.loading = true;
+            this.error = false;
             try {
                 const { data } = await axios.get(`/embajadores/clientes/por-cliente-isp/${clientId}`);
                 this.profile = data.profile || null;
@@ -136,6 +143,7 @@ export default {
             } catch (e) {
                 console.error('[Embajadores/ClientTab]', e);
                 this.profile = null;
+                this.error = true;
             } finally {
                 this.loading = false;
             }
@@ -154,10 +162,10 @@ export default {
 </script>
 
 <style scoped>
-.kpi-card { border: 1px solid #e9ecef; }
-.kpi-card.kpi-primary { border-left: 4px solid #0d6efd; }
-.kpi-card.kpi-warning { border-left: 4px solid #ffc107; }
-.kpi-card.kpi-success { border-left: 4px solid #198754; }
-.kpi-card.kpi-info    { border-left: 4px solid #0dcaf0; }
+.kpi-card { border: 1px solid var(--border-default); }
+.kpi-card.kpi-primary { border-left: 4px solid var(--bs-primary); }
+.kpi-card.kpi-warning { border-left: 4px solid var(--bs-warning); }
+.kpi-card.kpi-success { border-left: 4px solid var(--bs-success); }
+.kpi-card.kpi-info    { border-left: 4px solid var(--bs-info); }
 .kpi-num { font-size: 1.4rem; font-weight: 700; line-height: 1; margin-top: 4px; }
 </style>

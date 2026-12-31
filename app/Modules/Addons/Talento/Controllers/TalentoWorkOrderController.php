@@ -2,6 +2,9 @@
 
 namespace App\Modules\Addons\Talento\Controllers;
 
+use App\Modules\Addons\MapaRed\Services\OrdenDesdeMapaService;
+use Illuminate\Validation\ValidationException;
+use App\Modules\Addons\MapaRed\Services\DropOrdenService;
 use App\Http\Controllers\Controller;
 use App\Http\Traits\NotificationTrait;
 use App\Models\Project;
@@ -393,6 +396,12 @@ class TalentoWorkOrderController extends Controller
             // 2-dic-2026: la orden sale de la ruta dibujada de esta carpeta (un tendido o tramo de fibra).
             'ruta_carpeta_id'  => 'nullable|integer',
             'ruta_id'          => 'nullable|integer',
+            // #3095: elementos de Proyectos del Mapa de Red que la orden va a construir.
+            'mapa_elementos'   => 'nullable|array|max:50',
+            'mapa_elementos.*' => 'integer',
+            // #3149: lo elegido en el aviso «ya hay un drop aquí».
+            'drop_id'          => 'nullable|integer',
+            'drop_decision'    => 'nullable|required_with:drop_id|in:reconectar,nuevo',
         ], [
             'scheduled_at.required' => 'Elige el día de la orden.',
             'scheduled_at.date'     => 'El día de la orden no es una fecha válida.',
@@ -430,6 +439,10 @@ class TalentoWorkOrderController extends Controller
             if (is_string($pines)) {
                 return $this->rechazo(['hallazgo_ids' => $pines]);
             }
+        }
+
+        if (! empty($data['mapa_elementos'])) {
+            abort_unless(auth()->user()->can(OrdenDesdeMapaService::PERMISO), 403, 'No tienes permiso para generar órdenes desde el mapa.');
         }
 
         // "Supervisor" (David, 28-sep) = talento_colaboradores.supervisor_id,
@@ -584,6 +597,16 @@ class TalentoWorkOrderController extends Controller
                 ->value('id');
         }
 
+        // #3149: el drop elegido tiene que seguir siendo de los avisados para ese domicilio.
+        $dropElegido = null;
+        if (! empty($data['drop_id'])) {
+            $avisados = ! empty($data['client_id']) ? collect($this->avisosDrop((int) $data['type_id'], (int) $data['client_id'])) : collect();
+            if (! $avisados->contains('drop_id', (int) $data['drop_id'])) {
+                return $this->rechazo(['drop_id' => 'Ese drop ya no está disponible en este domicilio. Vuelve a elegir al cliente.']);
+            }
+            $dropElegido = (int) $data['drop_id'];
+        }
+
         // Tipo de task: sigue la category del TalentoWorkOrderType (campo o interna)
         $tipo = $type->category ?? 'campo';
 
@@ -617,6 +640,14 @@ class TalentoWorkOrderController extends Controller
 
         // Tarea, asignación, datos y checklist en una sola transacción: o queda todo o nada.
         $task = DB::transaction(function () use ($tipo, $data, $type, $projectId, $clientInfoId, $ticketId, $scheduled, $titulo, $descripcion, $prioridad, $conPlantilla, $colaborador, $auxiliares, $asignacion, $garantia, $pines, $geo, $estimado, $rutaCarpeta, $cajaId) {
+            // #3095: se validan dentro de la transacción (candado) para que dos órdenes no tomen el mismo elemento.
+            $mapa = app(OrdenDesdeMapaService::class);
+            $elementos = empty($data['mapa_elementos']) ? null : $mapa->validar($data['mapa_elementos']);
+            if (is_string($elementos)) {
+                throw ValidationException::withMessages(['mapa_elementos' => $elementos]);
+            }
+            $geo ??= $elementos ? $mapa->punto($elementos) : null;
+
             $task = Task::create(array_filter([
                 'garantia_de_tarea_id' => $garantia['campos']['garantia_de_tarea_id'], 'geo_data' => $geo,
                 // Sin la columna (antes de migrar) no se manda.
@@ -680,8 +711,16 @@ class TalentoWorkOrderController extends Controller
                 $this->evaluacion->convertir($pines, $task->id, auth()->user());
             }
 
+            if ($elementos) {
+                $mapa->vincular($task->id, $elementos);
+            }
+
             return $task;
         });
+
+        if ($dropElegido) {
+            app(DropOrdenService::class)->registrarDecision('task', $task->id, $dropElegido, $data['drop_decision'], (int) $data['client_id'], auth()->id());
+        }
 
         // Avisos al técnico. Fuera de la transacción: un fallo aquí no deshace la orden.
         if ($colaborador->user_id) {
@@ -698,6 +737,24 @@ class TalentoWorkOrderController extends Controller
             $this->unified->showForAdmin($task->id),
             201
         );
+    }
+
+    /** #3149: «Ya hay un drop aquí» al crear una instalación. Solo códigos y metros. */
+    public function avisoDrop(Request $request): JsonResponse
+    {
+        $data = $request->validate(['type_id' => 'required|integer', 'client_id' => 'required|integer']);
+        abort_unless(auth()->user()->can('talento.work_orders.view'), 403);
+
+        return response()->json(['avisos' => $this->avisosDrop((int) $data['type_id'], (int) $data['client_id'])]);
+    }
+
+    private function avisosDrop(int $typeId, int $clientId): array
+    {
+        if (! config('mapared.aviso_drop') || ! in_array($typeId, config('mapared.tipos_orden_instalacion', []), true)) {
+            return [];
+        }
+
+        return app(DropOrdenService::class)->avisoInstalacion($clientId);
     }
 
     /** 422 con un mensaje general (lo que muestra el modal) y el mapa por campo (Fase B). */

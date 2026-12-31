@@ -206,6 +206,8 @@ Route::middleware(['web', 'auth', 'check_route_permission'])
             Route::get('/ordenes/horario',                  [TalentoWorkOrderController::class, 'horario']);
             // 18-nov-2026: a quién le toca una garantía (la del trabajo de alguien en los últimos 6 meses).
             Route::get('/ordenes/garantia',                 [TalentoWorkOrderController::class, 'garantia']);
+            // #3149: «ya hay un drop aquí» al crear una instalación.
+            Route::get('/ordenes/aviso-drop',               [TalentoWorkOrderController::class, 'avisoDrop']);
             // #1324: quiénes marcaron asistencia hoy, para elegir a quién asignar (antes de /ordenes/{id}).
             Route::get('/ordenes/asignacion',               [TalentoWorkOrderController::class, 'asignacion']);
             Route::post('/ordenes/{id}/reprogramar',        [TalentoWorkOrderController::class, 'reprogramar'])->whereNumber('id');
@@ -706,6 +708,9 @@ Route::middleware(['auth:sanctum', 'talento.cuenta_activa', 'talento.idempotente
         Route::post('/ots/{id}/correccion/enviar',    [TalentoMobileApiController::class, 'enviarCorreccion'])->whereNumber('id');
         // #1202: datos de la plantilla que el técnico captura al cerrar (campos y materiales usados).
         Route::put('/ots/{id}/datos-cierre',          [TalentoMobileApiController::class, 'guardarDatosCierre'])->whereNumber('id');
+        // #3305: «Caja trabajada» desde la app (planta externa), con la misma regla que la web (#3255).
+        Route::get('/ots/{id}/cajas',                 [TalentoMobileApiController::class, 'cajas'])->whereNumber('id');
+        Route::put('/ots/{id}/caja',                  [TalentoMobileApiController::class, 'caja'])->whereNumber('id');
         // 3-dic-2026: editar la nota de la orden desde la app (quien la creó o su jefe, hasta que se valide).
         Route::put('/ots/{id}/nota-orden',            [TalentoMobileApiController::class, 'notaOrden'])->whereNumber('id');
         Route::post('/ots/{id}/iniciar',              [TalentoMobileApiController::class, 'iniciarOT']);

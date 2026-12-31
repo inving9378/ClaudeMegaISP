@@ -30,6 +30,12 @@ return [
     'fuente_olt' => env('MAPARED_FUENTE_OLT', 'smartolt'),
 
     /*
+    | #3281 — «un cliente por puerto» al asignar: además del catálogo y del mapa, no se ofrece ni se acepta un puerto
+    | que la ficha de otro cliente ya tenga puesto. APAGADO por defecto; no toca ni bloquea lo ya duplicado.
+    */
+    'un_cliente_por_puerto' => filter_var(env('MAPARED_UN_CLIENTE_POR_PUERTO', false), FILTER_VALIDATE_BOOLEAN),
+
+    /*
     | #2345 — al asignar al cliente un puerto de caja NAP (alta o ficha), ligarlo solo en el mapa a ese puerto del
     | splitter. APAGADO por defecto; encendido solo afecta altas y cambios nuevos. Pide la migración de
     | `mapared_ligados_automaticos`. Deshacer: `php artisan mapared:deshacer-ligados-automaticos`.
@@ -314,6 +320,18 @@ return [
     */
     'liberar_deja_drop' => filter_var(env('MAPARED_LIBERAR_DEJA_DROP', true), FILTER_VALIDATE_BOOLEAN),
 
+    /*
+    | #3149 — al cerrar un cambio de domicilio se pregunta si se retiró el drop anterior. La app de campo lleva su
+    | propio interruptor, apagado hasta que la versión publicada traiga los botones Sí/No.
+    */
+    'pregunta_drop_domicilio' => filter_var(env('MAPARED_PREGUNTA_DROP_DOMICILIO', true), FILTER_VALIDATE_BOOLEAN),
+    'pregunta_drop_domicilio_app' => filter_var(env('MAPARED_PREGUNTA_DROP_DOMICILIO_APP', false), FILTER_VALIDATE_BOOLEAN),
+    'tipos_orden_cambio_domicilio' => [4], // talento_work_order_types: Reubicación
+    // Aviso «ya hay un drop aquí» al crear una instalación (MAPARED_AVISO_DROP=false lo apaga).
+    'aviso_drop' => filter_var(env('MAPARED_AVISO_DROP', true), FILTER_VALIDATE_BOOLEAN),
+    'aviso_drop_metros' => (int) env('MAPARED_AVISO_DROP_METROS', 30),
+    'tipos_orden_instalacion' => [1], // talento_work_order_types: Instalación nueva
+
     // #2391 — carpeta (fuera del repo) del respaldo previo al ligado por lotes de nomenclatura.
     'nomenclatura_respaldo_dir' => env('MAPARED_NOMENCLATURA_RESPALDO_DIR', '/var/backups/megaisp-nomenclatura'),
 
@@ -345,4 +363,18 @@ return [
 
     // #3276 — carpeta de csv y respaldos de `mapared:entradas-renumerar` (fuera del repo).
     'renumerar_dir' => storage_path('app/mapared/renumerar'),
+
+    /*
+    | #3375 (fase 2a de #3367) — identidad de la caja al ligar nomenclatura: distrito+zona+caja. Con el flag
+    | encendido, solo cuentan las cajas del distrito de la fila (sin caja en ese distrito = sin_caja; 2 o más
+    | = clave_repetida, a revisión manual). Apagado por default: el criterio anterior no cambia.
+    */
+    'ligar_nomenclatura_clave_con_distrito' => filter_var(env('MAPARED_LIGAR_NOMENCLATURA_CLAVE_CON_DISTRITO', false), FILTER_VALIDATE_BOOLEAN),
+
+    /*
+    | #3525 (seguimiento de #3023) — decisión de Irving: en fase 1 la ficha de potencia solo lee lo almacenado;
+    | las consultas en vivo (SmartOLT/OLT) se evalúan en fase 2. Apagado por default; encenderlo restaura la
+    | lectura en vivo con su enfriamiento por caja.
+    */
+    'potencia_lectura_vivo' => filter_var(env('MAPARED_POTENCIA_LECTURA_VIVO', false), FILTER_VALIDATE_BOOLEAN),
 ];

@@ -330,9 +330,11 @@
 </template>
 
 <script>
+import './flotas-oscuro.css';
 import './flotas-tarjetas.css';
 import { ref, reactive, computed, onMounted } from 'vue';
 import axios from 'axios';
+import { fechaLocal } from '../../../helpers/fechaLocal.js';
 import { useFleetFormatters } from './useFleetFormatters.js';
 import { useFleetDocumentOcr } from './useFleetDocumentOcr.js';
 
@@ -496,7 +498,7 @@ export default {
                 Object.assign(renewForm, {
                     folio_number:    '',
                     issued_by:       data.prefilled.issued_by     || '',
-                    issue_date:      new Date().toISOString().slice(0, 10),
+                    issue_date:      fechaLocal(),
                     expiration_date: '',
                     cost:            null,
                     notes:           data.prefilled.notes         || '',

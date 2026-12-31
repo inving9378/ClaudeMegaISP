@@ -39,6 +39,27 @@ Le da al equipo de **ventas/vendedores** un lugar único para llevar un prospect
 - **Plantillas de documentos** (`DocumentTemplateRepository`/`DocumentTemplateService`) y **DomPDF** — para generar el contrato del prospecto.
 - **Vendedores** (`App\Models\Seller`, vía `CrmLeadInformation::owner_id`) — dueño/responsable del seguimiento.
 
+## 5. Alcance por dueño (#2137)
+`App\Modules\Core\CRM\Support\AlcancePorDueno` es el punto único del alcance: un usuario con rol `Vendedor` (`config/crm.php` → `owner_scope_roles`) solo ve y toca los prospectos cuyo `crm_lead_information.owner_id` es su `users.id`. Lo ajeno responde **404** (no revela que el ID existe).
+- Quedan exentos (ven todo) los roles de `owner_scope_roles_exentos`: administración, `DESARROLLADOR`, `Mostrador`, `SUPERVISOR_MOSTRADOR`, `Supervisor de área`. Si alguien tiene `Vendedor` y además un rol exento, manda el exento.
+- Interruptor: `CRM_OWNER_SCOPE=false` en `.env` devuelve la vista total (default `true`).
+- API de la clase: `duenoRestringido()` (null = sin límite), `limitar($query)` (listados, p. ej. `CrmDatatableHelper`), `exigir($crmId)` (404 si no es suyo) y `exigirRegistro($modelo, $id)` para los endpoints genéricos (`Crm`, `CrmMainInformation`, `CrmLeadInformation`, `DocumentCrm`; cualquier otro modelo no se toca).
+
+## 6. Reporte de documentos huérfanos
+Pantalla `/crm/documentos-huerfanos` (más `/data` en JSON y `/csv`), solo lectura, bajo el permiso `crm_document_view_huerfanos`. Lista los `document_crms` cuyo archivo físico ya no existe, usando `Support\CrmOrphanDocumentDetector`; no repara nada. Está declarada en `module.json` (rutas, permiso y tarjeta de administración `crm_documentos_huerfanos`).
+
+## 7. Relación con CRM Empresarial
+El addon `app/Modules/Addons/CrmEmpresarial` (slug `addon-crm-empresarial`, épica #554) **extiende** este módulo sin reemplazarlo: sobre el mismo prospecto agrega el segmento (Residencial, Negocio, PyME, Dedicado), el expediente, las propuestas con aprobación, los contratos y la firma, hasta la conversión a cliente. Este módulo sigue siendo la agenda base del prospecto; el detalle del ciclo está en `docs/crm-empresarial/` (`README.md`, `flujo.md`, `firma.md`, `modelo-de-datos.md`, `configuracion-y-permisos.md`).
+
+## 8. Corte de fecha del listado
+El listado (`CrmDatatableHelper::fetch_datatable_data`, ruta `/crm/table`) agrega siempre el filtro `created_at >= 2024-06-01`: los prospectos creados antes de esa fecha **no aparecen** en la tabla aunque existan en `crms`. El valor está fijo en el helper (no es configurable). Si "falta" un prospecto viejo, revisar primero esto.
+
+## 9. Evento `ProspectRegistered` sin efecto
+`CrmController::store` y `CrmInformationController` disparan `App\Events\ProspectRegistered`, y `EventServiceProvider` lo suscribe a `CalculateProspectCommission`. Ese listener está **deprecado (#897)**: su cuerpo está comentado y no escribe nada, por lo que hoy el evento no tiene ningún efecto. Se conserva solo hasta que se retire junto con el motor `commissions`; no contar con él para calcular comisiones.
+
+## 10. No confundir con los prospectos de Embajadores
+`App\Models\Referrals\ReferralProspect` (tabla `referral_prospects`, aislado por `embajador_id`) es otra cosa: los referidos que captura un cliente Embajador desde el portal. **No** viven en `crms` ni pasan por este módulo, no tienen `owner_id` ni alcance por dueño, y no se convierten con `convertToClient` de aquí.
+
 > _Servicios compartidos únicos: este módulo no monta WhatsApp/IA/Mapas propios; cualquier futura notificación al prospecto debe usar el gateway único `WhatsAppGateway` (ver #308 / contratos inter-módulos)._
 
 ---

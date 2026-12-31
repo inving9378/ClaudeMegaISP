@@ -1,11 +1,11 @@
 <template>
     <div class="wr-period-selector d-flex align-items-center gap-2">
         <button class="wr-period-btn" @click="prev" :disabled="atMinPeriod" title="Mes anterior">
-            <i class="ti ti-chevron-left"></i>
+            <i class="fas fa-chevron-left"></i>
         </button>
         <span class="wr-period-label">{{ displayLabel }}</span>
         <button class="wr-period-btn" @click="next" :disabled="atCurrentMonth" title="Mes siguiente">
-            <i class="ti ti-chevron-right"></i>
+            <i class="fas fa-chevron-right"></i>
         </button>
     </div>
 </template>

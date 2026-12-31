@@ -68,6 +68,34 @@ class PresupuestoCajaService
     }
 
     /**
+     * #3421 — la MISMA cuenta de la barra (potencia real del PON, pérdidas capturadas, cajas de empalme de paso) para cada nodo
+     * de una ruta ya resuelta: la usa PotenciaRutaService para que panel y barra den un solo valor. Los ajustes se leen una
+     * vez para todo el árbol (sin consultas por nodo).
+     *
+     * @param  array<int,array>  $nodos  nodos de RutaLuzService::desdePuertoPon
+     * @return array<string,array> id de nodo => resultado de PresupuestoOptico::calcular
+     */
+    public function bajadaDeRuta(int $puertoId, array $nodos): array
+    {
+        if (! $nodos) {
+            return [];
+        }
+        $porId = array_column($nodos, null, 'id');
+        $datos = $this->datosCajas($nodos);
+        $ajustes = ['pon' => $this->ponAjuste($puertoId)[0], 'organizadores' => $this->organizadores($nodos), 'troncales' => $this->troncales($nodos)];
+        $motor = new PresupuestoOptico(config('mapared.optica', []));
+        $out = [];
+        foreach ($nodos as $nd) {
+            $cadena = $this->subir($porId, $nd);
+            if (($cadena[0]['tipo'] ?? null) === 'olt_pon') {
+                $out[$nd['id']] = $motor->calcular($this->conCajasDeEmpalme($cadena, (int) ($nd['caja_id'] ?? 0), $datos), $ajustes);
+            }
+        }
+
+        return $out;
+    }
+
+    /**
      * #2087 — potencia de ENTRADA de la caja: puerto PON de la OLT menos las pérdidas de todo lo que está ANTES del primer
      * elemento del camino dentro de la caja (lo de dentro lo descuenta el cálculo de la propia caja). Sigue la misma ruta
      * que la ruta encendida (RutaLuzService con lienzo). Regla «sin dato» (#2056): si falta cualquier eslabón no se
@@ -245,6 +273,14 @@ class PresupuestoCajaService
                 break;
             }
         }
+        $cadena = $this->subir($porId, $hoja);
+
+        return ($cadena[0]['tipo'] ?? null) === 'olt_pon' ? $this->conCajasDeEmpalme($cadena, $layerId, $this->datosCajas($cadena)) : [];
+    }
+
+    /** Cadena raíz → $hoja siguiendo `padre`; [] si hay un ciclo. */
+    private function subir(array $porId, ?array $hoja): array
+    {
         $cadena = [];
         $vistos = [];
         for ($x = $hoja; $x !== null; $x = ($x['padre'] ?? null) !== null ? ($porId[$x['padre']] ?? null) : null) {
@@ -252,10 +288,23 @@ class PresupuestoCajaService
                 return [];
             }
             $vistos[$x['id']] = true;
-            array_unshift($cadena, $x);
+            $cadena[] = $x;
         }
 
-        return ($cadena[0]['tipo'] ?? null) === 'olt_pon' ? $this->conCajasDeEmpalme($cadena, $layerId) : [];
+        return array_reverse($cadena);
+    }
+
+    /** Capas (cables y cajas) y mufas ligadas a cada cable de los nodos: lo que necesita conCajasDeEmpalme. */
+    private function datosCajas(array $nodos): array
+    {
+        $cables = array_values(array_unique(array_filter(array_map(fn ($n) => $n['tipo'] === 'tramo' ? (int) ($n['cable_id'] ?? 0) : 0, $nodos))));
+        $cajas = array_values(array_unique(array_filter(array_map(fn ($n) => (int) ($n['caja_id'] ?? 0), $nodos))));
+        $capas = DB::table('mapared_layers')->whereIn('id', array_merge($cables, $cajas))->get(['id', 'dialog', 'coords', 'lat', 'lng'])->keyBy('id');
+        $ligadas = $cables ? DB::table('mapared_layers_routes as r')->join('mapared_layers as c', 'c.id', '=', 'r.layer_id')
+            ->whereIn('r.route_id', $cables)->where('c.type', 'marker')->where('c.dialog', 'junction_box')
+            ->get(['r.route_id', 'r.layer_id', 'c.lat', 'c.lng'])->groupBy('route_id') : collect();
+
+        return ['capas' => $capas, 'ligadas' => $ligadas, 'paso' => new \ArrayObject()];
     }
 
     /**
@@ -267,14 +316,9 @@ class PresupuestoCajaService
      * la caja destino no se toca (su propio cálculo la descuenta). Cada caja agregada es un nodo «empalme» con su caja,
      * así que entra con el valor de catálogo de siempre (fusion_db) a la esperada, al semáforo y a la entrada de la caja.
      */
-    private function conCajasDeEmpalme(array $cadena, int $layerId): array
+    private function conCajasDeEmpalme(array $cadena, int $layerId, array $datos): array
     {
-        $cables = array_values(array_unique(array_filter(array_map(fn ($n) => $n['tipo'] === 'tramo' ? (int) ($n['cable_id'] ?? 0) : 0, $cadena))));
-        $cajas = array_values(array_unique(array_filter(array_map(fn ($n) => (int) ($n['caja_id'] ?? 0), $cadena))));
-        $capas = DB::table('mapared_layers')->whereIn('id', array_merge($cables, $cajas))->get(['id', 'dialog', 'coords', 'lat', 'lng'])->keyBy('id');
-        $ligadas = $cables ? DB::table('mapared_layers_routes as r')->join('mapared_layers as c', 'c.id', '=', 'r.layer_id')
-            ->whereIn('r.route_id', $cables)->where('c.type', 'marker')->where('c.dialog', 'junction_box')
-            ->get(['r.route_id', 'r.layer_id', 'c.lat', 'c.lng'])->groupBy('route_id') : collect();
+        ['capas' => $capas, 'ligadas' => $ligadas, 'paso' => $paso] = $datos;
         $esEmpalme = fn (?int $caja) => $caja && ($capas[$caja]->dialog ?? null) === 'junction_box';
 
         $hecho = [$layerId => true];
@@ -296,7 +340,9 @@ class PresupuestoCajaService
             if ($n['tipo'] === 'tramo') {
                 $entra = isset($cadena[$i - 1]['caja_id']) ? (int) $cadena[$i - 1]['caja_id'] : null;
                 $sale = isset($cadena[$i + 1]['caja_id']) ? (int) $cadena[$i + 1]['caja_id'] : null;
-                foreach ($this->cajasDePaso($capas, $ligadas->get((int) ($n['cable_id'] ?? 0), collect()), (int) ($n['cable_id'] ?? 0), $entra, $sale) as $c) {
+                $cable = (int) ($n['cable_id'] ?? 0);
+                $paso[$cable.'|'.$entra.'|'.$sale] ??= $this->cajasDePaso($capas, $ligadas->get($cable, collect()), $cable, $entra, $sale);
+                foreach ($paso[$cable.'|'.$entra.'|'.$sale] as $c) {
                     if (! isset($hecho[$c])) {
                         $hecho[$c] = true;
                         $out[] = $nodo($c, 'paso');

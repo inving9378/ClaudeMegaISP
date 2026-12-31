@@ -18,6 +18,7 @@ trait CreatesApplication
         $terminal = GuardBaseDePruebas::terminalActual(dirname(__DIR__));
 
         self::esperarTurnoDePruebas($terminal);
+        self::esperarTurnoPesado();
 
         $app = require __DIR__.'/../bootstrap/app.php';
 
@@ -59,7 +60,22 @@ trait CreatesApplication
         // RefreshDatabase dispara el migrate. Ver tests/GuardBaseDePruebas.php.
         GuardBaseDePruebas::verificarApp($app, $terminal, $recreaLaBase);
 
+        // #2990: las bases que no se recrean necesitan su catálogo de permisos/roles (solo lee y avisa).
+        if (! $recreaLaBase) {
+            GuardBaseDePruebas::verificarCatalogo($app);
+        }
+
         return $app;
+    }
+
+    /** Modo revisión (#3162): una vez por proceso, después del candado de la base. Ver TurnoPesado. */
+    private static function esperarTurnoPesado(): void
+    {
+        if (! array_key_exists('__megaisp_turno_pesado', $GLOBALS)) {
+            $GLOBALS['__megaisp_turno_pesado'] = TurnoPesado::tomar(
+                getenv('MEGAISP_RUNTIME_CIRCUITO') ?: '/home/meganet/circuito'
+            );
+        }
     }
 
     /**

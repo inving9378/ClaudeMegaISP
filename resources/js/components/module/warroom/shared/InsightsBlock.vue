@@ -1,10 +1,10 @@
 <template>
     <div class="wr-insights-block">
         <div class="wr-insights-title">
-            <i class="ti ti-bulb me-1"></i> Insights
+            <i class="fas fa-lightbulb me-1"></i> Insights
             <span v-if="source === 'ai'" class="wr-insights-badge-ai">IA</span>
             <span v-if="status === 'generating'" class="wr-insights-badge-gen">
-                <i class="ti ti-loader-2 wr-spin me-1"></i>generando…
+                <i class="fas fa-spinner wr-spin me-1"></i>generando…
             </span>
         </div>
 
@@ -16,7 +16,7 @@
         <!-- Sin insights y generando -->
         <div v-else-if="!insights || insights.length === 0" class="wr-insights-empty">
             <template v-if="status === 'generating'">
-                <i class="ti ti-loader-2 wr-spin me-1"></i>
+                <i class="fas fa-spinner wr-spin me-1"></i>
                 Generando insights en background, listo en unos segundos…
             </template>
             <template v-else>
@@ -41,7 +41,7 @@
 
         <!-- Badge "actualizando" cuando hay insights viejos pero se está regenerando -->
         <div v-if="insights?.length && status === 'generating'" class="wr-insights-stale">
-            <i class="ti ti-refresh me-1 wr-spin"></i>Actualizando…
+            <i class="fas fa-sync-alt me-1 wr-spin"></i>Actualizando…
         </div>
     </div>
 </template>
@@ -57,10 +57,10 @@ defineProps({
 defineEmits(['regenerate']);
 
 function typeIcon(type) {
-    if (type === 'positivo')    return 'ti ti-circle-check';
-    if (type === 'atencion')    return 'ti ti-alert-triangle';
-    if (type === 'oportunidad') return 'ti ti-bolt';
-    return 'ti ti-point';
+    if (type === 'positivo')    return 'fas fa-check-circle';
+    if (type === 'atencion')    return 'fas fa-exclamation-triangle';
+    if (type === 'oportunidad') return 'fas fa-bolt';
+    return 'fas fa-circle';
 }
 </script>
 

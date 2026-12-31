@@ -9,9 +9,6 @@
                 <button class="btn btn-sm btn-outline-secondary" :disabled="loading" @click="fetch()">
                     <i class="fa fa-sync" :class="{ 'fa-spin': loading }"></i>
                 </button>
-                <button class="btn btn-sm btn-outline-primary" :disabled="acting" @click="bulkRead">
-                    <i class="fa fa-check-double me-1"></i> Marcar todas leídas
-                </button>
             </div>
         </div>
 
@@ -306,17 +303,6 @@ export default {
             } catch (e) {
                 alert(e.response?.data?.message || e.message);
             } finally { this.acting = false; }
-        },
-        async bulkRead() {
-            if (!confirm('¿Marcar todas las solicitudes pendientes como vistas?')) return;
-            this.acting = true;
-            try {
-                await axios.post(`${this.baseUrl}/solicitudes/bulk-read`, {}, {
-                    headers: { 'X-CSRF-TOKEN': this.csrfToken },
-                });
-                await this.fetch();
-            } catch (e) { alert(e.response?.data?.message || e.message); }
-            finally { this.acting = false; }
         },
         cardClass(row) {
             if (row.status === 'pending') return 'border-warning';

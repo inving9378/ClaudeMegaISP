@@ -9,6 +9,9 @@ namespace App\Modules\Addons\MapaRed\Optica;
  */
 class CatalogoOptico
 {
+    /** #4247 — única fuente del valor fijo de la acometida (drop), dB. Decisión de Irving: fijo, no configurable. */
+    public const DROP_DB_FIJO = 0.6;
+
     public const DEFECTOS = [
         // Atenuación de la fibra monomodo, dB/km, por longitud de onda (nm).
         'fibra_db_km' => [1490 => 0.28, 1310 => 0.35],
@@ -17,7 +20,7 @@ class CatalogoOptico
         // Pérdida por fusión, dB.
         'fusion_db' => 0.10,
         // #1696 — pérdida de la acometida (drop) de cliente, dB.
-        'drop_db' => 0.6,
+        'drop_db' => self::DROP_DB_FIJO,
         // Pérdida de inserción de splitter balanceado, dB, por razón 1:N.
         'splitter_db' => [2 => 3.7, 4 => 7.2, 8 => 10.5, 16 => 13.8, 32 => 17.1, 64 => 20.5],
         // Bajada (1490 nm): potencia de salida de la OLT y sensibilidad / sobrecarga de la ONU, dBm.

@@ -77,6 +77,7 @@
 
 <script>
 import { darkMode } from '../../../hook/appConfig.js';
+import { duracionMinutos } from './formatoLlamadas.js';
 
 export default {
     name: 'VoipKpis',
@@ -135,13 +136,7 @@ export default {
             }
         },
 
-        formatoDuracion(segundos) {
-            if (segundos === null || segundos === undefined) return '—';
-            const s = Math.round(segundos);
-            const mm = Math.floor(s / 60);
-            const ss = String(s % 60).padStart(2, '0');
-            return `${mm}:${ss}`;
-        },
+        formatoDuracion: duracionMinutos,
     },
 };
 </script>

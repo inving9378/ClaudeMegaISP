@@ -108,6 +108,12 @@
         <div v-if="activeTab === 'mi_inventario'">
           <talento-mi-inventario />
         </div>
+        <div v-if="activeTab === 'mis_tareas'">
+          <talento-mis-listas tipo="tareas" />
+        </div>
+        <div v-if="activeTab === 'mis_tickets'">
+          <talento-mis-listas tipo="tickets" />
+        </div>
         <div v-if="activeTab === 'mis_prospectos'">
           <talento-mis-prospectos :puede-abrir-crm="!!permisos.crm_editar" />
         </div>
@@ -232,6 +238,7 @@ import TalentoMiInventario from "./TalentoMiInventario.vue"; // #2538
 import TalentoMisProspectos from "./TalentoMisProspectos.vue";
 import TalentoMiEquipo from "./TalentoMiEquipo.vue";
 import TalentoVentas from "./TalentoVentas.vue";
+import TalentoMisListas from "./TalentoMisListas.vue";
 // David (29-sep): a diferencia de talento-expediente-documentos (registrado
 // globalmente vía app.component(), visible en cualquier SFC hijo),
 // TalentoAcademia vive en el objeto components:{} gigante de createApp() en
@@ -277,6 +284,7 @@ export default {
     TalentoMisProspectos,
     TalentoMiEquipo,
     TalentoVentas,
+    TalentoMisListas,
   },
   props: {
     id: { type: [Number, String], required: true },
@@ -348,6 +356,10 @@ export default {
           ayuda: "Lo que se te va a pagar esta semana y de qué se compone: unidades, sueldo base, bonos y descuentos." },
         { key: "mi_inventario", label: "Mi inventario", icon: "bi-box-seam", ver: s.includes("inventario"),
           ayuda: "Herramientas y material a tu cargo, tus préstamos y lo que te entregaron y falta confirmar." },
+        { key: "mis_tareas", label: "Mis tareas", icon: "bi-check2-square", ver: s.includes("mis_tareas"),
+          ayuda: "Las tareas y órdenes que tienes asignadas, por estado y fecha." },
+        { key: "mis_tickets", label: "Mis tickets", icon: "bi-ticket-perforated", ver: s.includes("mis_tickets"),
+          ayuda: "Los tickets que tienes asignados o que tú levantaste." },
         { key: "informacion", label: "Información", icon: "bi-person", ver: true,
           ayuda: "Datos, puesto, credencial para imprimir y avance del trabajo." },
         { key: "asistencia", label: "Asistencia", icon: "bi-calendar-check", ver: !!p.asistencia,
@@ -392,7 +404,7 @@ export default {
     // para pagarle. Lo demás queda en «Más».
     principales() {
       const claves = this.esUnoMismoLiteral && this.secciones.length
-        ? ["mi_dia", "mi_dinero", "mi_inventario", "informacion", "asistencia", "mis_prospectos", "mi_equipo", "documentos"]
+        ? ["mi_dia", "mi_dinero", "mi_inventario", "mis_tareas", "mis_tickets", "informacion", "asistencia", "mis_prospectos", "mi_equipo", "documentos"]
         : ["informacion", "asistencia", "ordenes", "compensacion", "liquidaciones", "penalizaciones", "documentos"];
       return this.pestanas.filter((t) => claves.includes(t.key));
     },

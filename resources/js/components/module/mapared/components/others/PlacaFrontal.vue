@@ -99,6 +99,7 @@
                     </span>
                 </div>
                 <!-- #2983: nombre y color del hilo elegido -->
+                <div v-if="b.fibras && bufferSelInfo" class="mr-hilo-sel"><span class="mr-hilo-sel__color" :style="{ background: bufferSelInfo.hex }" />Buffer {{ bufferSelInfo.n }}{{ bufferSelInfo.nombre ? ` · ${bufferSelInfo.nombre}` : '' }}</div>
                 <div v-if="b.fibras && hiloSelInfo" class="mr-hilo-sel"><span class="mr-hilo-sel__color" :style="{ background: hiloSelInfo.hex }" />Hilo {{ hiloSelInfo.columna }} · {{ hiloSelInfo.nombre }}</div>
                 <div
                     class="mr-bahia"
@@ -107,7 +108,7 @@
                 >
                     <template v-for="c in b.celdas" :key="c.rotulo ? `buffer-${c.n}` : c.p.id">
                     <!-- #1657: rótulo del buffer (la fila), con su color si el preset lo tiene -->
-                    <div v-if="c.rotulo" class="mr-buffer" :class="{ 'mr-buffer--corto': rotuloCorto, 'mr-buffer--cruce': cruce?.fila === c.n }" :title="c.color ? `Buffer ${c.n} · ${c.color.nombre}` : `Buffer ${c.n}`">
+                    <div v-if="c.rotulo" class="mr-buffer mr-buffer--clic" :class="{ 'mr-buffer--corto': rotuloCorto, 'mr-buffer--cruce': cruce?.fila === c.n, 'mr-buffer--sel': bufferSel === c.n }" :title="(c.color ? `Buffer ${c.n} · ${c.color.nombre}` : `Buffer ${c.n}`) + ' · clic para resaltar la fila'" role="button" :aria-pressed="bufferSel === c.n" @click.stop="elegirBuffer(c.n)">
                         <span class="mr-buffer__letra">{{ textoBuffer(c.n, rotuloCorto) }}</span><span v-if="c.color" class="mr-buffer__linea" :style="{ background: c.color.hex }" />
                     </div>
                     <div
@@ -136,7 +137,7 @@
                                 'mr-puerto--entrada': !!tinteEntrada(c),
                                 'mr-puerto--entrada-atenuado': tinteEntrada(c)?.atenuado,
                                 'mr-puerto--cruce': cruce && c.hilo && (c.hilo.fila === cruce.fila || c.hilo.columna === cruce.columna),
-                                'mr-puerto--hilo-sel': hiloSel && c.hilo && c.hilo.columna === hiloSel,
+                                'mr-puerto--hilo-sel': c.hilo && ((hiloSel && c.hilo.columna === hiloSel) || (bufferSel && c.hilo.fila === bufferSel)),
                                 'mr-puerto--dual': ladosPuerto.has(c.p.id),
                                 'mr-puerto--dual-costados': ladosPuerto.has(c.p.id) && ladosAlCostado,
                             },
@@ -148,15 +149,17 @@
                         <span v-if="c.hilos.length" class="mr-puerto__hilo" :style="{ background: c.hilos[0].hex }" aria-hidden="true" />
                         <!-- #3152: lado A/B del par dual, con el color de su fibra (esquina inferior derecha) -->
                         <span v-if="c.dual" class="mr-puerto__dual" :style="{ background: c.dual.color }" aria-hidden="true">{{ c.dual.lado }}</span>
-                        <!-- #3144: SFP dual → un cuadrito por lado; no atienden clics (el puerto se selecciona y enciende igual) -->
-                        <span v-if="ladosPuerto.has(c.p.id)" class="mr-puerto__lados" :style="{ '--mr-lado': `${TAMANO_MIN_CUADRITO}px` }" aria-hidden="true">
+                        <!-- #3144: SFP dual → un cuadrito por lado con el color de su fibra. #3060: clic en un cuadrito libre elige
+                             ese lado (luego un puerto libre del ODF); el resto del puerto se selecciona y enciende igual -->
+                        <span v-if="ladosPuerto.has(c.p.id)" class="mr-puerto__lados" :style="{ '--mr-lado': `${TAMANO_MIN_CUADRITO}px` }">
                             <span
                                 v-for="l in LADOS_DUAL"
                                 :key="l"
                                 class="mr-puerto__lado"
-                                :class="{ 'mr-puerto__lado--ocupado': ladosPuerto.get(c.p.id)[l].ocupado }"
+                                :class="{ 'mr-puerto__lado--ocupado': ladosPuerto.get(c.p.id)[l].ocupado, 'mr-puerto__lado--sel': ladoSel(c.p, l) }"
                                 :style="{ backgroundColor: ladosPuerto.get(c.p.id)[l].color }"
                                 :data-lado="l"
+                                :title="`Lado ${l}${ladosPuerto.get(c.p.id)[l].ocupado ? ' · ocupado' : ' · libre'}`"
                                 >{{ l }}</span
                             >
                         </span>
@@ -394,13 +397,34 @@ const hiloSel = ref(null);
 const hiloSelInfo = computed(() => bloquesVista.value.find((b) => b.fibras)?.fibras.find((f) => f.columna === hiloSel.value) ?? null);
 const elegirHilo = (f) => {
     hiloSel.value = hiloSel.value === f.columna ? null : f.columna;
-    if (hiloSel.value) window.dispatchEvent(new CustomEvent("mr-seleccion", { detail: { tipo: "hilo", origen: props.device.id } }));
+    if (hiloSel.value) {
+        bufferSel.value = null;
+        window.dispatchEvent(new CustomEvent("mr-seleccion", { detail: { tipo: "hilo", origen: props.device.id } }));
+    }
+};
+// #2977: buffer elegido con clic en su rótulo (resalta toda su fila); se sincroniza con el círculo de la bandeja de llegada.
+const bufferSel = ref(null);
+const bufferSelInfo = computed(() => {
+    const c = bloquesVista.value.flatMap((b) => b.celdas ?? []).find((x) => x.rotulo && x.n === bufferSel.value);
+    return c ? { n: c.n, hex: c.color?.hex ?? "#888", nombre: c.color?.nombre ?? "" } : null;
+});
+const elegirBuffer = (n) => {
+    bufferSel.value = bufferSel.value === n ? null : n;
+    if (bufferSel.value) {
+        hiloSel.value = null;
+        window.dispatchEvent(new CustomEvent("mr-seleccion", { detail: { tipo: "buffer", tubo: n, origen: "placa" } }));
+    }
 };
 const alSeleccion = (e) => {
-    if (e.detail?.tipo === "buffer") hiloSel.value = null;
+    if (e.detail?.tipo === "buffer") {
+        hiloSel.value = null;
+        if (e.detail.origen !== "placa") bufferSel.value = e.detail.tubo ?? null;
+    } else if (e.detail?.tipo === "hilo") bufferSel.value = null;
 };
 const alEscape = (e) => {
-    if (e.key === "Escape" && hiloSel.value) hiloSel.value = null;
+    if (e.key !== "Escape") return;
+    if (hiloSel.value) hiloSel.value = null;
+    if (bufferSel.value) bufferSel.value = null;
 };
 window.addEventListener("mr-seleccion", alSeleccion);
 window.addEventListener("keydown", alEscape);
@@ -596,8 +620,17 @@ const ponerTitulo = (e) => {
     const nuevo = c?.hilo ? { fila: c.hilo.fila, columna: c.hilo.columna } : null;
     if (nuevo?.fila !== cruce.value?.fila || nuevo?.columna !== cruce.value?.columna) cruce.value = nuevo;
 };
+// #3060 — puerto dual: lados A/B independientes (el lado vive en data.dual.lado de cada conexión; estado de #3144).
+const esDual = (p) => esPuertoDual(props.device.type, p);
+const ladoOcupado = (p, lado) => Boolean(ladosPuerto.value.get(p.id)?.[lado]?.ocupado);
+const ladoSel = (p, lado) => !!p.selected && p.ladoSel === lado;
 /** Clic en un puerto: siempre muestra su detalle; con permiso y libre, además lo elige como origen. */
-const clicPuerto = (c) => {
+const clicPuerto = (c, lado = null) => {
+    if (lado && esDual(c.p) && props.hasEdit && !ladoOcupado(c.p, lado)) {
+        emit("detalle", { id: c.p.element_id, texto: `${c.texto} · lado ${lado}`, forzar: true, portId: c.p.id, zonaEditable: false, zona: null });
+        emit("toggle", c.p, lado);
+        return;
+    }
     const libre = !c.usado && !c.hilos.length;
     emit("detalle", {
         id: c.p.element_id,
@@ -617,9 +650,9 @@ const eventosDeCuerpo = eventosDelegados({
         eventosPunto(elementId).dblclick({ preventDefault() {}, stopPropagation() {}, repeat: false });
         avisarDobleClic();
     },
-    alPuerto: (elementId) => {
+    alPuerto: (elementId, ev) => {
         const c = conPosicion.value ? celdasCatalogo.value.find((x) => x.p.element_id === elementId) : celdaPorId.value.get(elementId);
-        if (c) clicPuerto(c);
+        if (c) clicPuerto(c, ev?.target?.closest?.("[data-lado]")?.getAttribute("data-lado") ?? null);
     },
 });
 
@@ -942,6 +975,10 @@ onBeforeUnmount(() => observador?.disconnect());
 .mr-puerto--encendido .mr-puerto__lado { border: 2px solid #ff9800; }
 .mr-puerto--dual-costados .mr-puerto__hilo { top: 0; left: 15px; width: 6px; height: 6px; }
 .mr-puerto--dual-costados .mr-puerto__primero { left: 15px; top: auto; bottom: 0; }
+/* #3060: el cuadrito sí recibe el clic (el contenedor sigue sin atenderlo) y marca el lado elegido. */
+.mr-puerto__lado { pointer-events: auto; cursor: pointer; }
+.mr-puerto__lado--ocupado { cursor: not-allowed; }
+.mr-puerto__lado--sel { outline: 2px solid #1e88e5; outline-offset: 1px; }
 /* #3042: puerto encendido = contorno naranja fijo + aureola suave (sin botoncito; doble clic en el puerto).
    El mismo naranja del contorno que sale al pasar el cursor. Solo lo encendido lleva aureola. */
 .mr-puerto { touch-action: manipulation; -webkit-user-select: none; user-select: none; }
@@ -1008,8 +1045,13 @@ onBeforeUnmount(() => observador?.disconnect());
 .mr-puerto--entrada-atenuado {
     opacity: 0.25;
 }
-.mr-fibra--clic {
+.mr-fibra--clic,
+.mr-buffer--clic {
     cursor: pointer;
+}
+.mr-buffer--sel {
+    outline: 2px solid #1e88e5;
+    outline-offset: 1px;
 }
 .mr-fibra--sel {
     outline: 2px solid #1e88e5;

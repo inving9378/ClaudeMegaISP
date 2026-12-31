@@ -102,7 +102,46 @@ class SellerController extends Controller
             ? ($user->estado ?? 'desconocido')
             : mb_strtolower($estadoVendedor ?? 'activo');
 
+        // #4380: últimos 20 cambios de estatus/tipo (activity_log, log 'vendedor'), solo lectura.
+        $this->data['historial_vendedor'] = $this->historialVendedor((int) $seller_id);
+
         return view('meganet.module.vendors.menu', $this->data);
+    }
+
+    /** Últimos 20 cambios de estatus/tipo del vendedor: usuario, fecha y anterior → nuevo. */
+    private function historialVendedor(int $sellerId): array
+    {
+        $estados = SellerStatus::pluck('name', 'id');
+        $tipos = SellerType::pluck('name', 'id');
+
+        return \Spatie\Activitylog\Models\Activity::with('causer:id,name,father_last_name')
+            ->where('log_name', 'vendedor')
+            ->where('subject_type', (new Seller)->getMorphClass())
+            ->where('subject_id', $sellerId)
+            ->latest('id')
+            ->limit(20)
+            ->get()
+            ->flatMap(function ($act) use ($estados, $tipos) {
+                $nuevo = $act->properties['attributes'] ?? [];
+                $viejo = $act->properties['old'] ?? [];
+                $filas = [];
+                foreach (['status_id' => ['Estatus', $estados], 'type_id' => ['Tipo', $tipos]] as $campo => [$etiqueta, $mapa]) {
+                    if (!array_key_exists($campo, $nuevo)) {
+                        continue;
+                    }
+                    $filas[] = [
+                        'fecha' => optional($act->created_at)->format('d/m/Y H:i'),
+                        'usuario' => trim(($act->causer->name ?? '') . ' ' . ($act->causer->father_last_name ?? '')) ?: '—',
+                        'campo' => $etiqueta,
+                        'anterior' => $mapa[$viejo[$campo] ?? null] ?? '—',
+                        'nuevo' => $mapa[$nuevo[$campo]] ?? '—',
+                    ];
+                }
+                return $filas;
+            })
+            ->take(20)
+            ->values()
+            ->all();
     }
 
     public function showPanel()

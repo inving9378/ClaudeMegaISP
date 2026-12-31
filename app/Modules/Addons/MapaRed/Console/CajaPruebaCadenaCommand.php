@@ -96,13 +96,13 @@ class CajaPruebaCadenaCommand extends Command
 
             foreach ([1, 2] as $i) {
                 $cid = DB::table('clients')->insertGetId(['created_by' => $admin, 'updated_by' => $admin, 'is_test_data' => 1, 'created_at' => $ahora, 'updated_at' => $ahora]);
-                DB::table('client_main_information')->insert([
+                $cmiId = DB::table('client_main_information')->insertGetId([
                     'client_id' => $cid, 'user' => 'fic_1969_'.$i, 'estado' => 'Activo', 'name' => ClientesFicticiosCommand::PREFIJO,
                     'father_last_name' => 'PRUEBA 1969 '.$i, 'email' => 'fic_1969_'.$i.ClientesFicticiosCommand::DOMINIO,
                     'geodata' => sprintf('%.7f,%.7f', $lat + 0.0005, $lng + 0.0005), 'created_at' => $ahora, 'updated_at' => $ahora,
                 ]);
                 $dc = $dev('Cliente '.$i, 'client', $caja, 0.0004);
-                $pc = $puerto($dc, '01', 'in', $cid);
+                $pc = $puerto($dc, '01', 'in', $cmiId);
                 $union($sOut[$i - 1], $pc, $caja);
             }
         });
@@ -138,7 +138,6 @@ class CajaPruebaCadenaCommand extends Command
         }
         DB::transaction(function () use ($capas, $devs) {
             $puertos = $devs ? DB::table('mapared_devices_ports')->whereIn('device_id', $devs)->pluck('id')->all() : [];
-            $clientes = $puertos ? DB::table('mapared_devices_ports')->whereIn('id', $puertos)->whereNotNull('client_id')->pluck('client_id')->all() : [];
             DB::table('mapared_devices_ports_connections')->where('data', 'like', '%'.self::MARCA.'%')->delete();
             if ($puertos) {
                 DB::table('mapared_devices_ports')->whereIn('id', $puertos)->delete();
@@ -146,9 +145,12 @@ class CajaPruebaCadenaCommand extends Command
             if ($devs) {
                 DB::table('mapared_devices')->whereIn('id', $devs)->delete();
             }
-            if ($clientes) {
-                DB::table('client_main_information')->whereIn('client_id', $clientes)->where('email', 'like', 'fic_1969_%')->delete();
-                DB::table('clients')->whereIn('id', $clientes)->where('is_test_data', 1)->delete();
+            // Se borra por la marca (correo fic_1969_%), sin depender del valor escrito en el puerto
+            // (cmi.id en el formato nuevo, clients.id en el viejo). Solo clients con is_test_data=1.
+            $cmi = DB::table('client_main_information')->where('email', 'like', 'fic\_1969\_%')->pluck('client_id')->all();
+            DB::table('client_main_information')->where('email', 'like', 'fic\_1969\_%')->delete();
+            if ($cmi) {
+                DB::table('clients')->whereIn('id', $cmi)->where('is_test_data', 1)->delete();
             }
             if ($capas) {
                 DB::table('mapared_layers')->whereIn('id', $capas)->delete();

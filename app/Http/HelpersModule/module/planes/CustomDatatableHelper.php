@@ -77,6 +77,7 @@ class CustomDatatableHelper extends HelperDatatable
                     'id' => $id,
                     'module' => 'custom',
                     'group' => 'plan',
+                    'duplicar' => true,
                     'submodule' => 'custom'
                 ])->toHtml();
                 $data[] = $nestedData;

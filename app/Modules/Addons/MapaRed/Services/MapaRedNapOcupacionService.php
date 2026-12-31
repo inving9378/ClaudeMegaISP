@@ -4,7 +4,9 @@ namespace App\Modules\Addons\MapaRed\Services;
 
 use App\Modules\Addons\MapaRed\Models\MapaRedEnlaceServicio;
 use App\Modules\Addons\MapaRed\Models\MapaRedLayer;
+use App\Modules\Addons\MapaRed\Models\MapaRedDevicePort;
 use App\Modules\Addons\MapaRed\Models\MapaRedPuerto;
+use Illuminate\Support\Facades\DB;
 
 /**
  * MR-20 (item roadmap #956) — semáforo de ocupación de puertos por NAP (D16), calcado del
@@ -26,6 +28,20 @@ class MapaRedNapOcupacionService
      */
     public function calcular(string $puertableType, int $puertableId): array
     {
+        // #3387: si la caja tiene splitter, el conteo es el mismo de la tarjeta de Puertos del panel
+        // (puertos de salida del splitter y cuántos tienen una unión), no el de `nap_salida`/enlaces.
+        if ($puertableType === MapaRedLayer::class && ($sp = $this->puertosSplitter($puertableId)) !== null) {
+            [$totalPuertos, $puertosUsados] = $sp;
+            $porcentaje = (int) round($puertosUsados / $totalPuertos * 100);
+
+            return [
+                'puertos_usados' => $puertosUsados,
+                'puertos_totales' => $totalPuertos,
+                'porcentaje' => $porcentaje,
+                'semaforo' => $this->semaforo($porcentaje, $totalPuertos),
+            ];
+        }
+
         $totalPuertos = MapaRedPuerto::query()
             ->delDueno($puertableType, $puertableId)
             ->where('rol', MapaRedPuerto::ROL_NAP_SALIDA)
@@ -89,5 +105,40 @@ class MapaRedNapOcupacionService
         }
 
         return self::GRIS;
+    }
+
+    /**
+     * @return array{0:int,1:int}|null [total, ocupados] de salidas de splitter de la caja; null si no hay.
+     */
+    private function puertosSplitter(int $layerId): ?array
+    {
+        $ids = DB::table('mapared_devices_ports as p')
+            ->join('mapared_devices as d', 'd.id', '=', 'p.device_id')
+            ->where('d.layer_id', $layerId)
+            ->whereIn('p.type', ['out', 'drop_out'])
+            ->pluck('p.id')
+            ->map(fn ($i) => (int) $i)
+            ->all();
+        if ($ids === []) {
+            return null;
+        }
+
+        $P = MapaRedDevicePort::class;
+        $ocupados = [];
+        $filas = DB::table('mapared_devices_ports_connections')
+            ->where(fn ($q) => $q->where('from_type', $P)->whereIn('from_id', $ids))
+            ->orWhere(fn ($q) => $q->where('to_type', $P)->whereIn('to_id', $ids))
+            ->get(['from_type', 'from_id', 'to_type', 'to_id']);
+        $set = array_flip($ids);
+        foreach ($filas as $u) {
+            if ($u->from_type === $P && isset($set[$u->from_id])) {
+                $ocupados[$u->from_id] = true;
+            }
+            if ($u->to_type === $P && isset($set[$u->to_id])) {
+                $ocupados[$u->to_id] = true;
+            }
+        }
+
+        return [count($ids), count($ocupados)];
     }
 }

@@ -67,6 +67,28 @@ class RamaItemHeredadaTest extends TestCase
         $this->assertNotContains('ramas_heredadas_ignoradas', array_column($item->log ?: [], 'evento'));
     }
 
+    /** #3180: git niega el checkout si la rama está en otro worktree; el comando debe fallar. */
+    public function test_falla_si_la_rama_esta_tomada_por_otro_worktree(): void
+    {
+        $item = $this->item();
+        $tomada = "circuito/item-{$item->id}-trabajo-propio";
+        $this->repoConRama($tomada, now()->addMinute()->toIso8601String());
+        $otro = $this->dir . '-otro';
+        $this->assertTrue($this->git(['worktree', 'add', '-q', $otro, $tomada])->isSuccessful());
+
+        try {
+            [$code, $salida] = $this->ejecutar($item);
+        } finally {
+            (new Process(['rm', '-rf', $otro]))->run();
+        }
+
+        $this->assertSame(1, $code, $salida);
+        $this->assertStringContainsString($otro, $salida, 'El error dice qué worktree tiene la rama.');
+        $this->assertStringNotContainsString('checkout hecho', $salida);
+        $this->assertNull($item->refresh()->branch);
+        $this->assertSame('main', trim($this->git(['branch', '--show-current'])->getOutput()));
+    }
+
     private function item(): RoadmapItem
     {
         return RoadmapItem::create([
@@ -79,6 +101,13 @@ class RamaItemHeredadaTest extends TestCase
     }
 
     private function correr(RoadmapItem $item): void
+    {
+        [$code, $salida] = $this->ejecutar($item);
+        $this->assertSame(0, $code, $salida);
+    }
+
+    /** @return array{0:int,1:string} código de salida y texto del comando */
+    private function ejecutar(RoadmapItem $item): array
     {
         $dir = $this->dir;
         $cmd = new class($dir) extends RamaItemCommand {
@@ -95,7 +124,8 @@ class RamaItemHeredadaTest extends TestCase
         $cmd->setLaravel($this->app);
         $out = new BufferedOutput();
         $code = $cmd->run(new ArrayInput(['id' => $item->id]), $out);
-        $this->assertSame(0, $code, $out->fetch());
+
+        return [$code, $out->fetch()];
     }
 
     /** Repo temporal con `main` y una rama del item con un commit fechado (fecha de autor). */

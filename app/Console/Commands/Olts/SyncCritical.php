@@ -4,8 +4,9 @@ namespace App\Console\Commands\Olts;
 
 use App\Models\Olt;
 use App\Models\OltSmartoltConfig;
+use App\Modules\Addons\GestionRed\Olt\Contratos\ConectorOlt;
+use App\Modules\Addons\GestionRed\Olt\ResultadoOlt;
 use App\Modules\Addons\GestionRed\Services\OltAlertService;
-use App\Services\OLTsService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Log;
@@ -59,8 +60,8 @@ class SyncCritical extends Command
     /** Devuelve «ok» o «sin conexion: …» para la línea de fin del log. */
     private function sincronizar(?string $only): string
     {
-        $service = new OLTsService();
-        $service->resetConnectionTracking(); // reset por si es singleton en queue worker
+        $conector = app(ConectorOlt::class);
+        $conector->reiniciarSeguimientoConexion(); // reset por si es singleton en queue worker
 
         if ($only) {
             $this->info("Iniciando sincronización parcial: {$only}");
@@ -69,23 +70,23 @@ class SyncCritical extends Command
         }
 
         if (!$only || $only === 'temperatures') {
-            $this->syncTemperatures($service);
+            $this->syncTemperatures($conector);
         }
 
         if (!$only || $only === 'signals') {
-            $this->syncSignals($service);
+            $this->syncSignals($conector);
         }
 
         if (!$only || $only === 'status') {
-            $this->syncStatus($service);
+            $this->syncStatus($conector);
         }
 
         if (!$only || $only === 'unconfigured') {
-            $this->syncUnconfigured($service);
+            $this->syncUnconfigured($conector);
         }
 
         if (!$only || $only === 'outages') {
-            $this->syncOutages();
+            $this->syncOutages($conector);
         }
 
         // Alertas PON (después de syncOutages para tener datos frescos)
@@ -104,14 +105,15 @@ class SyncCritical extends Command
         $this->info('Sincronización de señales críticas completada correctamente');
 
         // Heartbeat — estampar resultado de conexión en BD
+        $conexion = $conector->estadoConexion();
         if (OltSmartoltConfig::isConfigured()) {
             $cfg = OltSmartoltConfig::current();
-            $service->wasConnectionOk()
+            $conexion['ok']
                 ? $cfg->markSyncOk(Olt::count())
-                : $cfg->markSyncError($service->getConnectionError());
+                : $cfg->markSyncError($conexion['error']);
         }
 
-        return $service->wasConnectionOk() ? 'ok' : 'sin conexion: ' . $service->getConnectionError();
+        return $conexion['ok'] ? 'ok' : 'sin conexion: ' . $conexion['error'];
     }
 
     /**
@@ -148,64 +150,49 @@ class SyncCritical extends Command
         exit(1);
     }
 
-    public function syncTemperatures($service)
+    public function syncTemperatures(ConectorOlt $conector)
     {
         $this->info('Iniciando sincronización de temperaturas');
-        $response = $service->syncTemperatures();
-        if ($response['success']) {
-            $this->info('Sincronización completada correctamente');
-        } else {
-            $this->error($response['message']);
-        }
+        $this->reportar($conector->sincronizar('temperaturas'));
     }
 
-    public function syncSignals($service)
+    public function syncSignals(ConectorOlt $conector)
     {
         $this->info('Iniciando sincronización de señales');
-        $response = $service->syncOnusSignals();
-        if ($response['success']) {
-            $this->info('Sincronización completada correctamente');
+        if ($this->reportar($conector->sincronizar('senales'))) {
             try {
                 $this->info('Sincronizando potencia olt con clientes');
                 Artisan::call('smartolt:sync-clients-with-ont');
                 $this->info('Sincronización completada correctamente');
             } catch (\Throwable) {
             }
-        } else {
-            $this->error($response['message']);
         }
     }
 
-    public function syncStatus($service)
+    public function syncStatus(ConectorOlt $conector)
     {
         $this->info('Iniciando sincronización de estados');
-        $response = $service->syncOnusStatus();
-        if ($response['success']) {
-            $this->info('Sincronización completada correctamente');
-        } else {
-            $this->error($response['message']);
-        }
+        $this->reportar($conector->sincronizar('estados'));
     }
 
-    public function syncUnconfigured($service)
+    public function syncUnconfigured(ConectorOlt $conector)
     {
         $this->info('Iniciando sincronización de onus desconfiguradas');
-        $response = $service->syncUnconfiguredOnus();
-        if ($response['success']) {
-            $this->info('Sincronización completada correctamente');
-        } else {
-            $this->error($response['message']);
-        }
+        $this->reportar($conector->sincronizar('sin_configurar'));
     }
 
-    public function syncOutages()
+    public function syncOutages(ConectorOlt $conector)
     {
         $this->info('Iniciando sincronización de interrupciones');
-        $olts = Olt::all();
-        foreach ($olts as $olt) {
-            $this->info('Sincronizando olt ' . $olt->name);
-            $olt->syncInterruptionsPons();
-            $this->info('Olt ' . $olt->name . ' sincronizada correctamente.');
-        }
+        $this->reportar($conector->sincronizar('interrupciones'));
+    }
+
+    private function reportar(ResultadoOlt $resultado): bool
+    {
+        $resultado->ok
+            ? $this->info('Sincronización completada correctamente')
+            : $this->error($resultado->mensaje);
+
+        return $resultado->ok;
     }
 }

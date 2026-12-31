@@ -3,6 +3,8 @@
 </template>
 
 <script>
+import { valorScore, nivelScore, tonoScore } from "./kit/utilidades";
+
 /**
  * Puntuación del lead (0–100): ≥61 alta, 31–60 media, ≤30 baja. Mismas props que antes.
  * Se pinta con el chip de estado del sistema (`.estado-chip` + `.estado-tono--*`, como la ficha de Cliente):
@@ -12,15 +14,9 @@ export default {
   name: "LeadScoreBadge",
   props: { score: { type: Number, default: 0 } },
   computed: {
-    valor() { return Number.isFinite(Number(this.score)) ? Number(this.score) : 0; },
-    nivel() {
-      if (this.valor >= 61) return "alto";
-      if (this.valor >= 31) return "medio";
-      return "bajo";
-    },
-    tonoSistema() {
-      return { alto: "activo", medio: "inactivo", bajo: "bloqueado" }[this.nivel];
-    },
+    valor() { return valorScore(this.score); },
+    nivel() { return nivelScore(this.score); },
+    tonoSistema() { return tonoScore(this.score); },
   },
 };
 </script>

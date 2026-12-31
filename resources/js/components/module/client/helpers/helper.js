@@ -144,8 +144,8 @@ export const addMultiClientsToPromotion = async (params) => {
         .then((response) => {
             data = response.data;
         })
-        .catch(() => {
-            data = null;
+        .catch((error) => {
+            data = error?.response?.data ?? null;
         });
     return data;
 };

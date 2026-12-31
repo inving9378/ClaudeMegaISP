@@ -1,0 +1,139 @@
+/* Modo oscuro de las tarjetas de Flotas (#3618). Panel: tokens de dark-light-tokens.css; portal: variables del layout del portal.
+   Cada .vue de esta carpeta que usa una clase .flt-* con fondo claro fijo importa este archivo. Lo vigila tests/js/flotasModoOscuro.test.mjs. */
+/* Panel */
+body[data-layout-mode="dark"] .flt-gs-card { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-nlog-empty { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-header { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-health-card { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-tab-body { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-gps-box { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-inline-form { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-banner-blue { background: rgba(127,127,127,.18); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-banner-red { background: rgba(127,127,127,.18); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-banner-green { background: rgba(127,127,127,.18); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-banner-gray { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-list-icon { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-doc-item { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-doc-vencido { background: rgba(127,127,127,.18); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-doc-por_vencer { background: rgba(127,127,127,.18); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-current-assign { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-avatar { background: rgba(127,127,127,.18); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-photo-slot-head { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-photo-thumb { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-photo-empty { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-gps-errbar { background: rgba(127,127,127,.18); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-gps-card { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-geo-ev { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-section-header { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-rule-item { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-rule-empty { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-metric { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-card { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-veh-icon { background: rgba(127,127,127,.18); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-bar-track { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-geo-metric { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-geo-item { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-geo-empty { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-gf-card { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-gf-radio.active { background: rgba(127,127,127,.18); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-gf-veh-menu { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-gf-chip { background: rgba(127,127,127,.18); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-map-side { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-map-item.active { background: rgba(127,127,127,.18); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-map-error { background: rgba(127,127,127,.18); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-toast { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-mini-card { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-mini-red { background: rgba(127,127,127,.18); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-mini-amber { background: rgba(127,127,127,.18); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="dark"] .flt-mini-green { background: rgba(127,127,127,.18); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-gs-card { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-nlog-empty { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-header { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-health-card { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-tab-body { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-gps-box { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-inline-form { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-banner-blue { background: rgba(127,127,127,.18); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-banner-red { background: rgba(127,127,127,.18); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-banner-green { background: rgba(127,127,127,.18); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-banner-gray { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-list-icon { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-doc-item { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-doc-vencido { background: rgba(127,127,127,.18); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-doc-por_vencer { background: rgba(127,127,127,.18); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-current-assign { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-avatar { background: rgba(127,127,127,.18); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-photo-slot-head { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-photo-thumb { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-photo-empty { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-gps-errbar { background: rgba(127,127,127,.18); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-gps-card { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-geo-ev { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-section-header { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-rule-item { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-rule-empty { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-metric { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-card { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-veh-icon { background: rgba(127,127,127,.18); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-bar-track { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-geo-metric { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-geo-item { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-geo-empty { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-gf-card { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-gf-radio.active { background: rgba(127,127,127,.18); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-gf-veh-menu { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-gf-chip { background: rgba(127,127,127,.18); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-map-side { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-map-item.active { background: rgba(127,127,127,.18); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-map-error { background: rgba(127,127,127,.18); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-toast { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-mini-card { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-mini-red { background: rgba(127,127,127,.18); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-mini-amber { background: rgba(127,127,127,.18); color: var(--text-primary); border-color: var(--border-default); }
+body[data-layout-mode="alto-contraste"] .flt-mini-green { background: rgba(127,127,127,.18); color: var(--text-primary); border-color: var(--border-default); }
+/* Portal */
+html.dark #portal-flotas-app .flt-gs-card { background: var(--card); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-nlog-empty { background: var(--card); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-header { background: var(--card); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-health-card { background: var(--card); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-tab-body { background: var(--card); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-gps-box { background: var(--card); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-inline-form { background: var(--card); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-banner-blue { background: rgba(127,127,127,.18); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-banner-red { background: rgba(127,127,127,.18); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-banner-green { background: rgba(127,127,127,.18); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-banner-gray { background: var(--card); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-list-icon { background: var(--card); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-doc-item { background: var(--card); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-doc-vencido { background: rgba(127,127,127,.18); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-doc-por_vencer { background: rgba(127,127,127,.18); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-current-assign { background: var(--card); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-avatar { background: rgba(127,127,127,.18); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-photo-slot-head { background: var(--card); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-photo-thumb { background: var(--card); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-photo-empty { background: var(--card); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-gps-errbar { background: rgba(127,127,127,.18); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-gps-card { background: var(--card); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-geo-ev { background: var(--card); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-section-header { background: var(--card); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-rule-item { background: var(--card); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-rule-empty { background: var(--card); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-metric { background: var(--card); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-card { background: var(--card); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-veh-icon { background: rgba(127,127,127,.18); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-bar-track { background: var(--card); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-geo-metric { background: var(--card); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-geo-item { background: var(--card); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-geo-empty { background: var(--card); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-gf-card { background: var(--card); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-gf-radio.active { background: rgba(127,127,127,.18); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-gf-veh-menu { background: var(--card); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-gf-chip { background: rgba(127,127,127,.18); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-map-side { background: var(--card); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-map-item.active { background: rgba(127,127,127,.18); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-map-error { background: rgba(127,127,127,.18); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-toast { background: var(--card); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-mini-card { background: var(--card); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-mini-red { background: rgba(127,127,127,.18); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-mini-amber { background: rgba(127,127,127,.18); color: var(--text); border-color: var(--border); }
+html.dark #portal-flotas-app .flt-mini-green { background: rgba(127,127,127,.18); color: var(--text); border-color: var(--border); }

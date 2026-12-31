@@ -6,7 +6,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * #3274 — trazo estimado caja→cliente. Orden de preferencia: POSTES, CALLES (aún sin fuente) y recta.
+ * #3274 — trazo estimado caja→cliente. Orden de preferencia: POSTES, CALLES (aún sin fuente) y recta; #4366: la recta sale marcada «sin poste» en el mapa.
  * La longitud de la ruta se guarda aparte (`mapared_drop_rutas`): `mapared_drops.longitud_m` no se toca.
  *
  * Regla por postes, sobre la recta caja→cliente:

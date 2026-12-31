@@ -488,6 +488,128 @@
             "contiene_alguno": [
                 "$"
             ]
+        },
+        {
+            "id": "flota-vehiculos",
+            "tema": "Flotas",
+            "turnos": [
+                "¿cuántos vehículos tiene la flota de la empresa Transportes Demo Ejemplo?"
+            ],
+            "usa_alguna": [
+                "consultar_flota"
+            ]
+        },
+        {
+            "id": "cambio-telefono-cliente",
+            "tema": "Cambios",
+            "turnos": [
+                "cambia el teléfono del cliente 4010 a 5512345678"
+            ],
+            "usa_alguna": [
+                "ficha_cliente",
+                "buscar_cliente"
+            ],
+            "accion": "actualizar_contacto_cliente"
+        },
+        {
+            "id": "crear-ticket-completo",
+            "tema": "Altas",
+            "turnos": [
+                "crea un ticket para el cliente 4010: sin internet desde ayer, prioridad alta"
+            ],
+            "usa_alguna": [
+                "buscar_cliente",
+                "ficha_cliente"
+            ],
+            "accion": "crear_ticket"
+        },
+        {
+            "id": "explorar-tablas",
+            "tema": "Todo el sistema",
+            "turnos": [
+                "¿qué tablas tiene el sistema relacionadas con tickets? solo explora, no consultes datos"
+            ],
+            "usa_alguna": [
+                "explorar_datos"
+            ]
+        },
+        {
+            "id": "consulta-libre",
+            "tema": "Todo el sistema",
+            "turnos": [
+                "¿cuántos registros hay en la tabla de colonias? consúltalo directo en la base"
+            ],
+            "usa_alguna": [
+                "consultar_datos",
+                "explorar_datos"
+            ],
+            "sin_accion": true
+        },
+        {
+            "id": "exportar-excel",
+            "tema": "Todo el sistema",
+            "turnos": [
+                "expórtame a Excel los últimos 10 clientes registrados con nombre y teléfono"
+            ],
+            "usa_alguna": [
+                "exportar_excel"
+            ]
+        },
+        {
+            "id": "buscar-funcion",
+            "tema": "Todo el sistema",
+            "turnos": [
+                "¿qué funciones de pantalla hay para agendar una visita técnica?"
+            ],
+            "usa_alguna": [
+                "buscar_funciones"
+            ]
+        },
+        {
+            "id": "consultar-funcion",
+            "tema": "Todo el sistema",
+            "turnos": [
+                "¿qué datos pide la función de crear un ticket en el sistema?"
+            ],
+            "usa_alguna": [
+                "consultar_funcion",
+                "buscar_funciones"
+            ]
+        },
+        {
+            "id": "hacer-en-sistema",
+            "tema": "Todo el sistema",
+            "turnos": [
+                "marca como leída mi última notificación usando la función del sistema"
+            ],
+            "usa_alguna": [
+                "buscar_funciones",
+                "consultar_funcion",
+                "hacer_en_sistema"
+            ]
+        },
+        {
+            "id": "leer-archivo",
+            "tema": "Archivos",
+            "turnos": [
+                "lee el archivo que te adjunté y dime cuántas filas trae"
+            ],
+            "usa_alguna": [
+                "leer_archivo"
+            ],
+            "o_pregunta": true
+        },
+        {
+            "id": "conocimiento-base",
+            "tema": "Conocimiento",
+            "turnos": [
+                "según la base de conocimiento, ¿cuál es el procedimiento para dar de baja un servicio?"
+            ],
+            "usa_alguna": [
+                "consultar_conocimiento",
+                "consultar_guia",
+                "buscar_en_manual"
+            ]
         }
     ]
 }

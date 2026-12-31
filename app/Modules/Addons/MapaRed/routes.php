@@ -71,6 +71,11 @@ Route::middleware(['web', 'auth', 'check_route_permission'])
     ->get('/mapa-red/catalogos', [MapaRedController::class, 'catalogos'])
     ->name('mapa-red.catalogos');
 
+// #3149 — reporte de drops instalados sin cliente (solo lectura).
+Route::middleware(['web', 'auth', 'check_route_permission'])
+    ->get('/mapa-red/drops-sin-cliente', [\App\Modules\Addons\MapaRed\Controllers\DropsCajaController::class, 'pantallaSinCliente'])
+    ->name('mapa-red.drops-sin-cliente');
+
 // #1405 (M-S3 F3) — pantalla de administración del catálogo de equipos.
 Route::middleware(['web', 'auth', 'check_route_permission'])
     ->get('/mapa-red/equipos-catalogo', [MapaRedController::class, 'equiposCatalogo'])
@@ -153,6 +158,10 @@ Route::middleware(['web', 'auth', 'check_route_permission'])->prefix('mapa-red/a
      */
     Route::post('/kmz/{id}', [KMZController::class, 'loadKMZ'])->middleware('mapa_red.escribe:kmz')->name('mapa-red.api.kmz.load-with-parent');
     Route::post('/kmz', [KMZController::class, 'loadKMZ'])->middleware('mapa_red.escribe:kmz')->name('mapa-red.api.kmz.load');
+
+    // #3095 — órdenes de Talento desde elementos de Proyectos (crear va por el alta de Talento).
+    Route::get('/layers/{id}/ordenes', [\App\Modules\Addons\MapaRed\Controllers\OrdenDesdeMapaController::class, 'ficha'])->whereNumber('id')->name('mapa-red.api.layers.ordenes');
+    Route::get('/orden-elementos', [\App\Modules\Addons\MapaRed\Controllers\OrdenDesdeMapaController::class, 'elementos'])->middleware('permission:mapared_generar_orden')->name('mapa-red.api.orden-elementos');
 
     Route::middleware('permission:mapared_convertir_red')->group(function () {
         Route::get('/ordenes/{ordenTipo}/{ordenId}/elementos', [ConvertirRedPrincipalController::class, 'elementos'])->name('mapa-red.api.ordenes.elementos');
@@ -523,6 +532,11 @@ Route::middleware(['web', 'auth', 'check_route_permission'])->prefix('mapa-red/a
 
     // #2431 — comparativo de fibra habilitada vs usada por drop (solo lectura).
     Route::get('/drops/fibra-comparativo', [DropFibraComparativoController::class, 'index'])->name('mapa-red.api.drops.fibra-comparativo');
+
+    // #3149 — folio de etiqueta del drop en la caja y reporte de drops sin cliente (permiso del folio en el controlador).
+    Route::get('/cajas/{layerId}/drops', [\App\Modules\Addons\MapaRed\Controllers\DropsCajaController::class, 'index'])->whereNumber('layerId')->name('mapa-red.api.cajas.drops');
+    Route::put('/drops/{dropId}/folio', [\App\Modules\Addons\MapaRed\Controllers\DropsCajaController::class, 'folio'])->whereNumber('dropId')->middleware('mapa_red.escribe:caja-servicio')->name('mapa-red.api.drops.folio');
+    Route::get('/drops/sin-cliente', [\App\Modules\Addons\MapaRed\Controllers\DropsCajaController::class, 'sinCliente'])->name('mapa-red.api.drops.sin-cliente');
 
     // #2439 — «Ducto y túnel» de la barra nueva: polilínea en mapared_layers (sin tabla nueva).
     Route::post('/elementos/ducto-tunel', [DuctoTunelAltaRapidaController::class, 'store'])->middleware('mapa_red.escribe:ruta-alta')->name('mapa-red.api.elementos.ducto-tunel');

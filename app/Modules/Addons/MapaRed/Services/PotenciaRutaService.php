@@ -35,7 +35,44 @@ class PotenciaRutaService
      */
     public function desdePuertoPon(int $puertoId, array $catalogo = [], string $pulido = 'apc', int $maxNodos = 20000): array
     {
-        return $this->calcular($this->ruta->desdePuertoPon($puertoId, $maxNodos), $catalogo, $pulido);
+        return $this->delArbol($this->ruta->desdePuertoPon($puertoId, $maxNodos), $catalogo, $pulido);
+    }
+
+    /**
+     * #3421 — `calcular()` con la BAJADA del presupuesto de la caja (PresupuestoCajaService::bajadaDeRuta), que es la que
+     * manda: potencia real del PON y pérdidas capturadas, el mismo valor de la barra de «Configurar caja». La subida no cambia.
+     */
+    public function delArbol(array $arbol, array $catalogo = [], string $pulido = 'apc'): array
+    {
+        $catalogo = $catalogo ?: config('mapared.optica', []);
+        $salida = $this->calcular($arbol, $catalogo, $pulido);
+        if (empty($arbol['puerto_id'])) {
+            return $salida;
+        }
+        $cat = new CatalogoOptico($catalogo);
+        $presupuesto = app(PresupuestoCajaService::class)->bajadaDeRuta((int) $arbol['puerto_id'], $arbol['nodos'] ?? []);
+        foreach ($salida['nodos'] as &$n) {
+            $p = $presupuesto[$n['id']] ?? null;
+            if (! $p) {
+                continue;
+            }
+            $final = $p['potencia_final_dbm'];
+            $margen = $final - $cat->valor('onu_sensibilidad_dbm');
+            $n['exacta'] = $p['exacta'];
+            $n['supuestos'] = $p['avisos'];
+            $n['bajada'] = $this->direccion([
+                'longitud_onda_nm' => $p['longitud_onda_nm'],
+                'sensibilidad_dbm' => $cat->valor('onu_sensibilidad_dbm'),
+                'potencia_final_dbm' => $final,
+                'margen_db' => round($margen, 3),
+                'estado' => $margen < 0 ? 'insuficiente' : ($margen < $cat->valor('margen_justo_db') ? 'justo' : 'ok'),
+                'perdida_total_db' => $p['perdida_total_db'],
+                'sobrecarga' => $final > $cat->valor('onu_sobrecarga_dbm'),
+            ], ! $p['exacta']);
+        }
+        unset($n);
+
+        return $salida;
     }
 
     /** Aplica el cálculo a un árbol ya resuelto por RutaLuzService (útil para pruebas y reuso). */

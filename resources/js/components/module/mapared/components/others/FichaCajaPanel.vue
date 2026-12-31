@@ -92,7 +92,7 @@
                     <div v-if="!evm.filas.length" class="text-caption text-grey">
                         La caja no tiene puertos de cliente.
                     </div>
-                    <table v-else class="ficha-caja__tabla">
+                    <table v-else class="ficha-caja__tabla ficha-caja__tabla--evm">
                         <thead>
                             <tr><th>Puerto</th><th>Cliente</th><th>Esperada</th><th>Medida</th><th>Téc.</th><th>Dif.</th><th>Estado</th></tr>
                         </thead>
@@ -104,9 +104,9 @@
                                 <td>{{ f.real_dbm ?? "—" }}</td>
                                 <td>{{ f.medida_tecnico_dbm ?? "—" }}</td>
                                 <td>{{ f.diferencia_db ?? "—" }}</td>
-                                <td>
+                                <td class="ficha-caja__estado" :title="f.motivo_texto || null">
                                     {{ f.estado === "sin_dato" ? "sin dato" : f.estado }}
-                                    <div v-if="f.motivo_texto" class="text-caption text-grey">{{ f.motivo_texto }}</div>
+                                    <div v-if="f.motivo_texto" class="text-caption text-grey ficha-caja__motivo">{{ motivoCorto(f.motivo_texto) }}</div>
                                 </td>
                             </tr>
                         </tbody>
@@ -211,6 +211,9 @@ let solicitud = 0;
 
 const TIPOS = { nap: "Caja de servicio", mufa_empalme: "Caja de empalme", site: "Sitio", otro: "Otro" };
 const etiquetaTipo = computed(() => TIPOS[ficha.value?.tipo] ?? ficha.value?.tipo ?? "—");
+
+// Motivo corto para la tabla; el texto completo va en el tooltip (title) de la celda.
+const motivoCorto = (t) => (/no está ligado a un puerto/i.test(t) ? "Sin puerto" : t);
 
 const hex = (c) => resolverColor(c)?.hex ?? "#9e9e9e";
 const nombreColor = (c) => resolverColor(c)?.nombre ?? c;
@@ -406,6 +409,20 @@ const verRutaLuz = () =>
     padding: 2px 4px;
     text-align: left;
     vertical-align: top;
+}
+.ficha-caja__tabla--evm td,
+.ficha-caja__tabla--evm th {
+    white-space: nowrap;
+}
+.ficha-caja__tabla--evm td.ficha-caja__estado {
+    white-space: normal;
+    min-width: 80px;
+}
+.ficha-caja__motivo {
+    max-width: 110px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 .ficha-caja__dudosa td {
     background: #fff8e1;

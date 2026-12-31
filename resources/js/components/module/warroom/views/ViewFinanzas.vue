@@ -15,7 +15,7 @@
         <!-- ── MRR semanal ───────────────────────────────────────────────────── -->
         <div class="wr-panel mt-3">
             <div class="wr-section-title mb-2">
-                <i class="ti ti-chart-line me-1"></i>
+                <i class="fas fa-chart-line me-1"></i>
                 MRR semanal — comparativo 3 meses
             </div>
             <warroom-line-series
@@ -36,7 +36,7 @@
                 :delta="deltaStr(kpis?.mrr?.current, kpis?.mrr?.previous)"
                 :deltaDirection="deltaDir(kpis?.mrr?.current, kpis?.mrr?.previous)"
                 accent="green"
-                icon="ti-chart-line"
+                icon="fa-chart-line"
                 size="hero"
                 :loading="loading"
             />
@@ -46,7 +46,7 @@
                 :delta="kpis?.por_cobrar?.count ? `${kpis.por_cobrar.count} facturas` : null"
                 delta-direction="neutral"
                 accent="orange"
-                icon="ti-receipt"
+                icon="fa-receipt"
                 size="hero"
                 :loading="loading"
             />
@@ -56,7 +56,7 @@
                 :delta="kpis?.tasa_cobro != null ? (kpis.tasa_cobro >= 80 ? 'Saludable' : 'Bajo objetivo') : null"
                 :deltaDirection="kpis?.tasa_cobro != null ? (kpis.tasa_cobro >= 80 ? 'up' : 'down') : 'neutral'"
                 accent="green"
-                icon="ti-percent"
+                icon="fa-percent"
                 :loading="loading"
             />
             <KpiCard
@@ -65,7 +65,7 @@
                 :delta="kpis?.cartera_vencida?.facturas ? `${kpis.cartera_vencida.facturas} facturas vencidas` : null"
                 :deltaDirection="(kpis?.cartera_vencida?.facturas ?? 0) > 0 ? 'down' : 'neutral'"
                 accent="orange"
-                icon="ti-alert-triangle"
+                icon="fa-exclamation-triangle"
                 :loading="loading"
             />
         </div>
@@ -73,7 +73,7 @@
         <!-- ── Top deudores ──────────────────────────────────────────────────── -->
         <div class="wr-panel mt-3">
             <div class="wr-section-title mb-2">
-                <i class="ti ti-alert-circle me-1"></i>
+                <i class="fas fa-exclamation-circle me-1"></i>
                 Top deudores
             </div>
             <template v-if="loading">
@@ -97,7 +97,7 @@
         <!-- ── Cash flow próximo ─────────────────────────────────────────────── -->
         <div class="wr-panel mt-3">
             <div class="wr-section-title mb-2">
-                <i class="ti ti-calendar-dollar me-1"></i>
+                <i class="fas fa-calendar-alt me-1"></i>
                 Cash flow próximas 4 semanas
             </div>
             <template v-if="loading">

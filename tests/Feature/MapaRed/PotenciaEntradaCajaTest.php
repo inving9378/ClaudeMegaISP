@@ -90,6 +90,24 @@ class PotenciaEntradaCajaTest extends TestCase
         return app(PresupuestoCajaService::class)->entrada($caja);
     }
 
+    /** #3421 — barra (presupuesto) y panel (PotenciaRutaService) dan el mismo valor, con la potencia del PON y no la del catálogo. */
+    public function test_panel_y_barra_dan_la_misma_potencia(): void
+    {
+        $red = $this->red(8);
+        $sp = (int) DB::table('mapared_devices')->where('layer_id', $red['nap'])->where('type', 'splitter')->value('id');
+        foreach (range(1, 8) as $n) {
+            $this->port($sp, 'out', (string) $n);
+        }
+
+        $barra = app(PresupuestoCajaService::class)->presupuesto($red['nap'])['esperada_dbm'];
+        $panel = collect(app(\App\Modules\Addons\MapaRed\Services\PotenciaRutaService::class)->desdePuertoPon($red['ponId'])['nodos'])
+            ->firstWhere('caja_id', $red['nap']);
+
+        $this->assertNotNull($barra);
+        $this->assertTrue($panel['exacta']);
+        $this->assertEqualsWithDelta($barra, $panel['bajada']['potencia_dbm'], 0.001);
+    }
+
     public static function splitters(): array
     {
         // 7.0 − latiguillo .30 − organizador .30 − pigtail .10 − fusión .10 − 3 km × .25 − entrada al splitter de la mufa 2 .10 (#3003) − splitter

@@ -74,6 +74,16 @@ class PotenciaCajaServiceTest extends TestCase
         return $caja;
     }
 
+    public function test_sin_interruptor_no_consulta_en_vivo_aunque_se_pida(): void
+    {
+        config(['mapared.potencia_lectura_vivo' => false]);
+        $caja = $this->cajaConClientes([-20.0]);
+        // el falso de OLT lanza si se le consulta: no debe llegar a consultarlo
+        $r = (new PotenciaCajaService($this->olts(true)))->calcular($caja, true);
+        $this->assertSame(0, $r['enfriamiento_restante_seg']);
+        $this->assertFalse($r['en_enfriamiento']);
+    }
+
     public function test_mejor_y_peor_cliente_de_la_caja(): void
     {
         $caja = $this->cajaConClientes([-19.5, -21.0, -26.8]);

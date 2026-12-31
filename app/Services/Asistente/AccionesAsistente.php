@@ -140,6 +140,9 @@ class AccionesAsistente
 
         $sujeto = $r['sujeto'] ?? null;
         unset($r['sujeto']);
+        if ($sujeto instanceof Model && !isset($r['error']) && !isset($r['id'])) {
+            $r['id'] = $sujeto->getKey();
+        }
 
         if (!isset($r['error'])) {
             try {

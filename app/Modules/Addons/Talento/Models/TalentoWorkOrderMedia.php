@@ -36,6 +36,14 @@ class TalentoWorkOrderMedia extends Model
         return in_array($this->type, self::SENSITIVE_TYPES);
     }
 
+    /** Fotos más viejas que el plazo de retención (solo consulta; nada las borra). */
+    public function scopeVencidas($q, ?int $meses = null)
+    {
+        $corte = now()->subMonths($meses ?? (int) config('talento.retencion_fotos.meses', 24));
+
+        return $q->whereRaw('COALESCE(captured_at, created_at) < ?', [$corte]);
+    }
+
     public function workOrder()
     {
         return $this->belongsTo(TalentoWorkOrder::class, 'work_order_id');

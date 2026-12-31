@@ -27,11 +27,11 @@ class MermaTecnicoConsultasTest extends TestCase
         return $u;
     }
 
-    private function mov(int $item, float $q, string $toT, int $toId, string $fromT, int $fromId): void
+    private function mov(int $item, float $q, string $toT, int $toId, string $fromT, int $fromId, ?int $porUsuario = null): void
     {
         DB::table('inventory_movements')->insert(['inventory_item_id' => $item, 'quantity' => $q, 'type' => 'Salida', 'description' => 'x',
             'movementable_to_type' => $toT, 'movementable_to_id' => $toId, 'movementable_from_type' => $fromT, 'movementable_from_id' => $fromId,
-            'status' => 'accepted', 'created_by' => $fromId, 'created_at' => now(), 'updated_at' => now()]);
+            'status' => 'accepted', 'created_by' => $porUsuario ?? $fromId, 'created_at' => now(), 'updated_at' => now()]);
     }
 
     /** Crea $n técnicos con un artículo cada uno: recibe 5, consume 2 en una orden y tiene 3. */
@@ -43,7 +43,7 @@ class MermaTecnicoConsultasTest extends TestCase
         for ($i = 0; $i < $n; $i++) {
             $t = $this->usuario();
             $it = InventoryItem::create(['name' => 'Art merma ' . Str::lower(Str::random(5)), 'initial_stock' => 0, 'inventory_item_type_id' => $tipo]);
-            $this->mov($it->id, 5, User::class, $t->id, InventoryStore::class, $alm->id);
+            $this->mov($it->id, 5, User::class, $t->id, InventoryStore::class, $alm->id, $adm->id);
             $this->mov($it->id, 2, Task::class, 9000 + $i, User::class, $t->id);
             DB::table('inventory_item_stocks')->insert(['inventory_item_id' => $it->id, 'modelable_type' => User::class, 'modelable_id' => $t->id,
                 'current_stock' => 3, 'created_at' => now(), 'updated_at' => now()]);

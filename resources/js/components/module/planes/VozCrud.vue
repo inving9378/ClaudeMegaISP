@@ -17,7 +17,7 @@
                         <template v-for="val in fieldsJson">
                             <ComponentFormDefault
                                 v-if="val.include"
-                                :id="id"
+                                :id="idForm"
                                 :json="val"
                                 :errors="dataForm.data.errors"
                                 :key="val"
@@ -49,6 +49,7 @@
 </template>
 
 <script>
+import { prepararDuplicado, accionPlan, idPlan } from "../../../helpers/duplicarPlan";
 import {onMounted} from "vue";
 import {
     getfieldsJson,
@@ -69,12 +70,15 @@ export default {
             type: String,
             default: null,
         },
+        duplicar: Boolean,
     },
     components: {
         ComponentFormDefault,
     },
     setup(props) {
-        let submitButtonAction = props.id
+        const idForm = idPlan(props.id, props.duplicar);
+        const accion = accionPlan(props.action, props.duplicar);
+        let submitButtonAction = props.id && !props.duplicar
             ? "Salvar Plan de Voz"
             : "Crear Plan de Voz";
 
@@ -82,6 +86,7 @@ export default {
             props.id
                 ? await getfieldsEdited("Voise", props.id)
                 : await getfieldsJson("Voise");
+            if (props.id && props.duplicar) prepararDuplicado(dataForm.data);
         });
 
         const updateThisField = ({ field, value }) => {
@@ -106,10 +111,10 @@ export default {
             dataForm.data
                 .submit(
                     "post",
-                    `/${"Voz".toLowerCase()}/${props.action}`,
-                    props.action
+                    `/${"Voz".toLowerCase()}/${accion}`,
+                    accion
                 )
-                .then((response) => location.href = '/voz/success/' + props.id ?? null);
+                .then((response) => location.href = '/voz/success/' + idForm ?? null);
         };
 
         return {
@@ -119,6 +124,7 @@ export default {
             updateThisField,
             clearError,
             submitButtonAction,
+            idForm,
         };
     },
 };

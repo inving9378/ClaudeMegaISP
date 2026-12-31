@@ -52,9 +52,14 @@ class AnalyzeCaseDocumentJob implements ShouldQueue
             'ai_error' => $resultado['error'],
         ]);
 
+        if (! $resultado['ok']) {
+            $notifier->notificarFalloIa($documento->fresh());
+            return;
+        }
+
         // Fase 6: solo avisa cuando la IA marcó un cambio de fondo — no por cada
         // documento (reanalizar o subir el primero de un expediente no es "noticia").
-        if ($resultado['ok'] && $resultado['cambio_relevante']) {
+        if ($resultado['cambio_relevante']) {
             $notifier->notificar($documento->fresh());
         }
     }

@@ -29,10 +29,10 @@ class EmpresaManualController extends Controller
         $this->authorize('empresa_manual_view');
 
         return view('addon-empresa::manual', [
-            'canEdit' => auth()->user()->can('empresa_manual_edit'),
-            'canCreate' => auth()->user()->can('empresa_manual_create'),
-            'canDelete' => auth()->user()->can('empresa_manual_delete'),
-            'canPublish' => auth()->user()->can('empresa_manual_publish'),
+            'canEdit' => auth()->user()?->can('empresa_manual_edit'),
+            'canCreate' => auth()->user()?->can('empresa_manual_create'),
+            'canDelete' => auth()->user()?->can('empresa_manual_delete'),
+            'canPublish' => auth()->user()?->can('empresa_manual_publish'),
             'assignableRoles' => ManualSection::ROLES_ASSIGNABLE,
             'adminOnlyRole' => ManualSection::ROLE_ADMIN_ONLY,
         ]);

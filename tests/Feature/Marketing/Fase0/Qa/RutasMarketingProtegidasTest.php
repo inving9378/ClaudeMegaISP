@@ -177,6 +177,7 @@ class RutasMarketingProtegidasTest extends MarketingTestCase
             // Fase 1 (§2.4): al final del grupo API.
             ['GET',  'api/marketing/dashboard/resumen',                     'api.marketing.dashboard.resumen',             'DashboardController@resumen',             false, ['admin', 'marketing']],
             ['GET',  'api/marketing/dashboard/campanas-activas',            'api.marketing.dashboard.campanas-activas',    'DashboardController@campanasActivas',     false, ['admin', 'marketing']],
+            ['GET',  'api/marketing/dashboard/por-origen',                  'api.marketing.dashboard.por-origen',          'DashboardController@porOrigen',           false, ['admin', 'marketing']],
             ['GET',  'api/marketing/navegacion',                            'api.marketing.navegacion',                    'NavegacionController@index',              false, null],
             // Fase 2 (Campañas 360): SOLO SE AGREGAN; ninguna comprobación existente cambia.
             ['GET', 'api/marketing/campanas-360', 'api.marketing.campanas-360.index', 'Campana360Controller@index', false, ['admin', 'marketing']],
@@ -452,7 +453,7 @@ class RutasMarketingProtegidasTest extends MarketingTestCase
         $rutas = $this->porNombre();
         $errores = [];
 
-        $this->assertCount(31, self::nuevas()); // Fase 0: 10 · Fase 1: +3 · Fase 2: +18
+        $this->assertCount(32, self::nuevas()); // Fase 0: 10 · Fase 1: +3 · Fase 2: +18 · por-origen: +1
         foreach (self::nuevas() as $fila) {
             [$met, $uri, $nombre, $accion, $gestion] = $fila;
             $rolesEsperados = $fila[5] ?? null;
@@ -500,7 +501,7 @@ class RutasMarketingProtegidasTest extends MarketingTestCase
     /** [Fase 1] 131 → 134 (contrato Fase 1 §2.4: + 3 rutas nuevas). */
     public function test_total_de_rutas_de_marketing_es_131(): void
     {
-        $this->assertCount(152, $this->rutasMarketing(), 'Fase 0: 121 existentes + 10 nuevas; Fase 1: + 3 nuevas; Fase 2: + 18 nuevas.');
+        $this->assertCount(153, $this->rutasMarketing(), 'Fase 0: 121 existentes + 10 nuevas; Fase 1: + 3 nuevas; Fase 2: + 18 nuevas; dashboard/por-origen: + 1.');
     }
 
     /** [Fase 1 · F1-1] check_route_permission se quitó de los 2 grupos; ninguna ruta de Marketing lo lleva. */

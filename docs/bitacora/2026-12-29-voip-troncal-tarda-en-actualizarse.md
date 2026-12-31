@@ -158,3 +158,31 @@ caída; después hay que pulsar «Aplicar en Asterisk» en la troncal. Subir los
 proveedor cada minuto sin fin, y hay proveedores que bloquean la dirección por eso. La otra opción es
 que la red de seguridad reanime, cada 10 minutos, solo a la que se rindió porque el proveedor no
 contestaba. Queda para decidir.
+
+## 2026-12-29 13:10 — Mezclado a dev, probado por la pantalla y publicado en la V1.155
+
+- **En dev:** main `23f1495e6` (dos integraciones de la rama) y la pantalla compilada.
+- **Por la pantalla de dev, con una troncal de prueba propia hacia una dirección que no existe**
+  (se creó y se eliminó por la aplicación; las tres troncales de dev siguen apagadas y sin tocar):
+  - Alta: respuesta en 0.3 s. La central la cargó con la espera inicial de 1 s y dos segundos
+    después el registro ya había salido.
+  - Tras quedar «Rechazada» con el reintento a 58 s, guardar solo la contraseña (0.4 s) hizo que la
+    central lo intentara enseguida, sin esperar ese minuto.
+  - Solo el DID: no toca la central. Solo códecs: el bloque queda igual y no se recarga.
+  - Otro usuario (bloque nuevo): 2 s. Prender: 0.8 s. «Aplicar en Asterisk»: 0.6 s.
+  - Al apagarla con el interruptor, la pantalla consultó el estado a los 1.5, 3.2, 6.3, 9.5 y
+    13.7 s y la mostró «Apagada»; la central dejó de listarla.
+  - Borrar: la central dejó de listarla y no quedó nada suyo en las tablas de Asterisk. El archivo
+    de registraciones no se pudo leer con el usuario de la sesión; que la central ya no la liste
+    después de recargar es la comprobación que hay. Tardó 5.4 s, una sola medición con la máquina
+    cargada; el borrado no cambió en este trabajo y no se investigó.
+  - Lo que no se pudo ver en dev: «Registrada». No hay un proveedor que conteste al alcance de la
+    pantalla de dev; eso se midió en la central aislada.
+- **Mutaciones sobre el código final (`32318a04b`):** del grupo sin base de datos, 35 de 36
+  detectadas. La que queda es equivalente (con datos inválidos, `provisionarRegistracion` valida
+  igual y el resultado no cambia). La que se había escapado («la recién cargada se recarga») ya se
+  detecta con el caso de 10 s. Del grupo con base de datos, 8 de 8 detectadas
+  (terminó a las 13:19).
+- **Publicado:** V1.155-29.12.2026. Ver `2026-12-29-release-v1155.md`. En producción: aplicar la
+  versión y F5; no hace falta «Instalar dependencias».
+- La decisión de la troncal que se rinde (arriba, «Hallazgo aparte») sigue abierta.

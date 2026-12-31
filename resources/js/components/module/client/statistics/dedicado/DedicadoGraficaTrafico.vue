@@ -45,7 +45,7 @@
 
 <script>
 import { computed } from "vue";
-import VueApexCharts from "vue3-apexcharts";
+import { Apexchart } from "../../../../../helpers/graficas";
 import { darkMode } from "../../../../../hook/appConfig.js";
 import { COLORES, OPACIDAD, cubeta, ejeX, franjas, lineaAhora, mbps } from "./formato.js";
 
@@ -55,7 +55,7 @@ import { COLORES, OPACIDAD, cubeta, ejeX, franjas, lineaAhora, mbps } from "./fo
 // latencia.
 export default {
     name: "DedicadoGraficaTrafico",
-    components: { apexchart: VueApexCharts },
+    components: { apexchart: Apexchart },
     props: {
         datos: { type: Object, required: true },
     },

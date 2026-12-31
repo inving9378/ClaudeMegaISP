@@ -8,7 +8,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 
-// Sub-fase 3.1 — CRUD de geocercas + asignación de vehículos (sin detección automática).
+// CRUD de geocercas + asignación de vehículos (la detección vive en GeofenceDetectionService).
 class FleetGeofenceController extends FleetBaseController
 {
     // GET /flotas/api/geocercas — lista con filtros (type, active, vehicle_id)
@@ -143,9 +143,10 @@ class FleetGeofenceController extends FleetBaseController
             'name'        => 'required|string|max:150',
             'description' => 'nullable|string',
             'type'        => ['required', Rule::in(['enter', 'exit', 'both'])],
-            'polygon'     => 'required|array|min:3',
+            'polygon'     => 'required|array|min:3|max:200',
             'polygon.*'   => 'array|size:2',
-            'polygon.*.*' => 'numeric',
+            'polygon.*.0' => 'numeric|between:-90,90',
+            'polygon.*.1' => 'numeric|between:-180,180',
             'color'       => 'nullable|string|max:9',
             'active'      => 'boolean',
         ], [

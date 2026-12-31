@@ -39,7 +39,17 @@ Si una llamada del Sandbox falla, su botón **«Registro»** dice por qué (qué
 ## 4. Qué EXPONE / qué CONSUME
 **Expone**
 - **Rutas web** bajo `/cobranza/*` (middleware `web`+`auth`; la autorización real es `auth()->user()->can(...)` dentro de cada controller, no `check_route_permission`): `/cobranza/campanas` (listar/crear), `/cobranza/campanas/{id}/activar|pausar`, `/cobranza/campanas/{id}/llamadas`, `/cobranza/voip` (config SIP) y `/cobranza/voip/test`.
-- **3 permisos**: `cobranza.view`, `cobranza.manage`, `cobranza.configure`.
+- **4 permisos propios** (declarados en `module.json`) **más uno de VoIP** que el módulo consulta. Todos se revisan con `auth()->user()->can(...)` dentro de cada método del controller (las rutas solo llevan `web`+`auth`, más `throttle` en algunas). Qué abre cada uno, según el código de hoy (corregido el 30-dic-2026, #3916; antes decía «3 permisos»):
+
+| Permiso | Pantalla / endpoint que abre |
+|---|---|
+| `cobranza.view` | Menú «Campañas/Blaster»; `/cobranza` y `/cobranza/campanas` (pantalla), `campanas/data`, `campanas/kpis`, `campanas/{id}/llamadas`, `campanas/{id}/fijos`; Dashboard: `/cobranza/dashboard`, `dashboard/data`, `dashboard/llamadas`, `dashboard/clientes` y la página de cada campaña `campanas/{id}/ver`. |
+| `cobranza.manage` | Crear, editar y eliminar campañas (`POST campanas`, `PUT`/`DELETE campanas/{id}`); `activar`, `pausar` y `reanudar` (activar y reanudar solo las que no son de corte); los auxiliares del formulario (`campanas/voz`, `campanas/escuchar`, `campanas/audiencia`, `campanas/conmutador`, `campanas/calificacion`, `campanas/clientes`); y todo el **Sandbox** (`/cobranza/sandbox*`: pantalla, contactos de prueba, probar, llamadas y registro). Sin él, la pantalla de Campañas se ve sin botones de gestión (`puedeGestionar`). |
+| `cobranza.configure` | **Config. VoIP**: `/cobranza/voip` (pantalla), `voip/configuracion` (ver y guardar), `voip/linea`, `voip/test` y `voip/tarifa` (tarifa del proveedor). También muestra en el Dashboard si se puede editar la tarifa (`puede_tarifa`). |
+| `cobranza.corte.lanzar` | Lanzar campañas de **tipo corte** (corte de servicio por zona): `activar` y `reanudar` de una campaña de corte, y eliminar una de ese tipo (o editarla ya activada) piden este permiso además de `cobranza.manage` (`permisoPara()`). Habilita el botón de corte en la pantalla de Campañas (`puedeCortar`). No da acceso al menú: aún hace falta `cobranza.view` y, para crear la campaña, `cobranza.manage`. |
+| `voip.grabaciones.escuchar` (del módulo VoIP) | Reproducir y descargar la grabación de una llamada desde el Dashboard o el Sandbox (`GET /voip/grabaciones/{uniqueid}`, que acepta los ids `cob-*` de Blaster). Sin él el reproductor no se muestra (`puedeEscuchar()`) y la ruta responde 403. |
+
+  Observaciones (se anotan, no se cambian): `pausar` pide solo `cobranza.manage` aunque la campaña sea de corte (a propósito: detener llamadas no debe costar trabajo, ver comentario en `destroy`). `module.json` → `endpoints` no lista las rutas del Dashboard `dashboard/clientes` ni `campanas/{id}/ver`, ni `voip/tarifa`.
 - **Menú** en el sidebar (Campañas / Config. VoIP), gateado por `cobranza.view`.
 - No dispara eventos de Laravel ni tiene endpoints públicos/webhooks (el webhook antiguo `/webhooks/cobranza/ami-event` se **eliminó** por ser código muerto — el camino real siempre fue el daemon `cobranza:ami-listener`).
 
@@ -122,6 +132,44 @@ Menú Campañas/Blaster → **Dashboard** (o el botón «Dashboard» de la pági
   - El Excel de la lista trae los dos teléfonos y a cuál se le llama.
 - Pruebas: `tests/Unit/VoIP/ConmutadorCampanasTest.php` y `tests/Unit/VoIP/TroncalCampanasTest.php`.
 
+## 9. Config. VoIP, endpoints y pruebas (auditoría de completitud, 30-dic-2026)
+Sin valores reales: solo nombres de columna. Todo sale de `routes.php` y de los controladores del módulo.
+
+### 9.1 Pantalla Config. VoIP (`/cobranza/voip`)
+Línea SIP (troncal) por la que salen las campañas. Es una sola fila de `cobranza_voip_configuracion` (modelo `VoipConfiguracion`). Todo exige `cobranza.configure`.
+- **`GET /cobranza/voip`**: la pantalla. **`GET /cobranza/voip/configuracion`** (`show`): devuelve lo guardado y los grupos de timbrado activos (`id`, `nombre`, `estrategia`, `es_cola`, `ring_time`, `miembros`) y la IP pública de la central si existe. El secreto **nunca** se devuelve: solo `••••••••` si hay uno guardado.
+- **Campos que guarda** (`POST /voip/configuracion`, `store`): `sip_host` (solo nombre o IP, sin `sip:`, puerto ni espacios), `sip_port`, `por_ip` (sin contraseña; el proveedor reconoce la IP), `sip_username` (obligatorio salvo `por_ip`), `sip_secret` (si no viene, se conserva el anterior; mínimo 4), `sip_fromuser`, `sip_fromdomain`, `sip_outbound_proxy`, `sip_salida` (`privada` o `publica`), `callerid_nombre` (sin saltos de línea), `callerid_numero` (dígitos, `+` opcional), `grupo_entrante_id` (grupo de timbrado que recibe las llamadas que entran por la línea). `estado`, `activa` y `ultimo_registro_at` los pone el sistema, no el formulario. Si la línea está desactivada, guardar solo guarda; se aplica en Asterisk al activarla.
+- **Activar/desactivar** (`POST /voip/linea`, `cambiarLinea`, límite 20/min): da de alta o quita la línea en Asterisk. Un candado impide que guardar y activar se crucen (409 «Alguien más está cambiando la línea…»). Sin contraseña usable no activa.
+- **Tarifa** (`POST /voip/tarifa`, `guardarTarifa`): `tarifa_minuto` (0–1000) y `tarifa_cobro_segundos` (1, 6, 30 o 60). Con ella el Dashboard calcula el saldo consumido. Se guarda aparte, sin reaplicar la troncal; exige que la troncal ya exista.
+- **Prueba de conexión** (`GET /voip/test`, `testConexion`, límite 6/min): manda un intento de llamada a un número que no existe y lee lo que responde el proveedor. Devuelve `ok`, `registrado`, `listo`, `titulo`, `texto`, `pasos` y `output`. Títulos fijos: «Sin configurar» (no hay línea guardada), «Línea desactivada» (hay que activarla primero) y «No se pudo probar» (error; el detalle va en `texto`). No origina una llamada a un cliente.
+
+### 9.2 Endpoints de `routes.php` (prefijo `/cobranza`, middleware `web`+`auth`; el permiso se revisa en el controlador)
+| Método y ruta | Para qué sirve | Permiso |
+|---|---|---|
+| GET `/dashboard`, `/dashboard/data`, `/dashboard/llamadas`, `/dashboard/clientes` | Dashboard: pantalla, cifras por campaña y rango, llamadas y clientes (contestaron / no) | `cobranza.view` |
+| GET `/campanas/{id}/ver` | Página de una campaña | `cobranza.view` |
+| GET `/` y `/campanas` | Lista de campañas | `cobranza.view` |
+| GET `/campanas/data`, `/campanas/kpis` | Datos y KPIs de la lista | `cobranza.view` |
+| GET `/campanas/{id}/llamadas`, `/campanas/{id}/fijos` | Llamadas de una campaña; clientes de su lista fija | `cobranza.view` |
+| POST `/campanas`, PUT `/campanas/{id}`, DELETE `/campanas/{id}` | Crear, editar, eliminar | `cobranza.manage` |
+| POST `/campanas/{id}/pausar` | Pausar | `cobranza.manage` |
+| POST `/campanas/{id}/activar`, `/campanas/{id}/reanudar` | Activar y reanudar | `cobranza.manage`; si la campaña es de tipo `corte`, `cobranza.corte.lanzar` |
+| GET `/campanas/audiencia` | A quién se le llamaría (estados, zona, caja, lista) | `cobranza.manage` (o el de corte si trae `campana` de ese tipo) |
+| GET `/campanas/voz`, POST `/campanas/escuchar` (20/min) | Opciones de voz y escuchar la nota antes de crearla | `cobranza.manage` |
+| GET `/campanas/conmutador`, `/campanas/calificacion`, `/campanas/clientes` | Grupos/extensiones/promos; personas de Mostrador y cuántas llamadas entrarían; buscar clientes para una lista fija | `cobranza.manage` |
+| GET `/sandbox`, `/sandbox/contactos`, `/sandbox/campanas`, `/sandbox/llamadas`, `/sandbox/llamadas/{id}/registro` | Sandbox: pantalla, contactos de prueba, campañas probables, llamadas de prueba y su registro | `cobranza.manage` |
+| POST `/sandbox/contactos`, PUT/DELETE `/sandbox/contactos/{id}` | Alta, edición y baja de contactos de prueba (no son clientes) | `cobranza.manage` |
+| POST `/sandbox/probar` (10/min) | Lanza una llamada de prueba a un contacto de prueba | `cobranza.manage` |
+| GET `/voip`, `/voip/configuracion`, `/voip/test`; POST `/voip/configuracion`, `/voip/linea`, `/voip/tarifa` | Config. VoIP (ver 9.1) | `cobranza.configure` |
+
+Son 38 rutas. Nota: `config/route_permission.php` (la lista que usa el filtro por URL) no menciona todas; el permiso real es el del controlador.
+
+### 9.3 Pruebas del módulo (por archivo; correr siempre por nombre, nunca un directorio)
+- **`tests/Feature/CobranzaBlaster/`**: `AudienciaDeudaTest`, `AudienciaDistritoTest`, `AuditoriaEnvioTest`, `CalificacionAtencionTest`, `CanalesEnUsoTest`, `DashboardSqlTest`, `LineaCampanasEncenderTest`, `LineaPorIpTest`, `LlamadaPruebaComandoTest`, `LlamadaVivaSinCdrTest`, `MigracionCampanasSinLlaveTest`, `OcupadoTest`, `OriginateSinRespuestaTest`, `SandboxRegistroTest`. Apoyo sin llamadas reales en `Apoyo/`: `AmiFalso`, `ConsolaFalsa`, `VozFalsa`, `CampanasDePrueba`, `FilasContadas`, `TableroAnterior`.
+- **`tests/Unit/VoIP/`** (las de campañas): `AudienciaCampanasTest`, `BlasterCampanasTest`, `CalificacionAtencionTest`, `CampanasFijasTemporalesTest`, `ConmutadorCampanasTest`, `CostoYClientesCampanasTest`, `EstadisticasCampanasTest`, `HistorialCampanasTest`, `PruebaLineaCampanasTest`, `ThrottleCampanasTest`, `TroncalCampanasTest`, `VozCampanasTest`, `MotivoLlamadaTest`, `IntentoLlamadaTest`.
+- **`tests/js/`**: `audienciaDeuda`, `audienciaDistrito`, `avisoVoip`, `calificacionCampanas`, `dashboardRefrescoServidor`, `dashboardSinPermisos`, `erroresFormularioCampana`, `urlCampanas` (`.test.mjs`).
+- **Sin prueba directa del controlador:** `CampanaController` (alta/edición/activar/pausar/eliminar por HTTP), `SandboxController` (contactos y `probar` por HTTP) y `VoipConfiguracionController` (`store`, `cambiarLinea`, `guardarTarifa`, `testConexion` por HTTP). Se cubren de forma indirecta por los servicios que usan (`PruebaLineaCampanas`, `ConmutadorCampana`, `AudienciaCampana`, etc.). Pendiente de decisión de Irving: hacerlas con AMI y voz simulados, sin originar llamadas.
+
 ---
 _Doc viva generada por el Circuito CC (pool de documentación del sistema). Read-only sobre el código, aditiva. Sin secretos._
 
@@ -136,3 +184,41 @@ Motivo de campaña `calificacion` (pedido de Romelio). A las horas elegidas de q
 - **Dónde se ve:** en la lista de campañas (promedio y cuántos calificaron), en su detalle (quién atendió y la nota de cada llamada), en el Dashboard, en Talento › Encuestas de atención y en Talento › Reglas de desempeño, que dice si está encendida.
 - **Probarla:** en el Sandbox, con un cliente de prueba. Usa un nombre de ejemplo (Ana López) y la nota solo se ve ahí: no cuenta para nadie.
 - Código: `Services/CalificacionAtencion.php` (aquí) y `Talento/Services/CalificacionLlamadasService.php` (qué llamadas se califican). Pruebas: `tests/Unit/VoIP/CalificacionAtencionTest.php`, `tests/Feature/CobranzaBlaster/CalificacionAtencionTest.php` y `tests/js/calificacionCampanas.test.mjs`.
+
+## 9. Qué corre solo (cronograma y daemon de eventos)
+Todo esto se registra en `app/Console/Kernel.php` (bloque de CobranzaBlaster) y lo mueve el `schedule:run` de cada minuto, sin que nadie lo dispare a mano. Con el add-on apagado no marca nada.
+
+| Qué corre | Cada cuánto | Qué hace | Si se empalma |
+|---|---|---|---|
+| `cobranza:blast-activas` | 5 minutos | Por cada campaña activa lanza `BlastCampanaJob` (el marcador). Si no hay ninguna activa, igual le pregunta a la central (con espera corta) por las llamadas que se quedaron «marcando» y las resuelve (`recuperarDesdeElCron`). | `withoutOverlapping(10)` |
+| `cobranza:sandbox-registros` | 1 minuto | Guarda el registro de las llamadas de prueba del Sandbox que ya terminaron y, si una prueba se cayó a medias, apaga la captura SIP de la central. Sin pruebas pendientes no le habla a la central. | `withoutOverlapping(5)` |
+| `cobranza:calificaciones` | 1 minuto | Pasa a Talento la nota que marcó el cliente en las campañas «Calificación de atención» (ver §8). Corre aparte del marcador: la última del día se guarda aunque la campaña ya esté en pausa. | `withoutOverlapping(5)` |
+
+**El daemon `cobranza:ami-listener`** (servicio systemd `megaisp-campanas-ami`, no es cron):
+- Mantiene abierto un socket al AMI de Asterisk, se queda con los eventos de sus propias llamadas (uniqueid `cob-*`) y despacha `ProcessCallResultJob` en la cola **`cobranza`**, que actualiza el estado de la llamada y decide si se reintenta. Sin un worker que atienda esa cola, los eventos se acumulan sin procesarse.
+- Si pierde la conexión con la central, reintenta solo (cada 2 a 5 s). Tras cada actualización (`queue:restart`) sale y systemd lo levanta con el código nuevo; además lo reinicia cada hora.
+- **Si el daemon se cae:** las llamadas siguen saliendo, pero no llegan los avisos de la central y quedan en «marcando». No se pierden: pasados unos minutos las resuelve el CDR de la central (en el pase del marcador o del cron `blast-activas`, y al ver la lista del Sandbox); sin CDR, a los 10 minutos se decide según lo que diga la central. Lo que se pierde es la precisión: el motivo de colgado y el cierre inmediato.
+- **Cómo ver su estado:** `systemctl status megaisp-campanas-ami` y `journalctl -u megaisp-campanas-ami -n 50`; los avisos («conexión AMI perdida», «no se pudo registrar un evento») también quedan en `storage/logs/laravel-*.log`. En dev el servicio no existe a propósito (ver §6, Sandbox).
+- Código: `Console/AmiEventListenerCommand.php`, `Jobs/ProcessCallResultJob.php`, `Jobs/BlastCampanaJob.php`.
+
+## 10. Canales SIP, intento de llamada y campaña de corte (auditoría del 30-dic-2026)
+Solo lectura del código; nada se cambió.
+
+### Canal SIP (`Services/Sip/CanalSip.php` y `CanalUdp.php`)
+- `CanalSip` es una **interfaz** (`enviar()`, `recibir()`, `local()`, `cerrar()`): por dónde habla «Probar conexión» con el proveedor.
+- `CanalUdp` es la **única implementación real**: un socket UDP «conectado» al proveedor (`CanalUdp::abrir($ip, $puerto, $origen)`). Sale por la misma IP que Asterisk (`$origen` = la IP de su transporte; `null` = la que da la ruta) pero desde un puerto local distinto (el 5060 es de Asterisk), para que el proveedor vea la misma IP pública que en una llamada real. IPv6 va entre corchetes; si el socket no abre lanza `RuntimeException`.
+- **Cómo se elige:** no hay selección en tiempo de ejecución. `IntentoLlamada::__construct(?Closure $abrir)` usa por defecto `CanalUdp::abrir`; solo las pruebas (`tests/Unit/VoIP/IntentoLlamadaTest.php`) le pasan un proveedor simulado que implementa `CanalSip`. No existe canal TCP/TLS.
+- Consumidor: `Services/PruebaLineaCampanas.php` (constructor, líneas `intento` y `cuenta`). `pingSip()` (el OPTIONS del paso de consultas) abre su propio socket con la misma lógica de `bindto` y no pasa por `CanalSip`.
+
+### Intento de llamada (`Services/Sip/IntentoLlamada.php`)
+- **Qué es:** un INVITE de prueba al número `IntentoLlamada::NUMERO` (`0000000000`, no existe, no suena nada), con el mismo remitente que usa la línea. Sirve para saber si el proveedor reconoce la línea y deja pasar la llamada; el OPTIONS de antes no lo decía.
+- **Cómo corre** (`intentar()`): abre el canal, manda el INVITE, repite con backoff si no llega nada (T1 = 0.5 s, tope 8 s = `ESPERA`), contesta el 401/407 con digest MD5 si la línea tiene usuario y contraseña, y corta en cuanto sabe (ACK a la respuesta final, CANCEL si empieza a sonar, ACK + BYE si alguien contestara).
+- **Cómo se cuenta/clasifica** (`clasificar($codigo)`): 401/402/403/407 → `rechazada`; 404/410/484/485/604 → `aceptada` (la llamada llegó a buscar el número); 5xx/6xx → `no_paso`; el resto → `sin_confirmar`; sin respuesta en `ESPERA` s → `sin_respuesta`. Un «intento» es una sola conversación SIP de estas; **no es** un reintento de campaña y no escribe en `cobranza_llamadas`.
+- `validarCuenta()` es el complemento: un REGISTER con `Expires: 0` desde un puerto propio que valida usuario y contraseña sin dar de alta nada (resultados `aceptada`, `rechazada`, `no_soporta`, `sin_respuesta`).
+- ⚠️ No confundir con los **intentos de una campaña** (reintentos a un cliente que no contestó): esos viven en `BlastCampanaJob`/`CobranzaCampanaService` y en `cobranza_llamadas`.
+
+### Campaña de corte de servicio (`cobranza.corte.lanzar`)
+- El permiso `cobranza.corte.lanzar` está declarado en `module.json` («Lanzar campañas de corte de servicio por zona, MegaVoz Fase 7»).
+- **Qué es hoy:** `corte` es solo un valor de `CobranzaCampana::TIPOS` (`cobranza`, `aviso`, `anuncio`, `corte`, `calificacion`). Lo único que lo distingue es el **permiso**: `CampanaController::permisoPara()` devuelve `cobranza.corte.lanzar` para el tipo `corte` y `cobranza.manage` para los demás; se aplica en `update` (campaña ya activada), `activar`, `destroy`, `pausar` y `reanudar`. En la pantalla, `puedeCortar` (Blade `campanas/index`, `CampanaController` línea 33) y `puedeLanzarTipo()` de `CobranzaCampanas.vue` habilitan o no sus botones.
+- **Qué NO hace:** ni `CampanaController` ni `CobranzaCampanaService` ni los jobs tienen una rama que suspenda el servicio, toque MikroTik o cambie el estado del cliente por ser de tipo `corte`; marca igual que una de cobranza. `CobranzaCampanaService::fechaDeCorte()` es solo la fecha límite de «facturas vencidas hace N días», no un corte. El corte real sigue siendo el de facturación (ver sección 2: agotar intentos no suspende).
+- **Veredicto:** el código vivo es solo el candado de permiso y la etiqueta; el «corte por zona» de la Fase 7 no existe como acción. Decisión recomendada del item: se documenta así («corte» = campaña de aviso protegida por permiso, sin efecto sobre el servicio) y no se tocan permisos ni código.

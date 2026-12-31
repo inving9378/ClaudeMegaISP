@@ -40,6 +40,21 @@ class ClientMainInformation extends BaseModel
     }
 
     /**
+     * #3127/#4447 — la única columna de coordenadas es `geodata` (`geo_data` ya no se lee ni se escribe).
+     */
+    public static function sqlCoordenadas(): string
+    {
+        return "NULLIF(TRIM(geodata), '')";
+    }
+
+    public function getCoordenadasAttribute(): ?string
+    {
+        $valor = trim((string) ($this->attributes['geodata'] ?? ''));
+
+        return $valor !== '' ? $this->attributes['geodata'] : null;
+    }
+
+    /**
      * Último candado de UsuarioWebLibre para lo que guarda la ficha sin pasar por los formularios
      * (2026-10-23). Solo se revisa cuando el Usuario WEB cambia, para no frenar otros guardados de
      * una ficha que ya esté así. Vale para esta clase y para App\Models\ClientMainInformation.

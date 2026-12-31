@@ -74,7 +74,7 @@ import Datatable from "../../../../base/shared/Datatable.vue";
 import SelectComponentWithCheckbox from "../../../../../shared/SelectComponentWithCheckbox.vue";
 import { filters } from "../../../../../helpers/filters";
 import Form from "../../../../../helpers/Form";
-import InputVuePickerMultiple from "../../../../../shared/InputVuePickerMultiple.vue";
+import { InputVuePickerMultiple } from "../../../../../shared/camposDiferidos";
 import Swal from "sweetalert2";
 
 export default {

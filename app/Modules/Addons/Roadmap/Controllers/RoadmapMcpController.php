@@ -214,7 +214,8 @@ class RoadmapMcpController extends Controller
                 'description' => 'Escritura ACOTADA sobre un item: solo estado_aprobacion, nivel_riesgo y '
                     . 'comentarios_claude. Guards server-side: solo un item nivel A puede quedar '
                     . 'aprobado_claude; nivel_riesgo solo se endurece (A→B→C), nunca se degrada; B y C '
-                    . 'topan en requiere_irving.',
+                    . 'topan en requiere_irving. en_progreso no se puede fijar desde aquí: no despacha '
+                    . 'el item (lo reclama el despachador).',
                 'inputSchema' => [
                     'type'       => 'object',
                     'properties' => [

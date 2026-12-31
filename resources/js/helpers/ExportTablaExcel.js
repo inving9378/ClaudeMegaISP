@@ -5,7 +5,7 @@ import { ref, watch, reactive, onMounted, computed } from "vue";
 import { showLoading, hideLoading } from "./loading";
 export const dataToFindExport = ref();
 
-import * as XLSX from "xlsx";
+import { cargarExcel } from "./excel";
 import Swal from "sweetalert2";
 function cleanHtml(htmlString) {
     if (typeof htmlString === "string") {
@@ -21,8 +21,10 @@ export const exportTable = async (columns, rows, tableName, visibleColumns) => {
 
     try {
         showLoading();
+        // #3433: la librería de Excel baja mientras llega la consulta.
+        const libreria = cargarExcel();
+        libreria.catch(() => {}); // si la consulta falla primero, el error que se muestra es el de la consulta
         let filteredColumns = visibleColumns.filter(column => column !== 'action');
-        const wb = XLSX.utils.book_new();
         let cols = columns.filter(col => filteredColumns.includes(col.name));
         let headers = cols.map(col => col.label);
         let data = [headers];
@@ -53,6 +55,8 @@ export const exportTable = async (columns, rows, tableName, visibleColumns) => {
             data.push(cleanedRow);
         });
 
+        const XLSX = await libreria;
+        const wb = XLSX.utils.book_new();
         const ws = XLSX.utils.aoa_to_sheet(data);
         XLSX.utils.book_append_sheet(wb, ws, "Hoja1");
         const filename = `${tableName}.xlsx`;
@@ -62,7 +66,8 @@ export const exportTable = async (columns, rows, tableName, visibleColumns) => {
         console.error("Error al exportar la tabla:", error);
         hideLoading();
         // #526: el servidor puede pedir filtrar antes de exportar (demasiadas filas).
-        const mensaje = error?.response?.data?.message;
+        const mensaje = error?.response?.data?.message
+            || (error?.name === "ChunkLoadError" ? "No se pudo descargar la parte que arma el Excel. Recarga la página e inténtalo de nuevo." : null);
         if (mensaje) {
             Swal.fire("No se exportó", mensaje, "warning");
         }
@@ -81,7 +86,7 @@ const CAMPOS_SENSIBLES = /pass|contrase|token|secret|clave_api|api_key/i;
  * @param {string} tableName      Nombre del archivo, sin extensión.
  * @param {Array}  visibleColumns Nombres de las columnas visibles.
  */
-export const exportarFilas = (columns, rows, tableName, visibleColumns) => {
+export const exportarFilas = async (columns, rows, tableName, visibleColumns) => {
     const cols = columns.filter(
         (col) =>
             visibleColumns.includes(col.name) &&
@@ -98,6 +103,7 @@ export const exportarFilas = (columns, rows, tableName, visibleColumns) => {
         );
     });
 
+    const XLSX = await cargarExcel();
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(data), "Hoja1");
     XLSX.writeFile(wb, `${tableName}.xlsx`);

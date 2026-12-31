@@ -146,6 +146,45 @@ final class GuardBaseDePruebas
         self::verificarTerminal($terminal, $nombre, $recreaLaBase);
     }
 
+    /** Resultado ya comprobado en este proceso (la suite crea la app una vez por prueba). */
+    private static bool $catalogoVerificado = false;
+
+    /**
+     * #2990 — chequeo previo del catálogo: una base de pruebas que NO se recrea (p. ej. `megaisp_test`
+     * con DatabaseTransactions) depende de que `permissions` y `roles` tengan filas. Con 0, las
+     * pruebas fallan con 403/errores falsos y nadie sabe por qué (#2985). Solo LEE y avisa: no siembra.
+     * Si no se puede consultar (sin conexión, tabla ausente) no bloquea: eso lo reportará la prueba.
+     */
+    public static function verificarCatalogo(Application $app): void
+    {
+        if (self::$catalogoVerificado) {
+            return;
+        }
+        try {
+            $db = $app->make('db');
+            $permisos = (int) $db->table('permissions')->count();
+            $roles = (int) $db->table('roles')->count();
+        } catch (\Throwable $e) {
+            return;
+        }
+        if ($permisos > 0 && $roles > 0) {
+            self::$catalogoVerificado = true;
+
+            return;
+        }
+        $base = (string) $app['config']->get('database.connections.'.$app['config']->get('database.default').'.database');
+
+        throw new RuntimeException(implode(PHP_EOL, [
+            '',
+            "  SUITE DETENIDA: la base de pruebas {$base} tiene permissions={$permisos} y roles={$roles}.",
+            '  Sin catálogo de permisos/roles las pruebas fallan por motivos falsos (403, rol inexistente).',
+            '  Qué hacer: sembrar el catálogo en la base de pruebas (nunca en dev/prod), p. ej.',
+            '    DB_DATABASE='.$base.' php artisan db:seed --force',
+            '  o correr la suite en una base que sí lo tenga (la de tu terminal, megaisp_wtN_test).',
+            '',
+        ]));
+    }
+
     private static function mensaje(?string $nombre): string
     {
         $visto = trim((string) $nombre) === '' ? '(no se pudo determinar)' : $nombre;

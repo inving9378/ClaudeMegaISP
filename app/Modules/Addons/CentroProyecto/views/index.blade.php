@@ -20,4 +20,5 @@
             </p>
         </div>
     </div>
+    <centro-proyecto></centro-proyecto>
 @endsection

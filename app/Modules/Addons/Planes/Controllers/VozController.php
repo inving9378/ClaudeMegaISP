@@ -124,6 +124,8 @@ class VozController extends Controller
         $this->data['notifications'] = $this->userNotification();
         $this->includeLibraryDinamic($this->data['model']);
         $this->data['id'] = $id;
+        $plan = $this->data['model']::find($id);
+        $this->data['historialPrecio'] = $plan ? \App\Modules\Addons\Planes\Services\HistorialPrecioPlan::ultimos($plan) : [];
 
         return view($this->data['url'] . '.edit', $this->data);
     }
@@ -153,7 +155,10 @@ class VozController extends Controller
         $input = (new PromotionService())->updateAndReturnInput($input, $model);
 
         $this->saveRelationMultipleIfExist($this->data['model'], $model, $request, 'sync');
-        return $model->update($input);
+        $precioAnterior = $model->price;
+        $actualizado = $model->update($input);
+        \App\Modules\Addons\Planes\Services\HistorialPrecioPlan::registrar($model, $precioAnterior, $model->price);
+        return $actualizado;
     }
 
     /**
@@ -164,6 +169,9 @@ class VozController extends Controller
      */
     public function destroy($id)
     {
+        if ($mensaje = \App\Modules\Addons\Planes\Services\PlanEnUso::mensajeBloqueo('voz', $id)) {
+            return redirect()->back()->with('error', $mensaje);
+        }
         $this->data['model']::findOrFail($id)->delete();
         return redirect()->back()->with('message', $this->data['module'] . ' Eliminado Correctamente');
     }

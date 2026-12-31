@@ -804,7 +804,7 @@
 <script>
 import './campanas.css';
 import Swal from 'sweetalert2';
-import * as XLSX from 'xlsx';
+import { cargarExcel } from '../../../helpers/excel';
 import { darkMode } from '../../../hook/appConfig.js';
 import { colorCampana, NOMBRES as NOMBRES_COLOR } from './colores.js';
 import { message } from '../../../helpers/toastMsg.js';
@@ -1544,6 +1544,7 @@ export default {
                     'Creada': String(c.created_at || '').slice(0, 10),
                     'Mensaje': c.notas || '',
                 }));
+                const XLSX = await cargarExcel();
                 const hoja = XLSX.utils.json_to_sheet(filas);
                 const libro = XLSX.utils.book_new();
                 XLSX.utils.book_append_sheet(libro, hoja, 'Campañas');

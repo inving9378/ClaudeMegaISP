@@ -30,6 +30,7 @@ class ConsultarSupervisorCommand extends Command
         {--sid= : tu slot de terminal (wt-K)}
         {--pregunta= : la duda, en una frase}
         {--opcion=* : opción en formato "texto|recomendada|reversible" (los flags son opcionales)}
+        {--revertir= : cómo se deshace la opción elegida (queda en la nota de decisión)}
         {--json : responde en JSON en vez de texto}';
 
     protected $description = 'Consulta a Jarvis (supervisor). Responde al instante: PROCEDE (0) o ESCALADO (1).';
@@ -54,7 +55,7 @@ class ConsultarSupervisorCommand extends Command
 
         $opciones = $this->parsearOpciones((array) $this->option('opcion'));
 
-        $v = $jarvis->resolverConsulta($item, $pregunta, $opciones, $sid);
+        $v = $jarvis->resolverConsulta($item, $pregunta, $opciones, $sid, (string) $this->option('revertir'));
 
         if ($this->option('json')) {
             $this->line(json_encode($v, JSON_UNESCAPED_UNICODE));

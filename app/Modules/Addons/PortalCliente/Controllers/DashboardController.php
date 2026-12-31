@@ -44,8 +44,19 @@ class DashboardController extends Controller
         // ── Fecha de corte del cliente ───────────────────────────────────
         $fechaCorte = DB::table('clients')->where('id', $clientId)->value('fecha_pago');
 
+        // ── Conexión: última actividad reportada (misma fuente que ConsumoController) ──
+        $names = DB::table('client_internet_services')->where('client_id', $clientId)
+            ->pluck('client_name')->filter()->all();
+        $names = array_unique(array_merge($names, ['Meganet' . $clientId, 'Meganet__' . $clientId]));
+        $ultimaActividad = DB::table('internet_consumptions')
+            ->whereIn('client_name', $names)->max('updated_at');
+        $ultimaActividad = $ultimaActividad ? \Illuminate\Support\Carbon::parse($ultimaActividad) : null;
+        // Umbral 30 min; texto neutro (no se afirma que el servicio esté caído).
+        $enLinea = $ultimaActividad && $ultimaActividad->gte(now()->subMinutes(30));
+
         return view('addon-portal-cliente::dashboard', compact(
-            'cmi', 'plan', 'saldo', 'facturasVencidas', 'ticketsAbiertos', 'fechaCorte'
+            'cmi', 'plan', 'saldo', 'facturasVencidas', 'ticketsAbiertos', 'fechaCorte',
+            'enLinea', 'ultimaActividad'
         ));
     }
 }

@@ -17,12 +17,18 @@ class TaskService
         $filters['archived']= [
             false
         ];
+        // Agenda por técnico (#3773): filtro de solo lectura; no entra al filtrado genérico de columnas.
+        $tecnicoId = $filters['tecnico_id'] ?? null;
+        unset($filters['tecnico_id']);
         $query = Task::filters($columns, null, $filters);
 
         // Misma restricción que el listado de tareas: sin task_view_full_task (ni admin) solo las asignadas
         $user = auth()->user();
         if (!$user || (!$user->isAdmin() && !$user->isSuperAdmin() && !$user->can('task_view_full_task'))) {
             $query->whereHas('users', fn($q) => $q->where('user_id', $user?->id));
+        } elseif (!empty($tecnicoId)) {
+            // Quien no ve todas ya está acotado a sí mismo arriba; el filtro solo aplica a quien ve todas.
+            $query->whereHas('users', fn($q) => $q->where('users.id', (int) (is_array($tecnicoId) ? reset($tecnicoId) : $tecnicoId)));
         }
 
         // UNI-T F4: con el interruptor encendido y un rango visible, solo se leen las tareas de ese

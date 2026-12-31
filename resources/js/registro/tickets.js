@@ -6,6 +6,8 @@
 import { diferido } from "./diferido";
 
 export const raiz = {
+    BandejaTickets: diferido(() => import(/* webpackChunkName: "tickets" */ "../components/module/tickets/component/BandejaTickets")),
+    BotonExportarBandeja: diferido(() => import(/* webpackChunkName: "tickets" */ "../components/module/tickets/component/BotonExportarBandeja")),
     DashboardTicket: diferido(() => import(/* webpackChunkName: "tickets" */ "../components/module/tickets/DashboardTicket")),
     TicketCrud: diferido(() => import(/* webpackChunkName: "tickets" */ "../components/module/tickets/TicketCrud")),
     VerTicket: diferido(() => import(/* webpackChunkName: "tickets" */ "../components/module/tickets/VerTicket")),

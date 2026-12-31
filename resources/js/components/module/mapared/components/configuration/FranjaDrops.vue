@@ -42,18 +42,30 @@
         </div>
         <footer class="mr-fd__pie">{{ libres }} {{ libres === 1 ? "puerto libre" : "puertos libres" }}</footer>
         </div>
-        <dialog-confirm :show="!!porQuitar" :message="MENSAJE_QUITAR_DROP" @yes="quitar" @no="porQuitar = null" />
+        <q-dialog :model-value="!!porQuitar" @update:model-value="(v) => !v && (porQuitar = null)">
+            <q-card style="min-width: 300px">
+                <q-card-section>
+                    <div>{{ MENSAJE_QUITAR_DROP }}</div>
+                    <div class="q-mt-md text-weight-medium">¿Se retiró el cable?</div>
+                    <q-option-group v-model="cableRetirado" inline dense :options="[{ label: 'Sí', value: true }, { label: 'No', value: false }, { label: 'Sin dato', value: null }]" />
+                    <input class="q-mt-md" type="file" accept="image/jpeg,image/png,image/webp" multiple aria-label="Capturas del retiro (opcional)" @change="capturas = Array.from($event.target.files)" />
+                </q-card-section>
+                <q-card-actions align="right">
+                    <q-btn flat label="Cancelar" @click="porQuitar = null" />
+                    <q-btn color="negative" label="Quitar" @click="quitar" />
+                </q-card-actions>
+            </q-card>
+        </q-dialog>
     </div>
 </template>
 
 <script setup>
 import { computed, onBeforeUnmount, ref } from "vue";
-import DialogConfirm from "../others/DialogConfirm.vue";
 import { clienteArrastrado } from "../../helper/arrastreCliente";
 import { banderitasDrop, tooltipBanderita } from "../../helper/franjaDrops";
 import { clientStatusToneClass } from "../../../../../helpers/clientStatus";
 import { MENSAJE_QUITAR_DROP } from "../../helper/derivacionCaja";
-import { removeClientFromDrop } from "../../helper/connections-request";
+import { removeClientFromDrop, subirCapturasRetiro } from "../../helper/connections-request";
 import { connections, devices, routes } from "../../../../../composables/useMapConnections";
 
 defineOptions({ name: "FranjaDrops" });
@@ -100,11 +112,20 @@ const tomar = (ev, b) => {
 onBeforeUnmount(() => (clienteArrastrado.value = null));
 
 const porQuitar = ref(null);
+const cableRetirado = ref(null);
+const capturas = ref([]);
 const quitar = async () => {
     const id = porQuitar.value.port.id;
+    const archivos = capturas.value;
+    const retirado = cableRetirado.value;
     porQuitar.value = null;
-    const r = await removeClientFromDrop(id);
-    if (r) emit("update", r);
+    cableRetirado.value = null;
+    capturas.value = [];
+    const r = await removeClientFromDrop(id, retirado);
+    if (r) {
+        await subirCapturasRetiro(props.layerId, archivos);
+        emit("update", r);
+    }
 };
 </script>
 
@@ -121,7 +142,7 @@ const quitar = async () => {
 @media (max-width: 599px) { .mr-fd__cuerpo { padding-right: 8px; } }
 .mr-fd__vacio { padding: 6px 12px; font-size: 12px; opacity: 0.75; text-align: center; }
 .mr-fd__pie { margin-top: 6px; font-size: 11px; opacity: 0.8; text-align: center; }
-.body--dark .mr-fd { background: #1b2733; color: #e8eaed; }
+[data-layout-mode="dark"] .mr-fd { background: var(--bg-surface); color: var(--text-primary); }
 .mr-fd__fila { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; max-width: 100%; }
 .mr-fd__item { display: flex; flex-direction: column; align-items: center; gap: 3px; flex: 0 0 auto; }
 .mr-fd__puerto { font-size: 11px; opacity: 0.75; }
@@ -133,9 +154,9 @@ const quitar = async () => {
 .mr-fd__ban--inactivo { background: #eceff1; border-color: #cfd8dc; }
 .mr-fd__ban--sin-puerto { background: #fff8e1; border: 1px dashed #ffd54f; }
 .mr-fd__ban--libre { background: transparent; border: 1px dashed currentColor; opacity: 0.7; }
-.body--dark .mr-fd__ban { color: #e8eaed; }
-.body--dark .mr-fd__ban--activo { background: #10283a; border-color: #1e88e5; }
-.body--dark .mr-fd__ban--inactivo { background: #2b3238; border-color: #455a64; }
-.body--dark .mr-fd__ban--sin-puerto { background: #3a3218; border-color: #b8962e; }
+[data-layout-mode="dark"] .mr-fd__ban { color: var(--text-primary); }
+[data-layout-mode="dark"] .mr-fd__ban--activo { background: #10283a; border-color: #1e88e5; }
+[data-layout-mode="dark"] .mr-fd__ban--inactivo { background: #2b3238; border-color: #455a64; }
+[data-layout-mode="dark"] .mr-fd__ban--sin-puerto { background: #3a3218; border-color: #b8962e; }
 .mr-fd__tip { white-space: pre-line; }
 </style>

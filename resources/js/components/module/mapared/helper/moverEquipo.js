@@ -13,6 +13,54 @@ export const motivoNoCabe = (otros, u, alto, capacidad) => {
     return null;
 };
 
+/**
+ * #4298 — gemela de CascadaRack::calcular (PHP, #2971): al poner un equipo de `alto` U en la U `u`, los que se
+ * encimen bajan en cascada y, si abajo no caben, suben. `otros`: [{id, nombre, rack_u, alto_u}].
+ * Devuelve {ok, motivo, empujados: [{id, nombre, rack_u_antes, rack_u}]}. Solo es la vista previa: manda el servidor.
+ */
+export const cascadaRack = (otros, u, alto, capacidad) => {
+    alto = Math.max(1, alto);
+    const fin = u + alto - 1;
+    const no = (motivo) => ({ ok: false, motivo, empujados: [] });
+    if (u < 1) return no("No cabe: quedaría arriba de la U 1.");
+    if (fin > capacidad) return no(`No cabe: ocuparía de la U ${u} a la U ${fin} y el rack tiene ${capacidad}U.`);
+    const lista = [...otros].sort((a, b) => a.rack_u - b.rack_u || a.id - b.id);
+    const fila = (o, nuevo) => ({ id: o.id, nombre: o.nombre ?? `equipo #${o.id}`, rack_u_antes: o.rack_u, rack_u: nuevo });
+
+    const abajo = (() => {
+        let piso = fin + 1;
+        const res = [];
+        for (const o of lista) {
+            if (o.rack_u + o.alto_u - 1 < u) continue;
+            const nuevo = Math.max(o.rack_u, piso);
+            if (nuevo + o.alto_u - 1 > capacidad) return null;
+            if (nuevo !== o.rack_u) res.push(fila(o, nuevo));
+            piso = nuevo + o.alto_u;
+        }
+        return res;
+    })();
+    if (abajo) return { ok: true, motivo: null, empujados: abajo };
+
+    const arriba = (() => {
+        let techo = u - 1;
+        const res = [];
+        for (const o of [...lista].reverse()) {
+            if (o.rack_u > fin) continue;
+            const nuevo = Math.min(o.rack_u + o.alto_u - 1, techo) - o.alto_u + 1;
+            if (nuevo < 1) return null;
+            if (nuevo !== o.rack_u) res.push(fila(o, nuevo));
+            techo = nuevo - 1;
+        }
+        return res;
+    })();
+    if (arriba) return { ok: true, motivo: null, empujados: arriba };
+    return no(`No cabe: al empujar a los demás equipos el rack de ${capacidad}U no alcanza.`);
+};
+
+/** Texto de la sombra/aviso: «U5–U6 · empuja a «X» a U7». */
+export const textoEmpuje = (empujados) =>
+    empujados.length ? ` · empuja a ${empujados.map((e) => `«${e.nombre}» a U${e.rack_u}`).join(", ")}` : "";
+
 export const textoRango = (u, alto) => (alto > 1 ? `U${u}–${u + alto - 1}` : `U${u}`);
 
 /**

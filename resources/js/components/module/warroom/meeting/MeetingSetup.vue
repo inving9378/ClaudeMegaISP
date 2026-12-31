@@ -5,10 +5,10 @@
             <!-- Header -->
             <q-card-section class="wr-setup-header">
                 <div class="wr-setup-title">
-                    <i class="ti ti-broadcast me-2"></i>
+                    <i class="fas fa-broadcast-tower me-2"></i>
                     Iniciar junta
                 </div>
-                <q-btn flat dense icon="ti ti-x" @click="$emit('cancel')" class="wr-setup-close" />
+                <q-btn flat dense icon="fas fa-times" @click="$emit('cancel')" class="wr-setup-close" />
             </q-card-section>
 
             <q-card-section class="wr-setup-body">
@@ -20,7 +20,7 @@
                         <!-- Sección 1: Datos generales -->
                         <div class="wr-setup-section">
                             <div class="wr-setup-section-title">
-                                <i class="ti ti-info-circle me-1"></i>Datos generales
+                                <i class="fas fa-info-circle me-1"></i>Datos generales
                             </div>
                             <div class="wr-setup-field">
                                 <label class="wr-setup-label">Nombre de la junta</label>
@@ -34,13 +34,13 @@
                                         class="wr-setup-type-btn"
                                         :class="{ active: form.meeting_type === 'ordinaria' }"
                                         @click="form.meeting_type = 'ordinaria'"
-                                    ><i class="ti ti-list-check me-1"></i>Ordinaria</button>
+                                    ><i class="fas fa-tasks me-1"></i>Ordinaria</button>
                                     <button
                                         type="button"
                                         class="wr-setup-type-btn"
                                         :class="{ active: form.meeting_type === 'acta' }"
                                         @click="form.meeting_type = 'acta'"
-                                    ><i class="ti ti-file-description me-1"></i>Acta</button>
+                                    ><i class="fas fa-file-alt me-1"></i>Acta</button>
                                 </div>
                             </div>
                             <div class="wr-setup-field-row">
@@ -58,7 +58,7 @@
                         <!-- Sección 4: Configuración -->
                         <div class="wr-setup-section">
                             <div class="wr-setup-section-title">
-                                <i class="ti ti-settings me-1"></i>Configuración
+                                <i class="fas fa-cog me-1"></i>Configuración
                             </div>
                             <div class="wr-setup-toggle-row">
                                 <label class="wr-setup-toggle-label">Sugerencias IA del moderador</label>
@@ -82,7 +82,7 @@
                         <!-- Sección 2: Asistentes -->
                         <div class="wr-setup-section">
                             <div class="wr-setup-section-title">
-                                <i class="ti ti-users me-1"></i>Asistentes ({{ presentCount }}/{{ users.length }})
+                                <i class="fas fa-users me-1"></i>Asistentes ({{ presentCount }}/{{ users.length }})
                             </div>
                             <div v-if="loadingUsers" class="wr-setup-loading">Cargando...</div>
                             <div v-else class="wr-attendee-list">
@@ -107,7 +107,7 @@
                 <!-- ── Sección 3: Agenda editable (full width) ─────────── -->
                 <div class="wr-setup-section mt-3">
                     <div class="wr-setup-section-title">
-                        <i class="ti ti-list-check me-1"></i>Agenda
+                        <i class="fas fa-tasks me-1"></i>Agenda
                         <span class="wr-setup-section-hint">{{ activeSections }} secciones activas</span>
                     </div>
                     <div class="wr-agenda-table">
@@ -129,16 +129,16 @@
                                 <button type="button" class="wr-agenda-order-btn"
                                     :disabled="idx === 0"
                                     @click="moveSection(idx, -1)" title="Subir">
-                                    <i class="ti ti-chevron-up"></i>
+                                    <i class="fas fa-chevron-up"></i>
                                 </button>
                                 <button type="button" class="wr-agenda-order-btn"
                                     :disabled="idx === form.sections.length - 1"
                                     @click="moveSection(idx, 1)" title="Bajar">
-                                    <i class="ti ti-chevron-down"></i>
+                                    <i class="fas fa-chevron-down"></i>
                                 </button>
                             </div>
                             <div class="wr-agenda-name">
-                                <i :class="`ti ${sec.icon} me-1`" :style="{ color: sec.color }"></i>
+                                <i :class="`fas ${sec.icon} me-1`" :style="{ color: sec.color }"></i>
                                 {{ sec.label }}
                             </div>
                             <select v-model="sec.presenter_id" class="wr-setup-select" :disabled="!sec.active">
@@ -160,14 +160,14 @@
 
             <!-- Footer -->
             <div v-if="startError" class="wr-setup-error">
-                <i class="ti ti-alert-triangle me-1"></i>{{ startError }}
+                <i class="fas fa-exclamation-triangle me-1"></i>{{ startError }}
             </div>
             <q-card-actions class="wr-setup-footer">
                 <q-btn flat label="Cancelar" @click="$emit('cancel')" class="wr-setup-btn-cancel" />
                 <q-btn
                     unelevated
                     label="Iniciar junta"
-                    icon="ti ti-broadcast"
+                    icon="fas fa-broadcast-tower"
                     :loading="loading"
                     :disable="activeSections === 0"
                     @click="submit"
@@ -205,13 +205,13 @@ const defaultScheduled = new Date(now.getTime() - now.getTimezoneOffset() * 6000
     .toISOString().slice(0, 16);
 
 const SECTION_META = {
-    resumen:     { label: 'Resumen ejecutivo',     icon: 'ti-target-arrow',    color: '#534AB7' },
-    finanzas:    { label: 'Finanzas',              icon: 'ti-coin',            color: '#1D9E75' },
-    operaciones: { label: 'Operaciones',           icon: 'ti-tools',           color: '#BA7517' },
-    ventas:      { label: 'Ventas y Embajadores',  icon: 'ti-trending-up',     color: '#185FA5' },
-    red:         { label: 'Red e Infraestructura', icon: 'ti-network',         color: '#1D9E75' },
-    marketing:   { label: 'Marketing',             icon: 'ti-brand-whatsapp',  color: '#D4537E' },
-    talento:     { label: 'Talento',               icon: 'ti-users',           color: '#EF9F27' },
+    resumen:     { label: 'Resumen ejecutivo',     icon: 'fa-bullseye',    color: '#534AB7' },
+    finanzas:    { label: 'Finanzas',              icon: 'fa-coins',            color: '#1D9E75' },
+    operaciones: { label: 'Operaciones',           icon: 'fa-tools',           color: '#BA7517' },
+    ventas:      { label: 'Ventas y Embajadores',  icon: 'fa-arrow-up',     color: '#185FA5' },
+    red:         { label: 'Red e Infraestructura', icon: 'fa-network-wired',         color: '#1D9E75' },
+    marketing:   { label: 'Marketing',             icon: 'fa-whatsapp',  color: '#D4537E' },
+    talento:     { label: 'Talento',               icon: 'fa-users',           color: '#EF9F27' },
 };
 
 const DEFAULT_TIMES = { resumen: 7, finanzas: 10, operaciones: 12, ventas: 10, red: 8, marketing: 5, talento: 8 };

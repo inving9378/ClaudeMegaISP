@@ -165,10 +165,16 @@ class EmbajadorApiController extends Controller
         $template = $setting->share_template_default
             ?: '¡Únete a Meganet con mi código {code} y disfruta de internet de calidad!';
 
+        $shareUrl = url('/registro?ref=' . $profile->referral_code);
+
         return response()->json([
             'referral_code' => $profile->referral_code,
-            'share_url'     => url('/registro?ref=' . $profile->referral_code),
-            'share_text'    => str_replace('{code}', $profile->referral_code, $template),
+            'share_url'     => $shareUrl,
+            'share_text'    => str_replace(
+                ['{code}', '{referral_link}', '{url}'],
+                [$profile->referral_code, $shareUrl, $shareUrl],
+                $template
+            ),
         ]);
     }
 

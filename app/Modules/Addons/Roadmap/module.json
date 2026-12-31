@@ -47,6 +47,10 @@
         {
             "name": "roadmap.control.priorizar",
             "description": "Control de desarrollo: calificar prioridades, ordenar el plan y aprobar tareas propuestas, límites y congelamientos"
+        },
+        {
+            "name": "roadmap.control.auditar",
+            "description": "Control de desarrollo: auditar el control (solo lectura)"
         }
     ],
     "menu": [],

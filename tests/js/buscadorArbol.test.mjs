@@ -139,3 +139,18 @@ test('#2862: nodo ausente avisa y el indicador se apaga', async () => {
     assert.ok(pasos.some((p) => p.includes('no se encontró')));
     assert.equal(pasos.at(-1), 'ocupado null');
 });
+
+import { caminoFinal as caminoFinal4143 } from '../../resources/js/components/module/mapared/helper/buscadorArbol.js';
+
+test('#4143: tres filas con el mismo nombre se distinguen por el final de su ruta', () => {
+    const rutas = [
+        ['Red', 'Zona Norte', 'Distrito A', 'Caja 1'],
+        ['Red', 'Zona Sur', 'Distrito B', 'Caja 1'],
+        ['Red', 'Zona Este', 'Distrito C', 'Caja 1'],
+    ];
+    const textos = rutas.map((r) => caminoFinal4143(r));
+    assert.equal(new Set(textos).size, 3);
+    assert.equal(textos[0], '… › Distrito A › Caja 1');
+    assert.equal(caminoFinal4143(['Red', 'Zona']), 'Red › Zona');
+    assert.equal(caminoFinal4143([]), '');
+});

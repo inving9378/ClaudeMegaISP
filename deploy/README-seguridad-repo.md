@@ -101,3 +101,9 @@ a dev sin contraseña: en ese caso reducir la línea al bloque de los servidores
 
 Al revés, prod deja de ver las versiones. Lo que ya se publicó sigue en las copias que existan;
 por eso las credenciales que estuvieron en el código se cambian de todos modos.
+
+## Términos de clientes reales (#1051)
+
+El hook también bloquea líneas agregadas que contengan un término de `~/.config/megaisp/terminos-reales.txt`
+(o la ruta de `MEGAISP_TERMINOS_REALES`): una expresión por línea, `#` comenta. La lista NO se versiona.
+Sin el archivo, el paso se omite. El hook solo dice el archivo, nunca el término.

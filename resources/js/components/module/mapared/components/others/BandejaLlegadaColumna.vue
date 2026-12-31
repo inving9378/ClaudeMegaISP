@@ -124,8 +124,12 @@ const hilos = shallowRef(null);
 const error = ref("");
 const encendido = ref(null); // solo en Vue (q3): no se guarda
 // #2983: una sola selección a la vez entre buffer (aquí) e hilo (encabezado de PlacaFrontal).
-watch(encendido, (v) => v !== null && window.dispatchEvent(new CustomEvent("mr-seleccion", { detail: { tipo: "buffer" } })));
-const alSeleccionHilo = (e) => e.detail?.tipo === "hilo" && (encendido.value = null);
+watch(encendido, (v) => v !== null && window.dispatchEvent(new CustomEvent("mr-seleccion", { detail: { tipo: "buffer", tubo: v, origen: "bandeja" } })));
+// #2977: el clic en el rótulo del buffer del ODF también enciende su círculo aquí.
+const alSeleccionHilo = (e) => {
+    if (e.detail?.tipo === "hilo") encendido.value = null;
+    else if (e.detail?.tipo === "buffer" && e.detail.origen === "placa") encendido.value = e.detail.tubo;
+};
 onMounted(() => window.addEventListener("mr-seleccion", alSeleccionHilo));
 onBeforeUnmount(() => window.removeEventListener("mr-seleccion", alSeleccionHilo));
 

@@ -100,6 +100,9 @@ class TalentoLiquidacionController extends Controller
         return response()->json(array_merge($page->toArray(), [
             'solo_totales'      => false,
             'puede_comprobante' => $this->puedeImprimirComprobante(),
+            // N2.3: «Calcular» solo con el mismo permiso que exige la ruta (apagado = como antes).
+            'puede_calcular'    => ! config('unificacion.interruptores.acciones_sin_permiso_n23', false)
+                || auth()->user()->can('talento.liquidation.manage'),
         ]));
     }
 

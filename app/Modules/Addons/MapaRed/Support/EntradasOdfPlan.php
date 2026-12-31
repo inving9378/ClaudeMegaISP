@@ -91,6 +91,42 @@ class EntradasOdfPlan
         return (int) MapaRedFiber::where('fiber_id', $layerId)->count();
     }
 
+    /**
+     * Troncales con buffer incompleto (#1687): cada buffer ocupa su propia fila de `columnas` puertos, así que un
+     * buffer con menos hilos deja huecos en vez de correr los hilos siguientes. Puerto = desfase + (orden del buffer)
+     * × columnas + número del hilo en su buffer. Función pura sobre filas [buffer, number].
+     *
+     * @param array<int,array{buffer:int|string,number:int|string}> $fibras
+     * @return array{puertos: array<int,array{buffer:int,number:int,puerto:int}>, hasta: int, incompleto: bool}
+     */
+    public static function puertosPorBuffer(array $fibras, int $desfase = 0, int $columnas = 12): array
+    {
+        $buffers = array_values(array_unique(array_map(fn ($f) => (int) $f['buffer'], $fibras)));
+        sort($buffers);
+        $orden = array_flip($buffers);
+        $cuenta = array_count_values(array_map(fn ($f) => (int) $f['buffer'], $fibras));
+        $puertos = [];
+        $hasta = $desfase;
+        foreach ($fibras as $f) {
+            $b = (int) $f['buffer'];
+            $n = (int) $f['number'];
+            $puerto = $desfase + $orden[$b] * $columnas + $n;
+            $puertos[] = ['buffer' => $b, 'number' => $n, 'puerto' => $puerto];
+            $hasta = max($hasta, $puerto);
+        }
+        usort($puertos, fn ($a, $b) => $a['puerto'] <=> $b['puerto']);
+
+        return ['puertos' => $puertos, 'hasta' => $hasta, 'incompleto' => (bool) array_filter($cuenta, fn ($c) => $c < $columnas)];
+    }
+
+    /** Lo mismo desde `mapared_fibers` de una troncal (fuente única del hilo). */
+    public static function puertosDeTroncal(int $layerId, int $desfase = 0, int $columnas = 12): array
+    {
+        $fibras = MapaRedFiber::where('fiber_id', $layerId)->get(['buffer', 'number'])->map(fn ($f) => ['buffer' => $f->buffer, 'number' => $f->number])->all();
+
+        return self::puertosPorBuffer($fibras, $desfase, $columnas);
+    }
+
     private static function validar(MapaRedDevice $odf, int $site, array $plan): void
     {
         $total = self::totalPuertos($odf);

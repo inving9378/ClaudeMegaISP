@@ -290,7 +290,7 @@ class PotenciaCajaCalculoService
         }
         $d = $this->valorOpt(fn () => $cat->valor('drop_db'), null);
 
-        return $d !== null ? ['db' => $d, 'origen' => 'catalogo'] : ['db' => (float) ($resp['drop_db'] ?? 0.6), 'origen' => 'respaldo'];
+        return $d !== null ? ['db' => $d, 'origen' => 'catalogo'] : ['db' => (float) ($resp['drop_db'] ?? \App\Modules\Addons\MapaRed\Optica\CatalogoOptico::DROP_DB_FIJO), 'origen' => 'respaldo'];
     }
 
     private function valorOpt(callable $f, ?float $respaldo): ?float

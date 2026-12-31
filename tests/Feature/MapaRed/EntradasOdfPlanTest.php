@@ -109,4 +109,16 @@ class EntradasOdfPlanTest extends TestCase
         $this->getJson($this->url())->assertOk();
         $this->putJson($this->url(), ['entradas' => []])->assertForbidden();
     }
+
+    /** #1687 — un buffer incompleto ocupa su propia fila de 12 puertos. */
+    public function test_buffer_incompleto_ocupa_su_fila(): void
+    {
+        $f = [];
+        foreach (range(1, 8) as $n) { $f[] = ['buffer' => 1, 'number' => $n]; }
+        foreach (range(1, 12) as $n) { $f[] = ['buffer' => 2, 'number' => $n]; }
+        $r = \App\Modules\Addons\MapaRed\Support\EntradasOdfPlan::puertosPorBuffer($f, 0);
+        $this->assertTrue($r['incompleto']);
+        $this->assertSame(24, $r['hasta']);
+        $this->assertSame(13, $r['puertos'][8]['puerto']);
+    }
 }

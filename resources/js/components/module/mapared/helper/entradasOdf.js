@@ -156,3 +156,16 @@ export const avisosDeEntrada = (entrada, columnas = COLUMNAS_BUFFER) => {
         .filter((t) => Number(t.hilos) < columnas)
         .map((t) => ({ nivel: "ambar", tipo: "buffer_incompleto", tubo: t.tubo, texto: `${nombre}: buffer ${t.tubo}: ${t.hilos} de ${columnas} hilos.` }));
 };
+
+/**
+ * #1687: puertos de una troncal con buffer incompleto. Cada buffer ocupa su propia fila de `columnas` puertos
+ * (un buffer de 8 hilos deja 4 huecos). `tubos` = [{tubo, hilos:[numeros]}] o [{tubo, hilos:n}] (se asume 1..n).
+ * @returns {Array<{tubo:number, numero:number, puerto:number}>}
+ */
+export const puertosPorBuffer = (tubos, desfase = 0, columnas = COLUMNAS_BUFFER) =>
+    [...(tubos || [])]
+        .sort((a, b) => a.tubo - b.tubo)
+        .flatMap((t, orden) => {
+            const numeros = Array.isArray(t.hilos) ? t.hilos : Array.from({ length: Number(t.hilos) || 0 }, (_, i) => i + 1);
+            return numeros.map((n) => ({ tubo: t.tubo, numero: n, puerto: Number(desfase) + orden * columnas + n }));
+        });

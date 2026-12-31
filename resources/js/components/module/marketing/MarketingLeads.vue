@@ -10,6 +10,7 @@
                 class="col-12 col-sm-3" emit-value map-options @update:model-value="loadLeads" />
             <q-select v-model="filters.channel" :options="['whatsapp','facebook','instagram']" label="Canal"
                 outlined dense clearable class="col-12 col-sm-2" @update:model-value="loadLeads" />
+            <q-btn outline color="primary" icon="download" label="Exportar" dense class="col-auto" @click="exportar" />
         </div>
 
         <!-- Tabla -->
@@ -154,6 +155,12 @@ export default {
             } finally {
                 this.loading = false;
             }
+        },
+        exportar() {
+            const q = new URLSearchParams();
+            if (this.filters.search) q.set('search', this.filters.search);
+            if (this.filters.status) q.set('status', this.filters.status);
+            window.location.href = '/api/marketing/leads/export' + (q.toString() ? '?' + q.toString() : '');
         },
         onRequest(props) {
             this.pagination.page = props.pagination.page;

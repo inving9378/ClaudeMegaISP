@@ -139,3 +139,11 @@ $aa-placeholder: #6c757d;
 [data-layout-mode="dark"] .btn-danger {
     box-shadow: none;
 }
+
+/* El tema precompilado fija `body[data-layout-mode="dark"] .btn { color:#f6f6f6 }` (0,2,1) y
+ * le ganaba al blanco de .btn-danger: 4.3:1. Con `body` delante empatamos y gana el orden. */
+body[data-layout-mode="dark"] .btn-danger,
+body[data-layout-mode="dark"] .btn-danger.disabled,
+body[data-layout-mode="dark"] .btn-danger:disabled {
+    color: #fff;
+}

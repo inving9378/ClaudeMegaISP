@@ -32,10 +32,8 @@ class DescuadresNomenclaturaCommand extends Command
         'puerto_compartido' => 'Puerto con dos o más clientes',
         'cliente_en_dos_puertos' => 'Cliente en dos o más puertos',
         'mapa_sin_cotejar' => 'El mapa lo tiene en una caja sin Z..C.. en el nombre (mismo puerto: no se puede cotejar)',
-        'sin_coordenadas' => 'Sin coordenadas (ni geo_data ni geodata)',
+        'sin_coordenadas' => 'Sin coordenadas (geodata vacía)',
         'nomenclatura_sin_coordenadas' => 'Con nomenclatura (catálogo o ficha) y sin coordenadas',
-        'solo_geodata' => 'Con geodata pero sin geo_data (el drop automático no las ve)',
-        'coordenadas_distintas' => 'geo_data y geodata no coinciden',
         'sin_drop' => 'Con coordenadas pero sin drop (ni en mapared_drops ni en el mapa)',
         'lejos_de_caja' => 'Domicilio a más del umbral de su caja',
         'sin_onu' => 'Sin ONU en SmartOLT',
@@ -205,18 +203,13 @@ class DescuadresNomenclaturaCommand extends Command
                 }
             }
 
-            $punto = $c['geo_data'] ?? $c['geodata'];
+            $punto = $c['geodata'];
             if (! $punto) {
                 $anota('sin_coordenadas');
                 if ($ref) {
                     $anota('nomenclatura_sin_coordenadas', "{$codigo} · fila {$ref->id}");
                 }
             } else {
-                if (! $c['geo_data']) {
-                    $anota('solo_geodata');
-                } elseif ($c['geodata'] && MapaRedDrop::haversine(...array_merge($c['geo_data'], $c['geodata'])) > 20) {
-                    $anota('coordenadas_distintas');
-                }
                 if (! isset($conDrop[$cid]) && ! isset($dropMapa[$c['cmi']])) {
                     $anota('sin_drop');
                 }
@@ -252,15 +245,15 @@ class DescuadresNomenclaturaCommand extends Command
         return self::SUCCESS;
     }
 
-    /** @return array<int,array{cmi:int,estado:string,geo_data:?array,geodata:?array}> */
+    /** @return array<int,array{cmi:int,estado:string,geodata:?array}> */
     private function clientes(): array
     {
         $out = [];
         $q = DB::table('client_main_information')->whereNull('deleted_at')->whereIn('estado', self::ESTADOS)->orderBy('id')
-            ->get(['id', 'client_id', 'estado', 'geo_data', 'geodata']);
+            ->get(['id', 'client_id', 'estado', 'geodata']);
         foreach ($q as $f) {
             $out[(int) $f->client_id] ??= ['cmi' => (int) $f->id, 'estado' => $f->estado,
-                'geo_data' => $this->punto($f->geo_data), 'geodata' => $this->punto($f->geodata)];
+                'geodata' => $this->punto($f->geodata)];
         }
 
         return $out;

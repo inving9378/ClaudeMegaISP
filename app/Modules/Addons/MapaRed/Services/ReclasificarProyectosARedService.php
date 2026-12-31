@@ -51,6 +51,48 @@ class ReclasificarProyectosARedService
         return preg_match('/Z(\d+)C(\d+)/', $base, $m) ? "Z{$m[1]}C{$m[2]}" : NomenclaturaCaja::claveAntigua($texto);
     }
 
+    /** #3376 — flag compartido con la fase 2a (#3375): identidad de caja = distrito+zona+caja. Apagado = criterio anterior. */
+    public static function conDistrito(): bool
+    {
+        return (bool) config('mapared.ligar_nomenclatura_clave_con_distrito');
+    }
+
+    /** Clave para comparar cajas entre Red y Proyectos: con el flag y distrito conocido, «D<d>|Z<z>C<c>»; si no, la clave de siempre. */
+    public static function claveIdentidad(?string $texto): ?string
+    {
+        $k = self::clave($texto);
+        $d = $k !== null && self::conDistrito() ? self::distrito($texto) : null;
+
+        return $d !== null ? "D{$d}|{$k}" : $k;
+    }
+
+    /** Distrito (sin ceros a la izquierda) de una caja o nomenclatura, o null si no lo trae. */
+    public static function distrito(?string $texto): ?string
+    {
+        $d = NomenclaturaCaja::leer($texto)[0];
+
+        return $d !== null ? (string) (int) $d : null;
+    }
+
+    /**
+     * Cajas (ids) que comparten identidad con la clave dada: misma clave y, con el flag encendido,
+     * mismo distrito (una caja o nomenclatura sin distrito conocido cuenta como posible coincidencia).
+     *
+     * @param array<string, array<int, array{id:int, dist:?string}>> $porClave
+     * @return int[]
+     */
+    private static function coincidencias(array $porClave, string $clave, ?string $dist): array
+    {
+        $out = [];
+        foreach ($porClave[$clave] ?? [] as $c) {
+            if (! self::conDistrito() || $dist === null || $c['dist'] === null || $c['dist'] === $dist) {
+                $out[] = $c['id'];
+            }
+        }
+
+        return $out;
+    }
+
     /** Solo lectura. Devuelve conteos y listas de ids por categoría. */
     public function analizar(): array
     {
@@ -58,12 +100,28 @@ class ReclasificarProyectosARedService
             ->select('id', 'dialog', 'classification', 'project_id', 'inputs', 'nombre_gen', 'text', 'data')->get();
 
         $claves = [];
+        $porClave = [];
         foreach ($filas as $f) {
             if ($f->dialog === 'service_box' && ($k = self::clave($f->nombre_gen))) {
                 $claves[$k][] = $f->id;
+                $porClave[$k][] = ['id' => $f->id, 'dist' => self::distrito($f->nombre_gen)];
             }
         }
-        $repetidas = array_filter($claves, fn ($ids) => count($ids) > 1);
+        // Sin flag: clave repetida = misma Z#C#. Con flag: solo si otra caja coincide también en distrito.
+        $repetidas = [];
+        foreach ($porClave as $k => $lista) {
+            if (! self::conDistrito()) {
+                if (count($lista) > 1) {
+                    $repetidas[$k] = true;
+                }
+                continue;
+            }
+            foreach ($lista as $c) {
+                if (count(self::coincidencias($porClave, $k, $c['dist'])) > 1) {
+                    $repetidas[$k][$c['id']] = true;
+                }
+            }
+        }
 
         $r = ['antes' => [], 'mover' => [], 'quedan_pendiente' => [], 'ambiguos' => ['sin_padre' => [], 'sin_puertos' => [], 'clave_repetida' => [], 'pen_pegado' => []]];
         foreach ($filas as $f) {
@@ -89,7 +147,7 @@ class ReclasificarProyectosARedService
                 $r['ambiguos']['sin_puertos'][] = $f->id;
                 $amb = true;
             }
-            if ($f->dialog === 'service_box' && ($k = self::clave($f->nombre_gen)) && isset($repetidas[$k])) {
+            if ($f->dialog === 'service_box' && ($k = self::clave($f->nombre_gen)) && (self::conDistrito() ? isset($repetidas[$k][$f->id]) : isset($repetidas[$k]))) {
                 $r['ambiguos']['clave_repetida'][] = $f->id;
                 $amb = true;
             }
@@ -109,12 +167,12 @@ class ReclasificarProyectosARedService
             ->where(fn ($q) => $q->whereNull('dialog')->orWhereNotIn('dialog', self::DIALOGS))
             ->selectRaw('type, count(*) n')->groupBy('type')->pluck('n', 'type')->all();
         $r['carpetas_en_proyectos'] = DB::table('mapared_proyects')->where('classification', PasoARedService::PROYECTO)->count();
-        $r['clientes'] = $this->clientes($r, $claves, $repetidas);
+        $r['clientes'] = $this->clientes($r, $porClave, $repetidas);
 
         return $r;
     }
 
-    private function clientes(array $r, array $claves, array $repetidas): array
+    private function clientes(array $r, array $porClave, array $repetidas): array
     {
         $porId = [];
         foreach (['mover' => 'mueve', 'quedan_pendiente' => 'pendiente'] as $k => $e) {
@@ -125,25 +183,21 @@ class ReclasificarProyectosARedService
         $enRed = DB::table('mapared_layers')->where('dialog', 'service_box')->where('classification', PasoARedService::RED)->pluck('id')->all();
         $c = ['con_nomenclatura' => 0, 'pasan_a_red' => 0, 'quedan_en_proyectos_pendiente' => 0, 'ya_en_red' => 0, 'ambigua_o_clave_repetida' => 0, 'sin_caja' => 0, 'formato_no_reconocido' => 0];
         $detalle = [];
-        $cajaPorClave = [];
-        foreach ($claves as $k => $ids) {
-            $cajaPorClave[$k] = $ids;
-        }
-        DB::table('nomenclatures')->whereNotNull('client_id')->select('id', 'client_id', 'name')->orderBy('id')->chunk(2000, function ($lote) use (&$c, &$detalle, $cajaPorClave, $repetidas, $porId, $enRed) {
+        DB::table('nomenclatures')->whereNotNull('client_id')->select('id', 'client_id', 'name')->orderBy('id')->chunk(2000, function ($lote) use (&$c, &$detalle, $porClave, $repetidas, $porId, $enRed) {
             foreach ($lote as $n) {
                 $c['con_nomenclatura']++;
                 $k = self::clave($n->name);
                 if ($k === null) {
                     $c['formato_no_reconocido']++;
                     $res = 'formato_no_reconocido';
-                } elseif (! isset($cajaPorClave[$k])) {
+                } elseif (! ($cands = self::coincidencias($porClave, $k, self::distrito($n->name)))) {
                     $c['sin_caja']++;
                     $res = 'sin_caja';
-                } elseif (isset($repetidas[$k])) {
+                } elseif (self::conDistrito() ? count($cands) > 1 : isset($repetidas[$k])) {
                     $c['ambigua_o_clave_repetida']++;
                     $res = 'ambigua';
                 } else {
-                    $caja = $cajaPorClave[$k][0];
+                    $caja = $cands[0];
                     $e = $porId[$caja] ?? null;
                     if ($e === 'mueve') {
                         $c['pasan_a_red']++;

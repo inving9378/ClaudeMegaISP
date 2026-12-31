@@ -5,6 +5,9 @@
     <Breadcrumb
         :list=[{title:"Ticket"},{title:"Reciclaje",active:"active"}]
     ></Breadcrumb>
+    @if(auth()->user()->can('ticket_export_recycling'))
+        <boton-exportar-bandeja bandeja="reciclados"></boton-exportar-bandeja>
+    @endif
     <Datatable
         module="tickets"
         model="Ticket"

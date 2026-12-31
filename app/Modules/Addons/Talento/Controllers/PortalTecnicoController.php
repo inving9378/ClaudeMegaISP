@@ -522,7 +522,8 @@ JS;
      */
     public function completarOt(Request $request, string $origen, int $id)
     {
-        $data = $request->validate(['nota_tecnico' => 'nullable|string|max:2000']);
+        $data = $request->validate(['nota_tecnico' => 'nullable|string|max:2000', 'drop_anterior_retirado' => 'nullable|boolean']);
+        $data['canal'] = 'portal';
         $colaborador = $this->resolveColaborador($request);
         if (! $colaborador) {
             return response()->json(['message' => 'Sin perfil de colaborador activo.'], 403);

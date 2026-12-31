@@ -21,3 +21,14 @@ test("el renglón lleva la lista de clientes señalados", () => {
   assert.equal(f[3].detalle, "101, 102");
   assert.equal(f[3].alerta, true);
 });
+
+test("sin lista de códigos el renglón señala el conteo con detalle vacío y ayuda", () => {
+  const f = resumenConectado({ ...base, clientes: { ...base.clientes, sin_puerto: 3 } });
+  assert.equal(f[3].detalle, "");
+  assert.ok(f[3].ayuda);
+});
+
+test("sin_puerto ausente no agrega renglón y respuesta incompleta devuelve null", () => {
+  assert.equal(resumenConectado(base).length, 3);
+  assert.equal(resumenConectado({ puertos: base.puertos }), null);
+});

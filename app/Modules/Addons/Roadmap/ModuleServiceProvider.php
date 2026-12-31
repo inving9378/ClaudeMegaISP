@@ -65,6 +65,7 @@ class ModuleServiceProvider extends BaseModuleServiceProvider
                 \App\Modules\Addons\Roadmap\Console\JarvisVigilarCommand::class,
                 \App\Modules\Addons\Roadmap\Console\RegistrarEjecucionCommand::class,
                 \App\Modules\Addons\Roadmap\Console\VivoCommand::class,
+                \App\Modules\Addons\Roadmap\Console\RelanzarSlotCommand::class,
                 \App\Modules\Addons\Roadmap\Console\DisparoCheckCommand::class,
                 // Aislamiento por worktree #334 Fase 0
                 \App\Modules\Addons\Roadmap\Console\ProvisionWorktreeCommand::class,
@@ -133,6 +134,7 @@ class ModuleServiceProvider extends BaseModuleServiceProvider
                 \App\Modules\Addons\Roadmap\Console\ClasificarModuloCommand::class,
                 // #566 — re-triaje de la bandeja con el carril mecánico
                 \App\Modules\Addons\Roadmap\Console\RetriarBandejaCommand::class,
+                \App\Modules\Addons\Roadmap\Console\VaciarBandejaABCommand::class,
                 // #566 — destrabe: enruta cada item a lo que ESPERA de verdad (merge/decisión/consolidado)
                 \App\Modules\Addons\Roadmap\Console\DestrabarCommand::class,
                 // #559 — MOTOR DE AUDITORÍA CONTINUA: el generador de trabajo. Cierra el hueco que
@@ -179,6 +181,7 @@ class ModuleServiceProvider extends BaseModuleServiceProvider
                 // terminal lo consulta en puntos naturales de su vuelta en vez de enterarse hasta
                 // circuito:integrar.
                 \App\Modules\Addons\Roadmap\Console\EstadoItemCommand::class,
+                \App\Modules\Addons\Roadmap\Console\FronteraVerificarCommand::class,
                 // CIRC-02b PASO 3 (#9990901) — bloque "RESPUESTA DE IRVING" a anteponer al
                 // prompt del ejecutor cuando el item tiene respuestas sin consumir en
                 // roadmap_item_respuestas. Lo llama deploy/circuito/vuelta.sh en modo POR-ITEM.
@@ -193,6 +196,7 @@ class ModuleServiceProvider extends BaseModuleServiceProvider
                 // con branch sin merge_commit (rama_inexistente / solo_registro / divergencia_real).
                 // Solo lectura de git, sin scheduler todavía (eso es la Fase 2, sub-item aparte).
                 \App\Modules\Addons\Roadmap\Console\AuditarHuerfanosCommand::class,
+                \App\Modules\Addons\Roadmap\Console\ControlSaludCommand::class,
             ]);
         }
     }

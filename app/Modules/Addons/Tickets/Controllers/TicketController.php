@@ -90,7 +90,12 @@ class TicketController extends Controller
 
     public function setStatusTicketById($id, Request $request)
     {
-        $ticket = $this->data['model']::find($id);
+        $ticket = $this->data['model']::findOrFail($id);
+        $request->validate([
+            'statusTicket' => ['required', 'string', \Illuminate\Validation\Rule::in(
+                array_merge(\App\Modules\Addons\Tickets\Services\MisTicketsService::ESTADOS, ['Reciclado'])
+            )],
+        ]);
         $cambios = ['estado' => $request->statusTicket];
         if (config('unificacion.interruptores.tickets_fechas_g3a')) {
             // closed_at: al cerrar se fija (si no tenía); al reabrir se limpia.
@@ -290,6 +295,33 @@ class TicketController extends Controller
         return $this->helper->fetch_datatable_data($request, $this->data['model']);
     }
 
+    /**
+     * #3852: datos para exportar a Excel una bandeja (abiertos / cerrados / reciclados).
+     * Solo las columnas visibles de la bandeja (las del módulo Ticket), sin datos extra del cliente.
+     * El permiso ticket_export_* lo exige config/route_permission.php; el Excel lo arma el cliente.
+     */
+    public function exportar($bandeja)
+    {
+        $estados = ['abiertos' => 'Nuevo', 'cerrados' => 'Cerrado', 'reciclados' => 'Reciclado'];
+        abort_unless(isset($estados[$bandeja]), 404);
+
+        $modulo = \App\Models\Module::where('name', 'Ticket')->first();
+        $columnas = $modulo
+            ? $modulo->columnsDatatable->filter(fn ($c) => $c->name !== 'action')->values()
+            : collect();
+        $nombres = $columnas->pluck('name')->all();
+
+        $filas = Ticket::where('estado', $estados[$bandeja])->orderByDesc('id')->get()
+            ->map(fn ($t) => collect($nombres)->map(fn ($n) => $t->getAttribute($n))->all())
+            ->all();
+
+        return response()->json([
+            'bandeja' => $bandeja,
+            'encabezados' => $columnas->map(fn ($c) => $c->label ?: $c->name)->all(),
+            'filas' => $filas,
+        ]);
+    }
+
     public function getTicketById($id)
     {
         return Ticket::find($id);
@@ -297,7 +329,7 @@ class TicketController extends Controller
 
     public function getTimeLapsed($id)
     {
-        $created = Ticket::find($id);
+        $created = Ticket::findOrFail($id);
         $time = Carbon::parse($created->created_at)->diffForHumans();
         $respuesta = ['time' => $time];
         if (config('unificacion.interruptores.tickets_plazos_g3c')) {

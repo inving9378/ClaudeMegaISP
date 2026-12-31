@@ -571,7 +571,7 @@ import {
     getTypesSellers,
     getRules,
 } from "./helper/request.js";
-import QColorPicker from "../../../../shared/QColorPicker.vue";
+import { QColorPicker } from "../../../../shared/camposDiferidos";
 
 const props = defineProps({
     user: Number,

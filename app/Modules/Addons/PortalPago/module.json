@@ -23,6 +23,8 @@
         { "method": "GET",  "path": "/pagos/conciliacion",                        "description": "Pantalla de bandeja de conciliación",                       "scope": "conciliacion","permission": "pagos.conciliar" },
         { "method": "GET",  "path": "/pagos/cuentas",                             "description": "Pantalla de cuentas de cobro (CLABEs)",                     "scope": "cuentas",     "permission": "pagos.cuentas.manage" },
         { "method": "GET",  "path": "/pagos/links",                               "description": "Pantalla de ligas de pago",                                 "scope": "links",       "permission": "pagos.links.manage" },
+        { "method": "GET",  "path": "/pagos/recurrencias",                        "description": "Pantalla de recurrencias de pago (solo lectura)",           "scope": "recurrencias","permission": "pagos.view" },
+        { "method": "GET",  "path": "/api/pagos/recurrencias",                    "description": "KPIs y lista de recurrencias (solo lectura)",               "scope": "recurrencias","permission": "pagos.view" },
         { "method": "GET",  "path": "/pagos/comprobante/{report}",                "description": "Descarga protegida del comprobante de pago",                "scope": "conciliacion","permission": "pagos.conciliar" },
 
         { "method": "GET",  "path": "/api/pagos/kpis",                           "description": "KPIs del dashboard del Portal de Pago",                     "scope": "dashboard",   "permission": "pagos.view" },
@@ -47,7 +49,8 @@
             "children": [
                 { "label": "Conciliación",     "url": "/pagos/conciliacion", "permission": "pagos.view" },
                 { "label": "Cuentas de Cobro", "url": "/pagos/cuentas",      "permission": "pagos.cuentas.manage" },
-                { "label": "Ligas de Pago",    "url": "/pagos/links",        "permission": "pagos.links.manage" }
+                { "label": "Ligas de Pago",    "url": "/pagos/links",        "permission": "pagos.links.manage" },
+                { "label": "Recurrencias",     "url": "/pagos/recurrencias", "permission": "pagos.view" }
             ]
         }
     ],

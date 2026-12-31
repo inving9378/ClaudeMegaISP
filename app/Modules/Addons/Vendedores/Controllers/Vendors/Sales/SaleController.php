@@ -12,10 +12,11 @@ use App\Modules\Core\CRM\Models\CrmMainInformation;
 use App\Modules\Core\CRM\Models\CrmLeadInformation;
 use App\Services\Vendors\VendorService;
 use Carbon\Carbon;
+use App\Modules\Addons\Vendedores\Controllers\Vendors\ValidaRangoFechas;
 
 class SaleController extends Controller
 {
-    use DatatableCoreTrait;
+    use DatatableCoreTrait, ValidaRangoFechas;
 
     protected $model = ClientMainInformation::class;
 
@@ -100,6 +101,7 @@ class SaleController extends Controller
     // Obtener las ventas por medio de venta en un rango de fechas
     public function salesByMedium($startDate, $endDate)
     {
+        $this->validarRangoFechas($startDate, $endDate);
         $totalSales = ClientMainInformation::whereBetween('activation_date', [$startDate, $endDate])->count();
 
         $salesByMedium = ClientMainInformation::join('medium_sales', 'client_main_information.medium_id', '=', 'medium_sales.id')
@@ -141,6 +143,7 @@ class SaleController extends Controller
     // Obtener el numero ventas y prospectos por rango de fechas
     public function salesAndProspectsByDateRange($startDate, $endDate)
     {
+        $this->validarRangoFechas($startDate, $endDate);
         $salesByDateRange = ClientMainInformation::select(DB::raw('DATE(activation_date) as date'), DB::raw('count(*) as sales'))
             ->whereBetween('activation_date', [$startDate, $endDate])
             ->groupBy(DB::raw('DATE(activation_date)'))
@@ -164,6 +167,7 @@ class SaleController extends Controller
     // Obtenet el ranking de los vendedores
     public function rankingSales($startDate, $endDate)
     {
+        $this->validarRangoFechas($startDate, $endDate);
         if (config('unificacion.interruptores.ranking_ventas_i2')) {
             // UNI-T I2 (#894): mismo criterio de venta que el ranking de Talento.
             return response()->json(app(\App\Services\RankingVentasService::class)->ranking($startDate, $endDate));

@@ -2,6 +2,7 @@
 
 namespace App\Modules\Addons\Flotas\Controllers;
 
+use App\Modules\Addons\Flotas\Support\FleetVehicleRules;
 use App\Modules\Addons\Flotas\Models\FleetProvider;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -42,7 +43,15 @@ class FleetProviderController extends FleetBaseController
         $this->autorizar('fleet.providers.manage');
 
         $provider = FleetProvider::forClient($this->clientId())->findOrFail($id);
-        $provider->update($request->except(['client_id']));
+        $provider->update($request->validate(FleetVehicleRules::parcial([
+            'name'         => 'required|string|max:200',
+            'type'         => 'nullable|in:workshop,dealer,parts,other',
+            'contact_name' => 'nullable|string|max:150',
+            'phone'        => 'nullable|string|max:20',
+            'email'        => 'nullable|email',
+            'address'      => 'nullable|string|max:255',
+            'notes'        => 'nullable|string',
+        ])));
 
         return response()->json(['provider' => $provider->fresh()]);
     }

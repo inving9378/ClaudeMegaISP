@@ -5,6 +5,7 @@ namespace Tests\Feature\MapaRed;
 use App\Modules\Addons\MapaRed\Models\MapaRedDevice;
 use App\Modules\Addons\MapaRed\Services\ReacomodarURackService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Tests\TestCase;
@@ -118,5 +119,65 @@ class ReacomodarURackTest extends TestCase
         $this->assertNull($r['error']);
         $this->assertSame([1, 1], [(int) $sw->fresh()->rack_u, (int) $sw->fresh()->alto_u]);
         $this->assertSame([[1, 1], [2, 6], [8, 2]], $this->pares($rack));
+    }
+
+    /** Site y rack inventados para correr el comando por nombre. */
+    private function rackEnSite(): MapaRedDevice
+    {
+        $now = now()->toDateTimeString();
+        $site = DB::table('mapared_layers')->insertGetId([
+            'type' => 'marker', 'dialog' => 'site', 'text' => 'PRUEBA-SITE-U', 'route' => '', 'icon' => '', 'label' => '',
+            'coords' => '[]', 'data' => json_encode(['name' => 'PRUEBA-SITE-U']), 'lat' => 0, 'lng' => 0, 'created_at' => $now, 'updated_at' => $now,
+        ]);
+        $rack = $this->rack();
+        DB::table('mapared_devices')->where('id', $rack->id)->update(['layer_id' => $site, 'name' => 'PRUEBA-RACK-U']);
+
+        return $rack->fresh();
+    }
+
+    private function correr(array $extra = []): int
+    {
+        return Artisan::call('mapared:reacomodar-u-rack', ['--site' => 'PRUEBA-SITE-U', '--rack' => 'PRUEBA-RACK-U'] + $extra);
+    }
+
+    public function test_comando_sin_aplicar_no_cambia_nada(): void
+    {
+        $rack = $this->rackEnSite();
+        $antes = $this->pares($rack);
+        $this->assertSame(0, $this->correr());
+        $this->assertStringContainsString('Vista previa: no se escribió nada', Artisan::output());
+        $this->assertSame($antes, $this->pares($rack));
+    }
+
+    public function test_comando_con_aplicar_cambia_solo_rack_u_y_alto_u(): void
+    {
+        $rack = $this->rackEnSite();
+        $nombres = MapaRedDevice::where('parent_id', $rack->id)->orderBy('id')->pluck('name', 'id')->all();
+        $this->assertSame(0, $this->correr(['--aplicar' => true]));
+        $salida = Artisan::output();
+        preg_match('/Respaldo: (\S+)/', $salida, $m);
+        if (! empty($m[1]) && is_file($m[1])) {
+            $this->respaldos[] = $m[1];
+        }
+        $this->assertSame([[1, 6], [7, 6], [13, 6], [19, 6], [25, 2], [27, 2]], $this->pares($rack));
+        $this->assertSame($nombres, MapaRedDevice::where('parent_id', $rack->id)->orderBy('id')->pluck('name', 'id')->all());
+        $this->assertSame(42, (int) $rack->fresh()->capacidad_u);
+    }
+
+    public function test_candado_de_produccion_sigue_exigido_para_aplicar(): void
+    {
+        $rack = $this->rackEnSite();
+        Artisan::call('list');
+        config(['mapared.aplicar_produccion.permitir' => false, 'mapared.aplicar_produccion.bitacora' => '']);
+        $this->app['env'] = 'production';
+        $antes = $this->pares($rack);
+        $this->assertSame(1, $this->correr(['--aplicar' => true]));
+        $salida = Artisan::output();
+        $this->assertStringContainsString('No se escribió nada: entorno protegido', $salida);
+        $this->assertStringContainsString('--confirmar-produccion', $salida);
+        $this->assertSame($antes, $this->pares($rack));
+        // La vista previa sigue permitida en entorno protegido.
+        $this->assertSame(0, $this->correr());
+        $this->assertSame($antes, $this->pares($rack));
     }
 }

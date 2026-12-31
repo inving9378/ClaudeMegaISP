@@ -5,6 +5,7 @@ namespace App\Modules\Addons\Roadmap\Console;
 use App\Modules\Addons\Roadmap\Models\RoadmapItem;
 use App\Modules\Addons\Roadmap\Services\JarvisService;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\DB;
 
 /**
  * #566 — DESTRABE: Jarvis resuelve lo que hoy se queda esperando a Irving.
@@ -26,9 +27,13 @@ use Illuminate\Console\Command;
  */
 class DestrabarCommand extends Command
 {
+    /** #4300 — último id revisado por la corrida anterior (tabla key-value `settings`). */
+    public const CURSOR_KEY = 'circuito_destrabe_cursor';
+
     protected $signature = 'circuito:destrabar-bandeja
         {--apply : escribe los cambios (sin esto solo muestra el plan)}
-        {--limit=120 : tope de items a revisar}
+        {--limit=120 : tope de items a revisar por corrida}
+        {--desde-inicio : ignora el cursor rotativo (no lo lee ni lo escribe); corrida manual desde el id más bajo}
         {--cap= : sobreescribe el cap de auto-merges de ESTA corrida (el de config rige el régimen normal)}';
 
     protected $description = 'Jarvis destraba: auto-mergea lo verificado, decide lo reversible y consolida lo estratégico (#566).';
@@ -56,17 +61,35 @@ class DestrabarCommand extends Command
         // el conjunto encogía y volvía a caer al crecer, así que un arreglo que sólo lo hiciera
         // "caber hoy" se rompería otra vez sin avisar. Ocho días y ~11,600 fallos fue lo que costó
         // que nadie lo viera.
-        $ids = RoadmapItem::whereNull('archivado_at')
+        // #4300 — CURSOR ROTATIVO. Con `ORDER BY id LIMIT N` a secas se revisaban siempre los mismos
+        // N ids más bajos y el resto del trabajo pendiente nunca entraba al recorrido. Cada corrida
+        // arranca DESPUÉS del último id revisado por la anterior y, si se acaba el rango, da la
+        // vuelta al principio. Sigue siendo ORDER BY sobre ids solos (#864).
+        $limit = max(1, (int) $this->option('limit'));
+        $usaCursor = ! $this->option('desde-inicio');
+        $cursor = $usaCursor ? $this->leerCursor() : 0;
+
+        $base = fn () => RoadmapItem::whereNull('archivado_at')
             ->whereNotIn('estado_aprobacion', ['completado', 'cancelado', 'rechazado'])
             ->where(fn ($q) => $q
                 ->whereIn('estado_aprobacion', ['requiere_irving', 'pendiente_revision', 'aprobado_irving'])
                 ->orWhere('esperando_merge_irving', true)
                 ->orWhere('bloqueado_por_bucle', true))
-            ->where('status', '!=', 'done')
-            ->orderBy('id')
-            ->limit((int) $this->option('limit'))
-            ->pluck('id')
-            ->all();
+            ->where('status', '!=', 'done');
+
+        $ids = $base()->where('id', '>', $cursor)->orderBy('id')->limit($limit)->pluck('id')->all();
+
+        // Vuelta circular: si arriba del cursor quedaron menos de `limit`, se completa desde el principio.
+        if ($usaCursor && count($ids) < $limit) {
+            $resto = $limit - count($ids);
+            $inicio = $base()->where('id', '<=', $cursor)->orderBy('id')->limit($resto)->pluck('id')->all();
+            $ids = array_merge($ids, $inicio);
+        }
+
+        if ($usaCursor && $ids) {
+            // Si dio la vuelta, el cursor queda en el último id del tramo inicial; si no, en el último id revisado.
+            $this->guardarCursor((int) end($ids));
+        }
 
         // #2155 — el item se carga COMPLETO. Con una lista corta de columnas, las marcas de
         // retención (`automatizacion_override`, `solo_humano`…) llegaban `null` sin error y se
@@ -176,6 +199,27 @@ class DestrabarCommand extends Command
         }
 
         return self::SUCCESS;
+    }
+
+    private function leerCursor(): int
+    {
+        try {
+            return max(0, (int) DB::table('settings')->where('key', self::CURSOR_KEY)->value('value'));
+        } catch (\Throwable) {
+            return 0; // sin cursor legible: se empieza desde el principio, como antes
+        }
+    }
+
+    private function guardarCursor(int $id): void
+    {
+        try {
+            DB::table('settings')->updateOrInsert(
+                ['key' => self::CURSOR_KEY],
+                ['value' => (string) $id, 'updated_at' => now()]
+            );
+        } catch (\Throwable) {
+            // no bloquea el destrabe: la próxima corrida simplemente repite el tramo
+        }
     }
 
     private function corto(RoadmapItem $i): string

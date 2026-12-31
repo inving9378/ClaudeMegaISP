@@ -29,17 +29,42 @@ class MonitoringController extends Controller
         $connections = MonitoringModuleConnection::where('consumer_module', 'addon-monitoreo-oficial')
             ->orderBy('provider_module')->get();
 
-        $cases = MonitoringCase::with(['source', 'documents'])->orderByDesc('id')->get();
-
-        // Resumen (Fase 7): a simple vista, sin tener que abrir cada expediente.
-        // "último documento" ya viene ordenado por documents() (orderByDesc('id')).
-        $resumen = [
-            'total' => $cases->count(),
-            'activos' => $cases->where('monitoring_status', 'activo')->count(),
-            'con_cambio_reciente' => $cases->filter(fn ($c) => (bool) $c->documents->first()?->ai_has_relevant_change)->count(),
+        // Filtros opcionales por query string (GET, sin estado en sesión).
+        $filtros = [
+            'q' => trim((string) request('q', '')),
+            'authority' => trim((string) request('authority', '')),
+            'monitoring_status' => trim((string) request('monitoring_status', '')),
         ];
 
-        return view('addon-monitoreo-oficial::dashboard', compact('connections', 'cases', 'resumen'));
+        $query = MonitoringCase::with(['source', 'documents'])->orderByDesc('id');
+        if ($filtros['q'] !== '') {
+            $like = '%' . str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $filtros['q']) . '%';
+            $query->where(fn ($w) => $w->where('name', 'like', $like)
+                ->orWhere('case_number', 'like', $like)
+                ->orWhere('registration_number', 'like', $like));
+        }
+        if ($filtros['authority'] !== '') {
+            $query->where('authority', $filtros['authority']);
+        }
+        if ($filtros['monitoring_status'] !== '') {
+            $query->where('monitoring_status', $filtros['monitoring_status']);
+        }
+        $cases = $query->paginate(25)->withQueryString();
+
+        $autoridades = MonitoringCase::query()->whereNotNull('authority')->distinct()->orderBy('authority')->pluck('authority');
+        $estados = MonitoringCase::query()->whereNotNull('monitoring_status')->distinct()->orderBy('monitoring_status')->pluck('monitoring_status');
+
+        // Resumen (Fase 7): global, no depende de los filtros ni de la página.
+        // "último documento" = el de mayor id de cada expediente.
+        $resumen = [
+            'total' => MonitoringCase::count(),
+            'activos' => MonitoringCase::where('monitoring_status', 'activo')->count(),
+            'con_cambio_reciente' => MonitoringCase::whereIn('id', MonitoringCaseDocument::query()
+                ->whereIn('id', MonitoringCaseDocument::query()->selectRaw('MAX(id)')->groupBy('case_id'))
+                ->where('ai_has_relevant_change', true)->select('case_id'))->count(),
+        ];
+
+        return view('addon-monitoreo-oficial::dashboard', compact('connections', 'cases', 'resumen', 'filtros', 'autoridades', 'estados'));
     }
 
     public function configuracion()
@@ -50,6 +75,10 @@ class MonitoringController extends Controller
             ->orderBy('provider_module')->get();
 
         $sources = MonitoringSource::orderBy('name')->get();
+        // Expedientes por fuente: alimenta el aviso informativo antes de borrar (no bloquea).
+        $usoPorFuente = MonitoringCase::whereNotNull('source_id')
+            ->selectRaw('source_id, COUNT(*) as total')->groupBy('source_id')->pluck('total', 'source_id');
+        $sources->each(fn ($s) => $s->expedientes_en_uso = (int) ($usoPorFuente[$s->id] ?? 0));
 
         return view('addon-monitoreo-oficial::configuracion', compact('connections', 'sources'));
     }
@@ -135,6 +164,34 @@ class MonitoringController extends Controller
         ]);
     }
 
+    /** CSV por streaming de los expedientes; sin correos ni WhatsApp de aviso. */
+    public function exportarExpedientes()
+    {
+        abort_unless(auth()->user()?->can('monitoring.view'), 403);
+
+        $celda = function ($v) {
+            $v = (string) $v;
+            // Evita inyección de fórmulas al abrir en Excel.
+            return $v !== '' && strpbrk($v[0], "=+-@\t\r") !== false ? "'" . $v : $v;
+        };
+
+        return response()->streamDownload(function () use ($celda) {
+            $out = fopen('php://output', 'w');
+            fwrite($out, "\xEF\xBB\xBF");
+            fputcsv($out, ['Autoridad', 'Número', 'Nombre', 'Estado legal', 'Estado de monitoreo', 'Último cambio']);
+            MonitoringCase::orderBy('id')->chunk(500, function ($casos) use ($out, $celda) {
+                foreach ($casos as $c) {
+                    fputcsv($out, [
+                        $celda($c->authority), $celda($c->case_number), $celda($c->name),
+                        $celda($c->current_legal_status), $celda($c->monitoring_status),
+                        $c->last_change_at?->format('Y-m-d H:i:s'),
+                    ]);
+                }
+            });
+            fclose($out);
+        }, 'expedientes-' . now()->format('Ymd-His') . '.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
     // ── Ficha del expediente + documentos (monitoring_case_documents) — Fase 3 ─
 
     public function verExpediente(int $id)
@@ -143,7 +200,12 @@ class MonitoringController extends Controller
 
         $case = MonitoringCase::with(['source', 'documents.uploader'])->findOrFail($id);
 
-        return view('addon-monitoreo-oficial::expediente_show', compact('case'));
+        $revisiones = \Spatie\Activitylog\Models\Activity::where('log_name', 'monitoreo')
+            ->where('subject_type', MonitoringCase::class)
+            ->where('subject_id', $case->id)
+            ->latest('id')->limit(5)->get();
+
+        return view('addon-monitoreo-oficial::expediente_show', compact('case', 'revisiones'));
     }
 
     public function subirDocumento(Request $request, int $id, CaseDocumentService $service)

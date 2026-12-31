@@ -41,15 +41,15 @@
                         </td>
                         <td>
                             {{ l.geofence }}
-                            <span class="badge ms-1" :class="l.event_type === 'enter' ? 'bg-success' : 'bg-warning text-dark'">
-                                {{ l.event_type === 'enter' ? 'Entrada' : 'Salida' }}
+                            <span v-if="l.event_type" class="badge ms-1" :class="l.event_type === 'enter' ? 'bg-success' : 'bg-warning text-dark'">
+                                {{ l.event_type === 'enter' ? 'Entrada' : l.event_type === 'exit' ? 'Salida' : l.event_type }}
                             </span>
                         </td>
                         <td v-if="!portal">
                             <div>{{ l.user }}</div>
                             <div class="text-muted small">{{ l.destination || '—' }}</div>
                         </td>
-                        <td><i class="bi me-1" :class="l.channel === 'whatsapp' ? 'bi-whatsapp text-success' : 'bi-envelope text-primary'"></i>{{ l.channel }}</td>
+                        <td><i class="bi me-1" :class="l.channel === 'whatsapp' ? 'bi-whatsapp text-success' : (l.channel === 'portal' || l.channel === '*') ? 'bi-bell text-secondary' : 'bi-envelope text-primary'"></i>{{ l.channel }}</td>
                         <td>
                             <span class="badge" :class="statusBadge(l.status)">{{ statusLabel(l.status) }}</span>
                             <i v-if="l.error_message" class="bi bi-info-circle ms-1 text-muted" :title="l.error_message"></i>
@@ -81,6 +81,7 @@
 </template>
 
 <script>
+import './flotas-oscuro.css';
 import { ref, reactive, watch, onMounted } from 'vue';
 import axios from 'axios';
 

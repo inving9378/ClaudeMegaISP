@@ -188,5 +188,21 @@
         </div>
     </div>
 
+    <div class="card">
+        <div class="card-body">
+            <h4 class="card-title">Últimas revisiones</h4>
+            <ul class="list-unstyled mb-0">
+                @forelse($revisiones as $rev)
+                    <li>
+                        {{ $rev->created_at->format('d/m/Y H:i') }} — {{ $rev->description }}
+                        <span class="text-muted">(fuente: {{ $rev->properties['source_type'] ?? 'sin fuente' }})</span>
+                    </li>
+                @empty
+                    <li class="text-muted">Sin revisiones registradas todavía.</li>
+                @endforelse
+            </ul>
+        </div>
+    </div>
+
     <a href="{{ route('monitoreo-oficial.dashboard') }}" class="btn btn-outline-secondary">&laquo; Volver al listado</a>
 @endsection

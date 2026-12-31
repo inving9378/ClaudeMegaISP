@@ -21,6 +21,7 @@ use App\Modules\Addons\GestionRed\Controllers\OLTs\OLTsZonesController;
 use App\Modules\Addons\GestionRed\Controllers\OLTs\OLTsConfigController;
 use App\Modules\Addons\GestionRed\Controllers\OLTs\OltGeoController;
 use App\Modules\Addons\GestionRed\Controllers\OLTs\OLTsProvisionController;
+use App\Modules\Addons\GestionRed\Controllers\OLTs\OltServicioController;
 use App\Modules\Addons\GestionRed\Controllers\DiscrepanciasSnController;
 use Illuminate\Support\Facades\Route;
 
@@ -135,6 +136,19 @@ Route::middleware(['web', 'auth', 'check_route_permission'])->prefix('olts')->gr
     Route::post('/dashboard-onus-status', [OLTsController::class, 'getDashboardOnusStatus']);
 
     Route::get('/dashboard', [OLTsController::class, 'dashboard']);
+
+    // #2074 — pantallas sobre el servicio propio de OLT (copia local)
+    Route::prefix('servicio')->controller(OltServicioController::class)->group(function () {
+        Route::post('/tablero', 'tablero');
+        Route::post('/desconfiguradas', 'desconfiguradas');
+        Route::post('/onus', 'onus');
+        Route::post('/onus/filtros/{lista}', 'opciones');
+        Route::post('/onus/sincronizar', 'sincronizar');
+        Route::get('/onus/{id}/ficha', 'ficha')->whereNumber('id');
+        Route::post('/onus/{id}/reiniciar', 'reiniciar')->whereNumber('id');
+        Route::post('/onus/{id}/perfil', 'cambiarPerfil')->whereNumber('id');
+        Route::get('/acciones/{id}', 'estadoAccion')->whereNumber('id');
+    });
 
     Route::prefix('onus')->group(function () {
         Route::post('/create', [OLTsOnuController::class, 'store']);

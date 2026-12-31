@@ -25,6 +25,7 @@ import FleetGeofenceShow from "./components/module/flotas/FleetGeofenceShow.vue"
 import FleetNotificationLog from "./components/module/flotas/FleetNotificationLog.vue";
 import FleetRuleList from "./components/module/flotas/FleetRuleList.vue";
 import FleetClientAlertContacts from "./components/module/flotas/FleetClientAlertContacts.vue";
+import FleetClientAlertHistory from "./components/module/flotas/FleetClientAlertHistory.vue";
 import FleetDocumentsDashboard from "./components/module/flotas/FleetDocumentsDashboard.vue";
 
 axios.defaults.headers.common["X-Requested-With"] = "XMLHttpRequest";
@@ -44,6 +45,7 @@ const COMPONENTES = {
     "fleet-notification-log": FleetNotificationLog,
     "fleet-rule-list": FleetRuleList,
     "fleet-client-alert-contacts": FleetClientAlertContacts,
+    "fleet-client-alert-history": FleetClientAlertHistory,
     "fleet-documents-dashboard": FleetDocumentsDashboard,
     // Sub-componentes de FleetVehicleShow (deben ser globales, igual que en app.js)
     "fleet-tab-info": FleetTabInfo,

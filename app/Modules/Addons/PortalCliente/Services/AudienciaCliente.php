@@ -8,8 +8,7 @@ use Illuminate\Support\Facades\Schema;
 /**
  * A qué «tipo de usuario» pertenece un cliente, para decidir qué promociones de la app le salen (19-dic-2026):
  *
- * - segmento: el de su ficha (client_additional_information.segmento_id → crm_segmentos.codigo); sin él, el
- *   `tipo_cliente` de la ficha (residencial, negocio, pyme, dedicado); sin nada, Residencial;
+ * - segmento: el `tipo_cliente` de la ficha (residencial, negocio, pyme, dedicado); sin nada, Residencial;
  * - estado de pago: bloqueado (su ficha dice Bloqueado), con adeudo (tiene facturas Atrasadas, lo mismo que el portal
  *   cuenta como «vencidas») o al corriente;
  * - servicios: lo que tiene contratado y no está eliminado ni desactivado.
@@ -88,13 +87,6 @@ class AudienciaCliente
             ? DB::table('client_additional_information')->where('client_id', $clientId)->whereNull('deleted_at')
                 ->orderByDesc('id')->first()
             : null;
-
-        if ($ficha && ! empty($ficha->segmento_id ?? null) && Schema::hasTable('crm_segmentos')) {
-            $codigo = DB::table('crm_segmentos')->where('id', $ficha->segmento_id)->value('codigo');
-            if ($codigo) {
-                return $codigo;
-            }
-        }
 
         return self::TIPO_A_SEGMENTO[mb_strtolower(trim((string) ($ficha->tipo_cliente ?? '')))] ?? 'RES';
     }

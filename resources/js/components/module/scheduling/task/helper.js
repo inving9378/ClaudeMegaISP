@@ -1,4 +1,5 @@
 import { ref, watch } from "vue";
+import { colorDeCampo, estiloDeColor } from "./colores.js";
 
 export const tableShow = ref("one");
 
@@ -13,54 +14,15 @@ watch(tableShow, () => {
 });
 
 
-/* TODO Si se Cambia aqui Cambiarlo en el Modelo Task.php */
-const TASK_COLOR = {
-    priority: {
-        Alta: {
-            background: "red",
-            color: "white",
-        },
-        Media: {
-            background: "yellow",
-            color: "black",
-        },
-        Baja: {
-            background: "blue",
-            color: "white",
-        },
-    },
-    status: {
-        ToDo: {
-            background: "blue",
-            color: "white",
-        },
-        InProgress: {
-            background: "yellow",
-            color: "black",
-        },
-        Done: {
-            background: "green",
-            color: "white",
-        },
-        Archivado: {
-            background: "gray",
-            color: "white",
-        },
-        PostponedByClient: {
-            background: "red",
-            color: "white",
-        },
-    },
-};
-
 export const updateColorField = (value, field) => {
     if (value != undefined && value != "") {
         // Obtener el valor real (puede ser un Proxy)
         const actualValue = value.value || value;
 
         // Verificar si existe la configuración de colores
-        if (TASK_COLOR[field] && TASK_COLOR[field][actualValue]) {
-            const { background, color } = TASK_COLOR[field][actualValue];
+        const colores = colorDeCampo(field, actualValue);
+        if (colores) {
+            const { background, color } = colores;
 
             // Buscar los selects por name
             const selects = document.getElementsByName(field);
@@ -70,10 +32,7 @@ export const updateColorField = (value, field) => {
                 const divContainer = select.closest('.choices__inner');
                 if (divContainer) {
                     // Aplicar estilos con !important
-                    divContainer.style.cssText += `
-                        background-color: ${background || ""} !important;
-                        color: ${color || "black"} !important;
-                    `;
+                    divContainer.style.cssText += estiloDeColor(colores);
                 }
             }
         } else {

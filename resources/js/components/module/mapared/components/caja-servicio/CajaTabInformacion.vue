@@ -14,6 +14,7 @@
 
         <potencia-entrada :potencia="vista.caja?.potencia_entrada" />
         <ficha-potencia-caja :caja-id="cajaId" />
+        <drops-caja :caja-id="cajaId" />
 
         <div class="row items-center q-mb-xs">
             <div class="text-subtitle2">Entradas</div>
@@ -56,6 +57,7 @@
 import { computed } from "vue";
 import PotenciaEntrada from "./PotenciaEntrada.vue";
 import FichaPotenciaCaja from "./FichaPotenciaCaja.vue";
+import DropsCaja from "./DropsCaja.vue";
 import { filasFicha, filasEntradas, barrasHilosPorEntrada, resumenCharolas } from "../../helper/cajaInformacion";
 
 defineOptions({ name: "CajaTabInformacion" });

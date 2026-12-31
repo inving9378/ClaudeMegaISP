@@ -65,4 +65,33 @@ class PotenciaCajaCalculoTest extends TestCase
             ->assertJsonPath('caja_id', 777)->assertJsonPath('esperada_dbm', -19.9)
             ->assertJsonStructure(['desglose' => ['filas', 'total_db', 'potencia_inicial_dbm'], 'faltantes', 'tolerancias_db', 'origen_olt']);
     }
+
+    private function sinEsperada(array $ruta, array $nodos = []): void
+    {
+        $this->mock(PresupuestoCajaService::class)->shouldReceive('presupuesto')->with(778)->andReturn([
+            'pasos' => [], 'esperada_dbm' => null, 'motivo' => null, 'pon' => ['origen' => 'capturado', 'dbm' => 3.0, 'puerto_id' => 1], 'avisos' => [],
+        ]);
+        $this->mock(\App\Modules\Addons\MapaRed\Services\RutaLuzService::class)->shouldReceive('haciaCaja')->andReturn($ruta);
+        $this->mock(\App\Modules\Addons\MapaRed\Services\PotenciaRutaService::class)->shouldReceive('desdePuertoPon')->andReturn(['nodos' => $nodos]);
+    }
+
+    public function test_respaldo_ruta_da_esperada_exacta(): void
+    {
+        $this->sinEsperada(['puertos_pon' => [['puerto_id' => 5, 'camino' => [['id' => 'n1']]]]],
+            [['id' => 'n1', 'caja_id' => 778, 'exacta' => true, 'bajada' => ['potencia_dbm' => -18.4]]]);
+        $r = app(PotenciaCajaCalculoService::class)->calcular(778);
+        $this->assertEquals(-18.4, $r['esperada_dbm']);
+        $this->assertTrue($r['esperada_exacta']);
+        $this->assertSame('ruta', $r['esperada_origen']);
+        $this->assertNull($r['esperada_motivo']);
+    }
+
+    public function test_sin_camino_pon_da_motivo_con_codigo_fijo(): void
+    {
+        $this->sinEsperada(['puertos_pon' => []]);
+        $r = app(PotenciaCajaCalculoService::class)->calcular(778);
+        $this->assertNull($r['esperada_dbm']);
+        $this->assertSame('sin_camino_pon', $r['esperada_motivo']);
+        $this->assertSame('sin_camino_pon', collect($r['faltantes'])->firstWhere('clave', 'esperada')['codigo']);
+    }
 }

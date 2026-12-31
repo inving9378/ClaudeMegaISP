@@ -83,6 +83,18 @@ class FleetGpsController extends FleetBaseController
         return response()->json(['ok' => true, 'device' => $r['device'], 'listener' => $r['listener']], 201);
     }
 
+    // DELETE /flotas/api/vehiculos/{id}/gps/device — quita el GPS vinculado (el device queda sin unidad)
+    public function deactivateDevice(int $id): JsonResponse
+    {
+        $this->autorizar('fleet.gps.manage');
+
+        $vehicle = $this->vehicleForClient($id);
+
+        app(FleetGpsDeviceService::class)->quitar($vehicle);
+
+        return response()->json(['ok' => true]);
+    }
+
     // GET /flotas/api/vehiculos/{id}/geofence-events?limit=20 — últimos eventos de geocercas
     public function geofenceEvents(Request $request, int $id): JsonResponse
     {

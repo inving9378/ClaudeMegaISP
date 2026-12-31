@@ -148,7 +148,7 @@ class UserController extends Controller
             $porPagina = max((clone $query)->count(), 1);
         }
 
-        $users = $query->paginate($porPagina);
+        $users = $query->with(['roles', 'seller'])->paginate($porPagina);
 
         // Enrich: mark which users have a Talento collaborator profile (read-only join)
         $colaboradorMap = \Illuminate\Support\Facades\DB::table('talento_colaboradores')

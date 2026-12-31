@@ -144,16 +144,46 @@ class BuscadorNomenclaturaCajaTest extends TestCase
         $this->assertSame(1, $this->servicio()->buscar('DX7Z1C1')['data'][0]['libres']);
     }
 
-    public function test_coordenadas_de_la_ficha_cuentan_geo_data_o_geodata(): void
+    private function ficha(int $filaId): int
+    {
+        $c = $this->cliente();
+        DB::table('client_main_information')->insert(['client_id' => $c, 'name' => 'Cliente prueba', 'estado' => 'Activo', 'created_at' => now(), 'updated_at' => now()]);
+        DB::table('client_additional_information')->insert(['client_id' => $c, 'box_nomenclator' => (string) $filaId, 'created_at' => now(), 'updated_at' => now()]);
+
+        return $c;
+    }
+
+    public function test_un_puerto_en_la_ficha_de_otro_cliente_solo_se_bloquea_con_el_interruptor(): void
+    {
+        $caja = $this->caja();
+        $this->filas($caja, 'DX8Z1C1', 2);
+        $primera = (int) Nomenclature::where('mapared_layer_id', $caja)->orderBy('id')->value('id');
+        $dueno = $this->ficha($primera);
+
+        config(['mapared.un_cliente_por_puerto' => false]);
+        $this->assertSame(2, $this->servicio()->buscar('DX8Z1C1')['data'][0]['libres']);
+
+        config(['mapared.un_cliente_por_puerto' => true]);
+        $this->assertSame(1, $this->servicio()->buscar('DX8Z1C1')['data'][0]['libres']);
+        // Lo existente no se bloquea: quien ya lo tiene en su ficha lo sigue viendo.
+        $this->assertSame(2, $this->servicio()->buscar('DX8Z1C1', 1, 20, $dueno)['data'][0]['libres']);
+
+        $this->expectException(ValidationException::class);
+        $this->servicio()->ocupar($caja, $this->cliente(), $primera);
+    }
+
+    public function test_coordenadas_de_la_ficha_cuentan_solo_geodata(): void
     {
         $sin = $this->cliente();
         $this->assertFalse(DropAutomaticoService::clienteTieneCoordenadas($sin));
 
-        foreach ([['geo_data' => '19.1,-99.1'], ['geodata' => '19.1,-99.1']] as $punto) {
-            $c = $this->cliente();
-            DB::table('client_main_information')->insert($punto + ['client_id' => $c, 'name' => 'Cliente prueba', 'created_at' => now(), 'updated_at' => now()]);
-            $this->assertTrue(DropAutomaticoService::clienteTieneCoordenadas($c));
-        }
+        $legado = $this->cliente();
+        DB::table('client_main_information')->insert(['geo_data' => '19.1,-99.1', 'client_id' => $legado, 'name' => 'Cliente prueba', 'created_at' => now(), 'updated_at' => now()]);
+        $this->assertFalse(DropAutomaticoService::clienteTieneCoordenadas($legado));
+
+        $c = $this->cliente();
+        DB::table('client_main_information')->insert(['geodata' => '19.1,-99.1', 'client_id' => $c, 'name' => 'Cliente prueba', 'created_at' => now(), 'updated_at' => now()]);
+        $this->assertTrue(DropAutomaticoService::clienteTieneCoordenadas($c));
     }
 
     private function ubicar(int $caja, float $lat, float $lng): void
@@ -189,7 +219,7 @@ class BuscadorNomenclaturaCajaTest extends TestCase
         $this->ubicar($cerca, 19.1001, -99.10);
         $this->ubicar($llena, 19.10, -99.10);
         $c = $this->cliente();
-        DB::table('client_main_information')->insert(['client_id' => $c, 'name' => 'Cliente prueba', 'geo_data' => '19.10,-99.10', 'created_at' => now(), 'updated_at' => now()]);
+        DB::table('client_main_information')->insert(['client_id' => $c, 'name' => 'Cliente prueba', 'geodata' => '19.10,-99.10', 'created_at' => now(), 'updated_at' => now()]);
 
         $p1 = $this->servicio()->buscar('D92Z1C', 1, 2, $c);
         $p2 = $this->servicio()->buscar('D92Z1C', 2, 2, $c);

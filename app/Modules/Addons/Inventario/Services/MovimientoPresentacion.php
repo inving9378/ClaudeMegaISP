@@ -157,10 +157,10 @@ class MovimientoPresentacion
             . (! empty($p['corregido']) ? ' <span class="it-chip gris im-atenuar">Corregido</span>' : '');
     }
 
-    /** Clave inventario.corregir_movimientos (#2615): apagada por defecto. */
+    /** Clave inventario.corregir_movimientos (#2615): encendida por defecto desde #3372. */
     public static function correccionActiva(): bool
     {
-        return (bool) config('inventario.corregir_movimientos', false);
+        return (bool) config('inventario.corregir_movimientos', true);
     }
 
     /**

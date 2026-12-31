@@ -4,10 +4,10 @@
         <!-- ── Header + botón cerrar ────────────────────────────────────────── -->
         <div class="mhv-header">
             <div class="mhv-header-left">
-                <i class="ti ti-archive me-2"></i>
+                <i class="fas fa-archive me-2"></i>
                 <span class="mhv-title">Actas guardadas</span>
             </div>
-            <button class="mhv-close" @click="$emit('close')"><i class="ti ti-x"></i></button>
+            <button class="mhv-close" @click="$emit('close')"><i class="fas fa-times"></i></button>
         </div>
 
         <!-- ── Filtros ──────────────────────────────────────────────────────── -->
@@ -36,7 +36,7 @@
             </div>
 
             <div v-else-if="meetings.length === 0" class="mhv-empty">
-                <i class="ti ti-archive-off"></i>
+                <i class="fas fa-box-open"></i>
                 <span>Sin actas registradas</span>
             </div>
 
@@ -60,7 +60,7 @@
                         </span>
                     </div>
                 </div>
-                <i class="ti ti-chevron-right mhv-item-arrow"></i>
+                <i class="fas fa-chevron-right mhv-item-arrow"></i>
             </div>
         </div>
 
@@ -69,7 +69,7 @@
 
             <!-- Back button -->
             <button class="mhv-back" @click="selectedMeeting = null">
-                <i class="ti ti-arrow-left me-1"></i>Volver
+                <i class="fas fa-arrow-left me-1"></i>Volver
             </button>
 
             <div v-if="detailLoading" class="mhv-loading">
@@ -113,7 +113,7 @@
 
                 <!-- ── Secciones ───────────────────────────────────────────── -->
                 <div class="mhv-section-block" v-if="detail.sections?.length">
-                    <div class="mhv-section-title"><i class="ti ti-list-check me-1"></i>Secciones</div>
+                    <div class="mhv-section-title"><i class="fas fa-tasks me-1"></i>Secciones</div>
                     <div class="mhv-sections">
                         <div
                             v-for="sec in detail.sections"
@@ -121,8 +121,8 @@
                             class="mhv-sec-row"
                             :class="`mhv-sec-${sec.status}`"
                         >
-                            <i class="mhv-sec-icon ti"
-                               :class="sec.status === 'completed' ? 'ti-check' : sec.status === 'skipped' ? 'ti-minus' : 'ti-circle'"
+                            <i class="mhv-sec-icon fas"
+                               :class="sec.status === 'completed' ? 'fa-check' : sec.status === 'skipped' ? 'fa-minus' : 'fa-circle'"
                             ></i>
                             <span class="mhv-sec-label">{{ sectionLabel(sec.section_key) }}</span>
                             <span class="mhv-sec-time" v-if="sec.time_actual_seconds">
@@ -135,7 +135,7 @@
 
                 <!-- ── Q&A / Notas ─────────────────────────────────────────── -->
                 <div class="mhv-section-block" v-if="detail.notes?.length">
-                    <div class="mhv-section-title"><i class="ti ti-message-question me-1"></i>Preguntas y notas</div>
+                    <div class="mhv-section-title"><i class="fas fa-question-circle me-1"></i>Preguntas y notas</div>
                     <div class="mhv-notes">
                         <div
                             v-for="note in detail.notes"
@@ -156,7 +156,7 @@
 
                 <!-- ── Acuerdos ────────────────────────────────────────────── -->
                 <div class="mhv-section-block" v-if="detail.action_items?.length">
-                    <div class="mhv-section-title"><i class="ti ti-checkbox me-1"></i>Acuerdos y tareas</div>
+                    <div class="mhv-section-title"><i class="fas fa-check-square me-1"></i>Acuerdos y tareas</div>
                     <div class="mhv-actions">
                         <div v-for="item in detail.action_items" :key="item.id" class="mhv-action-row">
                             <span class="mhv-action-dot" :class="`mhv-prio-${item.priority}`"></span>
@@ -170,7 +170,7 @@
 
                 <!-- ── Asistentes ──────────────────────────────────────────── -->
                 <div class="mhv-section-block" v-if="detail.attendees?.length">
-                    <div class="mhv-section-title"><i class="ti ti-users me-1"></i>Asistentes</div>
+                    <div class="mhv-section-title"><i class="fas fa-users me-1"></i>Asistentes</div>
                     <div class="mhv-attendees">
                         <span
                             v-for="att in detail.attendees"
@@ -178,7 +178,7 @@
                             class="mhv-attendee-chip"
                             :class="{ 'mhv-att-present': att.present, 'mhv-att-absent': !att.present }"
                         >
-                            <i class="ti" :class="att.present ? 'ti-circle-check' : 'ti-circle-x'"></i>
+                            <i class="fas" :class="att.present ? 'fa-check-circle' : 'fa-times-circle'"></i>
                             {{ att.user?.name ?? '—' }}
                         </span>
                     </div>

@@ -191,8 +191,10 @@
 </template>
 
 <script>
+import './flotas-oscuro.css';
 import { ref, reactive, computed, onMounted, watch } from 'vue';
 import axios from 'axios';
+import { fechaLocal } from '../../../helpers/fechaLocal.js';
 import { useFleetFormatters } from './useFleetFormatters.js';
 
 export default {
@@ -313,7 +315,7 @@ export default {
 
         const showForm = ref(false); const saving = ref(false); const drag = ref(false); const files = ref([]);
         const defaultForm = () => ({
-            type: 'preventive', service_date: new Date().toISOString().split('T')[0],
+            type: 'preventive', service_date: fechaLocal(),
             service_km: props.vehicle?.current_km ?? null, mechanic_name: '', works: [],
             provider_id: null, description: '', labor_cost: 0, parts_cost: 0, other_cost: 0,
             next_mode: 'none', next_service_km: null, next_service_date: null,

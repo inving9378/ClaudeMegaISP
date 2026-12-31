@@ -5,26 +5,14 @@
             <tarjet-ticket
                 icon="bx bx-id-card"
                 label="Mis potenciales"
-                value="12"
-                link="/internet"
-            ></tarjet-ticket>
-            <tarjet-ticket
-                icon="bx bx-menu-alt-left"
-                label="Mis citas"
-                value="137"
-                link="/voz"
-            ></tarjet-ticket>
-            <tarjet-ticket
-                icon="uil-comment-alt-verify"
-                label="Mis ofertas"
-                value="127"
-                link="/custom"
+                :value="misPotenciales"
+                link="/crm/listar"
             ></tarjet-ticket>
             <tarjet-ticket
                 icon="bx bx-user"
                 label="Todos potenciales"
-                value="11"
-                link="/paquetes"
+                :value="todosPotenciales"
+                link="/crm/listar"
             ></tarjet-ticket>
         </div>
         <!--     End Section of target   -->
@@ -64,6 +52,8 @@ export default {
         GoogleMap,
     },
     props: {
+        misPotenciales: { type: Number, default: 0 },
+        todosPotenciales: { type: Number, default: 0 },
         assign_tickets_columns: String,
         assign_tickets_columns_admin: String,
     },

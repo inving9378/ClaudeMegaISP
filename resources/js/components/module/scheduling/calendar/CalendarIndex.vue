@@ -142,6 +142,7 @@ import TaskCrud from "../task/TaskCrud.vue";
 import QCalendar from "../../../../shared/QCalendar.vue";
 import { filters } from "../../../../helpers/filters";
 import Form from "../../../../helpers/Form";
+import { contarFiltros } from "./filtros";
 
 import SelectComponentWithCheckbox from "../../../../shared/SelectComponentWithCheckbox.vue";
 import FilterDataTable from "../../../base/shared/FilterDataTable.vue";
@@ -179,11 +180,7 @@ export default {
         const filtersM = ref(true);
         const verFiltros = ref(false);
         // Cuántos filtros están aplicando (para el número junto a «Filtros»).
-        const nFiltros = computed(() =>
-            Object.values(filters.value || {}).filter((v) =>
-                Array.isArray(v) ? v.length > 0 : v !== null && v !== undefined && v !== "" && v !== false
-            ).length
-        );
+        const nFiltros = computed(() => contarFiltros(filters.value));
         const showButtonFiltersArchived = ref(true);
 
         const hasPermission = reactive({
@@ -316,6 +313,21 @@ export default {
                 include: 1,
                 label: "Busqueda Texto",
                 placeholder: "Busqueda Texto",
+                class_col: "full",
+                class_label: "col-12",
+                class_field: "col-12",
+            };
+            options.filter_10 = {
+                type: "select-2-component",
+                field: "tecnico_id",
+                include: 1,
+                label: "Técnico",
+                placeholder: "Seleccione Técnico",
+                search: {
+                    model: "App\\Models\\User",
+                    id: `id`,
+                    text: "name",
+                },
                 class_col: "full",
                 class_label: "col-12",
                 class_field: "col-12",

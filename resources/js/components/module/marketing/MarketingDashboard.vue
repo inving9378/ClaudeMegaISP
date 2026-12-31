@@ -84,6 +84,8 @@
                     </mkt-tarjeta-panel>
                 </div>
 
+                <panel-leads-por-origen :datos="porOrigen" :cargando="cargandoOrigen" :error="errorOrigen" />
+
                 <panel-campanas-activas
                     :datos="campanas"
                     :cargando="cargandoCampanas"
@@ -110,6 +112,7 @@ import {
 import PanelKpis from "./dashboard/PanelKpis.vue";
 import PanelEmbudo from "./dashboard/PanelEmbudo.vue";
 import PanelCampanasActivas from "./dashboard/PanelCampanasActivas.vue";
+import PanelLeadsPorOrigen from "./dashboard/PanelLeadsPorOrigen.vue";
 
 /**
  * Panel de Marketing (/marketing) — Fase 1, contrato §2.4 rutas 1 y 2.
@@ -128,6 +131,7 @@ export default {
         PanelKpis,
         PanelEmbudo,
         PanelCampanasActivas,
+        PanelLeadsPorOrigen,
     },
     props: {
         authUserId: { type: Number, default: null },
@@ -144,6 +148,9 @@ export default {
             campanas: null,
             cargandoCampanas: true,
             errorCampanas: "",
+            porOrigen: null,
+            cargandoOrigen: true,
+            errorOrigen: "",
             conversacionesSinLeer: null,
             peticion: 0,
         };
@@ -179,6 +186,7 @@ export default {
         async cargarResumen() {
             const id = ++this.peticion;
             this.estado = "cargando";
+            this.cargarOrigen();
             try {
                 const { data } = await axios.get("/api/marketing/dashboard/resumen", { params: { mes: this.mes } });
                 if (id !== this.peticion) return; // llegó una respuesta vieja (cambio de mes rápido)
@@ -204,6 +212,18 @@ export default {
                 this.errorCampanas = mensajeDeError(e, "Intenta de nuevo en un momento.");
             } finally {
                 this.cargandoCampanas = false;
+            }
+        },
+        async cargarOrigen() {
+            this.cargandoOrigen = true;
+            this.errorOrigen = "";
+            try {
+                const { data } = await axios.get("/api/marketing/dashboard/por-origen", { params: { mes: this.mes } });
+                this.porOrigen = data;
+            } catch (e) {
+                this.errorOrigen = mensajeDeError(e, "Intenta de nuevo en un momento.");
+            } finally {
+                this.cargandoOrigen = false;
             }
         },
         async cargarSinLeer() {

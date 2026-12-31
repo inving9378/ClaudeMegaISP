@@ -3,7 +3,13 @@
 namespace App\Modules\Core\Clientes\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Models\Client;
+use App\Models\Nomenclature;
 use App\Modules\Core\Clientes\Models\ClientAdditionalInformation;
+use App\Modules\Core\Clientes\Services\BuscadorNomenclaturaService;
+use App\Modules\Core\Clientes\Services\PuertoNoDisponible;
+use App\Services\LogService;
+use Illuminate\Validation\ValidationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -68,7 +74,18 @@ class NomenclaturaOnuController extends Controller
         ]);
 
         $info = ClientAdditionalInformation::where('client_id', $clientId)->firstOrFail();
-        $info->box_nomenclator = $data['box_nomenclator'];
+        $capturada = trim($data['box_nomenclator']);
+        // #3128: si está en el catálogo, se asigna de verdad (catálogo + ficha con el id); si no, queda el texto.
+        $fila = Nomenclature::where('name', $capturada)->first();
+        if ($fila) {
+            if ($fila->estaReservada() && (int) $fila->client_id !== $clientId) {
+                throw ValidationException::withMessages(['box_nomenclator' => ['Esta Nomenclatura pertenece a una caja que aún está en Proyectos']]);
+            }
+            $this->asignar($fila, $clientId);
+            $info->refresh();
+        } else {
+            $info->box_nomenclator = $capturada;
+        }
         if (array_key_exists('tipo_nomenclatura', $data)) {
             $info->tipo_nomenclatura = $data['tipo_nomenclatura'];
         }
@@ -76,7 +93,7 @@ class NomenclaturaOnuController extends Controller
 
         return response()->json([
             'ok' => true,
-            'box_nomenclator' => $info->box_nomenclator,
+            'box_nomenclator' => $capturada,
             'tipo_nomenclatura' => $info->tipo_nomenclatura,
         ]);
     }
@@ -120,15 +137,46 @@ class NomenclaturaOnuController extends Controller
         ]);
 
         $afectados = DB::transaction(function () use ($data) {
-            return $this->queryPendientesPorPatron($data['patron'])
+            // #3128: las viejas que ya son un nombre del catálogo se ligan también allí.
+            $enCatalogo = $this->queryPendientesPorPatron($data['patron'])
+                ->join('nomenclatures as n', 'n.name', '=', 'cai.box_nomenclator_old')
+                ->get(['cai.client_id', 'n.id as fila']);
+
+            $total = $this->queryPendientesPorPatron($data['patron'])
                 ->update([
                     'cai.box_nomenclator' => DB::raw('cai.box_nomenclator_old'),
                     'cai.tipo_nomenclatura' => $data['tipo'],
                     'cai.updated_at' => now(),
                 ]);
+
+            foreach ($enCatalogo as $c) {
+                $fila = Nomenclature::find($c->fila);
+                if ($fila->estaReservada()) {
+                    continue;
+                }
+                try {
+                    $this->asignar($fila, (int) $c->client_id);
+                } catch (PuertoNoDisponible $e) {
+                    // ocupada por otro: queda el texto en la ficha y sale en mapared:descuadres-nomenclatura
+                }
+            }
+
+            return $total;
         });
 
         return response()->json(['ok' => true, 'afectados' => $afectados]);
+    }
+
+    private function asignar(Nomenclature $fila, int $clientId): void
+    {
+        $buscador = app(BuscadorNomenclaturaService::class);
+        $anterior = $buscador->asignarFila((int) $fila->id, $clientId);
+        if ($client = Client::find($clientId)) {
+            (new LogService())->log($client, ($anterior
+                ? 'Nomenclatura cambiada de ' . $anterior->name . ' a ' . $fila->name
+                : 'Nomenclatura Asignada ' . $fila->name)
+                . ' por ' . auth()->user()->name . ' desde Nomenclatura ONU');
+        }
     }
 
     private function queryPendientesPorPatron(string $patron)

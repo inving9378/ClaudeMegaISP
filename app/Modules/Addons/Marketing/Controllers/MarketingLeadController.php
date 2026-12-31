@@ -8,12 +8,13 @@ use App\Models\Marketing\Lead;
 use App\Models\Marketing\LeadActivity;
 use App\Modules\Addons\Marketing\Jobs\ScoreLeadJob;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 class MarketingLeadController extends Controller
 {
     public function __construct()
     {
-        $this->middleware('permission:marketing.leads.view')->only(['index', 'show', 'activities']);
+        $this->middleware('permission:marketing.leads.view')->only(['index', 'export', 'show', 'activities']);
         $this->middleware('permission:marketing.leads.create')->only('store');
         $this->middleware('permission:marketing.leads.update')->only('update');
         $this->middleware('permission:marketing.leads.delete')->only('destroy');
@@ -27,7 +28,54 @@ class MarketingLeadController extends Controller
             ->withCount('activities')
             ->where('company_id', 1);
 
-        // Filtros
+        $this->aplicarFiltros($query, $request);
+
+        // Ordenamiento
+        $sortable = ['captured_at', 'score', 'last_activity_at', 'full_name'];
+        $sort  = in_array($request->sort, $sortable) ? $request->sort : 'captured_at';
+        $order = $request->order === 'asc' ? 'asc' : 'desc';
+        $query->orderBy($sort, $order);
+
+        $perPage = max(1, min((int) ($request->per_page ?? 25), 100)); // acotado 1..100: per_page<=0 daba 500 (LIMIT negativo)
+        $leads   = $query->paginate($perPage);
+
+        return LeadResource::collection($leads);
+    }
+
+    /** Exporta a CSV (streaming, máx. 5,000 filas) los leads con los mismos filtros que index. */
+    public function export(Request $request)
+    {
+        $query = Lead::with(['source', 'assignedUser'])->where('company_id', 1);
+        $this->aplicarFiltros($query, $request);
+        $query->orderByDesc('captured_at')->orderByDesc('id')->limit(5000);
+
+        $escapar = function ($v): string {
+            $v = (string) $v;
+            // Escape de fórmulas (=, +, -, @) para que Excel no las ejecute.
+            return $v !== '' && in_array($v[0], ['=', '+', '-', '@', "\t", "\r"], true) ? "'" . $v : $v;
+        };
+
+        return response()->streamDownload(function () use ($query, $escapar) {
+            $out = fopen('php://output', 'w');
+            fwrite($out, "\xEF\xBB\xBF");
+            fputcsv($out, ['id', 'nombre', 'origen', 'estado', 'score', 'asignado', 'creado']);
+            foreach ($query->cursor() as $l) {
+                fputcsv($out, [
+                    $l->id,
+                    $escapar($l->full_name),
+                    $escapar($l->source?->name),
+                    $escapar($l->status),
+                    $l->score,
+                    $escapar($l->assignedUser?->name),
+                    $l->created_at?->format('Y-m-d H:i:s'),
+                ]);
+            }
+            fclose($out);
+        }, 'leads-' . now()->format('Ymd-His') . '.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    private function aplicarFiltros($query, Request $request): void
+    {
         if ($request->filled('status')) {
             $query->where('status', $request->status);
         }
@@ -63,17 +111,6 @@ class MarketingLeadController extends Controller
                 $query->whereJsonContains('tags', $tag);
             }
         }
-
-        // Ordenamiento
-        $sortable = ['captured_at', 'score', 'last_activity_at', 'full_name'];
-        $sort  = in_array($request->sort, $sortable) ? $request->sort : 'captured_at';
-        $order = $request->order === 'asc' ? 'asc' : 'desc';
-        $query->orderBy($sort, $order);
-
-        $perPage = max(1, min((int) ($request->per_page ?? 25), 100)); // acotado 1..100: per_page<=0 daba 500 (LIMIT negativo)
-        $leads   = $query->paginate($perPage);
-
-        return LeadResource::collection($leads);
     }
 
     public function show(int $id)
@@ -114,6 +151,13 @@ class MarketingLeadController extends Controller
     {
         $lead = Lead::where('company_id', 1)->findOrFail($id);
 
+        $request->validate([
+            'email' => ['nullable', 'email', Rule::unique('marketing_leads', 'email')
+                ->where('company_id', $lead->company_id)
+                ->whereNull('deleted_at')
+                ->ignore($lead->id)],
+        ]);
+
         $lead->update($request->only([
             'full_name', 'email', 'phone', 'whatsapp', 'address',
             'neighborhood', 'city', 'state', 'postal_code', 'notes',
@@ -134,6 +178,14 @@ class MarketingLeadController extends Controller
     {
         $request->validate(['user_id' => 'required|integer']);
         $lead = Lead::where('company_id', 1)->findOrFail($id);
+
+        // El usuario asignado debe pertenecer (activo) a la misma empresa del lead.
+        $request->validate([
+            'user_id' => [Rule::exists('marketing_empresa_usuario', 'user_id')
+                ->where('company_id', $lead->company_id)
+                ->where('activo', true)],
+        ]);
+
         $lead->update(['assigned_user_id' => $request->user_id]);
         return response()->json(['success' => true]);
     }

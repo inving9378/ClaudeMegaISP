@@ -24,7 +24,7 @@ class TorreColaController extends Controller
 
         return response()->json([
             'ok'    => true,
-            'cola'  => $cola->resumen(),
+            'cola'  => $cola->resumenGuardado(),
             'ritmo' => $r,
             'cuota' => $c,
             // Aditivo (#1896): campos planos para la Torre, sin tocar la lógica del ritmo.

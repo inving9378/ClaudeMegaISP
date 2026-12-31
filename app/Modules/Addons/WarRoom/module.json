@@ -88,6 +88,20 @@
             "description": "Planes de ataque pendientes",
             "scope": "warroom.action_items.assign",
             "permission": "warroom.action_items.assign"
+        },
+        {
+            "method": "GET",
+            "path": "/warroom/api/meetings",
+            "description": "Historial de juntas",
+            "scope": "warroom.view",
+            "permission": "warroom.view"
+        },
+        {
+            "method": "POST",
+            "path": "/warroom/api/meetings/start",
+            "description": "Iniciar una junta",
+            "scope": "warroom.meeting.create",
+            "permission": "warroom.meeting.create"
         }
     ],
     "ai": {

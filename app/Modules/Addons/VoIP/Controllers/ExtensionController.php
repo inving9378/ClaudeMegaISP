@@ -60,7 +60,11 @@ class ExtensionController extends Controller
             if ($actual !== null && $n === $actual) {
                 return;
             }
-            if ($esWeb && ! SegmentosTelefono::esNumeroWeb($n)) {
+            if (in_array($n, ['1998', '1999'], true)) {
+                // 30-dic (#3945, decisión de Irving): son servicios de la central (prueba de eco y similares);
+                // una extensión con ese número dejaba de recibir llamadas.
+                $falla('Los números 1998 y 1999 son servicios de la central y no se pueden usar en una extensión.');
+            } elseif ($esWeb && ! SegmentosTelefono::esNumeroWeb($n)) {
                 $falla('Un teléfono web va del 2000 al 2999 (misma área que el físico: 2100 atención, 2200 técnicos…).');
             } elseif (! $esWeb && SegmentosTelefono::esNumeroWeb($n)) {
                 $falla('Del 2000 al 2999 son teléfonos web. Un aparato físico va del 1000 al 1999.');

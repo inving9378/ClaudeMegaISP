@@ -76,6 +76,7 @@ Route::middleware(['web'])->group(function () {
 Route::middleware(['web', 'auth'])->prefix('api/marketing')->name('api.marketing.')->where($NUM)->group(function () use ($V, $M, $MP) {
     // Leads CRUD
     Route::get('leads', [MarketingLeadController::class, 'index'])->name('leads.index')->middleware($V);
+    Route::get('leads/export', [MarketingLeadController::class, 'export'])->name('leads.export')->middleware($V);
     Route::post('leads', [MarketingLeadController::class, 'store'])->name('leads.store')->middleware($V);
     Route::get('leads/{id}', [MarketingLeadController::class, 'show'])->name('leads.show')->middleware($V);
     Route::put('leads/{id}', [MarketingLeadController::class, 'update'])->name('leads.update')->middleware($V);
@@ -171,6 +172,7 @@ Route::middleware(['web', 'auth'])->prefix('api/marketing')->name('api.marketing
     // Al final del grupo para no mover el orden de las rutas existentes (§2.4 de fase-1-paquetes.md).
     Route::get('dashboard/resumen', [DashboardController::class, 'resumen'])->name('dashboard.resumen')->middleware($M);
     Route::get('dashboard/campanas-activas', [DashboardController::class, 'campanasActivas'])->name('dashboard.campanas-activas')->middleware($M);
+    Route::get('dashboard/por-origen', [DashboardController::class, 'porOrigen'])->name('dashboard.por-origen')->middleware($M);
     Route::get('navegacion', [NavegacionController::class, 'index'])->name('navegacion')->middleware('marketing.empresa');
 
     // ── Fase 2 (Marketing IA 360): Campañas 360 con IA ─────────────────────────────

@@ -200,9 +200,12 @@ export default {
         // #2375: nivel de la persona en este almacén (visor | operador | responsable).
         const nivel = ref(null);
         const nivelCargado = ref(false);
+        const altaArticulos = ref(true); // #3372
         onMounted(async () => {
             try {
-                nivel.value = (await axios.get(`/inventory/inventory_store/${props.store_id}/mi-nivel`)).data.nivel;
+                const { data } = await axios.get(`/inventory/inventory_store/${props.store_id}/mi-nivel`);
+                nivel.value = data.nivel;
+                altaArticulos.value = data.alta_articulos !== false;
             } catch (e) {
                 nivel.value = null;
             }
@@ -327,7 +330,7 @@ export default {
                 text: "Agregar Zona",
             };
 
-            if (rango >= 3) buttons.add_item = {
+            if (rango >= 3 && altaArticulos.value) buttons.add_item = {
                 class: "btn btn-outline-primary waves-effect waves-light me-3",
                 href: "javascript:void(0)",
                 id: "buttonmodaluploaddocument",
@@ -507,4 +510,7 @@ export default {
 /* #2375: acciones de fila ocultas según el nivel; el servidor las rechaza igual con 403. */
 .nivel-visor .change_item_stock, .nivel-visor .change_item_store, .nivel-visor .uil-pen-modal, .nivel-visor .uil-trash-alt,
 .nivel-operador .change_item_stock, .nivel-operador .uil-pen-modal, .nivel-operador .uil-trash-alt { display: none !important; }
+/* #3418: el visor ve el nombre de la zona, sin icono ni «Editar zona» al clic. */
+.nivel-visor i.change_zone { display: none !important; }
+.nivel-visor span.change_zone { pointer-events: none; }
 </style>

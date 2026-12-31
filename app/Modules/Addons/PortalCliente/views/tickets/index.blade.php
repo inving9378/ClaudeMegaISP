@@ -9,13 +9,14 @@
 </div>
 
 {{-- Formulario nuevo ticket (oculto por defecto) --}}
-<div id="form-nuevo" class="card" style="display:none">
+@php $precarga = request()->filled('asunto'); @endphp
+<div id="form-nuevo" class="card" style="display:{{ $precarga ? 'block' : 'none' }}">
     <div class="card-title">🆕 Crear nuevo ticket</div>
     <form method="POST" action="{{ route('portal.tickets.store') }}">
         @csrf
         <div class="form-group">
             <label>Asunto</label>
-            <input type="text" name="topic" class="form-control" placeholder="Describe brevemente tu problema" required maxlength="255">
+            <input type="text" name="topic" class="form-control" placeholder="Describe brevemente tu problema" required maxlength="255" value="{{ $precarga ? \Illuminate\Support\Str::limit(request('asunto'), 255, '') : '' }}">
         </div>
         <div class="form-group">
             <label>Tipo</label>
@@ -23,7 +24,7 @@
                 <option value="Pregunta">Pregunta</option>
                 <option value="Incidente">Incidente (servicio caído)</option>
                 <option value="Problema">Problema técnico</option>
-                <option value="Solicitud de función">Solicitud</option>
+                <option value="Solicitud de función" @selected(request('tipo') === 'Solicitud de función')>Solicitud</option>
             </select>
         </div>
         <div class="form-group">
@@ -38,12 +39,20 @@
     </form>
 </div>
 
+{{-- Filtro por estado --}}
+<div style="display:flex; gap:.5rem; margin-bottom:1rem">
+    <a href="{{ route('portal.tickets', ['estado' => 'abiertos']) }}"
+        class="btn {{ $filtro === 'abiertos' ? 'btn-primary' : 'btn-outline' }} btn-sm">Abiertos</a>
+    <a href="{{ route('portal.tickets', ['estado' => 'cerrados']) }}"
+        class="btn {{ $filtro === 'cerrados' ? 'btn-primary' : 'btn-outline' }} btn-sm">Cerrados</a>
+</div>
+
 {{-- Listado --}}
 @if($tickets->isEmpty())
 <div class="card" style="text-align:center; padding:3rem">
     <div style="font-size:3rem; margin-bottom:1rem">🎫</div>
-    <h3>Sin tickets aún</h3>
-    <p style="color:var(--text-muted); margin-top:.5rem">¿Tienes algún problema? Crea tu primer ticket de soporte.</p>
+    <h3>{{ $filtro === 'cerrados' ? 'Aún no tienes tickets cerrados' : 'Aún no tienes tickets abiertos' }}</h3>
+    <p style="color:var(--text-muted); margin-top:.5rem">¿Tienes algún problema? Crea un ticket de soporte.</p>
 </div>
 @else
 <div class="card" style="padding:0; overflow:hidden">
@@ -85,5 +94,6 @@
     </table>
     </div>
 </div>
+<div style="margin-top:1rem">{{ $tickets->links() }}</div>
 @endif
 @endsection

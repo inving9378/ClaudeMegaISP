@@ -17,7 +17,7 @@ class DescuadresNomenclaturaTest extends TestCase
     {
         $u = (int) (DB::table('users')->value('id') ?: User::factory()->create()->id);
         $id = DB::table('clients')->insertGetId(['created_by' => $u, 'updated_by' => $u, 'created_at' => now(), 'updated_at' => now()]);
-        DB::table('client_main_information')->insert(['client_id' => $id, 'name' => 'Nombre Sintetico', 'estado' => 'Activo', 'geo_data' => $coordenadas]);
+        DB::table('client_main_information')->insert(['client_id' => $id, 'name' => 'Nombre Sintetico', 'estado' => 'Activo', 'geodata' => $coordenadas]);
 
         return $id;
     }

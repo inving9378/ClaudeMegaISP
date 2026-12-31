@@ -1,0 +1,4 @@
+/* Centro de Proyecto: usa los tokens y clases tc-* de _torre-theme.scss (sin colores nuevos). */
+.centro-proyecto .cp-panel { min-height: 8rem; }
+.centro-proyecto .cp-panel li { padding: 2px 0; word-break: break-word; }
+.centro-proyecto .cp-actualizado { white-space: nowrap; }

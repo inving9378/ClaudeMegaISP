@@ -103,4 +103,28 @@ class ReclasificarProyectosARedTest extends TestCase
         $this->assertSame('project', $this->clas($e['mover2']));
         $this->assertSame('network', $this->clas($e['red']));
     }
+
+    /** #3376 — con el flag apagado, la misma Z#C# en dos distritos sigue siendo clave repetida (criterio anterior). */
+    public function test_flag_apagado_zona_caja_repetida_entre_distritos_es_ambigua(): void
+    {
+        config(['mapared.ligar_nomenclatura_clave_con_distrito' => false]);
+        $a = $this->caja('service_box', 'project', 'D1Z5C1');
+        $b = $this->caja('service_box', 'project', 'D2Z5C1');
+        $r = (new ReclasificarProyectosARedService())->analizar();
+        $this->assertEqualsCanonicalizing([$a, $b], $r['ambiguos']['clave_repetida']);
+        $this->assertSame([], $r['mover']);
+    }
+
+    /** #3376 — con el flag encendido, distinto distrito = cajas distintas (se mueven); mismo distrito repetido = ambigua. */
+    public function test_flag_encendido_distingue_distritos_y_deja_ambiguo_el_repetido_en_el_mismo(): void
+    {
+        config(['mapared.ligar_nomenclatura_clave_con_distrito' => true]);
+        $a = $this->caja('service_box', 'project', 'D1Z5C1');
+        $b = $this->caja('service_box', 'project', 'D2Z5C1');
+        $c = $this->caja('service_box', 'project', 'D3Z6C1');
+        $d = $this->caja('service_box', 'project', 'D3Z6C1');
+        $r = (new ReclasificarProyectosARedService())->analizar();
+        $this->assertEqualsCanonicalizing([$a, $b], $r['mover']);
+        $this->assertEqualsCanonicalizing([$c, $d], $r['ambiguos']['clave_repetida']);
+    }
 }

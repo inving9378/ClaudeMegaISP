@@ -43,6 +43,30 @@ class CaseChangeNotificationService
         $this->avisarWhatsapp($case, $titulo, $cuerpo, $url);
     }
 
+    /**
+     * Solo campana, solo a quien subió el documento: el análisis con IA falló y
+     * el error quedaba mudo en `ai_error`. Best-effort: nunca tumba el job.
+     */
+    public function notificarFalloIa(MonitoringCaseDocument $document): void
+    {
+        $case = $document->case;
+        $user = $document->uploader;
+        if (! $case || ! $user) {
+            return;
+        }
+
+        try {
+            $payload = new CaseChangeNoticeData(
+                'Monitoreo Oficial: falló el análisis con IA',
+                "No se pudo analizar el documento {$document->original_filename}; reintenta desde el expediente.",
+                $case->id
+            );
+            $user->notify(new StandardNotification($payload, ['database']));
+        } catch (Throwable $e) {
+            Log::warning('[MonitoreoOficial] Aviso de fallo de IA falló', ['document_id' => $document->id, 'error' => $e->getMessage()]);
+        }
+    }
+
     private function avisarCampana($case, MonitoringCaseDocument $document, string $titulo, string $cuerpo, string $url): void
     {
         $destinatarios = collect([$document->uploader, $case->created_by ? User::find($case->created_by) : null])

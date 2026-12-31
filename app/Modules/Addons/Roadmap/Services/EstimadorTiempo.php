@@ -2,12 +2,13 @@
 
 namespace App\Modules\Addons\Roadmap\Services;
 
+use App\Modules\Addons\Roadmap\Models\CircuitoEjecucion;
 use App\Modules\Addons\Roadmap\Models\RoadmapItem;
 
 /**
  * #546 — Reloj en regresión por terminal: estima cuánto tardará un item recién reclamado.
  *
- * Método: mediana histórica de duración (completed_at - trabajo_iniciado_at) de los últimos
+ * Método: mediana histórica de duración de trabajo (suma de circuito_ejecuciones.duracion_seg de las vueltas que lo tocaron, #2394) de los últimos
  * items COMPLETADOS del mismo módulo + nivel_riesgo. Con menos de MIN_MUESTRAS datos comparables
  * (normal al arrancar: `trabajo_iniciado_at` es columna nueva), cae a un bucket fijo por nivel.
  */
@@ -74,16 +75,19 @@ class EstimadorTiempo
             return null;   // sin footprint o sin nivel no hay con qué comparar
         }
 
+        // #2394 — duración REAL de trabajo: suma de `duracion_seg` de las vueltas que tocaron el item.
+        // El lapso de calendario hasta `completed_at` incluía esperas de revisión/mezcla y pausas.
         $duraciones = RoadmapItem::query()
             ->where('modulo', $modulo)
             ->where('nivel_riesgo', $nivelRiesgo)
             ->where('estado_aprobacion', 'completado')
-            ->whereNotNull('trabajo_iniciado_at')
             ->whereNotNull('completed_at')
             ->orderByDesc('completed_at')
             ->limit(self::VENTANA_MUESTRAS)
-            ->get(['trabajo_iniciado_at', 'completed_at'])
-            ->map(fn (RoadmapItem $i) => $i->trabajo_iniciado_at->diffInSeconds($i->completed_at))
+            ->pluck('id')
+            ->map(fn ($id) => (int) CircuitoEjecucion::query()
+                ->whereJsonContains('items_tocados', (int) $id)
+                ->sum('duracion_seg'))
             ->filter(fn ($segundos) => $segundos > 0)
             ->sort()->values();
 

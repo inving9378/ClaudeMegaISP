@@ -47,3 +47,18 @@ export function transformWeeklySeries(ws) {
         }),
     };
 }
+
+// Semáforo de un KPI frente a su meta. meta = null/{} → null (sin cambio visual).
+// meta = { objetivo, menor_mejor }: verde cumple, ámbar a ≤20 % de la meta, rojo más lejos.
+export function semaforo(valor, meta) {
+    const objetivo = Number(meta?.objetivo);
+    const v = Number(valor);
+    if (!meta || meta.objetivo === null || meta.objetivo === undefined || valor === null || valor === undefined
+        || !Number.isFinite(objetivo) || !Number.isFinite(v) || objetivo <= 0) return null;
+    if (meta.menor_mejor) {
+        if (v <= objetivo) return 'verde';
+        return v <= objetivo * 1.2 ? 'ambar' : 'rojo';
+    }
+    if (v >= objetivo) return 'verde';
+    return v >= objetivo * 0.8 ? 'ambar' : 'rojo';
+}

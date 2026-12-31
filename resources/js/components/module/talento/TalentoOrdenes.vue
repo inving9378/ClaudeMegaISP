@@ -208,6 +208,11 @@
                 <a v-for="f in createModal.pin.fotos" :key="f" :href="f" target="_blank" data-spa-skip><img :src="f" alt="Foto del pin" style="height:56px;border-radius:4px"></a>
               </div>
             </div>
+            <!-- #3095: la orden sale de elementos de Proyectos del Mapa de Red. -->
+            <div v-if="createModal.mapa" class="alert alert-info py-2 small">
+              <div class="fw-semibold"><i class="fa fa-map me-1"></i>Orden desde el Mapa de Red · al crearla quedan «En ejecución»</div>
+              <div>{{ createModal.mapa.map(e => e.nombre).join(', ') }}</div>
+            </div>
             <div class="row g-3">
               <!-- #1322: primero el área y después el tipo de esa área, como en Tareas. Solo al crear y
                    cuando hay tipos de más de un área; los tipos de cliente son los de planta interna. -->
@@ -438,6 +443,16 @@
                 </div>
               </div>
               <!-- #1228: qué cambiará al guardar si se cambió el cliente o prospecto. -->
+              <!-- #3149: en el domicilio quedó un drop instalado sin cliente. -->
+              <div v-if="avisosDrop.length" class="col-12">
+                <div v-for="a in avisosDrop" :key="a.drop_id" class="alert alert-warning py-2 small mb-1">
+                  <div class="mb-1"><i class="fa fa-exclamation-triangle me-1"></i>Ya hay un drop aquí (caja {{ a.caja }}, folio {{ a.folio || 'sin folio' }}, {{ a.metros }} m)</div>
+                  <button type="button" class="tc-btn btn-xs me-2" :class="{ 'tc-btn-primary': createModal.drop_id === a.drop_id && createModal.drop_decision === 'reconectar' }"
+                          :aria-pressed="createModal.drop_id === a.drop_id && createModal.drop_decision === 'reconectar'" @click="elegirDrop(a, 'reconectar')">Reconectar</button>
+                  <button type="button" class="tc-btn btn-xs" :class="{ 'tc-btn-primary': createModal.drop_id === a.drop_id && createModal.drop_decision === 'nuevo' }"
+                          :aria-pressed="createModal.drop_id === a.drop_id && createModal.drop_decision === 'nuevo'" @click="elegirDrop(a, 'nuevo')">Instalar uno nuevo</button>
+                </div>
+              </div>
               <div v-if="cambioDeCliente" class="col-12">
                 <div class="alert alert-info py-2 small mb-0">
                   <div class="fw-semibold mb-1"><i class="fa fa-info-circle me-1"></i>Al guardar cambiará:</div>
@@ -1124,6 +1139,7 @@ export default {
       filters: { search: '', prospecto: '', status: '', type_id: '', from: '', to: '', eliminadas: false },
       searchTimeout: null,
       createModal: { show: false, editId: null, colaborador_id: null, colaborador_name: '', type_id: null, scheduled_at: '', notes: '', saving: false, error: '', choque: null, crm_lead_id: null, crm_lead_name: '', client_id: null, client_name: '', client_dir: null, vinculos: [], original: null, tipoOriginal: null, puntosActuales: null, desdeDetalle: false, template_id: null, datos: {}, cliente_ref: null, conPlantilla: false, area: null, auxiliares: [], modo: null, equipo_id: null, personas: [] },
+      avisosDrop: [], // #3149: drops «dejado» en el domicilio del cliente elegido
       garantiaOrden: null, // 18-nov-2026: { mensaje, responsable } si la orden es la garantía del trabajo de alguien
       // #1225: editar / eliminar una orden pendiente.
       eliminarModal: { show: false, order: null, motivo: '', detalle: '', saving: false, error: '' },
@@ -1325,6 +1341,10 @@ export default {
       return { ...this.erroresServidor, ...locales };
     },
     selectedType() { return this.types.find(t => t.id === this.createModal.type_id) || null; },
+    consultaDrop() {
+      const m = this.createModal;
+      return m.show && !m.editId && m.type_id && m.client_id ? { type_id: m.type_id, client_id: m.client_id } : null;
+    },
     consultaGarantia() {
       const m = this.createModal;
       return m.show && m.type_id && m.client_id ? { type_id: m.type_id, client_id: m.client_id, excluir: m.editId || undefined } : null;
@@ -1387,6 +1407,20 @@ export default {
     },
     'createModal.colaborador_id'() { this.limpiarChoque(); },
     // 18-nov-2026: si es la garantía del trabajo de alguien (6 meses), al crearla se deja elegida esa persona.
+    consultaDrop: {
+      handler(q) {
+        const pedido = JSON.stringify(q);
+        if (pedido === this.pedidoDrop) return;
+        this.pedidoDrop = pedido;
+        this.avisosDrop = [];
+        this.createModal.drop_id = null;
+        this.createModal.drop_decision = null;
+        if (!q) return;
+        axios.get('/talento/api/ordenes/aviso-drop', { params: q })
+          .then(({ data }) => { if (this.pedidoDrop === pedido) this.avisosDrop = data.avisos || []; })
+          .catch(() => {});
+      },
+    },
     consultaGarantia: {
       handler(q) {
         this.garantiaOrden = null;
@@ -1453,6 +1487,7 @@ export default {
     this.permisosOrdenes = await allViewHasPermission();
     this.abrirDesdePin();
     this.abrirDesdeEnlace();
+    this.abrirDesdeMapa();
   },
   methods: {
     // #3255: la caja trabajada se guarda en cuanto se elige o se quita.
@@ -1466,6 +1501,11 @@ export default {
       } finally {
         this.cajaEdit.guardando = false;
       }
+    },
+    elegirDrop(aviso, decision) {
+      const igual = this.createModal.drop_id === aviso.drop_id && this.createModal.drop_decision === decision;
+      this.createModal.drop_id = igual ? null : aviso.drop_id;
+      this.createModal.drop_decision = igual ? null : decision;
     },
     abrirNota() {
       const o = this.detail.order;
@@ -1551,6 +1591,18 @@ export default {
         Swal.fire({ icon: 'error', text: e.response?.data?.message || 'No se pudo abrir el pin.' });
       }
     },
+    // #3095: «Crear tarea» en la ficha de un elemento del mapa llega aquí con ?mapa_elementos=1,2.
+    async abrirDesdeMapa() {
+      const ids = new URLSearchParams(currentSearch()).get('mapa_elementos');
+      if (!ids || !this.puedeCrear) return;
+      try {
+        const { data } = await axios.get('/mapa-red/api/orden-elementos', { params: { ids } });
+        this.openCreate();
+        this.createModal.mapa = data.elementos;
+      } catch (e) {
+        Swal.fire({ icon: 'error', text: e.response?.data?.error || e.response?.data?.message || 'No se pudieron leer los elementos del mapa.' });
+      }
+    },
     // El aviso va al final de un formulario largo (debajo del calendario de carga): llevarlo a la vista.
     verError() {
       this.$nextTick(() => this.$refs.errorOrden?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }));
@@ -1608,7 +1660,7 @@ export default {
         type_id: null, scheduled_at: '', notes: '', saving: false, error: '', choque: null, crm_lead_id: null, crm_lead_name: '',
         editId: null, client_id: null, client_name: '', client_dir: null, vinculos: [], original: null, tipoOriginal: null, puntosActuales: null, desdeDetalle: false,
         template_id: null, datos: {}, cliente_ref: null, caja: null, conPlantilla: false, area: null, auxiliares: [],
-        modo: null, equipo_id: null, personas: [], prioridad: 'Media', pin: null,
+        modo: null, equipo_id: null, personas: [], prioridad: 'Media', pin: null, mapa: null,
         estimado: null, estimadoOtro: '',
       };
       this.auxSearch = '';
@@ -1906,6 +1958,7 @@ export default {
       if (!estimado && this.esPlantaExterna) { this.createModal.error = 'Pon el tiempo estimado: en planta externa cada orden lo lleva (de él salen sus puntos).'; return; }
       if (estimado) payload.estimado_minutos = estimado;
       if (this.createModal.pin) payload.hallazgo_ids = [this.createModal.pin.hallazgo_id];
+      if (this.createModal.mapa) payload.mapa_elementos = this.createModal.mapa.map(e => e.id);
       if (this.auxiliaresActivos && this.createModal.auxiliares.length) payload.auxiliares = this.createModal.auxiliares.map(a => a.id);
       // #1200 Fase E3: con equipo, los integrantes los pone el servidor; con personas, van como auxiliares.
       if (this.bloqueAsignacion) {
@@ -1926,6 +1979,10 @@ export default {
         payload.datos = limpiarValores(this.camposCreacion, this.createModal.datos);
         payload.client_id = this.createModal.cliente_ref?.id || null;
         if (!this.createModal.editId) payload.caja_id = this.createModal.caja?.id || null;
+      }
+      if (this.createModal.drop_id && payload.client_id) {
+        payload.drop_id = this.createModal.drop_id;
+        payload.drop_decision = this.createModal.drop_decision;
       }
       this.createModal.saving = true;
       try {

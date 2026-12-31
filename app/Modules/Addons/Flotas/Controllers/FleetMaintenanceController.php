@@ -69,7 +69,7 @@ class FleetMaintenanceController extends FleetBaseController
         $this->autorizar('fleet.maintenance.manage');
 
         $m = FleetMaintenance::forClient($this->clientId())->findOrFail($id);
-        $m->update($request->except(['vehicle_id']));
+        $m->update($request->validate(FleetVehicleRules::parcial(FleetVehicleRules::maintenance())));
 
         return response()->json(['maintenance' => $m->fresh()->load('files', 'provider')]);
     }

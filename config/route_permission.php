@@ -23,6 +23,7 @@ return [
     'roadmap.control.certificar' => ['/api/roadmap/control/certificaciones/**'], // #2202
     'roadmap.control.exportar' => ['/api/roadmap/control/exportar'],              // #2203
     'roadmap.control.priorizar' => ['/api/roadmap/control/priorizacion/**'],     // #2206, #2207
+    'roadmap.control.auditar' => ['/api/roadmap/control/auditoria/**'],           // #3464 (5.a-1b)
 
     'release_view_release' => [
         '/releases', '/releases/{version}',
@@ -521,16 +522,19 @@ return [
     ],
 
     'ticket_view_open' => ['/tickets/abiertos/{client_id}', '/tickets/table', '/tickets/abiertos'],
+    'ticket_export_open' => ['/tickets/exportar/abiertos'],
     'ticket_add_open' => ['/tickets/crear/{clientId}', '/tickets/add', '/tickets/success/{id}', '/tickets/mensaje/add/{id}'],
     'ticket_edit_open' => array_merge(['/tickets/editar', '/tickets/update', '/tickets/mensaje/update/{id}'], env('UNIFICACION_TICKETS_G1', false) ? ['/tickets/update/{id}'] : []),
     'ticket_delete_open' => ['/tickets/destroy/{id}'],
 
     'ticket_view_close' => ['/tickets/cerrados', '/tickets/table', '/tickets/cerrados/{client_id}'],
+    'ticket_export_close' => ['/tickets/exportar/cerrados'],
     'ticket_add_close' => ['/tickets/crear', '/tickets/add', '/tickets/success', '/tickets/mensaje/add'],
     'ticket_edit_close' => ['/tickets/editar', '/tickets/update', '/tickets/mensaje/update',],
     'ticket_delete_close' => ['/tickets/destroy'],
 
     'ticket_view_recycling' => ['/tickets/reciclados', '/tickets/table'],
+    'ticket_export_recycling' => ['/tickets/exportar/reciclados'],
     'ticket_add_recycling' => ['/tickets/crear', '/tickets/add', '/tickets/success', '/tickets/mensaje/add'],
     'ticket_edit_recycling' => ['/tickets/editar', '/tickets/update', '/tickets/mensaje/update',],
     'ticket_delete_recycling' => ['/tickets/destroy/{id}'],
@@ -621,6 +625,12 @@ return [
     ],
 
     'olt_view' => [
+        '/olts/servicio/tablero',
+        '/olts/servicio/desconfiguradas',
+        '/olts/servicio/onus',
+        '/olts/servicio/onus/filtros/{lista}',
+        '/olts/servicio/onus/{id}/ficha',
+        '/olts/servicio/acciones/{id}',
         '/olts',
         // #1776 (F2 de #1730, decisión de Irving q2/q3 opción 1): rutas que antes caían en fail-closed
         '/olts/dashboard',
@@ -676,13 +686,16 @@ return [
         '/olts/settings/olts/{id}/vlans',
     ],
 
-    'sync_from_api' => [],
+    'sync_from_api' => [
+        '/olts/servicio/onus/sincronizar',
+    ],
 
     'onu_add' => [
         '/olts/onus/create',
     ],
 
     'onu_edit' => [
+        '/olts/servicio/onus/{id}/perfil',
         '/olts/onus/change-web-user-pass/{id}',
         '/olts/onus/set-catv/{id}',
         '/olts/onus/move/{id}',
@@ -714,6 +727,7 @@ return [
     ],
 
     'onu_reboot' => [
+        '/olts/servicio/onus/{id}/reiniciar',
         '/olts/onus/reboot/{id}',
     ],
 
@@ -2845,6 +2859,7 @@ return [
     ],
     'talento.work_orders.view' => [
         '/talento/ordenes',
+        '/talento/api/ordenes/aviso-drop', // #3149
         '/talento/api/ordenes/{id}/documentacion', // #1285: documentación y fotos en el detalle de la orden
         '/talento/campo',
         // Listar Y crear comparten path (el middleware no distingue método,

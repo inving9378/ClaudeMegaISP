@@ -68,3 +68,35 @@ Pedido de David: «sí, que la comida lo pause y compila la 1.66».
 - Registro: migración `2026_12_25_120000_registra_app_talento_166_para_descarga`, igual que la de la 1.65. Probada en dev
   dentro de una transacción que se deshace: activa 166, repetir no duplica, `down()` vuelve a la 165.
 - Para producción falta una versión sobre la V1.152 (la última publicada) con estos cambios y esta migración.
+
+## 2026-12-25 11:59 — V1.153 armada sobre la V1.152 (sin publicar)
+
+Pedido de David: «sí, arma la V1.153 sobre la V1.152».
+
+- La V1.152 es la última publicada (GitHub y `releases` revisados antes de armar y otra vez antes de etiquetar).
+- 10 archivos, todos iguales a main:
+  - los 7 de código y prueba eran iguales en la V1.152 y en main antes del cambio del 25-dic, así que entran con
+    `git checkout main --`, sin parches a mano;
+  - la migración de la 1.66, esta bitácora y las dos entradas del 24-dic que faltaban en la del 24.
+- Las clases que usan (`PlantaExterna`, `HechoEn`, modelos de Talento) son iguales en la V1.152 y en main.
+- `write-tree` + `commit-tree -p V1.152` → `748f53277`; etiqueta anotada y rama `release/V1.153-25.12.2026`
+  locales.
+- En el árbol armado pasan las 35 pruebas por nombre (megaisp_test): trayectos, comida, origen de la marca,
+  asistencia, jefe de planta externa, contrato de la API, cierres, carpetas, potencia y puntos por horas.
+- Las 504 líneas nuevas, cruzadas contra 16,092 nombres de usuarios y clientes: sin coincidencias reales; sin
+  correos, teléfonos ni llaves.
+- Fila probada con `--probar` (gastó el #285); scripts e instructivo de producción en
+  `/home/meganet/respaldos/release-v1153/`.
+- **Falta:** el OK de David para publicarla (`publicar.sh`), luego `merge -s ours` de la etiqueta a main, y que se
+  aplique en producción con «Buscar actualizaciones».
+
+## 2026-12-25 12:26 — V1.153 publicada
+
+Con el OK de David en el chat («sí, publica la V1.153»), `publicar.sh` corrió completo desde la sesión:
+- etiqueta `V1.153-25.12.2026` y rama `release/V1.153-25.12.2026` en GitHub (main no se subió);
+- fila `releases` #286 con sus notas, firmada por la cuenta del sistema;
+- GitHub Release 497603802, `deployment_logs` #184; `releases/latest` = V1.153-25.12.2026.
+- Juntada con main con `merge -s ours` (`97b7b317b`, sin cambios de archivos).
+- **Falta (en producción):** «Buscar actualizaciones». Instructivo en
+  `/home/meganet/respaldos/release-v1153/actualizar-produccion.txt`. Al aplicarla, a quien tiene la app 1.65 le sale
+  la 1.66.

@@ -27,7 +27,7 @@ export const eventosDelegados = ({ alPuerto, eventosPunto, alDobleClic }) => {
             const id = puerto.getAttribute("data-puerto");
             // #3042: el segundo clic rápido enciende/apaga y NO vuelve a seleccionar ni a armar el latiguillo.
             if (alDobleClic && !ev.target.closest("[data-no-arrastre]") && detector(ev, id)) return alDobleClic(id, ev);
-            alPuerto(id);
+            alPuerto(id, ev);
         },
         pointerdown: delPunto("pointerdown"),
         mousedown: delPunto("mousedown"),

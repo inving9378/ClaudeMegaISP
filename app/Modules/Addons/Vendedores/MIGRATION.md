@@ -57,3 +57,23 @@ catálogo porque son rutas de render de UI (devuelven vistas Blade), no datos:
 
 Se incluyeron en el catálogo solo los endpoints que devuelven JSON o realizan
 mutaciones de datos, con su `scope` de permiso correspondiente.
+
+## Doble prefijo de rutas: `sellers/*` ↔ `vendedores/*`
+
+`routes.php` registra dos grupos con el mismo middleware (`web`, `auth`, `check_route_permission`).
+Es histórico (venían así de `routes/web.php`); **no se unifican** porque los permisos, el
+frontend y el catálogo `api_endpoints` ya apuntan a ambas URLs.
+
+| Prefijo | Línea en `routes.php` | Controladores (`Controllers/`) | Qué cubre |
+|---------|-----------------------|--------------------------------|-----------|
+| `sellers/*` | ~34 | `Sellers/` (`SellerController`, `BoxController`, `ExtraIncomeController`, `InstallationController`, `SuppliersExpensesController`, `ObservationsController`) | Ficha del seller (`sellers/seller/*`) y cortes de caja (`sellers/cuts/*`) |
+| `vendedores/*` | ~69 | `Vendors/` (`SellerController`, `VendorController`, `PaymentController`, `Prospects/`, `Sales/`, `Billing/`) | Panel y listado de vendedores, dashboard, prospectos, ventas, pagos, transacciones |
+
+Regla: lo de caja/cortes y la ficha del seller va bajo `sellers/*`; todo lo comercial del
+vendedor va bajo `vendedores/*`. Una ruta nueva usa el prefijo de su familia, no se crea un tercero.
+
+## Carpetas
+
+`Controllers/`, `Models/` y `Services/` ya tienen contenido (se retiró su `.gitkeep`).
+`Repositories/` y `views/` no se usan (sin consumidores) y se retiraron. `migrations/` conserva
+su `.gitkeep` porque es el lugar documentado de las migraciones delta.

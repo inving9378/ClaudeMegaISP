@@ -1,5 +1,5 @@
 <template>
-    <div class="wr-kpi-card" :class="[`accent-${accent}`, size === 'hero' ? 'wr-kpi-hero' : '']">
+    <div class="wr-kpi-card" :class="[`accent-${accent}`, size === 'hero' ? 'wr-kpi-hero' : '', estadoMeta ? `wr-meta-${estadoMeta}` : '']">
         <!-- Skeleton -->
         <template v-if="loading">
             <q-skeleton class="wr-skel-label mb-1" type="text" width="60%" />
@@ -11,7 +11,7 @@
         <template v-else>
             <div class="wr-kpi-header">
                 <span v-if="icon" class="wr-kpi-icon">
-                    <i :class="`ti ${icon}`"></i>
+                    <i :class="`fas ${icon}`"></i>
                 </span>
                 <span class="wr-kpi-label">{{ label }}</span>
             </div>
@@ -31,6 +31,7 @@
 
 <script setup>
 import { computed } from 'vue';
+import { semaforo } from '../utils';
 
 const props = defineProps({
     label:         { type: String, required: true },
@@ -42,7 +43,11 @@ const props = defineProps({
     icon:          { type: String, default: null },
     size:          { type: String, default: 'normal' },  // normal | hero
     loading:       { type: Boolean, default: false },
+    meta:          { type: Object, default: null },      // { objetivo, menor_mejor } — sin meta no cambia nada
+    valorMeta:     { type: [String, Number], default: null }, // valor numérico a comparar con la meta
 });
+
+const estadoMeta = computed(() => semaforo(props.valorMeta, props.meta));
 
 const deltaClass = computed(() => {
     if (props.deltaDirection === 'up')   return 'wr-delta-up';
@@ -51,8 +56,14 @@ const deltaClass = computed(() => {
 });
 
 const deltaIcon = computed(() => {
-    if (props.deltaDirection === 'up')   return 'ti ti-trending-up';
-    if (props.deltaDirection === 'down') return 'ti ti-trending-down';
-    return 'ti ti-minus';
+    if (props.deltaDirection === 'up')   return 'fas fa-arrow-up';
+    if (props.deltaDirection === 'down') return 'fas fa-arrow-down';
+    return 'fas fa-minus';
 });
 </script>
+
+<style>
+.wr-kpi-card.wr-meta-verde { border: 2px solid #22c55e; }
+.wr-kpi-card.wr-meta-ambar { border: 2px solid #f59e0b; }
+.wr-kpi-card.wr-meta-rojo  { border: 2px solid #ef4444; }
+</style>

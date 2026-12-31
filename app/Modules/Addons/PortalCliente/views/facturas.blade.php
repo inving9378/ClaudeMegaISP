@@ -15,7 +15,7 @@
     @if($facturas->isEmpty())
         <div style="text-align:center; padding:3rem; color:var(--text-muted)">
             <div style="font-size:3rem; margin-bottom:1rem">📄</div>
-            No hay facturas registradas.
+            Aún no tienes facturas registradas.
         </div>
     @else
         <div style="overflow-x:auto">
@@ -52,6 +52,11 @@
             </tbody>
         </table>
         </div>
+        @if($facturas->hasMorePages())
+            <div style="text-align:center; margin-top:.75rem">
+                <a href="{{ $facturas->appends(request()->only('pagina_docs'))->nextPageUrl() }}" class="btn btn-outline">Ver más</a>
+            </div>
+        @endif
     @endif
 </div>
 
@@ -89,6 +94,11 @@
         </tbody>
     </table>
     </div>
+    @if($documentos->hasMorePages())
+        <div style="text-align:center; margin-top:.75rem">
+            <a href="{{ $documentos->appends(request()->only('pagina'))->nextPageUrl() }}" class="btn btn-outline">Ver más</a>
+        </div>
+    @endif
 </div>
 @endif
 @endsection

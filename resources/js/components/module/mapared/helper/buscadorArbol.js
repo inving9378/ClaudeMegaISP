@@ -57,6 +57,11 @@ export const sumarPagina = (resultados, mas, grupo, respuesta) => {
 
 export const caminoTexto = (camino = []) => camino.join(" › ");
 
+// #4143: la segunda línea muestra el FINAL de la ruta (lo que distingue a filas con el mismo nombre);
+// la ruta completa va en el tooltip.
+export const caminoFinal = (camino = [], tramos = 2) =>
+    camino.length > tramos ? `… › ${camino.slice(-tramos).join(" › ")}` : caminoTexto(camino);
+
 export const avisoSinUbicacion = (nombre) => `«${nombre}» no tiene ubicación en el mapa`;
 
 export const LENTO_MS = 4000;

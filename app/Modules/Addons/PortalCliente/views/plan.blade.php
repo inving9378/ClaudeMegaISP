@@ -50,6 +50,12 @@
             </div>
             @endif
         </div>
+        @if(($svc->estado ?? '') === 'Activo')
+        <div style="margin-top:1rem">
+            <a href="{{ route('portal.tickets', ['asunto' => 'Quiero cambiar mi plan ' . $svc->title, 'tipo' => 'Solicitud de función']) }}"
+               class="btn btn-outline" data-pedir-cambio-plan>✏️ Pedir cambio de plan</a>
+        </div>
+        @endif
     </div>
 @empty
     <div class="card" style="text-align:center; padding:3rem">

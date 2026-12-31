@@ -159,11 +159,11 @@
 
                 <!-- ── COLUMNA DERECHA: Ubicación (mapa Google + stats) ───── -->
                 <div class="col-xl-5">
-                    <section class="cic-card cic-card--ubicacion">
+                    <section class="cic-card cic-card--ubicacion" :class="{ 'cic-ubicacion-falta': !geodataFixed }">
                         <div class="cic-card-head cic-map-head">
                             <span><i class="mdi mdi-map"></i> Ubicación</span>
-                            <span class="badge" :class="geodataFixed ? 'bg-success' : 'bg-secondary'">
-                                {{ geodataFixed ? "Fijada" : "Sin ubicación" }}
+                            <span class="badge" :class="geodataFixed ? 'bg-success' : 'bg-danger'">
+                                {{ geodataFixed ? "Fijada" : "Ubicación requerida" }}
                             </span>
                         </div>
                         <div class="cic-map-box">
@@ -380,7 +380,7 @@ import { campoVisible } from "../../../helpers/camposCondicionales";
 import DialogUnconfiguredOnus from "../olts/components/dialogs/DialogUnconfiguredOnus.vue";
 import PanelOnu from "../olts/components/onus/PanelOnu.vue";
 
-import InputModalWithGoogleMapForm from "../../../shared/InputModalWithGoogleMapForm";
+import { InputModalWithGoogleMapForm } from "../../../shared/camposDiferidos";
 import { changeBalance, clientMainInformationId, clientLoadToken } from "./info/comun_variable";
 import TaskClients from "./helpers/TaskClients.vue";
 import AsignarTrabajo from "../talento/AsignarTrabajo.vue";
@@ -931,6 +931,8 @@ const onUpdateCurrentOnu = (onu) => {
 /* Mapa + stats */
 .cic-sticky { position: sticky; top: 80px; }
 .cic-map-head { justify-content: space-between; }
+.cic-ubicacion-falta { border: 1px solid #dc3545; }
+.cic-ubicacion-falta .cic-map-head { color: #dc3545; }
 .cic-map-box { padding: 14px 16px 0; }
 .cic-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 14px 16px 4px; }
 .cic-stat { background: #f8fafc; border: 1px solid #eef0f3; border-radius: 10px; padding: 10px 12px; }

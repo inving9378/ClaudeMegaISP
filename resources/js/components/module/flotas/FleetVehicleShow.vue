@@ -121,7 +121,7 @@
 
                 <fleet-tab-gps
                     v-show="activeTab === 'gps'"
-                    :vehicle="vehicle" :vehicle-id="vehicleId" :base-url="baseUrl"
+                    :vehicle="vehicle" :vehicle-id="vehicleId" :base-url="baseUrl" :modo="modo"
                     :active="activeTab === 'gps'"
                     @reload="reloadVehicle" @toast="showToast" />
 
@@ -136,8 +136,8 @@
                     @reload="reloadVehicle" @toast="showToast" />
             </div>
 
-            <!-- BARRA FIJA -->
-            <div class="flt-fixed-bar">
+            <!-- BARRA DE ACCIONES -->
+            <div class="flt-actions-bar d-flex justify-content-between align-items-center mt-4">
                 <button class="btn btn-outline-danger" @click="openDeleteModal"><i class="bi bi-trash me-1"></i>Eliminar</button>
                 <a :href="baseUrl" class="btn btn-outline-secondary">Volver a Flotas</a>
             </div>
@@ -190,11 +190,13 @@
 </template>
 
 <script>
+import './flotas-oscuro.css';
 import './flotas-tarjetas.css';
 import { currentSearch } from "../../../hook/comunValues.js";
 import { ref, reactive, computed, onMounted } from 'vue';
 import axios from 'axios';
 import { useFleetFormatters } from './useFleetFormatters.js';
+import { nombreOperador } from './operadorNombre.js';
 
 export default {
     name: 'FleetVehicleShow',
@@ -252,7 +254,7 @@ export default {
             return '—';
         });
         const docsAlertCount = computed(() => (vehicle.value?.documents ?? []).filter((d) => { const s = docStatus(d); return s === 'vencido' || s === 'por_vencer'; }).length);
-        const currentOperatorName = computed(() => (vehicle.value?.current_assignment || vehicle.value?.currentAssignment)?.operator?.name || null);
+        const currentOperatorName = computed(() => nombreOperador(vehicle.value?.current_assignment || vehicle.value?.currentAssignment));
 
         const tabs = computed(() => [
             { key: 'informacion',    label: 'Información',    icon: 'bi-info-circle' },
@@ -352,7 +354,7 @@ export default {
 </script>
 
 <style>
-.flt-show-wrap { max-width: 1200px; margin: 0 auto; padding: 16px 0 90px; }
+.flt-show-wrap { max-width: 1200px; margin: 0 auto; padding: 16px 0 40px; }
 .flt-center { text-align: center; }
 .flt-section-title { font-size: 14px; font-weight: 700; color: #374151; }
 .flt-header { display: flex; align-items: center; gap: 16px; background: #fff; border: 1px solid #e5e7eb; border-radius: 12px; padding: 18px 20px; }
@@ -441,8 +443,8 @@ export default {
 .flt-delete-backdrop.show { z-index: 9998; opacity: .5; }
 .flt-delete-list { list-style: none; padding: 0; margin: 0; }
 .flt-delete-list li { padding: 4px 0; font-size: .9rem; }
-.flt-fixed-bar { position: fixed; bottom: 0; left: 0; right: 0; background: #fff; border-top: 1px solid #e5e7eb; padding: 12px 24px; display: flex; justify-content: space-between; align-items: center; z-index: 1000; box-shadow: 0 -2px 10px rgba(0,0,0,.05); }
-.flt-toast { position: fixed; bottom: 80px; right: 28px; z-index: 10001; padding: 12px 20px; border-radius: 10px; font-size: 13px; font-weight: 600; box-shadow: 0 4px 16px rgba(0,0,0,.15); display: flex; align-items: center; color: #fff; }
+.flt-actions-bar { background: transparent; }
+.flt-toast { position: fixed; bottom: 28px; right: 28px; z-index: 10001; padding: 12px 20px; border-radius: 10px; font-size: 13px; font-weight: 600; box-shadow: 0 4px 16px rgba(0,0,0,.15); display: flex; align-items: center; color: #fff; }
 .flt-toast-success { background: #16a34a; }
 .flt-toast-error { background: #dc2626; }
 .flt-toast-fade-enter-active, .flt-toast-fade-leave-active { transition: all .25s; }

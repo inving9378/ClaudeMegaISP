@@ -183,20 +183,24 @@ const puntaDe = (union, lado, routes) => {
 
 /**
  * A cada línea le pone `luz`: 1 corre de su extremo `a` al `b`, -1 al revés y 0 va fija (sin OLT, cable de paso o
- * un grupo con hilos en sentidos opuestos). El sentido lo calcula el servidor con el trazo del site; aquí solo se cruza.
+ * un grupo con hilos en sentidos opuestos). `unionesLuz` = las uniones de la línea que llevan luz (para el color). El sentido lo calcula el servidor con el trazo del site; aquí solo se cruza.
  */
 export const conLuz = (lineasVista, routes, pasos) => {
     const sentidos = new Set((pasos ?? []).map((p) => `${p.de}>${p.a}`));
     return lineasVista.map((l) => {
         let ida = false;
         let vuelta = false;
+        const unionesLuz = [];
         for (const u of l.paso || !sentidos.size ? [] : l.uniones) {
             const a = puntaDe(u, "from", routes);
             const b = puntaDe(u, "to", routes);
-            ida = ida || sentidos.has(`${a}>${b}`);
-            vuelta = vuelta || sentidos.has(`${b}>${a}`);
+            const enIda = sentidos.has(`${a}>${b}`);
+            const enVuelta = sentidos.has(`${b}>${a}`);
+            ida = ida || enIda;
+            vuelta = vuelta || enVuelta;
+            if (enIda || enVuelta) unionesLuz.push(u);
         }
-        return { ...l, luz: ida === vuelta ? 0 : ida ? 1 : -1 };
+        return { ...l, luz: ida === vuelta ? 0 : ida ? 1 : -1, unionesLuz };
     });
 };
 

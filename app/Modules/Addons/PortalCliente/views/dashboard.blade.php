@@ -28,6 +28,22 @@
         @endif
     </div>
 
+    {{-- Conexión --}}
+    <div class="kpi-card">
+        <div class="kpi-icon">📶</div>
+        <div class="kpi-label">Conexión</div>
+        <div class="kpi-value" style="font-size:1.2rem">
+            <span class="badge {{ $enLinea ? 'badge-success' : 'badge-secondary' }}">{{ $enLinea ? 'En línea' : 'Sin reporte reciente' }}</span>
+        </div>
+        <div class="kpi-sub">
+            @if($ultimaActividad)
+                Último reporte: {{ $ultimaActividad->format('d/m/Y H:i') }}
+            @else
+                Aún sin reportes
+            @endif
+        </div>
+    </div>
+
     {{-- Estado del servicio --}}
     <div class="kpi-card">
         <div class="kpi-icon">🔌</div>

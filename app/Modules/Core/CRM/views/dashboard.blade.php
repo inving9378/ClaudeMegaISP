@@ -9,7 +9,8 @@
 
 @section('content')
     <dashboard-crm
-
+        :mis-potenciales="{{ (int) ($misPotenciales ?? 0) }}"
+        :todos-potenciales="{{ (int) ($todosPotenciales ?? 0) }}"
     ></dashboard-crm>
 
 

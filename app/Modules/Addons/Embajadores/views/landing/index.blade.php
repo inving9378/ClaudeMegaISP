@@ -14,7 +14,10 @@
         <div class="card shadow-sm">
             <div class="card-body p-4 p-md-5 text-center">
 
-                @if($profile)
+                @if(! $programActive)
+                    <h4 class="mb-2">Programa Embajadores Meganet</h4>
+                    <p class="text-muted mb-4">El programa Embajadores Meganet no está activo por ahora.</p>
+                @elseif($profile)
                     <div class="mb-3">
                         <span class="badge bg-success fs-6 px-3 py-2">Código válido</span>
                     </div>

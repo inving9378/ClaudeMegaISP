@@ -259,6 +259,7 @@
 
 <script>
 import { darkMode } from '../../../hook/appConfig.js';
+import * as fmt from './formatoLlamadas.js';
 
 // Paleta categórica validada (dataviz: claro sobre superficie clara, oscuro sobre oscura).
 // Orden fijo por serie: contestadas, no atendidas, asistente.
@@ -267,10 +268,7 @@ const COLORES = {
     oscuro: ['#3987e5', '#d95926', '#199e70'],
 };
 
-function isoLocal(fecha) {
-    const d = new Date(fecha.getTime() - fecha.getTimezoneOffset() * 60000);
-    return d.toISOString().slice(0, 10);
-}
+const isoLocal = fmt.isoLocal;
 
 export default {
     name: 'VoipDashboard',
@@ -449,71 +447,18 @@ export default {
             return `${this.baseUrl}/grabaciones/${encodeURIComponent(l.grabacion)}` + (descargar ? '?descargar=1' : '');
         },
 
-        duracion(seg) {
-            if (seg === null || seg === undefined) return '—';
-            const s = Math.round(seg);
-            const h = Math.floor(s / 3600);
-            const m = Math.floor((s % 3600) / 60);
-            const ss = String(s % 60).padStart(2, '0');
-            return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
-        },
-
-        fechaCorta(iso) {
-            if (! iso) return '';
-            const [a, m, d] = iso.slice(0, 10).split('-');
-            return `${d}/${m}`;
-        },
-
-        fechaHora(iso) {
-            if (! iso) return '';
-            const [f, h] = iso.split(' ');
-            const [a, m, d] = f.split('-');
-            return `${d}/${m}/${a} ${(h || '').slice(0, 5)}`;
-        },
-
-        formatoNumero(n) {
-            const d = String(n || '').replace(/\D/g, '');
-            if (d.length === 10) return `${d.slice(0, 2)} ${d.slice(2, 6)} ${d.slice(6)}`;
-            return n || '—';
-        },
-
-        iconoDireccion(d) {
-            return { entrante: 'fa-arrow-down', saliente: 'fa-arrow-up', interna: 'fa-exchange-alt', campana: 'fa-bullhorn' }[d] || 'fa-phone';
-        },
-
-        nombreDireccion(d) {
-            return { entrante: 'Entrante', saliente: 'Saliente', interna: 'Interna', campana: 'Campaña' }[d] || d;
-        },
-
-        iconoEstado(e) {
-            return { contestada: 'fa-check', asistente: 'fa-robot', no_atendida: 'fa-phone-slash', sin_respuesta: 'fa-minus' }[e] || 'fa-minus';
-        },
-
-        // El backend manda «Nombre Apellido (1001)»: el nombre sin la extensión.
-        nombreTrabajador(l) {
-            return String(l.trabajador || '').replace(/\s*\([^)]*\)\s*$/, '');
-        },
-
-        iniciales(nombre) {
-            const partes = String(nombre || '').trim().split(/\s+/).filter(Boolean);
-            return ((partes[0]?.[0] || '') + (partes[1]?.[0] || '')).toUpperCase() || '?';
-        },
-
-        soloFecha(iso) {
-            if (! iso) return '';
-            const [a, m, d] = iso.slice(0, 10).split('-');
-            return `${d}/${m}/${a}`;
-        },
-
-        soloHora(iso) {
-            return iso ? iso.slice(11, 16) : '';
-        },
-
-        nombreEstado(e) {
-            return {
-                contestada: 'Contestada', asistente: 'Asistente', no_atendida: 'No atendida', sin_respuesta: 'Sin respuesta',
-            }[e] || e;
-        },
+        duracion: fmt.duracion,
+        fechaCorta: fmt.fechaCorta,
+        fechaHora: fmt.fechaHora,
+        formatoNumero: fmt.formatoNumero,
+        iconoDireccion: fmt.iconoDireccion,
+        nombreDireccion: fmt.nombreDireccion,
+        iconoEstado: fmt.iconoEstado,
+        nombreTrabajador: fmt.nombreTrabajador,
+        iniciales: fmt.iniciales,
+        soloFecha: fmt.soloFecha,
+        soloHora: fmt.soloHora,
+        nombreEstado: fmt.nombreEstado,
     },
 };
 </script>

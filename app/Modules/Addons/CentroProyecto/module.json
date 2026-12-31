@@ -12,6 +12,13 @@
         { "name": "centro-proyecto.view", "description": "Ver el microsistema Centro de Proyecto" }
     ],
 
+    "api_endpoints": [
+        { "method": "GET", "path": "/centro-proyecto", "description": "Pantalla principal del Centro de Proyecto", "permission": "centro-proyecto.view" },
+        { "method": "GET", "path": "/centro-proyecto/arquitectura", "description": "Mapa de arquitectura del sistema (datos)", "permission": "centro-proyecto.view" },
+        { "method": "GET", "path": "/centro-proyecto/kpis", "description": "KPIs de negocio (datos)", "permission": "centro-proyecto.view" },
+        { "method": "GET", "path": "/centro-proyecto/salud", "description": "Salud del sistema (datos)", "permission": "centro-proyecto.view" }
+    ],
+
     "menu": [
         {
             "label": "Centro de Proyecto",

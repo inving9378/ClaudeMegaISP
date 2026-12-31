@@ -86,11 +86,11 @@
 <script>
 import {ref, computed, onMounted} from 'vue';
 import axios from 'axios';
-import VueApexCharts from "vue3-apexcharts";
+import { Apexchart } from "../../../../helpers/graficas";
 
 export default {
     components: {
-        apexchart: VueApexCharts,
+        apexchart: Apexchart,
     },
     props: {
         clientId: {type: [String, Number], required: true}

@@ -158,7 +158,7 @@ export default {
             );
 
             await nextTick();
-            //TODO documentar Para Cargue el datable despues de inicializar las variables
+            // Se carga la tabla hasta que las variables ya están inicializadas
             loadDatatable.value = true;
         });
 

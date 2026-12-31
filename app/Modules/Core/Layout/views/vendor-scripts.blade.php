@@ -1,7 +1,9 @@
-<script src="{{ URL::asset('plugins/quasar/js/vue.global.prod.js') }}"></script>
-<script src="{{ URL::asset('plugins/quasar/js/quasar.umd.prod.js') }}"></script>
-<script src="{{ URL::asset('plugins/quasar/icon-set/fontawesome-v5.umd.prod.js') }}"></script>
-<script src="{{ URL::asset('js/app.js') }}?v={{ filemtime(public_path('js/app.js')) }}"></script>
+{{-- #3432: Vue y Quasar vienen solo dentro de app.js (que publica window.Quasar). Ya no se cargan sueltos
+     vue.global 3.2, quasar.umd ni su juego de iconos fontawesome-v5, que nunca se aplicó: $q.iconSet era material-icons. --}}
+{{-- #3435: jQuery va antes de app.js y es la única copia. webpack.mix.js declara "jquery" como externo, así que
+     app.js (bootstrap.js, toastr) y sus módulos usan esta misma window.jQuery en lugar de traer la 3.7.1 de npm. --}}
+<script src="{{ URL::asset('assets/libs/jquery/jquery.min.js') }}"></script>
+<script src="{{ URL::asset('js/app.js') }}?v={{ @filemtime(public_path('js/app.js')) ?: 0 }}"></script>
 {{-- OpenPay public credentials — usadas por DomiciliacionClientTab.vue (public key es segura en JS) --}}
 <script>
     window.__OPENPAY_ID__      = {!! json_encode(config('openpay.id', '')) !!};
@@ -9,7 +11,6 @@
     window.__OPENPAY_SANDBOX__ = {{ config('openpay.sandbox', true) ? 'true' : 'false' }};
 </script>
 
-<script src="{{ URL::asset('assets/libs/jquery/jquery.min.js') }}"></script>
 <script src="{{ URL::asset('plugins/popper.js/popper.js') }}"></script>
 <script src="{{ URL::asset('assets/libs/bootstrap/js/bootstrap.bundle.min.js') }}"></script>
 <script src="{{ URL::asset('assets/libs/metismenu/metisMenu.min.js') }}"></script>

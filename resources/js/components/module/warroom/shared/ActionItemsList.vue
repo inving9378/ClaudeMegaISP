@@ -1,14 +1,14 @@
 <template>
     <div class="wr-action-items">
         <div class="wr-section-title d-flex justify-content-between align-items-center">
-            <span><i class="ti ti-list-check me-1"></i> Planes de ataque</span>
+            <span><i class="fas fa-tasks me-1"></i> Planes de ataque</span>
             <button
                 v-if="editable"
                 class="wr-btn-add"
                 @click="showForm = !showForm"
                 title="Nueva tarea"
             >
-                <i class="ti ti-plus"></i>
+                <i class="fas fa-plus"></i>
             </button>
         </div>
 
@@ -36,10 +36,10 @@
                     :min="today"
                 />
                 <button class="wr-btn-submit" @click="submit" :disabled="!newItem.description.trim() || saving">
-                    <i class="ti ti-check"></i>
+                    <i class="fas fa-check"></i>
                 </button>
                 <button class="wr-btn-cancel" @click="showForm = false">
-                    <i class="ti ti-x"></i>
+                    <i class="fas fa-times"></i>
                 </button>
             </div>
         </div>
@@ -70,10 +70,10 @@
                     <div class="wr-action-desc">{{ item.description }}</div>
                     <div class="wr-action-meta">
                         <span v-if="item.assignee?.name" class="wr-action-assignee">
-                            <i class="ti ti-user"></i> {{ item.assignee.name }}
+                            <i class="fas fa-user"></i> {{ item.assignee.name }}
                         </span>
                         <span v-if="item.deadline" class="wr-action-deadline">
-                            <i class="ti ti-calendar"></i> {{ formatDeadline(item.deadline) }}
+                            <i class="fas fa-calendar"></i> {{ formatDeadline(item.deadline) }}
                         </span>
                         <span class="wr-action-priority-badge" :class="`pbadge-${item.priority}`">
                             {{ priorityLabel(item.priority) }}

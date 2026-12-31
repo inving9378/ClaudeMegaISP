@@ -17,7 +17,7 @@ use Illuminate\Console\Command;
 class AutoMergeBCCommand extends Command
 {
     protected $signature = 'circuito:automerge-bc
-        {accion : pausar | reanudar | estado}
+        {accion : pausar | reanudar | estado | habilitar-b | deshabilitar-b}
         {--motivo= : Por qué se pausa o se reanuda (obligatorio para pausar y reanudar)}
         {--quien= : Quién lo mueve (default: el usuario del sistema)}
         {--nivel=bc : bc (B y C, #1391) | a (mezcla automática de nivel A, #1724)}';
@@ -27,11 +27,21 @@ class AutoMergeBCCommand extends Command
     public function handle(RoadmapCircuitoService $svc): int
     {
         $accion = (string) $this->argument('accion');
+        $quienB = trim((string) $this->option('quien')) ?: ('consola:' . (get_current_user() ?: 'desconocido'));
+        if ($accion === 'habilitar-b' || $accion === 'deshabilitar-b') {
+            $svc->setAutoMergeBHabilitado($accion === 'habilitar-b', $quienB);
+            $this->info($accion === 'habilitar-b'
+                ? 'BANDERA B ENCENDIDA: el mezclador automático toma items B que pasen el filtro de exclusiones (C nunca).'
+                : 'BANDERA B APAGADA: el mezclador automático vuelve a tomar solo nivel A.');
+
+            return self::SUCCESS;
+        }
         $nivel = strtolower((string) $this->option('nivel')) === 'a' ? 'a' : 'bc';
         $pausado = $nivel === 'a' ? $svc->autoMergeAPausado() : $svc->autoMergeBCPausado();
         $etiqueta = $nivel === 'a' ? 'nivel A' : 'items B y C';
 
         if ($accion === 'estado') {
+            $this->line('Bandera mezclador automático para B: ' . ($svc->autoMergeBHabilitado() ? 'ENCENDIDA' : 'apagada'));
             $this->line('Auto-merge de ' . $etiqueta . ': ' . ($pausado ? 'EN PAUSA' : 'activo'));
             if ($d = $svc->autoMergeBCPausaDetalle($nivel)) {
                 $this->line('  último cambio: ' . ($d['at'] ?? '?') . ' · por ' . ($d['por'] ?? '?') . ' · ' . ($d['motivo'] ?? ''));
@@ -41,7 +51,7 @@ class AutoMergeBCCommand extends Command
         }
 
         if (! in_array($accion, ['pausar', 'reanudar'], true)) {
-            $this->error('Acción desconocida. Usa: pausar | reanudar | estado.');
+            $this->error('Acción desconocida. Usa: pausar | reanudar | estado | habilitar-b | deshabilitar-b.');
 
             return self::FAILURE;
         }

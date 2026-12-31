@@ -46,7 +46,8 @@ trait ScopeInventoryItemStock
                         if (in_array('inventory_item_name', $columns)) $itemSub->orWhere('name', 'like', "%$search%");
                         if (in_array('inventory_item_description', $columns)) $itemSub->orWhere('description', 'like', "%$search%");
                         if (in_array('status_item', $columns)) $itemSub->orWhere('status_item', 'like', "%$search%");
-                        if (in_array('serial_number', $columns)) $itemSub->orWhere('serial_number', 'like', "%$search%");
+                        // #3750: la serie se busca siempre (parcial, mínimo 3 caracteres), esté o no como columna visible.
+                        if (mb_strlen(trim($search)) >= 3) $itemSub->orWhere('serial_number', 'like', '%' . trim($search) . '%');
 
                         if (in_array('type', $columns)) {
                             $itemSub->orWhereHas('inventory_item_type', fn($type) => $type->where('name', 'like', "%$search%"));

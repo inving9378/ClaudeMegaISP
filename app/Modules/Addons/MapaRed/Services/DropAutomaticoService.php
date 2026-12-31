@@ -3,6 +3,7 @@
 namespace App\Modules\Addons\MapaRed\Services;
 
 use App\Modules\Addons\MapaRed\Models\MapaRedDrop;
+use App\Modules\Core\Clientes\Models\ClientMainInformation;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -43,7 +44,8 @@ class DropAutomaticoService
                 return null;
             }
             $origen = self::punto(is_string($caja->coords) ? json_decode($caja->coords, true) : $caja->coords);
-            $fin = self::puntoDeTexto((string) DB::table('client_main_information')->where('client_id', $clientId)->orderBy('id')->value('geo_data'));
+            $fin = self::puntoDeTexto((string) DB::table('client_main_information')->where('client_id', $clientId)->orderBy('id')
+                ->selectRaw(ClientMainInformation::sqlCoordenadas().' AS punto')->value('punto'));
 
             $drop = MapaRedDrop::where('client_id', $clientId)->whereNotIn('estado', self::ESTADOS_NO_REUSABLES)->orderByDesc('id')->first() ?? new MapaRedDrop(['client_id' => $clientId, 'estado' => 'activo']);
             // Conserva el domicilio ya guardado (puede haberlo corregido el técnico); solo lo toma de la ficha si falta.
@@ -69,7 +71,7 @@ class DropAutomaticoService
         }
     }
 
-    /** #3105 — ¿la ficha tiene un punto usable? Cuenta geo_data y también geodata (la que usa el mapa). */
+    /** #3105 — ¿la ficha tiene un punto usable? Lee `geodata` (la única columna de coordenadas). */
     public static function clienteTieneCoordenadas(int $clientId): bool
     {
         return self::coordenadasDeCliente($clientId) !== null;
@@ -78,9 +80,9 @@ class DropAutomaticoService
     /** @return ?array{0:float,1:float} lat y lng de la ficha del cliente. */
     public static function coordenadasDeCliente(int $clientId): ?array
     {
-        $f = DB::table('client_main_information')->where('client_id', $clientId)->orderBy('id')->first(['geo_data', 'geodata']);
+        $f = DB::table('client_main_information')->where('client_id', $clientId)->orderBy('id')->first(['geodata']);
 
-        return $f === null ? null : (self::puntoDeTexto((string) $f->geo_data) ?? self::puntoDeTexto((string) $f->geodata));
+        return $f === null ? null : (self::puntoDeTexto((string) $f->geodata));
     }
 
     /** ok | sin_domicilio | revisar según el punto final y la distancia. */
@@ -108,7 +110,7 @@ class DropAutomaticoService
     }
 
     /** @return ?array{0:float,1:float} «lat,lng» */
-    private static function puntoDeTexto(string $t): ?array
+    public static function puntoDeTexto(string $t): ?array
     {
         $p = array_map('trim', explode(',', $t));
 

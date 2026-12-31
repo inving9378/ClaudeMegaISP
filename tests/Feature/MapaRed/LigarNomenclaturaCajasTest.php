@@ -151,6 +151,38 @@ class LigarNomenclaturaCajasTest extends TestCase
         $this->assertSame([null, null, null, $con], [$this->liga($a), $this->liga($b), $this->liga($c), $this->liga($d)]);
     }
 
+    public function test_clave_con_distrito_apagada_no_cambia_el_criterio(): void
+    {
+        $this->caja('Z910C1', 'network', ['distrito' => 1]);
+        $this->caja('Z910C1', 'network', ['distrito' => 2]);
+        $this->fila('D1Z910C1:1');
+
+        $r = app(LigarNomenclaturaCajasService::class)->analizar();
+        $this->assertSame(1, $r['filas']['clave_repetida']);
+        $this->assertSame([], $r['ligas']);
+    }
+
+    public function test_clave_con_distrito_encendida_separa_por_distrito(): void
+    {
+        config(['mapared.ligar_nomenclatura_clave_con_distrito' => true]);
+        $d1 = $this->caja('Z911C1', 'network', ['distrito' => 1]);
+        $d2 = $this->caja('Z911C1', 'network', ['distrito' => 2]);
+        $r1 = $this->caja('Z912C1', 'network', ['distrito' => 1]);
+        $r2 = $this->caja('Z912C1', 'network', ['distrito' => 1]);
+        $solo = $this->caja('Z913C1', 'network', ['distrito' => 1]);
+        $a = $this->fila('D1Z911C1:1');
+        $b = $this->fila('D2Z911C1:1');
+        $rep = $this->fila('D1Z912C1:1');
+        $otro = $this->fila('D3Z913C1:1');
+
+        $svc = app(LigarNomenclaturaCajasService::class);
+        $r = $svc->analizar();
+        $this->assertEqualsCanonicalizing([$r1, $r2], $r['cajas']['clave_repetida']);
+        $this->assertSame(1, $r['filas']['sin_caja']);
+        $svc->aplicar($r['ligas']);
+        $this->assertSame([$d1, $d2, null, null], [$this->liga($a), $this->liga($b), $this->liga($rep), $this->liga($otro)]);
+    }
+
     public function test_distrito_por_carpeta_es_opcional(): void
     {
         $carpeta = DB::table('mapared_proyects')->insertGetId(['name' => 'DISTRITO 2', 'classification' => 'network', 'created_at' => now(), 'updated_at' => now()]);

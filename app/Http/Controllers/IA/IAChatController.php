@@ -5,6 +5,7 @@ namespace App\Http\Controllers\IA;
 use App\Http\Controllers\Controller;
 use App\Models\Asistente\Accion;
 use App\Models\Asistente\Adjunto;
+use App\Models\Asistente\Conversacion;
 use App\Modules\Addons\IA\Services\IANoConfigurada;
 use App\Modules\Core\ModuleManager\Services\ModuleRegistry;
 use App\Services\Asistente\Adjuntos\AdjuntoRechazado;
@@ -62,6 +63,36 @@ class IAChatController extends Controller
         ]);
     }
 
+    /** Últimas 30 conversaciones del propio usuario (título y fecha). Solo lectura. */
+    public function historial(Request $request): JsonResponse
+    {
+        $items = Conversacion::where('user_id', $request->user()->id)
+            ->whereExists(fn ($q) => $q->selectRaw('1')->from('asistente_mensajes')->whereColumn('asistente_mensajes.conversacion_id', 'asistente_conversaciones.id')->where('rol', 'user'))
+            ->orderByDesc('id')->limit(30)->get()->map(function (Conversacion $c) {
+                $titulo = $c->titulo ?: (string) $c->mensajes()->where('rol', 'user')->orderBy('id')->value('contenido');
+
+                return [
+                    'id'     => $c->id,
+                    'titulo' => mb_substr(trim(preg_replace('/\s+/', ' ', $titulo)), 0, 80) ?: 'Conversación',
+                    'fecha'  => ($c->ultimo_mensaje_at ?? $c->updated_at)?->toIso8601String(),
+                    'activa' => (bool) $c->activa,
+                ];
+            })->values();
+
+        return response()->json(['success' => true, 'conversaciones' => $items]);
+    }
+
+    /** Mensajes de una conversación propia, para verla (no la reabre). Ajena = 404. */
+    public function historialVer(Request $request, int $id): JsonResponse
+    {
+        $c = Conversacion::where('id', $id)->where('user_id', $request->user()->id)->firstOrFail();
+        $mensajes = $c->mensajes()->whereIn('rol', ['user', 'assistant'])->where('contenido', '!=', '')
+            ->orderByDesc('id')->limit(200)->get(['rol', 'contenido', 'created_at'])->reverse()->values()
+            ->map(fn ($m) => ['role' => $m->rol, 'content' => (string) $m->contenido, 'timestamp' => $m->created_at?->toIso8601String(), 'adjuntos' => []]);
+
+        return response()->json(['success' => true, 'messages' => $mensajes, 'activa' => (bool) $c->activa]);
+    }
+
     public function nueva(Request $request): JsonResponse
     {
         $this->asistente->nuevaConversacion($request->user());
@@ -102,7 +133,7 @@ class IAChatController extends Controller
         $accion = Accion::where('id', $id)->where('user_id', $request->user()->id)->firstOrFail();
         $r = $this->asistente->confirmarAccion($request->user(), $accion);
 
-        return response()->json(['success' => true, 'message' => $r['mensaje'], 'ok' => $r['ok'] ?? false]);
+        return response()->json(['success' => true, 'message' => $r['mensaje'], 'ok' => $r['ok'] ?? false, 'resultado' => $r['resultado'] ?? null]);
     }
 
     public function cancelar(Request $request, int $id): JsonResponse

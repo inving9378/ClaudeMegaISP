@@ -104,6 +104,47 @@ class RevisorService
         return ['en_alcance' => true, 'motivo' => 'Dentro del alcance conservador del Revisor (sin términos de su denylist propia).'];
     }
 
+    /** #3877 — bandera del Revisor preciso (default OFF; falla-segura: error ⇒ apagada). */
+    private function contextoActivo(): bool
+    {
+        try {
+            return $this->circuito->revisorContextoEnabled();
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    /** #3877 — fragmento (≤140 car.) del texto donde aparece el término que provocó el escalamiento. */
+    private function fraseDe(RoadmapItem $item, string $kw): string
+    {
+        $texto = trim(($item->title ?? '') . ' ' . DetectorTerminos::limpiar((string) $item->prompt));
+        $pos   = $kw === '' ? false : mb_stripos($texto, $kw);
+        if ($pos === false) {
+            return mb_substr($texto, 0, 140);
+        }
+
+        return trim(preg_replace('/\s+/', ' ', mb_substr($texto, max(0, $pos - 60), 140)));
+    }
+
+    /** #3877 — deja en el log del item el motivo exacto del veredicto de la válvula y la frase. */
+    private function registrarVeredictoContexto(RoadmapItem $item, array $al, array $val): void
+    {
+        $kw  = (string) ($al['kw'] ?? '');
+        $log = $item->log ?: [];
+        $log[] = [
+            'ts'        => now()->toIso8601String(),
+            'por'       => 'revisor:contexto',
+            'evento'    => 'revisor_contexto',
+            'termino'   => $kw,
+            'veredicto' => $val['veredicto'] ?? null,
+            'aflojo'    => (bool) $val['afloja'],
+            'frase'     => $this->fraseDe($item, $kw),
+            'motivo'    => $val['razon'],
+        ];
+        $item->log = $log;
+        $item->save();
+    }
+
     /**
      * Revisa un item B con el revisor adversarial. NO cambia el estado del item (eso lo hace
      * aplicarVeredicto). Audita en `circuito_revisiones` y devuelve el veredicto (con _audit_id).
@@ -113,6 +154,19 @@ class RevisorService
     {
         // 1) Pre-filtro de alcance (sin gastar IA en lo sensible).
         $al = $this->enAlcance($item);
+        // #3877 — con la bandera ON, una palabra de la denylist solo escala si el texto ORDENA una
+        // acción sobre ella; si la válvula de contexto la lee como MENCIÓN (lista de exclusiones,
+        // ejemplo, título descriptivo), el item sigue al revisor con el texto completo (que conserva
+        // su propia frontera dura). Si la válvula no contesta, escala igual que hoy.
+        if (! $al['en_alcance'] && $this->contextoActivo()) {
+            $val = app(ValvulaContextoService::class)->evaluar($item, (string) ($al['kw'] ?? ''));
+            $this->registrarVeredictoContexto($item, $al, $val);
+            if ($val['afloja']) {
+                $al = ['en_alcance' => true, 'motivo' => 'Mención, no acción: ' . $val['razon']];
+            } else {
+                $al['motivo'] .= ' Frase que lo provocó: «' . $this->fraseDe($item, (string) ($al['kw'] ?? '')) . '».';
+            }
+        }
         if (! $al['en_alcance']) {
             $v = [
                 'veredicto'          => 'escala',
@@ -696,6 +750,9 @@ class RevisorService
 
     private function systemPrompt(): string
     {
+        $modulos = $this->contextoActivo()
+            ? 'ALCANCE DE 2 MÓDULOS (#3877): que el item toque dos carpetas/módulos NO escala por sí solo. Si declara el orden de los pasos, o es UNA sola función visible que vive en dos carpetas, AUTORIZA. Solo si son DOS funciones independientes, escala con categoria_escalada="amplio" y en "razon" di que el autor debe partirlo en dos items (no es decisión de Irving).'
+            : '';
         $base = <<<'TXT'
 Eres el REVISOR ADVERSARIAL e INDEPENDIENTE del Circuito CC de MegaISP (un ISP; codebase Laravel 10 / Vue 3 en español). Evalúas una DECISIÓN de nivel B (bug / infra / refactor técnico) que el ejecutor del circuito quiere realizar SOLO, sin Irving. Tu trabajo NO es aprobar a ciegas: es decidir si es CLARAMENTE seguro (autoriza) o si merece el ojo de Irving (escala). Contexto FRESCO: no confíes en el decisor, busca el fallo.
 
@@ -725,7 +782,7 @@ TXT;
             $base .= "\n\n=== PERFIL DE DECISIONES DE IRVING (úsalo para decidir a su gusto; reduce escalaciones de lo que él ya resolvería igual, PERO no relaja la frontera dura) ===\n" . $perfil;
         }
 
-        return $base;
+        return str_replace('Responde EXCLUSIVAMENTE con un objeto JSON', ($modulos !== '' ? $modulos . "\n\n" : '') . 'Responde EXCLUSIVAMENTE con un objeto JSON', $base);
     }
 
     /** Carga el perfil de decisiones de Irving (docs/perfil-decisiones-irving.md). Vacío si falta. */

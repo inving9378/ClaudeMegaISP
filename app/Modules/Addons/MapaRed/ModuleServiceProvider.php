@@ -26,10 +26,12 @@ use App\Modules\Addons\MapaRed\Console\RespaldarTablasCommand;
 use App\Modules\Addons\MapaRed\Console\RevertirLigadoClientesCommand;
 use App\Modules\Addons\MapaRed\Console\AnotarDuenoCatalogoCommand;
 use App\Modules\Addons\MapaRed\Console\ReclasificarProyectosARedCommand;
+use App\Modules\Addons\MapaRed\Console\CompararClaveConDistritoCommand;
 use App\Modules\Addons\MapaRed\Console\SoloProyectosARedPlanCommand;
 use App\Modules\Addons\MapaRed\Console\NomenclaturaAuditarCommand;
 use App\Modules\Addons\MapaRed\Console\LuzEsperadaVsRealCommand;
 use App\Modules\Addons\MapaRed\Console\ValidarPresupuestoOpticoCommand;
+use App\Modules\Addons\MapaRed\Console\UnionesMuestraValidacionCommand;
 use App\Modules\Addons\MapaRed\Console\UnionesSinDatoCommand;
 use App\Modules\Addons\MapaRed\Console\CompletarCortesR3Command;
 use App\Modules\Addons\MapaRed\Console\EstimarFusionesPilotoCommand;
@@ -117,6 +119,7 @@ class ModuleServiceProvider extends BaseModuleServiceProvider
                 BackfillCommand::class,
                 \App\Modules\Addons\MapaRed\Console\ImportarLimitesMunicipioCommand::class, // #3196
                 \App\Modules\Addons\MapaRed\Console\DropsSinClienteCommand::class, // #3106
+                \App\Modules\Addons\MapaRed\Console\HuecosRedAuditarCommand::class, // #3195
                 \App\Modules\Addons\MapaRed\Console\DeshacerLigadosAutomaticosCommand::class, // #2345
                 CapturarPotenciaCommand::class,
                 \App\Modules\Addons\MapaRed\Console\PotenciaHistorialCapturarCommand::class, // #2874
@@ -127,14 +130,17 @@ class ModuleServiceProvider extends BaseModuleServiceProvider
                 ImportarLegacyCommand::class,
                 NomenclaturaAuditarCommand::class,
                 \App\Modules\Addons\MapaRed\Console\DescuadresNomenclaturaCommand::class, // #3102
+                \App\Modules\Addons\MapaRed\Console\UnificarCoordenadasCommand::class, // #3127
                 CajasAuditarCommand::class,
                 ConciliarNomenclaturaCommand::class, // #1932
                 \App\Modules\Addons\MapaRed\Console\AnotarDuenoNomenclaturaCommand::class, // #2402
                 CajasQrCommand::class,
                 ReclasificarProyectosARedCommand::class,
+                CompararClaveConDistritoCommand::class,
                 SoloProyectosARedPlanCommand::class, // #1972
                 \App\Modules\Addons\MapaRed\Console\ZonasCoberturaCopiarCommand::class, // #2529
                 LigarNomenclaturaCajasCommand::class, // #2072
+                \App\Modules\Addons\MapaRed\Console\LimpiarNomenclaturaCommand::class, // #3128
                 LigarClientesLotesCommand::class, // #2390
                 RespaldarTablasCommand::class, // #2461
                 RevertirLigadoClientesCommand::class, // #2391
@@ -153,6 +159,7 @@ class ModuleServiceProvider extends BaseModuleServiceProvider
                 ValidarPresupuestoOpticoCommand::class,
                 LuzEsperadaVsRealCommand::class,
                 UnionesSinDatoCommand::class, // #2056
+                UnionesMuestraValidacionCommand::class, // #4441
                 CompletarCortesR3Command::class, // #2089
                 EstimarFusionesPilotoCommand::class, // #3049
                 CadenaLuzAuditarCommand::class,

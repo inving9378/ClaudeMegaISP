@@ -130,7 +130,7 @@ import { clearError } from "../../../../hook/crudHook";
 import SelectComponentTeam from "../../../../shared/SelectComponentTeam.vue";
 import Permission from "../../../../helpers/Permission";
 import { allViewHasPermission } from "../../../../helpers/Request";
-import InputVuePickerMultiple from "../../../../shared/InputVuePickerMultiple.vue";
+import { InputVuePickerMultiple } from "../../../../shared/camposDiferidos";
 
 export default {
     name: "TaskListar",

@@ -6,6 +6,7 @@ use App\Models\User;
 use App\Modules\Addons\Talento\Services\AlcanceOrdenesService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
+use Laravel\Sanctum\Sanctum;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\PermissionRegistrar;
 use Tests\TestCase;
@@ -103,5 +104,24 @@ class OrdenCajaTrabajadaTest extends TestCase
 
         $this->actingAs($this->usuario(['talento.work_orders.view', 'talento.ordenes.editar']));
         $this->putJson("/talento/api/ordenes/{$cliente}/caja", ['caja_id' => $caja])->assertForbidden();
+    }
+
+    /** #3305 — los endpoints de la app de campo siguen la misma regla que la web. */
+    public function test_la_app_busca_y_guarda_la_caja_solo_quien_puede(): void
+    {
+        $caja = $this->caja('service_box', 'Zzprueba app');
+        $poste = $this->caja('post', 'Zzprueba poste');
+        $orden = $this->orden('planta_externa');
+        $tecnico = $this->usuario([]);
+
+        Sanctum::actingAs($tecnico);
+        $this->getJson("/talento/api/ots/{$orden}/cajas?q=zzprueba")->assertForbidden();
+        $this->putJson("/talento/api/ots/{$orden}/caja", ['caja_id' => $caja])->assertForbidden();
+
+        DB::table('task_user')->insert(['task_id' => $orden, 'user_id' => $tecnico->id]);
+        $this->assertSame([$caja], array_column($this->getJson("/talento/api/ots/{$orden}/cajas?q=zzprueba")->assertOk()->json('cajas'), 'id'));
+        $this->putJson("/talento/api/ots/{$orden}/caja", ['caja_id' => $poste])->assertStatus(422);
+        $this->putJson("/talento/api/ots/{$orden}/caja", ['caja_id' => $caja])->assertOk()->assertJsonPath('caja_trabajada.id', $caja);
+        $this->putJson("/talento/api/ots/{$orden}/caja", ['caja_id' => null])->assertOk()->assertJsonPath('caja_trabajada', null);
     }
 }

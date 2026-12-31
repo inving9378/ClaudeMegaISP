@@ -287,6 +287,8 @@ Route::middleware(['web', 'auth'])
         // Ventana de deshacer 15s tras crear un item que entró directo a la cola (#863).
         Route::post('/items/{id}/cancelar-disparo', [RoadmapController::class, 'cancelarDisparo'])->whereNumber('id');
         Route::post('/circuito/toggle',    [RoadmapController::class, 'toggleCircuito']);
+        // #3170 — botón de la Torre para el modo revisión (30 min).
+        Route::post('/circuito/modo-revision', [RoadmapController::class, 'modoRevision']);
         Route::post('/circuito/decidir',   [RoadmapController::class, 'decidir']);
         // #1416 — «orden directa de Irving» por sesión (marcar() exige esta ruta + login autorizado).
         Route::post('/items/{id}/orden-directa', [RoadmapController::class, 'ordenDirecta'])
@@ -321,6 +323,7 @@ Route::middleware(['web', 'auth'])
         Route::post('/validacion/aprobar',   [RoadmapController::class, 'validacionAprobar']);
         Route::post('/validacion/reportar',  [RoadmapController::class, 'validacionReportar']);
 
+        Route::get('/items/buscar',        [RoadmapController::class, 'buscar']);   // #3116
         Route::get('/items',               [RoadmapController::class, 'index']);
         Route::get('/items/{id}',          [RoadmapController::class, 'show'])->whereNumber('id');
         Route::post('/items',              [RoadmapController::class, 'store']);

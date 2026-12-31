@@ -1051,6 +1051,8 @@ class OrdenTrabajoUnifiedService
             $detalle['a_nombre_de'] = $ajena && $this->porSuGente($task, $colaboradorId);
             // 2-dic-2026: tiempo estimado, lo que lleva y si le corre el reloj (pausar / continuar).
             $detalle['tiempo'] = app(TiemposOrdenService::class)->resumen($task, $userId);
+            // #3305: la app muestra y cambia la «Caja trabajada» (solo planta externa).
+            $detalle += app(CajaTrabajadaService::class)->resumen($task, auth()->user());
 
             return $this->conAlertasEvidencia($detalle, 'task', $task->id);
         }
@@ -1641,6 +1643,13 @@ class OrdenTrabajoUnifiedService
             $ev = $this->validarEvidencias($wo->type_id, 'work_order_id', $wo->id);
             if ($ev !== null) return $ev;
 
+            // #3149: en un cambio de domicilio hay que decir qué pasó con el drop anterior.
+            $drops = app(\App\Modules\Addons\MapaRed\Services\DropOrdenService::class);
+            $retiro = isset($data['drop_anterior_retirado']) ? (bool) $data['drop_anterior_retirado'] : null;
+            if ($retiro === null && $drops->faltaPreguntaRetiro($data['canal'] ?? null, 'work_order', $wo->id, $wo->type_id)) {
+                return $this->preguntaDropAnterior();
+            }
+
             $dbm = $this->verificarGateDbm($wo->type_id, 'work_order_id', $wo->id);
             if (isset($dbm['error'])) return $dbm['error'];
 
@@ -1659,6 +1668,10 @@ class OrdenTrabajoUnifiedService
                 $updates['nota_tecnico'] = $data['nota_tecnico'];
             }
             $wo->update($updates);
+            if ($retiro !== null && $drops->preguntaActiva($data['canal'] ?? null) && $drops->esCambioDeDomicilio($wo->type_id)) {
+                $drops->responderRetiro('work_order', $wo->id, $wo->client_id, $retiro, $wo->created_at, auth()->id());
+            }
+            $drops->aplicarReconexion('work_order', $wo->id, $wo->client_id);
             $this->transicionar('work_order', $wo->id, 'order.completed', 'in_progress', 'completed', auth()->id(), null, ['completed_by']);
 
             return [
@@ -1693,6 +1706,13 @@ class OrdenTrabajoUnifiedService
                     'faltan'      => $faltanDatos,
                     'status_code' => 422,
                 ];
+            }
+
+            // #3149: en un cambio de domicilio hay que decir qué pasó con el drop anterior.
+            $drops = app(\App\Modules\Addons\MapaRed\Services\DropOrdenService::class);
+            $retiro = isset($data['drop_anterior_retirado']) ? (bool) $data['drop_anterior_retirado'] : null;
+            if ($retiro === null && $drops->faltaPreguntaRetiro($data['canal'] ?? null, 'task', $task->id, $task->talento_type_id)) {
+                return $this->preguntaDropAnterior();
             }
 
             $dbm = $this->verificarGateDbm($task->talento_type_id, 'tarea_id', $task->id);
@@ -1756,6 +1776,12 @@ class OrdenTrabajoUnifiedService
                 $aTrayecto[] = (int) auth()->id();
             }
             $task->update($updates);
+            $clientId = $task->client_main_information_id
+                ? (int) DB::table('client_main_information')->where('id', $task->client_main_information_id)->value('client_id') ?: null : null;
+            if ($retiro !== null && $drops->preguntaActiva($data['canal'] ?? null) && $drops->esCambioDeDomicilio($task->talento_type_id)) {
+                $drops->responderRetiro('task', $task->id, $clientId, $retiro, $task->created_at, auth()->id());
+            }
+            $drops->aplicarReconexion('task', $task->id, $clientId);
             $tiempos->detenerOrden($task, 'cierre', $cierreAt);
             $enTrayecto = app(TrayectosService::class)->alCerrarOrden($task, $aTrayecto, $cierreAt);
             $task->refresh();
@@ -1788,6 +1814,17 @@ class OrdenTrabajoUnifiedService
         }
 
         return ['success' => false, 'message' => 'OT no encontrada.', 'status_code' => 404];
+    }
+
+    /** #3149 */
+    private function preguntaDropAnterior(): array
+    {
+        return [
+            'success'     => false,
+            'message'     => '¿Se retiró el drop del domicilio anterior? Contesta para cerrar la orden.',
+            'code'        => 'PREGUNTA_DROP_ANTERIOR',
+            'status_code' => 422,
+        ];
     }
 
     /** Al técnico no se le dice la potencia ni el límite (Irving, 30-nov-2026): solo que no está dentro de lo permitido. */
@@ -2623,6 +2660,17 @@ class OrdenTrabajoUnifiedService
         return null;
     }
 
+    /** #3096: al validar, los elementos de mapa ligados a la orden pasan a Red (nunca frena la validación). */
+    private function pasarElementosARed(string $ordenTipo, int $ordenId): void
+    {
+        try {
+            app(\App\Modules\Addons\MapaRed\Services\PasoARedAlValidarService::class)
+                ->alValidar($ordenTipo, $ordenId, auth()->user());
+        } catch (\Throwable $e) {
+            Log::warning('Paso a Red al validar falló', ['orden' => "{$ordenTipo}:{$ordenId}", 'err' => $e->getMessage()]);
+        }
+    }
+
     public function validarAdmin(int $id, ?string $origen = null, ?string $motivoExcepcion = null): array
     {
         $task = $origen === OrdenReferencia::ORIGEN_ANTIGUA ? null : Task::where('id', $id)->whereNotNull('talento_type_id')->first();
@@ -2661,6 +2709,7 @@ class OrdenTrabajoUnifiedService
                 'updated_by'   => auth()->id() ?? 0,
             ]);
             $this->transicionar('task', $id, 'order.validated', 'completed', 'validated', auth()->id(), null, ['validated_by']);
+            $this->pasarElementosARed('task', (int) $id);
             // #1286: validarla cierra lo que quedara abierto de su revisión.
             app(CorreccionEvidenciasService::class)->alValidar($id, auth()->id());
             // #1202 punto 4: el material usado sale de la custodia del responsable.
@@ -2725,6 +2774,7 @@ class OrdenTrabajoUnifiedService
                 'validated_by' => auth()->id(),
             ]);
             $this->transicionar('work_order', $wo->id, 'order.validated', 'completed', 'validated', auth()->id(), null, ['validated_by']);
+            $this->pasarElementosARed('talento_work_order', (int) $wo->id);
             try {
                 app(\App\Modules\Addons\Talento\Services\HealthBonusService::class)->evaluate($wo->id);
             } catch (\Throwable $e) {

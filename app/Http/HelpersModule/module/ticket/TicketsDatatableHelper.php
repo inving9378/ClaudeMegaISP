@@ -79,7 +79,15 @@ class TicketsDatatableHelper extends HelperDatatable
 
     public function queryCustomFilter($model, $filters)
     {
-        foreach ($filters as $val) {
+        foreach ($filters as $key => $val) {
+            // #4070: filtro persistente `campo => [valores]` (selects de prioridad y tipo del listado).
+            if (is_string($key) && in_array($key, ['priority', 'type'], true)) {
+                $vals = array_values(array_filter((array) $val, fn ($v) => $v !== null && $v !== ''));
+                if ($vals) {
+                    $model = $model->whereIn($key, $vals);
+                }
+                continue;
+            }
             $value = collect($val)->values();
             $field = collect($val)->keys();
 
@@ -122,6 +130,10 @@ class TicketsDatatableHelper extends HelperDatatable
         $data = array();
         $buttons = $this->objectToArray(json_decode($request['request']->buttons));
 
+        // #4067: columna solo lectura «Plazo»; con la bandera apagada no cambia nada.
+        $conPlazo = (bool) config('unificacion.interruptores.tickets_plazos_g3c');
+        $servicioPlazo = $conPlazo ? app(\App\Modules\Addons\Tickets\Services\TicketPlazoService::class) : null;
+
         if (!empty($request['array'])) {
             foreach ($request['array'] as $key => $value) {
                 $id = $value->id;
@@ -132,6 +144,10 @@ class TicketsDatatableHelper extends HelperDatatable
                     ])->toHtml();
                 }
 
+                if ($servicioPlazo) {
+                    $estadoPlazo = $servicioPlazo->estado($value)['estado'] ?? null;
+                    $nestedData['plazo'] = $estadoPlazo ? e(str_replace('_', ' ', $estadoPlazo)) : '';
+                }
 
                 $nestedData['action'] = view('meganet.shared.table.actions_without_permissions', [
                     'id' => $id,

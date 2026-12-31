@@ -58,7 +58,7 @@
                                 @if(auth()->user()->can('monitoring.manage_sources'))
                                     <td class="text-end">
                                         <a href="{{ route('monitoreo-oficial.fuentes.editar', $s->id) }}" class="btn btn-sm btn-outline-secondary">Editar</a>
-                                        <form method="POST" action="{{ route('monitoreo-oficial.fuentes.eliminar', $s->id) }}" class="d-inline" onsubmit="return confirm('¿Eliminar esta fuente? Los expedientes que la usan quedarán sin fuente asociada.');">
+                                        <form method="POST" action="{{ route('monitoreo-oficial.fuentes.eliminar', $s->id) }}" class="d-inline" @if($s->expedientes_en_uso > 0) data-en-uso="{{ $s->expedientes_en_uso }}" @endif onsubmit="return confirm('¿Eliminar esta fuente?' + (this.dataset.enUso ? ' Esta fuente la usan ' + this.dataset.enUso + ' expedientes; quedarán sin fuente.' : ''));">
                                             @csrf
                                             @method('DELETE')
                                             <button type="submit" class="btn btn-sm btn-outline-danger">Eliminar</button>

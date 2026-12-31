@@ -14,12 +14,35 @@ class ServicePredictionService
 {
     public function predict(FleetVehicle $vehicle): array
     {
-        $rows = FleetMaintenance::where('vehicle_id', $vehicle->id)
+        return $this->predictMany(collect([$vehicle]))[$vehicle->id] ?? [];
+    }
+
+    /**
+     * Predicción de varias unidades con UNA sola consulta de mantenimientos.
+     *
+     * @param  \Illuminate\Support\Collection<int,FleetVehicle>  $vehicles
+     * @return array<int,array>  vehicle_id => predicciones (igual que predict())
+     */
+    public function predictMany(\Illuminate\Support\Collection $vehicles): array
+    {
+        if ($vehicles->isEmpty()) {
+            return [];
+        }
+        $porVehiculo = FleetMaintenance::whereIn('vehicle_id', $vehicles->pluck('id')->all())
             ->where(function ($q) { $q->whereNull('is_draft')->orWhere('is_draft', false); })
             ->orderBy('service_date')
-            ->get(['type', 'service_date', 'service_km'])
-            ->groupBy('type');
+            ->get(['vehicle_id', 'type', 'service_date', 'service_km'])
+            ->groupBy('vehicle_id');
 
+        $out = [];
+        foreach ($vehicles as $vehicle) {
+            $out[$vehicle->id] = $this->predecir($vehicle, ($porVehiculo[$vehicle->id] ?? collect())->groupBy('type'));
+        }
+        return $out;
+    }
+
+    private function predecir(FleetVehicle $vehicle, $rows): array
+    {
         $currentKm = (int) $vehicle->current_km;
         $out = [];
 

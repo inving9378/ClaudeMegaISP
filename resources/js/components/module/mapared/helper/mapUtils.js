@@ -1,3 +1,4 @@
+import { borrarSiConfirma, opcionesConfirmarBorrado } from "./confirmarBorradoRuta.js";
 import { dashDeElemento } from "./guardarRuta";
 import { nombreFijo } from "./etiquetasMapa";
 import { htmlIconoCaja } from "./iconoCaja";
@@ -466,18 +467,7 @@ export const confirmarYBorrarCapa = (layer) => {
         return;
     }
     const titulo = titleLayers[obj.dialog] ?? "elemento";
-    Swal.fire({
-        title: "Confirmación!",
-        text: `Seguro que deseas eliminar este(a) ${titulo}?`,
-        icon: "question",
-        showCancelButton: true,
-        confirmButtonColor: "#3085d6",
-        cancelButtonColor: "#d33",
-        confirmButtonText: "Si",
-        cancelButtonText: "No",
-        target: isFullScreen.value ? "#map" : "body",
-    }).then(async (result) => {
-        if (!result.isConfirmed) return;
+    borrarSiConfirma(Swal, opcionesConfirmarBorrado(obj, titulo, isFullScreen.value ? "#map" : "body"), async () => {
         const copia = copiaParaDeshacer(obj);
         const data = await destroyObject(obj);
         if (data) {
@@ -949,8 +939,13 @@ export const getContentPopupFromObject = (object) => {
     }
     // #2657: borrar desde el globo, solo si el usuario tiene el permiso de borrar ese tipo.
     if (object.key && puedeBorrarCapa(object)) {
+        // #4144: en la ruta «Eliminar» es acción secundaria: contorno rojo suave, pequeño, plano.
+        const estiloBorrar =
+            object.dialog === "route"
+                ? "background:transparent;color:#e57373;border:1px solid #e57373;border-radius:4px;padding:1px 8px;font-size:12px;cursor:pointer"
+                : "background:#1E88E5;color:#fff;border:0;border-radius:4px;padding:3px 10px;cursor:pointer";
         html = `${html}<div style="margin-top:6px;text-align:right"><button type="button" class="mapared-popup-borrar"
-            data-key="${object.key}" title="Eliminar este elemento" style="background:#1E88E5;color:#fff;border:0;border-radius:4px;padding:3px 10px;cursor:pointer">
+            data-key="${object.key}" title="Eliminar este elemento" style="${estiloBorrar}">
             Eliminar</button></div>`;
     }
     return html;

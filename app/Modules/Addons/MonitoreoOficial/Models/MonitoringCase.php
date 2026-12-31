@@ -43,6 +43,10 @@ class MonitoringCase extends Model
             foreach ($case->documents as $document) {
                 Storage::disk('local')->delete($document->stored_path);
             }
+            // Solo el directorio de ESTE expediente (y no si el id viniera vacío).
+            if ($case->id) {
+                Storage::disk('local')->deleteDirectory("monitoreo-oficial/expedientes/{$case->id}");
+            }
         });
     }
 }

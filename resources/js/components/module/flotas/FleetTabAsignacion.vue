@@ -10,7 +10,7 @@
         <div class="flt-current-assign mb-3" v-if="currentAssignment">
             <div class="flt-avatar"><i class="bi bi-person-fill"></i></div>
             <div>
-                <div class="fw-semibold">{{ currentAssignment.operator?.name || 'Sin nombre' }}</div>
+                <div class="fw-semibold">{{ nombreOperador(currentAssignment) || 'Sin nombre' }}</div>
                 <div class="text-muted small">
                     {{ currentAssignment.department || 'Sin departamento' }} ·
                     desde {{ fmtDate(currentAssignment.since) }}
@@ -103,9 +103,12 @@
 </template>
 
 <script>
+import './flotas-oscuro.css';
 import { ref, reactive, computed, onMounted } from 'vue';
 import axios from 'axios';
+import { fechaLocal } from '../../../helpers/fechaLocal.js';
 import { useFleetFormatters } from './useFleetFormatters.js';
+import { nombreOperador } from './operadorNombre.js';
 
 export default {
     name: 'FleetTabAsignacion',
@@ -124,7 +127,7 @@ export default {
         const showForm = ref(false);
         const saving   = ref(false);
         const form     = reactive({
-            user_id: null, operator_name: '', department: '', since: new Date().toISOString().split('T')[0], until: '', notes: '',
+            user_id: null, operator_name: '', department: '', since: fechaLocal(), until: '', notes: '',
         });
 
         const currentAssignment = computed(() =>
@@ -185,7 +188,7 @@ export default {
         }
         onMounted(loadOps);
 
-        return { showForm, saving, form, currentAssignment, fmtDate, save, myOperators, opSaving, opForm, resetOp, saveOperator, editOp, removeOp };
+        return { nombreOperador, showForm, saving, form, currentAssignment, fmtDate, save, myOperators, opSaving, opForm, resetOp, saveOperator, editOp, removeOp };
     },
 };
 </script>

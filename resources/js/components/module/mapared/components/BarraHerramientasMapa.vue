@@ -70,6 +70,10 @@
                         <q-icon :name="h.icono" size="18px" /><span>{{ h.nombre }}</span>
                         <span v-if="activas.includes(h.id)" class="mrb-activo">Activo · apagar</span>
                     </button>
+                    <!-- #3440: abre el diálogo de exportar (KML, KMZ, PDF, imagen); el botón suelto de Leaflet queda oculto. -->
+                    <button type="button" role="menuitem" class="mrb-item" title="Exportar el mapa a KML, KMZ, PDF o imagen" aria-label="Exportar mapa" @click="cerrar(); $emit('exportar')">
+                        <q-icon name="download" size="18px" /><span>Exportar mapa</span>
+                    </button>
                     <div class="mrb-capas" role="group" aria-label="Capas">
                         <div class="mrb-capas-tit">Mapa base</div>
                         <label class="mrb-op"><input type="radio" name="mrb-base" value="calles" :checked="capas.base === 'calles'" @change="$emit('capas', { base: 'calles' })" /><span>Calles</span></label>
@@ -143,18 +147,27 @@
         </div>
 
         <!-- #3088: cinta con pestañas; cada grupo se puede llevar a cualquiera de los cuatro bordes. -->
-        <div v-if="activa && cinta" class="mc" :class="{ 'mc--iconos': vista.modo === 'iconos' }">
+        <div v-if="activa && cinta" class="mc" :class="{ 'mc--iconos': vista.modo === 'iconos' || compacta, 'mc--compacta': compacta }">
             <div ref="mcArriba" class="mc-top">
-                <div class="mc-cab mc-barra-viva">
+                <div ref="cabRef" class="mc-cab mc-barra-viva">
                     <div class="mc-tabs" role="tablist" aria-label="Pestañas de herramientas">
-                        <button v-for="p in PESTANAS" :key="p.id" type="button" role="tab" class="mc-tab" :class="{ 'mc-tab--on': estado.pestana === p.id }"
-                            :aria-selected="estado.pestana === p.id ? 'true' : 'false'" @click="cambiarPestana(p.id)">{{ p.nombre }}</button>
+                        <template v-for="p in PESTANAS" :key="p.id">
+                            <button type="button" role="tab" class="mc-tab" :class="{ 'mc-tab--on': vista.pestana === p.id, 'mc-tab--fijada': estaFija(p.id) }"
+                                :aria-selected="vista.pestana === p.id ? 'true' : 'false'" @click="cambiarPestana(p.id)">{{ p.nombre }}</button>
+                            <!-- #3021: asa para jalar la sección y soltarla bajo la barra (un clic o Enter hacen lo mismo). -->
+                            <button v-if="SECCIONES_FIJABLES[p.id] && !angosto" type="button" class="mc-asa" :class="{ 'mc-asa--on': estaFija(p.id) }"
+                                :aria-pressed="estaFija(p.id) ? 'true' : 'false'" :aria-label="'Fijar las herramientas de ' + p.nombre + ' bajo la barra'"
+                                :title="estaFija(p.id) ? 'Herramientas fijas bajo la barra' : 'Jala y suelta bajo la barra para dejar las herramientas abiertas'"
+                                @pointerdown="jalar($event, p.id)" @click="clicAsa(p.id)">
+                                <q-icon name="drag_indicator" size="18px" />
+                            </button>
+                        </template>
                     </div>
-                    <buscador-unico-mapa en-barra :compacto="angosto" :dark="dark" :geocodificar="geocodificar" @elegir-red="(r) => $emit('elegir-red', r)" @elegir-direccion="(d) => $emit('elegir-direccion', d)" @limpiar-marca="$emit('limpiar-marca')" />
+                    <buscador-unico-mapa en-barra :compacto="angosto || cabeceraApretada" :dark="dark" :geocodificar="geocodificar" @elegir-red="(r) => $emit('elegir-red', r)" @elegir-direccion="(d) => $emit('elegir-direccion', d)" @limpiar-marca="$emit('limpiar-marca')" />
                     <div class="mrb-menu mrb-rutasayuda">
-                        <button type="button" class="mrb-btn" :class="{ 'mrb-on': rutasAyuda || rutasAbiertas }" aria-label="Rutas" title="Rutas"
+                        <button type="button" class="mrb-btn" :class="{ 'mrb-on': rutasAyuda || rutasAbiertas, 'mrb-solo': rutasSoloIcono }" aria-label="Rutas" title="Rutas"
                             :aria-expanded="rutasAyuda || rutasAbiertas ? 'true' : 'false'" @click="clicRutas">
-                            <q-icon name="alt_route" size="18px" /><span>Rutas</span>
+                            <q-icon name="alt_route" size="18px" /><span v-if="!rutasSoloIcono">Rutas</span>
                         </button>
                         <div v-if="rutasAyuda" class="mrb-lista mrb-ptexto">{{ AYUDA_RUTAS }}</div>
                     </div>
@@ -183,14 +196,27 @@
                 </div>
                 <div ref="zonaArriba" class="mc-zona mc-zona--arriba mc-barra-viva"></div>
                 <div v-if="vacia" class="mc-aviso mc-barra-viva">{{ vacia }}</div>
+                <!-- #3021: la sección fija, estilo cinta: todos sus grupos abiertos y con salida. -->
+                <div v-for="sec in SECCIONES_IDS" :key="sec" v-show="estaFija(sec)" class="mc-fijada mc-barra-viva">
+                    <div :ref="(el) => ponerZonaFija(sec, el)" class="mc-zona mc-zona--arriba mc-zona--fijada"></div>
+                    <div class="mc-fijada-acciones">
+                        <button type="button" class="mrb-btn mrb-solo mc-regresar" aria-label="Regresar a la barra" title="Regresar a la barra" @click="regresarSeccion(sec)">
+                            <q-icon name="vertical_align_top" size="18px" />
+                        </button>
+                        <button type="button" class="mrb-btn mrb-solo mc-cerrar" aria-label="Cerrar la sección" title="Cerrar" @click="cerrarSeccion(sec)">
+                            <q-icon name="close" size="18px" />
+                        </button>
+                    </div>
+                </div>
+                <div v-if="arrastre" class="mc-soltar" :class="{ 'mc-soltar--sobre': arrastre.abajo }" aria-hidden="true">Suelta aquí para dejar las herramientas abiertas</div>
             </div>
             <div ref="zonaIzquierda" class="mc-zona mc-zona--lado mc-zona--izquierda mc-barra-viva"></div>
             <div ref="zonaDerecha" class="mc-zona mc-zona--lado mc-zona--derecha mc-barra-viva"></div>
             <div ref="zonaAbajo" class="mc-zona mc-zona--abajo mc-barra-viva"></div>
 
             <template v-if="zonasListas">
-                <Teleport v-for="(g, i) in GRUPOS_CINTA" :key="g.id" :to="zonaDe(vista.grupos[g.id].borde)">
-                    <section v-show="visible(g)" class="mc-grupo" :class="{ 'mc-grupo--filas': vista.grupos[g.id].filas && vista.grupos[g.id].borde !== 'izquierda' && vista.grupos[g.id].borde !== 'derecha' }"
+                <Teleport v-for="(g, i) in GRUPOS_CINTA" :key="g.id" :to="zonaDe(zonaDeGrupo(g, vista))">
+                    <section v-show="grupoVisible(g, vista)" class="mc-grupo" :class="{ 'mc-grupo--filas': vista.grupos[g.id].filas && !['izquierda', 'derecha'].includes(zonaDeGrupo(g, vista)) }"
                         :style="{ order: i }" :data-grupo="g.id" :aria-label="g.nombre">
                         <div class="mc-items">
                             <template v-for="id in g.items" :key="id">
@@ -232,7 +258,7 @@
                         </div>
                         <div class="mc-pie">
                             <span class="mc-nombre">{{ g.nombre }}</span>
-                            <button v-if="!angosto" type="button" class="mc-mover" :aria-label="'Acomodar el grupo ' + g.nombre" :title="'Acomodar el grupo ' + g.nombre">
+                            <button v-if="!angosto && !zonaDeGrupo(g, vista).startsWith('fijada')" type="button" class="mc-mover" :aria-label="'Acomodar el grupo ' + g.nombre" :title="'Acomodar el grupo ' + g.nombre">
                                 <q-icon name="open_with" size="14px" />
                                 <q-menu>
                                     <div class="mc-menu" :class="{ 'mc-menu--oscuro': dark }">
@@ -296,7 +322,7 @@ import { siguienteNivel, ICONOS_MENU, globitoRutas, LEYENDA_LINEA, ladoListaRuta
 import { rutasDosColores } from "../helper/rutasEncendidasMapa";
 import { resumenRutas } from "../helper/listaRutasPanel";
 import { avisarMenu, cerrarMenus, alAbrirOtroMenu } from "../helper/menuBarra";
-import { PESTANAS, BORDES, GRUPOS_CINTA, acomodoFabrica, efectivo, esAngosto, leerCinta, guardarCinta } from "../helper/cintaMapa";
+import { PESTANAS, BORDES, GRUPOS_CINTA, acomodoFabrica, efectivo, esAngosto, esCompacta, compactoCabecera, leerCinta, guardarCinta, fijar, regresar, cerrarFijada, SECCIONES_FIJABLES, zonaDeGrupo, grupoVisible } from "../helper/cintaMapa";
 
 // #3020: orden de los menús de «Pintar en el mapa»; «Trazar red» va dentro de «Agregar».
 const MENUS_PINTAR = ["dibujar", "alta"];
@@ -315,7 +341,7 @@ const props = defineProps({
     cinta: { type: Boolean, default: false }, // #3088
     usuarioId: { type: [String, Number], default: null },
 });
-const emit = defineEmits(["buscar", "arbol", "capas", "elegir-red", "elegir-direccion", "limpiar-marca", "redimensionar"]);
+const emit = defineEmits(["buscar", "arbol", "capas", "elegir-red", "elegir-direccion", "limpiar-marca", "redimensionar", "exportar"]);
 
 // #2478: «Capas» muestra u oculta el panel de capas de la red (el de siempre, que con la barra nueva queda recogido).
 const capasPanelAbierto = ref(false);
@@ -446,23 +472,72 @@ const BASES = [{ id: "calles", nombre: "Calles", icono: "map" }, { id: "satelite
 const porId = (id) => HERRAMIENTAS.find((h) => h.id === id);
 const estado = ref(leerCinta(props.usuarioId));
 const angosto = ref(esAngosto(window.innerWidth));
+const compacta = ref(false); // #4146: según el ancho de la barra (mcArriba)
 const vista = computed(() => efectivo(estado.value, angosto.value));
 const guardar = () => guardarCinta(props.usuarioId, estado.value);
-const cambiarPestana = (id) => { cerrarMenus(); estado.value.pestana = id; guardar(); };
+const cambiarPestana = (id) => {
+    cerrarMenus();
+    if (estaFija(id)) return; // ya está a la vista, fija bajo la barra
+    estado.value.pestana = id;
+    guardar();
+};
+// #3021: jalar el asa. Se suelta debajo de la cabecera para fijar y sobre ella para regresar.
+const aplicar = (nuevo) => { cerrarMenus(); estado.value = nuevo; guardar(); };
+const SECCIONES_IDS = Object.keys(SECCIONES_FIJABLES);
+const estaFija = (id) => (vista.value.fijadas ?? []).includes(id);
+const regresarSeccion = (id) => aplicar(regresar(estado.value, id));
+const cerrarSeccion = (id) => aplicar(cerrarFijada(estado.value, id));
+const arrastre = ref(null);
+let huboArrastre = false;
+let soltarEscuchas = () => {};
+const jalar = (e, id) => {
+    if (e.button !== 0) return;
+    const inicio = { x: e.clientX, y: e.clientY };
+    const limite = e.currentTarget.closest(".mc-cab").getBoundingClientRect().bottom;
+    huboArrastre = false;
+    const mueve = (ev) => {
+        if (!huboArrastre && Math.hypot(ev.clientX - inicio.x, ev.clientY - inicio.y) < 6) return;
+        huboArrastre = true;
+        arrastre.value = { abajo: ev.clientY > limite };
+    };
+    const suelta = (ev) => {
+        soltarEscuchas();
+        if (!huboArrastre || ev.type === "pointercancel") return;
+        const abajo = ev.clientY > limite;
+        if (abajo !== estado.value.fijadas.includes(id)) aplicar(abajo ? fijar(estado.value, id) : regresar(estado.value, id));
+    };
+    soltarEscuchas = () => {
+        arrastre.value = null;
+        document.removeEventListener("pointermove", mueve, true);
+        document.removeEventListener("pointerup", suelta, true);
+        document.removeEventListener("pointercancel", suelta, true);
+    };
+    document.addEventListener("pointermove", mueve, true);
+    document.addEventListener("pointerup", suelta, true);
+    document.addEventListener("pointercancel", suelta, true);
+};
+const clicAsa = (id) => {
+    if (huboArrastre) { huboArrastre = false; return; } // el clic que sigue a un arrastre no cuenta
+    aplicar(estado.value.fijadas.includes(id) ? regresar(estado.value, id) : fijar(estado.value, id));
+};
 const cambiarModo = () => { estado.value.modo = estado.value.modo === "iconos" ? "nombre" : "iconos"; guardar(); };
 const mover = (grupo, borde) => { cerrarMenus(); estado.value.grupos[grupo].borde = borde; guardar(); };
 const enFilas = (grupo, filas) => { estado.value.grupos[grupo].filas = filas; guardar(); };
 const restablecer = () => { cerrarMenus(); estado.value = acomodoFabrica(); guardar(); };
-// Arriba solo se ven los grupos de la pestaña activa; los de los lados y abajo quedan siempre a la vista.
-const visible = (g) => vista.value.grupos[g.id].borde !== "arriba" || g.pestana === vista.value.pestana;
 const vacia = computed(() => {
     const suyos = GRUPOS_CINTA.filter((g) => g.pestana === vista.value.pestana);
-    if (GRUPOS_CINTA.some((g) => g.pestana === vista.value.pestana && vista.value.grupos[g.id].borde === "arriba")) return "";
+    if (suyos.some((g) => zonaDeGrupo(g, vista.value) === "arriba")) return "";
     return "A la vista en los bordes del mapa: " + suyos.map((g) => `${g.nombre} (${vista.value.grupos[g.id].borde})`).join(", ");
 });
 const zonaArriba = ref(null), zonaIzquierda = ref(null), zonaDerecha = ref(null), zonaAbajo = ref(null), mcArriba = ref(null);
 const zonasListas = ref(false);
-const zonaDe = (borde) => ({ arriba: zonaArriba, izquierda: zonaIzquierda, derecha: zonaDerecha, abajo: zonaAbajo })[borde].value;
+// Una zona por sección fija: "fijada" (dibujar) y "fijada-<sección>"; la lógica de arrastre es la misma.
+const zonasFijas = ref({});
+const ponerZonaFija = (sec, el) => { if (el && zonasFijas.value[sec] !== el) zonasFijas.value[sec] = el; };
+const zonaDe = (borde) => {
+    if (borde.startsWith("fijada")) return zonasFijas.value[borde === "fijada" ? "dibujar" : borde.slice(7)] ?? zonasFijas.value.dibujar;
+    return ({ arriba: zonaArriba, izquierda: zonaIzquierda, derecha: zonaDerecha, abajo: zonaAbajo })[borde]?.value;
+};
 // «Agregar elemento» y las de permiso: solo las que el mapa de verdad dibujó (misma regla que la barra).
 const disponibles = ref([]);
 const refrescarDisponibles = () => {
@@ -477,12 +552,32 @@ const refrescarDisponibles = () => {
 const sello = ref("");
 // El mapa ocupa lo que las barras dejan libre: sus medidas se publican como variables CSS.
 let medidas = "";
+// #4266: la cabecera no envuelve; si su contenido no cabe, primero el buscador pasa a lupa y luego «Rutas» queda solo con icono.
+// Se recuerda el ancho que necesita en tamaño normal para no parpadear al volver a medir ya compactada.
+const cabRef = ref(null);
+const cabeceraApretada = ref(false);
+const rutasSoloIcono = ref(false);
+let necesarioNormal = 0;
+let ahorroLupa = 0;
+const medirCabecera = () => {
+    const cab = cabRef.value;
+    if (!cab) return;
+    if (!cabeceraApretada.value && cab.scrollWidth > 0) {
+        necesarioNormal = cab.scrollWidth;
+        ahorroLupa = Math.max(0, (cab.querySelector(".bu-raiz")?.offsetWidth ?? 0) - 36);
+    }
+    const r = compactoCabecera(cab.clientWidth, necesarioNormal, ahorroLupa);
+    cabeceraApretada.value = r.buscador === "lupa";
+    rutasSoloIcono.value = r.rutasSoloIcono;
+};
 const medirCinta = () => {
     const cont = contenedorMapa();
     if (!cont) return;
     cont.classList.toggle("mapared-cinta", props.cinta && props.activa);
     if (!props.cinta || !mcArriba.value) return;
     angosto.value = esAngosto(window.innerWidth);
+    compacta.value = esCompacta(mcArriba.value.offsetWidth);
+    medirCabecera();
     const v = [mcArriba.value.offsetHeight, zonaDerecha.value.offsetWidth, zonaAbajo.value.offsetHeight, zonaIzquierda.value.offsetWidth];
     ["top", "right", "bottom", "left"].forEach((lado, i) => cont.style.setProperty("--mc-" + lado, v[i] + "px"));
     if (v.join() !== medidas) { medidas = v.join(); emit("redimensionar"); }
@@ -495,13 +590,14 @@ onMounted(() => {
     refrescarDisponibles();
     if (typeof ResizeObserver !== "undefined") {
         observadorCinta = new ResizeObserver(medirCinta);
-        [mcArriba, zonaDerecha, zonaAbajo, zonaIzquierda].forEach((z) => z.value && observadorCinta.observe(z.value));
+        [cabRef, mcArriba, zonaDerecha, zonaAbajo, zonaIzquierda].forEach((z) => z.value && observadorCinta.observe(z.value));
     }
     window.addEventListener("resize", medirCinta);
     nextTick(medirCinta);
 });
 onBeforeUnmount(() => {
     observadorCinta?.disconnect();
+    soltarEscuchas();
     window.removeEventListener("resize", medirCinta);
 });
 
@@ -792,10 +888,20 @@ onBeforeUnmount(() => {
 .mc { position: absolute; inset: 0; z-index: 1003; pointer-events: none; color: var(--mrb-fg); }
 .mc-barra-viva { pointer-events: auto; background: var(--mrb-bg); color: var(--mrb-fg); }
 .mc-top { position: absolute; top: 0; left: 0; right: 0; z-index: 2; border-bottom: 1px solid var(--mrb-borde); pointer-events: auto; background: var(--mrb-bg); }
-.mc-cab { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 6px; border-bottom: 1px solid var(--mrb-borde); }
+.mc-cab { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; padding: 4px 6px; border-bottom: 1px solid var(--mrb-borde); }
 .mc-tabs { display: flex; flex-wrap: wrap; gap: 2px; }
 .mc-tab { border: 0; border-bottom: 2px solid transparent; background: transparent; color: inherit; cursor: pointer; font: inherit; font-size: 13px; padding: 7px 10px; }
 .mc-tab--on { border-bottom-color: var(--mrb-on); color: var(--mrb-on); font-weight: 600; }
+.mc-tab--fijada { color: var(--mrb-on); }
+.mc-asa { align-self: center; display: inline-flex; border: 0; border-radius: 6px; background: transparent; color: inherit; cursor: grab; padding: 4px 2px; margin-left: -6px; touch-action: none; opacity: .65; }
+.mc-asa:hover { background: rgba(30,136,229,.12); opacity: 1; }
+.mc-asa--on { color: var(--mrb-on); background: rgba(30,136,229,.16); opacity: 1; }
+.mc-asa:focus-visible { outline: 2px solid var(--mrb-on); outline-offset: 1px; }
+.mc-fijada { display: flex; align-items: stretch; border-top: 1px solid var(--mrb-borde); }
+.mc-zona--fijada { flex: 1; min-width: 0; }
+.mc-fijada-acciones { display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: 4px 6px; }
+.mc-soltar { position: absolute; top: 100%; left: 0; right: 0; z-index: 3; padding: 22px 10px; text-align: center; font-size: 12px; border: 2px dashed #1e88e5; background: var(--mrb-bg); color: #1e88e5; pointer-events: none; }
+.mc-soltar--sobre { background: #e3f2fd; font-weight: 600; }
 .mc-hueco { flex: 1; }
 .mc-sello { font-size: 11px; font-weight: 600; opacity: .75; white-space: nowrap; }
 body:has(.mapared-cinta) .megaisp-prod-pill { display: none; }
@@ -822,7 +928,7 @@ body:has(.mapared-cinta) .megaisp-prod-pill { display: none; }
 .mc-zona--izquierda { left: 0; border-right: 1px solid var(--mrb-borde); }
 .mc-zona--derecha { right: 0; border-left: 1px solid var(--mrb-borde); }
 .mc-zona--lado .mc-grupo, .mc-zona--lado .mc-items, .mc-zona--lado .mc-pie { display: contents; }
-.mc-zona--lado .mc-nombre { display: none; }
+.mc-zona--lado .mc-nombre, .mc--compacta .mc-nombre { display: none; }
 .mc-zona--lado .mc-mover { height: 22px; align-self: center; border-bottom: 1px solid var(--mrb-borde); border-radius: 0; }
 /* Solo iconos (elegido, en los lados y en celular): el nombre queda en el globo y en aria-label. */
 .mc--iconos .mc-zona .mrb-btn, .mc-zona--lado .mrb-btn, .mc-zona--lado .mrb-capas-btn { width: 34px; padding: 0; }

@@ -42,7 +42,68 @@ Le da al personal de cobranza/administración (Diana, Ariana, Tere y roles con p
 - **Logs** — `App\Services\LogService` registra en la bitácora del cliente cada envío/marcado-como-pagada de factura.
 - **Scheduler** — el cron `invoice:create-proformas` (03:00 diario, `Kernel.php`) genera las proformas automáticas del corte mensual; este módulo solo expone la creación **manual** (`createForClient`).
 
+## 5. Correcciones pendientes (item #571, Parte B)
+
+Describe lo que hace hoy; no juzga si está bien.
+
+**Qué es.** Pantalla de Finanzas con las correcciones de facturación (deuda «fantasma», reacomodo de pagos, montos de pago dudosos) que la corrida automática no aplicó sola. Cada una trae su antes y después para aprobarla o descartarla.
+
+**Rutas** (`app/Modules/Addons/Finanzas/routes.php:31-36`, prefijo `finanzas/correcciones-pendientes`, grupo `web`, `auth`, `check_route_permission`):
+- `GET /` → `CorreccionesController@index` (vista `addon-finanzas::correcciones.index`; recibe `puedeGestionar`).
+- `GET /listar` → `listar`. Parámetro `vista=pendientes` (por omisión; hasta 500 filas) o cualquier otro valor para las ya resueltas (hasta 200). Devuelve las correcciones con nombre del cliente y quién resolvió, el conteo por estado y la última corrida de `facturacion_corridas`.
+- `POST /{id}/aprobar` → `aprobar`. Recibe `monto` opcional, que solo aplica al tipo `monto_pago`.
+- `POST /{id}/descartar` → `descartar`. Exige `motivo` (5 a 500 caracteres).
+
+**Quién entra.** `exigirPermiso()` del controlador y del servicio piden `SuperAdministrador::es()`; los demás reciben `AuthorizationException`. `index` abre la vista sin ese chequeo, pero con `puedeGestionar` en falso. Las rutas no aparecen en `config/route_permission.php`.
+
+**Controlador y servicio.** `CorreccionesController` (`Controllers/Correcciones/`) es delgado: la lógica está en `App\Services\Finance\Billing\CorreccionesFacturacion`. Un `InvalidArgumentException` responde 422 con el mensaje, y un `ArchivoObligatorioException` responde 500.
+
+**Modelo.** `App\Models\FacturacionCorreccion`, tabla `facturacion_correcciones`, que es también la bitácora. Tipos: `reacomodo`, `monto_pago`, `revision`. Origen: `automatica`, `decidida`, `propuesta`. Estados: `pendiente`, `aplicada`, `descartada`, `obsoleta`.
+
+**Cómo se llenan** (`CorreccionesFacturacion`, comando `facturacion:correcciones-automaticas`, opciones `--simular` y `--nueva`):
+1. Al actualizar, una migración deja una corrida pendiente en `facturacion_corridas`. El comando la toma una sola vez, clasifica las proformas abiertas de todos los clientes con `ClasificadorDeuda` y decide por cliente.
+2. Se aplica sola una fantasma cuya corrección no mueve dinero (sin montos de pago en duda y sin subir la deuda). También se aplica un caso ya decidido (`billing.correcciones.decididas`) si el reacomodo coincide exacto con el esperado.
+3. Queda pendiente todo lo demás: fantasma con deuda, `REVISAR`, fantasma que subiría la deuda, caso decidido que no cuadra y pagos cuyo monto no coincide con el estado de cuenta.
+4. Es idempotente: una propuesta ya descartada o aplicada con los mismos datos no se vuelve a crear.
+
+**Aprobar** (`aprobar`):
+- Solo si está `pendiente`. Una `revision` no se aprueba, solo se descarta.
+- Se compara la huella de los datos del cliente. Si cambió, la propuesta pasa a `obsoleta`, se recalcula y se responde 422 pidiendo revisar la nueva.
+- Para `monto_pago`, el monto debe ser una de las opciones de la propuesta.
+- Antes de escribir se guarda un respaldo JSON en `storage/app/respaldos/facturacion/`. La escritura va en una transacción con el cliente bloqueado, vía `ReacomodoPagos`.
+- Se guarda el SQL para deshacer, en un archivo y en `deshacer_sql`. La fila queda `aplicada` y la acción se registra en `activity_log` con `log_name='facturacion-correcciones'`.
+
+**Descartar** (`descartar`): solo si está `pendiente`. Guarda el motivo y queda `descartada`, con registro en `activity_log`.
+
+**Pruebas de esta parte:** `tests/Feature/Facturacion/CorreccionesFacturacionTest.php`. Cubre la fantasma sin dinero que se corrige sola con respaldo y sin repetirse, la que subiría la deuda, el caso decidido (exacto y no coincidente), el monto en duda, aprobar una propuesta vieja y que la pantalla sea solo para super-administrador. `tests/Feature/Finanzas/RutasFacturacionPermisoTest.php` comprueba que las correcciones siguen solo para administradores.
+
+## 6. Pruebas que cubren el módulo
+
+Correr siempre por nombre de archivo, contra `megaisp_test`, nunca un directorio.
+
+`tests/Feature/Finanzas/`
+- `RutasFacturacionPermisoTest.php`: permisos de las rutas de contabilidad general, correcciones y borrado de operaciones.
+
+`tests/Feature/Facturacion/`
+- Proformas y cobro: `CobroCajaProformasTest`, `ProformaAnticipadaComandoTest`, `InterruptorProformaAnticipadaTest`, `ProformaCandadoConcurrenciaTest`, `TicketCajaTest`, `FacturaPagadaReemplazaReciboTest`, `FolioFacturaTest`.
+- Deuda y pagos: `ClasificarDeudaAbiertaTest`, `ReacomodarPagosClienteTest`, `CorreccionesFacturacionTest`.
+- Estados de cliente y contrato: `CanceladoBajaDefinitivaTest`, `CapaContratoTest`, `PlazoContratoTest`, `PlazoContratoFlujoCrmTest`, `HistorialCambiosClienteTest`, `ComandosReglasFacturacionTest`, `CancelarColasCobroTest`.
+- Envíos y documentos: `ColaAvisosTest`, `EnviosAutomaticosTest`, `EnviarFacturaCorreoTest`, `EstadosCuentaMensualesTest`, `EvidenciaDocumentoTest`, `LimpiarPdfsFacturacionTest`, `PortalDocumentoVigenteTest`, `DatosFacturacionUnificadosTest`.
+- `PrefacturaPdfServiceFalso.php` no es una prueba, es un doble de apoyo.
+
 > _Servicios compartidos únicos: este módulo no monta WhatsApp/IA/Mapas propios; el envío de facturas usa el canal `mail` estándar de Laravel, no una integración propia._
+
+## 5. Huecos conocidos
+
+> Auditoría de completitud (item #3910, 2026-12-30). Solo documenta; no cambia código ni el mapeo de permisos. Las decisiones quedan para Irving.
+
+| Hueco | Dónde | Estado | Decisión recomendada (pendiente de Irving) |
+|---|---|---|---|
+| Permisos `finance_edit_payments` / `finance_delete_payments` inertes: se asignan en el editor de roles pero ninguna ruta ni controlador los checa | `module.json`; el control real es `client_payroll_payment_edit_client` / `client_payroll_payment_delete_client` | Inerte | Dejarlos como están (cambiarlos altera quién puede editar o borrar pagos) |
+| `markAsPaid`, `editPeriod` y `destroy` de facturas sin pruebas (tocan dinero) | `InvoiceController.php` l.483, 543, 600 | Sin pruebas | Escribirlas con datos inventados contra la base de pruebas, sin cambiar código |
+| Dashboard de contabilidad general sin pruebas | `GeneralAccountingController` → `getData`, `getBarData`, `getDonutData` | Sin pruebas | Igual: datos inventados, base de pruebas |
+| Sin pruebas JS de los componentes de `finance/` | `resources/js/components/module/finance/` | Sin pruebas | Evaluar junto con el resto de pruebas JS del sistema |
+| Permisos `finance_export_payments` / `finance_export_transactions` (y `finance_export_billing`) sin uso: solo existen en `module.json` y en el editor de roles (`constants.js`); ninguna ruta ni controlador los checa y `config/route_permission.php` no los mapea. No hay ruta de exportación dedicada: la exportación de la lista pasa por la misma ruta `.../table` (que exige el permiso `finance_view_*`), p. ej. `InvoiceController` l.101-122 con `export` y tope de 10,000 filas (#526) | `module.json`, `rol/helper/constants.js`, `config/route_permission.php` (verificado #4179) | Inertes | Dejarlos como están (cambiarlo altera quién puede exportar pagos); si Irving quiere gatearlos, mapear la exportación a un permiso propio |
 
 ---
 _Doc viva generada por el Circuito CC (pool de documentación del sistema). Read-only sobre el código, aditiva. Sin secretos._

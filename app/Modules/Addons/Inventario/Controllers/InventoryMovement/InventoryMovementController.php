@@ -32,15 +32,41 @@ class InventoryMovementController extends CrudModalController
     public function update(\Illuminate\Http\Request $request, $id)
     {
         $this->exigirResponsable($id);
+        $antes = $this->data['model']::find($id)?->getAttributes();
 
-        return parent::update($request, $id);
+        $resp = parent::update($request, $id);
+
+        // #3371: solo si la operación se realizó (el padre atrapa excepciones y responde 500).
+        if ($antes !== null && $resp->getStatusCode() === 200) {
+            $despues = $this->data['model']::find($id)?->getAttributes() ?? [];
+            $cambios = array_filter($despues, fn ($v, $k) => ($antes[$k] ?? null) != $v, ARRAY_FILTER_USE_BOTH);
+            if ($cambios) {
+                activity('inventario')->causedBy(auth()->user())->withProperties([
+                    'movimiento' => (int) $id,
+                    'antes' => array_intersect_key($antes, $cambios),
+                    'despues' => $cambios,
+                ])->log('Movimiento editado');
+            }
+        }
+
+        return $resp;
     }
 
     public function destroy($id)
     {
         $this->exigirResponsable($id);
+        $fila = $this->data['model']::find($id)?->getAttributes();
 
-        return parent::destroy($id);
+        $resp = parent::destroy($id);
+
+        if ($fila !== null && $resp) {
+            activity('inventario')->causedBy(auth()->user())->withProperties([
+                'movimiento' => (int) $id,
+                'antes' => $fila,
+            ])->log('Movimiento borrado');
+        }
+
+        return $resp;
     }
 
     /** #2615: detalle del movimiento y del documento de donde viene (solo lectura). */

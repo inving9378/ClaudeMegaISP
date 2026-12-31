@@ -15,6 +15,7 @@
                 Realiza un Movimiento
             </button>
             <button
+                v-if="puedeCrear"
                 type="button"
                 class="btn btn-outline-primary waves-effect waves-light"
                 data-bs-toggle="modal"
@@ -142,6 +143,7 @@ export default {
         MediaItem,
     },
     props: {
+        puedeCrear: { type: Boolean, default: true }, // #3372
         module_id: Number,
         url_base: String,
         persistent_filters: {

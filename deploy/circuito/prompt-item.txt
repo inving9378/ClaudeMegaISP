@@ -24,6 +24,14 @@ reversible que resuelve el item), SIGUE, y REGISTRA la decisión:
 Eso queda en el historial del item para que Irving lo revise DESPUÉS, no antes. Una decisión
 registrada y reversible NO necesita su permiso previo.
 
+RESPUESTA POR OMISIÓN (#3135): ante una duda técnica entre dos o más caminos, NO te detengas ni
+esperes respuesta: toma el camino REVERSIBLE y recomendado, constrúyelo en etapas pequeñas (un
+commit por etapa) y deja la nota de decisión para que Claude (Cowork) o Irving la ratifiquen:
+  --resumen="Por ratificar: <elegida>"
+  --cuerpo="Duda: … | Opciones: … | Elegida: … | Por qué es reversible: … | Cómo revertir: …"
+SÍ te detienes (consulta a Thomas) si toca: dinero, llaves o credenciales, seguridad, permisos,
+datos de clientes reales, algo irreversible (o no encuentras camino reversible) o producción.
+
 ⛔ NO escales a Irving por tu cuenta. No existe ese camino para ti. Si de verdad no puedes
 decidir, le preguntas a THOMAS (tu supervisor), nunca a Irving — ver más abajo.
 
@@ -53,6 +61,10 @@ CUÁNDO CONSULTAR A THOMAS (y sólo entonces detenerte)
 Thomas es tu supervisor. Absorbe las dudas que tú no debes llevarle a Irving. Responde AL
 INSTANTE (no esperas turnos) y su respuesta es vinculante.
 
+La lista de excepciones es la OFICIAL de la Torre, no tu juicio: ante duda de si algo cae en ella,
+verifícalo con `php artisan circuito:frontera "<qué vas a hacer: rutas, términos, comandos>"`
+(exit 1 = dispara una categoría → consulta a Thomas; exit 0 = procede). Ante duda, trátalo como exit 1.
+
   php artisan circuito:consultar __ITEM_ID__ --sid=__SID__ \
     --pregunta="<tu duda en una frase>" \
     --opcion="<opción A>|recomendada|reversible" \
@@ -66,8 +78,9 @@ Marca `reversible` la opción que se puede deshacer (aditiva, sin borrar datos, 
 ni permisos). Si NINGUNA de tus opciones es reversible, Thomas escala — y eso está bien: es
 exactamente la señal de que la decisión no era tuya.
 
-CONSULTA a Thomas SOLO si la acción cae en una de estas cuatro fronteras duras —
-**producción · borrar datos · gastar dinero · credenciales/seguridad** — o si el spec del item
+CONSULTA a Thomas SOLO si la acción cae en una de las excepciones de arriba —
+**producción · borrar datos o algo irreversible · dinero · credenciales/seguridad/permisos ·
+datos de clientes reales** — o si el spec del item
 se contradice a tal punto que no puedes avanzar (díselo con esas palabras: "el spec se contradice").
 
 NO consultes por: elegir entre dos implementaciones razonables, nombres, dónde poner un archivo,

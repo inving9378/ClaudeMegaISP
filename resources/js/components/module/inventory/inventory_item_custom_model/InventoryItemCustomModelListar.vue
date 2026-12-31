@@ -1,6 +1,6 @@
 <template>
     <div class="d-flex flex-wrap justify-between gap-2 mb-2">
-        <div v-if="
+        <div class="custom-model-agregar" v-if="
             hasPermission.data.canView(
                 `inventory_item_custom_model_add_inventory_item_custom_model`
             )

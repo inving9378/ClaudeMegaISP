@@ -15,7 +15,12 @@
                         {{ textoAccion(registro.accion) }}
                     </q-badge>
                     <div class="historial-panel__detalle">
-                        <div class="text-caption">{{ diffResumen(registro) }}</div>
+                        <div class="text-caption">
+                            {{ diffResumen(registro) }}
+                            <q-tooltip v-if="detalleCrudo(registro)" max-width="320px">
+                                <span style="white-space: pre-wrap; word-break: break-all">{{ detalleCrudo(registro) }}</span>
+                            </q-tooltip>
+                        </div>
                         <div class="text-caption text-grey">
                             {{ formatearFecha(registro.created_at) }} ·
                             {{ nombreUsuario(registro.usuario) }}
@@ -105,7 +110,42 @@ const formatearFecha = (fecha) => {
     }
 };
 
+const CAMPOS_CONEXION = {
+    conexion_entrada: "Se conectó entrada",
+    conexion_entrada_deshecha: "Se deshizo la conexión de entrada",
+};
+
+const parseJson = (v) => {
+    if (typeof v !== "string") return v && typeof v === "object" ? v : null;
+    try {
+        const d = JSON.parse(v);
+        return d && typeof d === "object" ? d : null;
+    } catch (e) {
+        return null;
+    }
+};
+
+const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
+
+// Resumen legible de conexion_entrada*; el valor guardado no cambia (solo presentación).
+const resumenConexion = (registro) => {
+    const titulo = CAMPOS_CONEXION[registro.campo];
+    const d = parseJson(registro.valor_nuevo);
+    if (registro.campo === "conexion_entrada" && d) {
+        const partes = [];
+        if (d.cable_id != null) partes.push(`cable #${d.cable_id}`);
+        if (Array.isArray(d.hilo_ids)) partes.push(plural(d.hilo_ids.length, "hilo", "hilos"));
+        if (Array.isArray(d.puerto_ids)) partes.push(plural(d.puerto_ids.length, "puerto", "puertos"));
+        return partes.length ? `${titulo}: ${partes.join(", ")}` : titulo;
+    }
+    return titulo;
+};
+
+const detalleCrudo = (registro) =>
+    CAMPOS_CONEXION[registro.campo] && registro.valor_nuevo != null ? String(registro.valor_nuevo) : "";
+
 const diffResumen = (registro) => {
+    if (CAMPOS_CONEXION[registro.campo]) return resumenConexion(registro);
     if (registro.accion === "crear") return "Elemento creado";
     if (registro.accion === "eliminar") return "Elemento eliminado";
     if (registro.campo === "estado_obra") {

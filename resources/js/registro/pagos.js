@@ -10,4 +10,5 @@ export const raiz = {
     'pagos-conciliacion': diferido(() => import(/* webpackChunkName: "pagos" */ "../components/module/portalpago/PagosConciliacion.vue")),
     'pagos-cuentas': diferido(() => import(/* webpackChunkName: "pagos" */ "../components/module/portalpago/PagosCuentas.vue")),
     'pagos-links': diferido(() => import(/* webpackChunkName: "pagos" */ "../components/module/portalpago/PagosLinks.vue")),
+    'pagos-recurrencias': diferido(() => import(/* webpackChunkName: "pagos" */ "../components/module/portalpago/PagosRecurrencias.vue")),
 };

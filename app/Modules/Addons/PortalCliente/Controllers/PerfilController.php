@@ -41,4 +41,30 @@ class PerfilController extends Controller
 
         return back()->with('success', 'Contraseña actualizada correctamente.');
     }
+
+    /**
+     * «Pedir cambio de mis datos»: no escribe en la ficha; crea un ticket para que el personal
+     * valide. Reutiliza TicketsController::store (mismo registro que ve el admin).
+     */
+    public function pedirCambio(Request $request)
+    {
+        $data = $request->validate([
+            'dato'        => 'required|in:Teléfono,Correo,Domicilio',
+            'nuevo_valor' => 'required|string|max:500',
+            'comentario'  => 'nullable|string|max:2000',
+        ]);
+
+        $descripcion = 'Dato a corregir: ' . $data['dato'] . "\nValor correcto: " . $data['nuevo_valor'];
+        if (filled($data['comentario'] ?? null)) {
+            $descripcion .= "\nComentario: " . $data['comentario'];
+        }
+
+        $ticketRequest = Request::create('', 'POST', [
+            'topic'       => 'Cambio de datos',
+            'tipo'        => 'Solicitud de función',
+            'descripcion' => $descripcion,
+        ]);
+
+        return app(TicketsController::class)->store($ticketRequest);
+    }
 }

@@ -120,6 +120,8 @@
 <script>
 import axios from 'axios';
 import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
+import { initBaseLeafletMap } from '../maps/helper/sharedMapInit';
 import { ref, onMounted, nextTick } from 'vue';
 
 export default {
@@ -163,10 +165,13 @@ export default {
             loading.value = false;
         }
 
-        function initMap() {
-            if (!mapEl.value) return;
-            const map = L.map(mapEl.value).setView([19.43, -99.13], 11);
-            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OSM' }).addTo(map);
+        let iniciandoMapa = false;
+        async function initMap() {
+            if (!mapEl.value || iniciandoMapa) return;
+            iniciandoMapa = true;
+            let map;
+            try { map = await initBaseLeafletMap(mapEl.value, { zoom: 11 }); }
+            finally { iniciandoMapa = false; }
             const pts = [];
             d.value.vehicles.forEach((v) => {
                 const p = v.last_position;

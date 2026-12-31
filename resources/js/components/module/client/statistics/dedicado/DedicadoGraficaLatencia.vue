@@ -38,7 +38,7 @@
 
 <script>
 import { computed } from "vue";
-import VueApexCharts from "vue3-apexcharts";
+import { Apexchart } from "../../../../../helpers/graficas";
 import { darkMode } from "../../../../../hook/appConfig.js";
 import { COLORES, DASH, OPACIDAD, cubeta, ejeX, franjas, lineaAhora, ms, nombreIp, pct, topeRedondo } from "./formato.js";
 
@@ -47,7 +47,7 @@ import { COLORES, DASH, OPACIDAD, cubeta, ejeX, franjas, lineaAhora, ms, nombreI
 // crece si hay más). Sin respuesta y Sin datos del colector se sombrean; los huecos cortan la línea.
 export default {
     name: "DedicadoGraficaLatencia",
-    components: { apexchart: VueApexCharts },
+    components: { apexchart: Apexchart },
     props: {
         datos: { type: Object, required: true },
     },

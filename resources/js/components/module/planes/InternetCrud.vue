@@ -18,7 +18,7 @@
                         <template v-for="val in fieldsJson">
                             <ComponentFormDefault
                                 v-if="val.include"
-                                :id="id"
+                                :id="idForm"
                                 :json="val"
                                 :errors="dataForm.data.errors"
                                 :key="val"
@@ -50,6 +50,7 @@
 </template>
 
 <script>
+import { prepararDuplicado, accionPlan, idPlan } from "../../../helpers/duplicarPlan";
 import {onMounted} from "vue";
 import {
     getfieldsJson,
@@ -70,12 +71,15 @@ export default {
             type: String,
             default: null,
         },
+        duplicar: Boolean,
     },
     components: {
         ComponentFormDefault,
     },
     setup(props) {
-        let submitButtonAction = props.id
+        const idForm = idPlan(props.id, props.duplicar);
+        const accion = accionPlan(props.action, props.duplicar);
+        let submitButtonAction = props.id && !props.duplicar
             ? "Salvar Plan de Internet"
             : "Crear Plan de Internet";
 
@@ -83,6 +87,7 @@ export default {
             props.id
                 ? await getfieldsEdited("Internet", props.id)
                 : await getfieldsJson("Internet");
+            if (props.id && props.duplicar) prepararDuplicado(dataForm.data);
         });
 
         const updateThisField = ({ field, value }) => {
@@ -106,10 +111,10 @@ export default {
             dataForm.data
                 .submit(
                     "post",
-                    `/internet/${props.action}`,
-                    props.action
+                    `/internet/${accion}`,
+                    accion
                 )
-                .then((response) => location.href = '/internet/success/' + props.id ?? null);
+                .then((response) => location.href = '/internet/success/' + idForm ?? null);
         };
 
         return {
@@ -119,6 +124,7 @@ export default {
             clearError,
             updateThisField,
             submitButtonAction,
+            idForm,
         };
     },
 };

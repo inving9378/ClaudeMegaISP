@@ -181,7 +181,9 @@ class InventoryStoreController extends Controller
     {
         $store = InventoryStore::findOrFail($id);
 
-        return response()->json($store->nivelParaPantalla(auth()->user()));
+        // #3372: el alta de artículos no depende de este almacén, sino de ser responsable en alguno.
+        return response()->json($store->nivelParaPantalla(auth()->user())
+            + ['alta_articulos' => InventoryStore::puedeDarDeAltaArticulos(auth()->user())]);
     }
 
     /** Personas con acceso al almacén (#2374). Lo ve quien puede entrar; lo administra solo un responsable. */

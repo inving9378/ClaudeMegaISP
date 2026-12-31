@@ -77,6 +77,7 @@ class BundleDatatableHelper extends HelperDatatable
                     'id' => $id,
                     'module' => 'paquetes',
                     'group' => 'plan',
+                    'duplicar' => true,
                     'submodule' => 'package'
                 ])->toHtml();
                 $data[] = $nestedData;

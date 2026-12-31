@@ -27,24 +27,27 @@ class FacturasController extends Controller
         $facturas = DB::table('client_invoices')
             ->where('client_id', $clientId)
             ->orderByRaw("COALESCE(STR_TO_DATE(document_date, '%d/%m/%Y'), '1900-01-01') DESC")
-            ->get([
+            ->orderByDesc('id')
+            ->simplePaginate(25, [
                 'id', 'number', 'total', 'estado',
                 'payment_date', 'document_date', 'is_proforma',
-            ]);
+            ], 'pagina');
 
         // FAC-10 (#518): documentos de la facturación nueva (tabla invoices) con su ícono único.
         $documentos = Invoice::where('client_id', $clientId)
             ->where('status', '!=', Invoice::STATUS_CANCELLED)
             ->orderByDesc('period')->orderByDesc('id')
-            ->limit(24)
-            ->get(['id', 'number', 'period', 'total', 'pending_balance', 'status', 'client_invoice_id'])
-            ->map(function (Invoice $i) {
-                $i->documento = $i->documentoVigente();
+            ->simplePaginate(25, ['id', 'number', 'period', 'total', 'pending_balance', 'status', 'client_invoice_id'], 'pagina_docs');
+        $documentos->setCollection(
+            $documentos->getCollection()
+                ->map(function (Invoice $i) {
+                    $i->documento = $i->documentoVigente();
 
-                return $i;
-            })
-            ->filter(fn (Invoice $i) => in_array($i->documento, [Invoice::DOC_PREFACTURA, Invoice::DOC_FACTURA], true))
-            ->values();
+                    return $i;
+                })
+                ->filter(fn (Invoice $i) => in_array($i->documento, [Invoice::DOC_PREFACTURA, Invoice::DOC_FACTURA], true))
+                ->values()
+        );
 
         return view('addon-portal-cliente::facturas', compact('cmi', 'facturas', 'documentos'));
     }

@@ -393,7 +393,7 @@ ejecutar_una() {
       (cd "$PROJ" && php artisan circuito:freno-por-limite $HORA_RESET_FLAG) >>"$LOG" 2>&1 \
         || log "aviso: no pude poner el freno-por-límite (causa=$CAUSA); el item se reencola igual."
     fi
-    (cd "$PROJ" && php artisan circuito:parquear-timeout "$ITEM" --segundos="$TIMEOUT" --causa="$CAUSA" $HORA_RESET_FLAG) >>"$LOG" 2>&1 \
+    (cd "$PROJ" && php artisan circuito:parquear-timeout "$ITEM" --sid="$SID" --segundos="$TIMEOUT" --causa="$CAUSA" $HORA_RESET_FLAG) >>"$LOG" 2>&1 \
       || log "aviso: no pude parquear #$ITEM tras fin anormal (causa=$CAUSA)."
   fi
 
@@ -414,7 +414,8 @@ if [ -n "$ITEM" ]; then
   # reparentado a init (PPID=1) corriendo indefinidamente: pausar el cron ya no lo alcanzaba,
   # porque cron sólo evita relanzar, no mata lo que ya está corriendo (incidente P0 2026-08-24,
   # huérfano de 1 d 21 h). Tres candados independientes, cualquiera basta para soltar el slot:
-  MAXITER="${CIRCUITO_MAXITER:-20}"                    # tope de items por invocación del padre.
+  MAXITER="${CIRCUITO_MAXITER:-$(php artisan tinker --execute='echo (int) config("circuito.pool.max_iteraciones", 40);' </dev/null 2>/dev/null | tail -1)}"  # #3960: tope de items por invocación (config circuito.pool.max_iteraciones, default 40).
+  case "$MAXITER" in ''|*[!0-9]*) MAXITER=40;; esac
   PARENT_TIMEOUT="${CIRCUITO_PARENT_TIMEOUT:-10800}"   # 3h — pared sobre TODO el proceso (no por hijo).
   PARENT_START="$(date +%s)"
   ITERS=0
@@ -446,8 +447,14 @@ if [ -n "$ITEM" ]; then
 
     ITERS=$((ITERS+1))
     if [ "$ITERS" -gt "$MAXITER" ]; then
-      log "TOPE DE ITERACIONES alcanzado ($MAXITER items en esta invocación): suelto el slot; el scheduler relanza si hay más trabajo."
+      log "TOPE DE ITERACIONES alcanzado ($MAXITER items en esta invocación): suelto el slot y lo relanzo al instante (#3960)."
       php artisan circuito:vivo --end --sid="$SID" >>"$LOG" 2>&1 || true
+      # #3960 — sin esperar al cron: pide una ronda del scheduler (respeta pausa, flock y reclamo atómico).
+      if ! frenado; then
+        # En segundo plano y SIN el fd 9: el candado del slot se suelta al salir este proceso; el
+        # relanzo espera 2 s a que eso pase para que la vuelta nueva lo pueda tomar.
+        setsid nohup sh -c 'sleep 2; exec php artisan circuito:relanzar-slot --sid="$1" --libre-desde="$2"' _ "$SID" "$(date +%s)" 9>&- >>"$LOG" 2>&1 &
+      fi
       break
     fi
 

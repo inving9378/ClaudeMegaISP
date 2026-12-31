@@ -58,6 +58,33 @@ const jsOut = jsStage ? `public/${jsStage}/js` : "public/js";
 const jsModulos = `${jsStage ? `${jsStage}/js` : "js"}/modulos`;
 mix.webpackConfig({ output: { chunkFilename: `${jsModulos}/[name].[contenthash:8].js` } });
 
+// #3434: el calendario (@vuepic/vue-datepicker + date-fns) y Leaflet ya no van en app.js, pero varios módulos
+// los importan. Sin esto cada módulo guardaría su propia copia y una página que usa dos (Pagos: su módulo y el
+// campo de fecha del formulario) la bajaría dos veces. Así cada librería queda en un archivo compartido
+// (js/modulos/calendario|leaflet.<huella>.js) que baja solo con los módulos que la usan. El reparto general
+// (lo demás que comparten 2+ módulos) lo hace el grupo `compartidos` (#3437).
+const libreriaCompartida = (name, test) => ({ name, test, chunks: "async", enforce: true, priority: 10 });
+mix.webpackConfig({
+    optimization: {
+        splitChunks: {
+            cacheGroups: {
+                calendario: libreriaCompartida("calendario", /[\\/]node_modules[\\/](@vuepic[\\/]vue-datepicker|date-fns)[\\/]/),
+                leaflet: libreriaCompartida("leaflet", /[\\/]node_modules[\\/](leaflet|leaflet\.awesome-markers|leaflet-mouse-position|leaflet-control-geocoder)[\\/]/),
+                // #3437: Mix apaga el reparto automático (default:false); sin esto cada módulo lleva su propia copia de
+                // lo que otros también usan (fullcalendar en 4 módulos, jsPDF en 2…). Solo fragmentos asíncronos:
+                // lo que 2+ archivos de módulo comparten (≥30 KB) sale a un archivo común que baja una sola vez.
+                // No toca app.js ni el entry portal-flotas (chunks:"async").
+                compartidos: { chunks: "async", minChunks: 2, minSize: 30000, priority: 5, reuseExistingChunk: true },
+            },
+        },
+    },
+});
+
+// #3435: una sola copia de jQuery. El layout carga la suelta (assets/libs/jquery, 3.6.0) ANTES de app.js y todo
+// `require("jquery")` (bootstrap.js, toastr) la usa. Antes app.js traía además la 3.7.1 de npm, que el layout
+// reemplazaba en window.$ al cargar la suelta después: 85 KB repetidos en cada página.
+mix.webpackConfig({ externals: { jquery: "jQuery" } });
+
 class LimpiarModulosViejos {
     apply(compiler) {
         compiler.hooks.done.tap("LimpiarModulosViejos", (stats) => {
@@ -77,6 +104,15 @@ class LimpiarModulosViejos {
     }
 }
 mix.webpackConfig({ plugins: [new LimpiarModulosViejos()] });
+
+// #3438: navegadores modernos (esmodules: Chrome 61+, Safari 10.1+, Firefox 60+) en vez de ES5 forzado
+// (default de Mix: forceAllTransforms). Los auxiliares de Babel (async/await, etc.) se importan de
+// @babel/runtime en vez de copiarse en cada archivo (helpers:true). Mix deduplica preset/plugin por nombre.
+mix.babelConfig({
+    sourceType: "unambiguous", // UMD de Quasar (<script> plano): sin esto Babel lo trata como ES e inyecta imports
+    presets: [["@babel/preset-env", { modules: false, targets: { esmodules: true } }]],
+    plugins: [["@babel/plugin-transform-runtime", { helpers: true }]],
+});
 
 mix.js("resources/js/app.js", jsOut)
     .js("resources/js/portal-flotas.js", jsOut) // #652: paquete ligero del portal (Mis vehículos), sin app.js

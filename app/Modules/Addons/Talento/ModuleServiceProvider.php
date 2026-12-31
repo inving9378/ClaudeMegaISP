@@ -6,6 +6,7 @@ use App\Models\PaymentByRuleDetails;
 use App\Modules\Addons\Talento\Console\CheckCredentialExpirationsCommand;
 use App\Modules\Addons\Talento\Console\ConciliarComisionesVendedorCommand;
 use App\Modules\Addons\Talento\Console\CerrarEncuestasCommand;
+use App\Modules\Addons\Talento\Console\ReporteRetencionFotosCommand;
 use App\Modules\Addons\Talento\Console\EvaluarReglasSemanalesCommand;
 use App\Modules\Addons\Talento\Console\ReconciliarComisionesEspejoCommand;
 use App\Modules\Addons\Talento\Console\RegenerarDocumentosCommand;
@@ -72,6 +73,7 @@ class ModuleServiceProvider extends BaseModuleServiceProvider
                 \App\Modules\Addons\Talento\Console\LiquidarSemanaCommand::class,
                 SimularAislamientoReglasCommand::class,
                 CerrarEncuestasCommand::class,
+                ReporteRetencionFotosCommand::class,
                 \App\Modules\Addons\Talento\Console\EncuestasAtencionCommand::class,
                 \App\Modules\Addons\Talento\Console\SimularCajaNivel2Command::class,
                 \App\Modules\Addons\Talento\Console\ExportarCarpetasCommand::class,

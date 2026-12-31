@@ -19,6 +19,10 @@ return [
     // producción (decisión 1A: la instancia de desarrollo es la fuente). true/false lo fuerza.
     'habilitado' => env('ROADMAP_CONTROL_HABILITADO'),
 
+    // #3463 — registro de corridas de auditoría (`devctl_audit_runs`). Apagado por default: no corre en
+    // producción ni en dev hasta que se encienda a propósito.
+    'auditoria_habilitada' => env('ROADMAP_CONTROL_AUDITORIA', false),
+
     'ext' => [
         'ext:asistente-jarvis' => [
             'nombre' => 'Asistente JARVIS', 'tipo' => 'agente_ia',

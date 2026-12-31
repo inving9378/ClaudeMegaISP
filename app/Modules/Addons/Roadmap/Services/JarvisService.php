@@ -49,7 +49,7 @@ class JarvisService
      * @param  array  $opciones  [{texto, recomendada?, confianza?, reversible?}] — mismo contrato
      *                           de brief que ya usa el autopilot.
      */
-    public function resolverConsulta(RoadmapItem $item, string $pregunta, array $opciones, string $sid): array
+    public function resolverConsulta(RoadmapItem $item, string $pregunta, array $opciones, string $sid, string $revertir = ''): array
     {
         $pregunta = trim($pregunta);
 
@@ -72,6 +72,16 @@ class JarvisService
             $this->escalar($item, $veredicto, $sid);
         } else {
             $this->responder($item, $veredicto, $sid);
+
+            if (config('circuito.jarvis.respuesta_omision', true) && isset($veredicto['elegida'])) {
+                $this->reportes->append(
+                    $item,
+                    $sid,
+                    'decision',
+                    mb_substr('Por ratificar: ' . ($veredicto['elegida']['texto'] ?? ''), 0, 500),
+                    $this->notaDecision($pregunta, $opciones, $veredicto['elegida'], $revertir)
+                );
+            }
         }
 
         Log::channel('roadmap_externo')->info('jarvis-consulta', [
@@ -113,6 +123,25 @@ class JarvisService
             }
         }
 
+        $omision = (bool) config('circuito.jarvis.respuesta_omision', true);
+
+        // (1-bis) #3135 — excepciones propias de la consulta.
+        if ($omision) {
+            $texto = mb_strtolower($pregunta . ' ' . implode(' ', array_column($opciones, 'texto')));
+            foreach ((array) config('circuito.jarvis.consulta_excepciones', []) as $categoria => $terminos) {
+                foreach ((array) $terminos as $t) {
+                    if ($t !== '' && str_contains($texto, mb_strtolower($t))) {
+                        return [
+                            'decision'  => 'escalado',
+                            'categoria' => $categoria,
+                            'motivo'    => "Excepción «{$categoria}» (término detectado: «{$t}»): no se decide por omisión.",
+                            'respuesta' => 'DETENTE. Queda en la bandeja de Irving con tu pregunta registrada.',
+                        ];
+                    }
+                }
+            }
+        }
+
         // (2) Spec contradictorio: lo declara la terminal, no se adivina.
         if ($this->declaraContradiccion($pregunta)) {
             return [
@@ -125,13 +154,16 @@ class JarvisService
         }
 
         // (3) Opción recomendada: el caso normal y el que más veces se va a dar.
+        // Con respuesta por omisión (#3135) además tiene que declararse reversible.
         foreach ($opciones as $o) {
-            if (is_array($o) && RoadmapItem::boolEstricto($o, 'recomendada') === true) {
+            if (is_array($o) && RoadmapItem::boolEstricto($o, 'recomendada') === true
+                && (! $omision || RoadmapItem::boolEstricto($o, 'reversible') === true)) {
                 return [
                     'decision'  => 'procede',
                     'categoria' => null,
                     'motivo'    => 'Opción recomendada por la propia terminal; fuera del conjunto de escalamiento.',
                     'respuesta' => 'PROCEDE con la opción recomendada: ' . trim((string) ($o['texto'] ?? '')),
+                    'elegida'   => $o,
                 ];
             }
         }
@@ -143,9 +175,10 @@ class JarvisService
                     return [
                         'decision'  => 'procede',
                         'categoria' => null,
-                        'motivo'    => 'Ninguna opción venía marcada como recomendada; se toma la primera '
+                        'motivo'    => 'No hay una recomendada que se pueda tomar; se toma la primera '
                             . 'declarada reversible, que es la que se puede deshacer si sale mal.',
                         'respuesta' => 'PROCEDE con la opción reversible: ' . trim((string) ($o['texto'] ?? '')),
+                        'elegida'   => $o,
                     ];
                 }
             }
@@ -168,6 +201,19 @@ class JarvisService
             'respuesta' => 'DETENTE. Plantea al menos una opción reversible, o queda para Irving. '
                 . 'El item ya está en su bandeja con tu pregunta.',
         ];
+    }
+
+    /** #3135 — nota de decisión para ratificar después: duda, opciones, elegida y cómo revertir. */
+    public function notaDecision(string $pregunta, array $opciones, array $elegida, string $revertir = ''): string
+    {
+        $lista = implode("\n", array_map(fn ($o) => '- ' . ($o['texto'] ?? ''), $opciones));
+        $porQue = RoadmapItem::boolEstricto($elegida, 'reversible') === true
+            ? 'La terminal la declaró reversible y la duda no cae en ninguna excepción.'
+            : 'No se declaró reversible: revisar.';
+
+        return "Duda: {$pregunta}\nOpciones:\n{$lista}\nElegida: " . ($elegida['texto'] ?? '')
+            . "\nPor qué es reversible: {$porQue}\nCómo revertir: "
+            . (trim($revertir) !== '' ? trim($revertir) : 'revertir los commits de la rama del item.');
     }
 
     /** ¿La terminal está declarando que el spec se contradice? Se busca la declaración explícita. */
@@ -1125,7 +1171,7 @@ class JarvisService
 
         // Frontera dura por texto (prod/dinero/credenciales/borrar) — mismo config que gobierna
         // las consultas de las terminales. Una sola definición, no una copia que pueda divergir.
-        $texto = (string) $item->title . ' ' . (string) $item->description;
+        $texto = (string) $item->title . ' ' . RoadmapItem::sinBloqueCanalDeRespuesta((string) $item->description);
         if ($cat = $this->categoriaFronteraDura($texto)) {
             return $no("Declara «{$cat}» (frontera dura): lo mergea Irving.");
         }
@@ -1660,7 +1706,7 @@ class JarvisService
     {
         $preguntas = is_array($item->preguntas) ? $item->preguntas : [];
 
-        return array_values(array_filter($preguntas, function ($p) {
+        return array_values(array_filter($preguntas, function ($p) use ($item) {
             if (! is_array($p)) {
                 return false;
             }
@@ -1668,8 +1714,46 @@ class JarvisService
             $requiere = RoadmapItem::boolEstricto($p, 'requiere_irving') === true;
             $elegida  = trim((string) ($p['opcion_elegida'] ?? '')) !== '';
 
-            return $requiere && ! $elegida;
+            return $requiere && ! $elegida && ! $this->elegidaEnAncestro($item, $p);
         }));
+    }
+
+    /**
+     * #4468 — ¿algún ancestro (`origen_item_id`, máx. 5 saltos, con visitados) ya tiene esta misma
+     * pregunta (texto con trim) con `opcion_elegida`? El seguimiento guarda una copia sin elegir.
+     * Solo mira hacia arriba; PURA.
+     */
+    private function elegidaEnAncestro(RoadmapItem $item, array $pregunta): bool
+    {
+        $texto = trim((string) ($pregunta['pregunta'] ?? ''));
+        if ($texto === '') {
+            return false;
+        }
+
+        $actual    = $item;
+        $visitados = [$item->id];
+
+        for ($i = 0; $i < 5 && $actual->origen_item_id; $i++) {
+            if (in_array($actual->origen_item_id, $visitados, true)) {
+                break;
+            }
+            $padre = RoadmapItem::find($actual->origen_item_id);
+            if (! $padre) {
+                break;
+            }
+            $visitados[] = $padre->id;
+
+            foreach ((is_array($padre->preguntas) ? $padre->preguntas : []) as $p) {
+                if (is_array($p)
+                    && trim((string) ($p['pregunta'] ?? '')) === $texto
+                    && trim((string) ($p['opcion_elegida'] ?? '')) !== '') {
+                    return true;
+                }
+            }
+            $actual = $padre;
+        }
+
+        return false;
     }
 
     /**

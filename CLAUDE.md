@@ -144,6 +144,9 @@ ambos se cerraron el mismo día. Detalle completo en
   otra vez el 25-ago. Ya no es una convención: `tests/GuardBaseDePruebas.php` detiene la suite si la
   base no termina en `_test`, y `deploy/circuito/guard-bd-pruebas.sh` impide que una terminal
   arranque en un árbol no apto. Ver §10.
+- Nada de clientes reales (#1051): ni nombres, ids, IPs públicas, VLAN o routers reales en código, pruebas,
+  seeders, docs ni mensajes de commit; usar datos inventados. La lista de términos NO está en el repo: vive en
+  `~/.config/megaisp/terminos-reales.txt` y la lee el hook `.githooks/pre-commit` (bloquea sin imprimir el término).
 - phpunit (agregado en #1372): correr solo archivos propios, por nombre, nunca un directorio. En
   #529 un directorio trajo una prueba ajena con `RefreshDatabase` que dejó `megaisp_test` a medias.
   El «§10» de arriba ahora es `docs/contexto/10-candados-incidente-25-ago.md`.
@@ -250,7 +253,14 @@ en migración `2026_07_08_210000`). Manual de criterios servido en el GET = `doc
   `resources/js/registro/<modulo>.js` y se descargan bajo demanda (`public/js/modulos/<modulo>.<huella>.js`),
   solo en las páginas que las usan. Antes todo iba en un `app.js` de 20.9 MB que cada pantalla bajaba completo.
 - Blade en `resources/views/meganet/` usa tags kebab-case dentro de `<div id="init-vue">`
-- Quasar cargado desde `public/plugins/quasar/js/quasar.umd.prod` (no npm)
+- Quasar se importa de `public/plugins/quasar/js/quasar.umd.prod` (no npm) y va dentro de app.js. Desde el 2026-12-29
+  (#3432/#3435) Vue, Quasar y jQuery tienen una sola copia en la página:
+  - `window.Quasar` es la copia de app.js: la publica `resources/js/quasarGlobal.js`, que es su primer import;
+  - el layout ya no carga `vue.global` ni `quasar.umd` sueltos;
+  - jQuery es la suelta del layout (`assets/libs/jquery`, 3.6.0) y carga ANTES de app.js;
+  - `webpack.mix.js` declara `jquery` como externo, así que todo `require("jquery")` usa esa misma copia.
+
+  Si un `require("jquery")` revienta con «jQuery is not defined», la página no cargó la suelta antes que el paquete.
 - Iconos: FontAwesome v5
 - Mix compila `resources/js/app.js` → `public/js/app.js`
 - Al agregar componente Vue: crear `.vue` + una línea en `resources/js/registro/<modulo>.js` (`raiz` si la
@@ -265,6 +275,16 @@ en migración `2026_07_08_210000`). Manual de criterios servido en el GET = `doc
   la tabla `packages` ya no da esos CSS (Choices: `cargarEstilos("choices")`; toastr va en `bootstrap.js`); lo que el
   layout ya no imprime está en `config/librerias.php` (DataTables de jQuery, pdfmake y jszip
   globales no los usa nada). Antes ~97 módulos bajaban 3.5 MB de JS en cada visita, los usaran o no.
+- Librerías pesadas de npm que solo usan unas pantallas o una acción (desde el 2026-12-29, #3431/#3433/#3434/#3436):
+  - las gráficas: `<apexchart>` es global pero diferido (`helpers/graficas.js`); un componente que la registre usa ese `Apexchart`;
+  - el Excel: `const XLSX = await cargarExcel()` (`helpers/excel.js`);
+  - los campos de fecha, hora, mapa y color del formulario genérico: se importan de `shared/camposDiferidos.js`, nunca su `.vue`;
+  - el PDF y el KMZ de los mapas: `await cargarPdf()` / `await cargarZip()` (`helpers/exportarMapa.js`).
+
+  No importar `vue3-apexcharts`, `xlsx`, `jspdf` ni `jszip` directo: volverían a app.js o se copiarían en cada módulo.
+  El calendario y Leaflet sí se importan normal en las pantallas, pero quedan en un archivo compartido entre módulos
+  (grupos `calendario` y `leaflet` de `webpack.mix.js`). `NucleoSinLibreriasPesadasTest` falla si app.js vuelve a alcanzar
+  una de estas librerías.
 - Una librería de npm con CSS propio (p. ej. `@vuepic/vue-datepicker`): cada componente que la importa importa
   también su CSS; antes llegaba de rebote desde otro módulo. Las reglas que impiden que Bootstrap (`.row > *`) estire
   los botones, barras y pestañas de Quasar están en `resources/sass/base/_quasar_bootstrap.scss` (todas las páginas).
@@ -794,6 +814,12 @@ persona se toma de `claude-como <persona>` (SSH) o del login de la terminal web.
   <persona> [fecha]`; nunca todo el `git log` del día. El texto sigue en voz impersonal.
 - Mapa de personas fuera del repo (`~/.config/megaisp/personas.tsv`); detalle en
   `deploy/persona/README.md`. Los slots del circuito siguen firmando como antes.
+
+## Registrar items de la Hoja de Ruta (#3933)
+
+Antes de crear cualquier item (a mano, auditor, observer, ayudante o terminal), leer
+`docs/circuito/guia-items-autoejecutables.md`: un módulo, un cambio verificable, cabe en una vuelta,
+criterio de terminado con prueba por archivo y decisión recomendada escrita.
 
 ## Compuerta de rendimiento — Mapa de Red (#1320, fase 3 de #1247)
 

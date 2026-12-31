@@ -30,6 +30,12 @@ class PublicLeadFormController extends Controller
     {
         $form = LeadForm::where('slug', $slug)->where('active', true)->firstOrFail();
 
+        // Honeypot: un campo oculto que una persona nunca llena. Se responde igual que un envío
+        // válido (sin crear nada) para no darle pistas al robot.
+        if ($request->filled('website_hp')) {
+            return $this->respuestaGracias($form, null);
+        }
+
         // Rate limiting por IP
         $ipKey     = 'lead_form_' . $slug . '_' . sha1($request->ip());
         $perMinute = $form->rate_limit_per_minute;
@@ -69,12 +75,24 @@ class PublicLeadFormController extends Controller
 
         $leadData  = [];
         $extraData = [];
-        foreach ($request->except(['_token']) as $key => $value) {
+        foreach ($request->except(['_token', 'website_hp']) as $key => $value) {
             if (isset($fieldMap[$key])) {
                 $leadData[$fieldMap[$key]] = $value;
             } else {
                 $extraData[$key] = $value;
             }
+        }
+
+        // Dedupe hacia adelante (misma empresa, mismo correo o teléfono): no se crea otro lead;
+        // se registra el nuevo interés en el existente y se responde igual que un alta.
+        $existente = $this->buscarDuplicado($form->company_id, $leadData);
+        if ($existente) {
+            if (!empty($leadData['notes'])) {
+                $existente->notes = trim(($existente->notes ? $existente->notes . "\n" : '') . $leadData['notes']);
+            }
+            $existente->save();
+            $form->increment('submissions_count');
+            return $this->respuestaGracias($form, $existente->id);
         }
 
         $lead = Lead::create(array_merge($leadData, [
@@ -109,12 +127,34 @@ class PublicLeadFormController extends Controller
             ScoreLeadJob::dispatch($lead->id)->onQueue('default');
         }
 
+        return $this->respuestaGracias($form, $lead->id);
+    }
+
+    private function respuestaGracias(LeadForm $form, ?int $leadId)
+    {
         return response()->json([
             'success'          => true,
-            'lead_id'          => $lead->id,
+            'lead_id'          => $leadId,
             'thank_you_message'=> $form->thank_you_message ?? '¡Gracias! Nos pondremos en contacto pronto.',
             'redirect_url'     => $form->thank_you_redirect_url,
         ], 201);
+    }
+
+    private function buscarDuplicado(int $companyId, array $datos): ?Lead
+    {
+        $email = trim((string) ($datos['email'] ?? ''));
+        $tel   = preg_replace('/\D+/', '', (string) ($datos['phone'] ?? ''));
+        if ($email === '' && strlen($tel) < 7) {
+            return null;
+        }
+        return Lead::where('company_id', $companyId)->where(function ($q) use ($email, $tel) {
+            if ($email !== '') {
+                $q->where('email', $email);
+            }
+            if (strlen($tel) >= 7) {
+                $q->orWhere('phone', 'like', '%' . $tel);
+            }
+        })->orderBy('id')->first();
     }
 
     public function embedScript(Request $request)

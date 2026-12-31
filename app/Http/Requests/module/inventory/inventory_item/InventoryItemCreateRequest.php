@@ -20,7 +20,7 @@ class InventoryItemCreateRequest extends CrudModalValidationRequest
             'middle_limit' => 'required|min:1'
         ];
         if ($request->serial_number_enable) {
-            $rules['serial_number'] = 'required';
+            $rules['serial_number'] = ['required', self::reglaSeries(fn () => $request->inventory_item_type_id)];
         }
         if ($request->status_item_enable) {
             $rules['status_item'] = 'required';
@@ -34,6 +34,36 @@ class InventoryItemCreateRequest extends CrudModalValidationRequest
 
         return $rules;
     }
+    /**
+     * #4241: series separadas por coma — trim, sin vacías, sin repetidas en la lista
+     * y sin existir ya en inventory_items del mismo tipo. Rechaza toda el alta si una choca.
+     */
+    public static function reglaSeries(callable $tipoId): \Closure
+    {
+        return function ($attribute, $value, $fail) use ($tipoId) {
+            $series = array_map('trim', explode(',', (string) $value));
+            if (in_array('', $series, true)) {
+                return $fail('Hay series vacías en la lista (revisa comas sobrantes).');
+            }
+            $vistas = [];
+            foreach ($series as $serie) {
+                $k = mb_strtolower($serie);
+                if (isset($vistas[$k])) {
+                    return $fail("La serie «{$serie}» está repetida en la lista.");
+                }
+                $vistas[$k] = true;
+            }
+            $q = \App\Models\InventoryItem::query()->whereIn('serial_number', $series);
+            if ($tipo = $tipoId()) {
+                $q->where('inventory_item_type_id', $tipo);
+            }
+            $existe = $q->pluck('serial_number')->all();
+            if ($existe) {
+                $fail('La serie ya existe en el inventario: ' . implode(', ', $existe) . '.');
+            }
+        };
+    }
+
     public function storeMessageRules()
     {
         return [

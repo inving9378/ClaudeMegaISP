@@ -15,6 +15,81 @@
         { "name": "empresa_manual_publish", "description": "Publicar los cambios (borrador → versión vigente) del Manual Operativo" }
     ],
 
+    "api_endpoints": [
+        {
+            "method": "GET",
+            "path": "/empresa/manual",
+            "description": "Pantalla del Manual Operativo",
+            "permission": "empresa_manual_view"
+        },
+        {
+            "method": "GET",
+            "path": "/empresa/manual/pdf",
+            "description": "Descarga el Manual Operativo en PDF",
+            "permission": "empresa_manual_view"
+        },
+        {
+            "method": "GET",
+            "path": "/empresa/manual/api/data",
+            "description": "Capítulos y secciones del manual",
+            "permission": "empresa_manual_view"
+        },
+        {
+            "method": "POST",
+            "path": "/empresa/manual/api/chapters",
+            "description": "Crea un capítulo",
+            "permission": "empresa_manual_create"
+        },
+        {
+            "method": "PUT",
+            "path": "/empresa/manual/api/chapters/{id}",
+            "description": "Edita un capítulo",
+            "permission": "empresa_manual_edit"
+        },
+        {
+            "method": "POST",
+            "path": "/empresa/manual/api/chapters/{id}/eliminar",
+            "description": "Elimina un capítulo",
+            "permission": "empresa_manual_delete"
+        },
+        {
+            "method": "POST",
+            "path": "/empresa/manual/api/chapters/reorder",
+            "description": "Reordena capítulos",
+            "permission": "empresa_manual_edit"
+        },
+        {
+            "method": "POST",
+            "path": "/empresa/manual/api/sections",
+            "description": "Crea una sección",
+            "permission": "empresa_manual_create"
+        },
+        {
+            "method": "PUT",
+            "path": "/empresa/manual/api/sections/{id}",
+            "description": "Edita el contenido de una sección",
+            "permission": "empresa_manual_edit"
+        },
+        {
+            "method": "POST",
+            "path": "/empresa/manual/api/sections/{id}/eliminar",
+            "description": "Elimina una sección",
+            "permission": "empresa_manual_delete"
+        },
+        {
+            "method": "POST",
+            "path": "/empresa/manual/api/sections/reorder",
+            "description": "Reordena secciones",
+            "permission": "empresa_manual_edit"
+        },
+        {
+            "method": "POST",
+            "path": "/empresa/manual/api/sections/{id}/publicar",
+            "description": "Publica el borrador de una sección",
+            "permission": "empresa_manual_publish"
+        }
+    ],
+
     "menu": null,
     "client_tab": null,
     "service_type": null

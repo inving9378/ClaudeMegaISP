@@ -93,7 +93,7 @@ class CatalogoPlanesInternet
     }
 
     /** @return array<int, int> clientes activos por plan, con la misma cuenta que la lista de la pantalla */
-    private function clientesPorPlan(array $ids): array
+    public function clientesPorPlan(array $ids): array
     {
         if (!$ids) {
             return [];

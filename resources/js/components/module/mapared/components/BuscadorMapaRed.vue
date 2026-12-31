@@ -59,7 +59,7 @@
                             <div
                                 v-if="item.camino.length || item.numero"
                                 class="buscador-mapa-red__camino"
-                                :title="detalle(item)"
+                                :title="detalleCompleto(item)"
                             >
                                 {{ detalle(item) }}
                             </div>
@@ -92,6 +92,7 @@ import {
     accionEscape,
     sumarPagina,
     caminoTexto,
+    caminoFinal,
 } from "../helper/buscadorArbol";
 
 defineOptions({
@@ -122,6 +123,8 @@ const grupos = computed(() => agrupar(resultados.value, mas.value));
 const mostrar = computed(() => abierto.value && consultaValida(texto.value) && buscado.value !== "");
 
 const detalle = (item) =>
+    [item.numero ? `N.º ${item.numero}` : null, caminoFinal(item.camino)].filter(Boolean).join(" · ");
+const detalleCompleto = (item) =>
     [item.numero ? `N.º ${item.numero}` : null, caminoTexto(item.camino)].filter(Boolean).join(" · ");
 
 const vaciar = () => {

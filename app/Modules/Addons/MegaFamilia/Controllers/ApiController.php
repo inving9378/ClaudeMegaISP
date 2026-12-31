@@ -25,6 +25,7 @@ use App\Modules\Addons\MegaFamilia\Models\ParentalRequest;
 use App\Modules\Addons\MegaFamilia\Models\ParentalReward;
 use App\Modules\Addons\MegaFamilia\Models\ParentalRule;
 use App\Modules\Addons\MegaFamilia\Models\ParentalTask;
+use App\Modules\Addons\MegaFamilia\Models\ParentalTaskAssignment;
 use App\Modules\Addons\MegaFamilia\Services\OtpService;
 use App\Modules\Addons\Payments\Models\ReportedPayment;
 use App\Modules\Addons\Payments\Services\PaymentReferenceService;
@@ -435,6 +436,12 @@ class ApiController extends Controller
                 'consumo_limite' => null,
                 'contract_number' => null,
                 'address' => null,
+                // Llaves camelCase que lee la app móvil (se conservan las snake_case).
+                'planName' => 'Sin servicio activo',
+                'contractNumber' => null,
+                'nextPaymentDate' => null,
+                'consumoGb' => null,
+                'consumoLimite' => null,
             ]);
         }
 
@@ -466,6 +473,12 @@ class ApiController extends Controller
             // Opción C del brief: reusar fuente única, sin recalcular nada).
             'saldo' => (float) $saldo,
             'alerta_suspension' => (bool) $client->fecha_suspension,
+            // Llaves camelCase que lee la app móvil (se conservan las snake_case).
+            'planName' => $internet->service_name ?? $internet->title ?? 'Plan ISP',
+            'contractNumber' => 'MGI-' . str_pad((string) $client->id, 6, '0', STR_PAD_LEFT),
+            'nextPaymentDate' => $client->fecha_pago,
+            'consumoGb' => null,
+            'consumoLimite' => null,
         ]);
     }
 
@@ -1084,6 +1097,10 @@ class ApiController extends Controller
                     'profile_type' => $p->profile_type,
                     'devices_count'=> $p->devices_count,
                     'active'       => $p->active,
+                    // camelCase que lee la app móvil (se conservan las snake_case).
+                    'profileType'  => $p->profile_type,
+                    'schoolLevel'  => $p->school_level,
+                    'devicesCount' => $p->devices_count,
                 ])
         );
     }
@@ -1167,7 +1184,13 @@ class ApiController extends Controller
     public function profileDevices(int $id): JsonResponse
     {
         $profile = $this->requireProfile($id);
-        return response()->json($profile->devices);
+        // Se conservan las columnas originales y se agregan las llaves camelCase de la app.
+        return response()->json($profile->devices->map(fn ($d) => array_merge($d->toArray(), [
+            'profileId' => $d->profile_id,
+            'platform'  => $d->os,
+            'isOnline'  => $d->status === 'online',
+            'lastSeen'  => $d->last_seen_at?->toIso8601String(),
+        ]))->values());
     }
 
     /**
@@ -1335,24 +1358,49 @@ class ApiController extends Controller
         });
     }
 
+    private const CAMPOS_HORA_REGLA = ['bedtime_start', 'bedtime_end', 'school_start', 'school_end'];
+
+    /** Reglas con las horas en HH:MM: es lo único que acepta la app (TIME_RE). */
+    private function reglasParaApp(ParentalRule $rules): array
+    {
+        $datos = $rules->toArray();
+        foreach (self::CAMPOS_HORA_REGLA as $campo) {
+            if (!empty($datos[$campo]) && is_string($datos[$campo])) {
+                $datos[$campo] = substr($datos[$campo], 0, 5);
+            }
+        }
+        return $datos;
+    }
+
     public function deviceRules(int $id): JsonResponse
     {
         $device = $this->requireDevice($id);
         $rules = ParentalRule::firstOrCreate(['profile_id' => $device->profile_id]);
-        return response()->json($rules);
+        return response()->json($this->reglasParaApp($rules));
     }
 
     public function updateDeviceRules(Request $request, int $id): JsonResponse
     {
         $device = $this->requireDevice($id);
+        $hora = ['sometimes', 'nullable', 'regex:/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/'];
+        $data = $request->validate([
+            'daily_limit_minutes'   => 'sometimes|nullable|integer|min:0|max:1440',
+            'weekend_limit_minutes' => 'sometimes|nullable|integer|min:0|max:1440',
+            'bedtime_start'         => $hora,
+            'bedtime_end'           => $hora,
+            'school_start'          => $hora,
+            'school_end'            => $hora,
+            'internet_paused'       => 'sometimes|boolean',
+        ]);
+        // Las columnas de minutos son NOT NULL (default 0): null significa «sin límite» = 0.
+        foreach (['daily_limit_minutes', 'weekend_limit_minutes'] as $campo) {
+            if (array_key_exists($campo, $data) && $data[$campo] === null) {
+                $data[$campo] = 0;
+            }
+        }
         $rules = ParentalRule::firstOrCreate(['profile_id' => $device->profile_id]);
-        $rules->update($request->only([
-            'daily_limit_minutes', 'weekend_limit_minutes',
-            'bedtime_start', 'bedtime_end',
-            'school_start', 'school_end',
-            'internet_paused',
-        ]));
-        return response()->json(['success' => true, 'rules' => $rules]);
+        $rules->update($data);
+        return response()->json(['success' => true, 'rules' => $this->reglasParaApp($rules->fresh())]);
     }
 
     /**
@@ -1420,12 +1468,88 @@ class ApiController extends Controller
         return response()->json(['success' => true]);
     }
 
+    // ---- APPS PERMITIDAS (Panel del Padre, item #703) ----------------------
+
+    /** Apps registradas del perfil (blocked=false → permitida), scoped a la cuenta del padre. */
+    public function profileApps(int $id): JsonResponse
+    {
+        $profile = $this->requireProfile($id);
+        $apps = ParentalAppBlock::where('profile_id', $profile->id)
+            ->orderBy('app_name')
+            ->get(['id', 'app_name', 'package_name', 'category', 'blocked']);
+
+        return response()->json($apps->map(fn ($a) => [
+            'id' => $a->id,
+            'name' => $a->app_name,
+            'packageName' => $a->package_name ?: null,
+            'category' => $a->category,
+            'allowed' => ! $a->blocked,
+        ]));
+    }
+
+    /** Guarda en bloque cuáles apps quedan permitidas: crea o actualiza por package_name. */
+    public function updateProfileApps(Request $request, int $id): JsonResponse
+    {
+        $profile = $this->requireProfile($id);
+        $data = $request->validate([
+            'apps'                 => 'required|array|max:300',
+            'apps.*.name'          => 'required|string|max:120',
+            'apps.*.package_name'  => 'required|string|max:191',
+            'apps.*.category'      => 'nullable|string|max:60',
+            'apps.*.allowed'       => 'required|boolean',
+        ]);
+
+        foreach ($data['apps'] as $app) {
+            $pkg = $app['package_name'];
+            $row = ParentalAppBlock::where('profile_id', $profile->id)->where('package_name', $pkg)->first()
+                ?? new ParentalAppBlock(['profile_id' => $profile->id]);
+            $row->fill([
+                'app_name'     => $app['name'],
+                'package_name' => $pkg,
+                'category'     => $app['category'] ?? $row->category,
+                'blocked'      => ! $app['allowed'],
+            ])->save();
+        }
+
+        return $this->profileApps($profile->id);
+    }
+
     // ---- TASKS / REQUESTS ------------------------------------------------
 
     public function profileTasks(int $id): JsonResponse
     {
         $profile = $this->requireProfile($id);
-        return response()->json($profile->tasks()->orderByDesc('id')->get());
+        return response()->json($this->tareasDePerfiles([$profile->id]));
+    }
+
+    /**
+     * Tareas legacy del perfil (sin asignaciones) + tareas con asignación a esos perfiles,
+     * con el status de la asignación, assignment_id y alias dueDate/rewardPoints.
+     */
+    private function tareasDePerfiles(array $profileIds, array $excluirStatus = []): \Illuminate\Support\Collection
+    {
+        $legacy = ParentalTask::whereIn('profile_id', $profileIds)->doesntHave('assignments')
+            ->when($excluirStatus, fn ($q) => $q->whereNotIn('status', $excluirStatus))
+            ->get()
+            ->map(fn ($t) => array_merge($t->toArray(), [
+                'assignment_id' => null,
+                'dueDate' => $t->due_date?->toDateString(),
+                'rewardPoints' => $t->points,
+            ]));
+
+        $asignadas = ParentalTaskAssignment::whereIn('profile_id', $profileIds)
+            ->with('task')->get()
+            ->filter(fn ($a) => $a->task && ! in_array($a->status, $excluirStatus, true))
+            ->map(fn ($a) => array_merge($a->task->toArray(), [
+                'profile_id' => $a->profile_id,
+                'status' => $a->status,
+                'completed_at' => $a->completed_at,
+                'assignment_id' => $a->id,
+                'dueDate' => $a->task->due_date?->toDateString(),
+                'rewardPoints' => $a->task->points,
+            ]));
+
+        return $legacy->concat($asignadas)->sortByDesc('id')->values();
     }
 
     public function completeTask(Request $request, int $id): JsonResponse
@@ -1435,12 +1559,42 @@ class ApiController extends Controller
             ->whereHas('profile', fn ($q) => $q->where('account_id', $account->id))
             ->first();
         abort_unless($task, 404);
-        $task->update([
-            'status' => 'completed',
-            'completed_at' => now(),
-            'photo_proof' => $request->input('photo_proof'),
-        ]);
-        return response()->json(['success' => true]);
+
+        $asignaciones = $task->assignments()->get();
+        if ($asignaciones->isEmpty()) {
+            // Tarea legacy: se marca completa tal cual.
+            $task->update([
+                'status' => 'completed',
+                'completed_at' => now(),
+                'photo_proof' => $request->input('photo_proof'),
+            ]);
+            return response()->json(['success' => true]);
+        }
+
+        if ($request->filled('profile_id')) {
+            $asig = $asignaciones->firstWhere('profile_id', (int) $request->input('profile_id'));
+            abort_unless($asig, 404);
+        } else {
+            $pendientes = $asignaciones->where('status', '!=', 'completed');
+            if ($pendientes->count() !== 1) {
+                return response()->json([
+                    'success' => false,
+                    'code' => 'profile_id_requerido',
+                    'message' => 'Indica profile_id: la tarea está asignada a varios perfiles.',
+                ], 422);
+            }
+            $asig = $pendientes->first();
+        }
+
+        $asig->update(['status' => 'completed', 'completed_at' => now()]);
+
+        $update = ['photo_proof' => $request->input('photo_proof')];
+        if (! $task->assignments()->where('status', '!=', 'completed')->exists()) {
+            $update += ['status' => 'completed', 'completed_at' => now()];
+        }
+        $task->update($update);
+
+        return response()->json(['success' => true, 'assignment_id' => $asig->id]);
     }
 
     public function storeRequest(Request $request): JsonResponse
@@ -1481,6 +1635,12 @@ class ApiController extends Controller
             ->whereHas('profile', fn ($q) => $q->where('account_id', $account->id))
             ->first();
         abort_unless($r, 404);
+        if ($r->status !== 'pending') {
+            return response()->json(['success' => false, 'code' => 'ya_respondida', 'message' => 'La solicitud ya fue respondida.'], 409);
+        }
+        if ($r->type === 'redemption') {
+            return response()->json(['success' => false, 'code' => 'canje_en_portal', 'message' => 'Los canjes se responden en el portal.'], 422);
+        }
         $r->update(['status' => $data['status'], 'responded_at' => now()]);
         return response()->json(['success' => true]);
     }
@@ -1514,11 +1674,15 @@ class ApiController extends Controller
     {
         $profile = $this->requireProfile($id);
         $deviceIds = $profile->devices()->pluck('id');
-        $latest = ParentalLocation::whereIn('device_id', $deviceIds)
-            ->orderByDesc('recorded_at')
-            ->limit($deviceIds->count())
-            ->get()
-            ->unique('device_id');
+        if ($deviceIds->isEmpty()) {
+            return response()->json([]);
+        }
+        // Último punto por dispositivo (MAX(id) por device_id), igual que UbicacionesController.
+        $latestIds = ParentalLocation::whereIn('device_id', $deviceIds)
+            ->select(\Illuminate\Support\Facades\DB::raw('MAX(id) as id'))
+            ->groupBy('device_id')
+            ->pluck('id');
+        $latest = ParentalLocation::whereIn('id', $latestIds)->get();
         return response()->json($latest->values());
     }
 
@@ -2008,8 +2172,15 @@ class ApiController extends Controller
         $paginated = $q->orderByDesc('created_at')
             ->paginate((int) $request->input('per_page', 20));
 
+        // #4487: un solo conteo agrupado para la página (antes un count(*) por fila).
+        $conteos = DB::table('prospect_followups')
+            ->whereIn('prospect_id', collect($paginated->items())->pluck('id'))
+            ->selectRaw('prospect_id, COUNT(*) as total')
+            ->groupBy('prospect_id')
+            ->pluck('total', 'prospect_id');
+
         $data = collect($paginated->items())
-            ->map(fn($r) => $this->formatProspecto($r, $client->id));
+            ->map(fn($r) => $this->formatProspecto($r, $client->id, [], (int) ($conteos[$r->id] ?? 0)));
 
         return response()->json([
             'data'      => $data,
@@ -2278,11 +2449,11 @@ class ApiController extends Controller
         ]);
     }
 
-    private function formatProspecto(object $r, int $clientId, array $followups = []): array
+    private function formatProspecto(object $r, int $clientId, array $followups = [], ?int $conteo = null): array
     {
-        $followupsCount = empty($followups)
+        $followupsCount = $conteo ?? (empty($followups)
             ? DB::table('prospect_followups')->where('prospect_id', $r->id)->count()
-            : count($followups);
+            : count($followups));
 
         return [
             'id'              => $r->id,

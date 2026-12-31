@@ -41,7 +41,8 @@ class ReviewMonitoringCaseJob implements ShouldQueue
 
         $tipo = $case->source?->source_type;
 
-        if ($tipo !== null && $tipo !== 'manual_pdf') {
+        $omitida = $tipo !== null && $tipo !== 'manual_pdf';
+        if ($omitida) {
             Log::info("[MonitoreoOficial] Revisión omitida para expediente #{$case->id}: "
                 . "la fuente es tipo '{$tipo}', sin adaptador de descarga automática implementado todavía.");
         }
@@ -50,5 +51,11 @@ class ReviewMonitoringCaseJob implements ShouldQueue
             'last_checked_at' => now(),
             'next_check_at'   => now()->addDays(7),
         ]);
+
+        // #3854: historial de revisiones en activity_log (se muestra en la ficha del expediente).
+        activity('monitoreo')
+            ->performedOn($case)
+            ->withProperties(['source_type' => $tipo, 'resultado' => $omitida ? 'omitida' : 'revisada'])
+            ->log($omitida ? 'Revisión omitida (fuente sin adaptador automático)' : 'Revisión realizada');
     }
 }

@@ -124,6 +124,11 @@ import {
     requestStatisticsForTarjetsByStatus,
     getTicketsByDateAndStatus,
 } from "./helper/request";
+import {
+    fechaIso,
+    rangoUltimosDias,
+    etiquetasYSerie,
+} from "./helper/dashboardTicket";
 
 import VueDatePicker from "@vuepic/vue-datepicker";
 import "@vuepic/vue-datepicker/dist/main.css";
@@ -167,10 +172,7 @@ export default {
 
         onMounted(() => {
             getStatisticsForTarjetsByStatus();
-            const startDate = new Date();
-            startDate.setDate(startDate.getDate() - 30);
-            const endDate = new Date();
-            date.value = [startDate, endDate];
+            date.value = rangoUltimosDias(30);
             getData();
         });
 
@@ -185,21 +187,16 @@ export default {
         const getData = async () => {
             try {
                 const response = await getTicketsByDateAndStatus(
-                    date.value[0].toISOString().slice(0, 10),
-                    date.value[1].toISOString().slice(0, 10),
+                    fechaIso(date.value[0]),
+                    fechaIso(date.value[1]),
                     ticketAssignedTo.value
                 );
-                if (response && response.length > 0) {
-                    const newLabels = [];
-                    const newSeries = [];
-                    response.forEach((item) => {
-                        newLabels.push(item.asignado);
-                        newSeries.push(item.cantidad);
-                    });
-                    series.value = newSeries;
+                const datos = etiquetasYSerie(response);
+                if (datos) {
+                    series.value = datos.series;
                     chartOptions.value = {
                         ...chartOptions.value,
-                        labels: newLabels,
+                        labels: datos.labels,
                     };
                 }
             } catch (error) {

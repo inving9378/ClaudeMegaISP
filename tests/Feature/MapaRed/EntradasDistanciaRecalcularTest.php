@@ -5,6 +5,7 @@ namespace Tests\Feature\MapaRed;
 use App\Modules\Addons\MapaRed\Models\MapaRedLayerRoute;
 use App\Modules\Addons\MapaRed\Services\RecalcularDistanciaEntradasService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
@@ -81,5 +82,57 @@ class EntradasDistanciaRecalcularTest extends TestCase
         $this->assertNull($svc->distanciaConTolerancia($coords, $lat, $lng, 0));
         $this->assertEqualsWithDelta(50, $svc->distanciaConTolerancia($coords, $lat, $lng, 5), 0.5);
         $this->assertNull($svc->distanciaConTolerancia($coords, $lat, $lng, 1));
+    }
+
+    /** @return array<int,float> calculate_distance de las 5 entradas, por id */
+    private function calculadas(): array
+    {
+        return DB::table('mapared_layers_routes')->orderBy('id')->pluck('calculate_distance', 'id')->map(fn ($v) => (float) $v)->all();
+    }
+
+    public function test_comando_sin_aplicar_es_simulacion_y_no_cambia_nada(): void
+    {
+        Artisan::call('list'); // la primera llamada arranca el kernel de consola
+        $antes = DB::table('mapared_layers_routes')->orderBy('id')->get()->all();
+        $this->assertSame(0, Artisan::call('mapared:entradas-distancia-recalcular'));
+        $salida = Artisan::output();
+        $this->assertStringContainsString('Vista previa: no se escribió nada', $salida);
+        $this->assertStringContainsString('3 se llenarían', $salida);
+        $this->assertEquals($antes, DB::table('mapared_layers_routes')->orderBy('id')->get()->all());
+    }
+
+    public function test_comando_con_aplicar_cambia_solo_lo_esperado(): void
+    {
+        Artisan::call('list');
+        $antes = $this->calculadas();
+        $this->assertSame(0, Artisan::call('mapared:entradas-distancia-recalcular', ['--aplicar' => true]));
+        $salida = Artisan::output();
+        $this->assertStringContainsString('Escritas 3 entradas', $salida);
+        if (preg_match('/Respaldo: (\S+)/', $salida, $m) && is_file($m[1])) {
+            @unlink($m[1]);
+        }
+        $despues = $this->calculadas();
+        $cambiadas = array_keys(array_filter($despues, fn ($v, $id) => abs($v - $antes[$id]) > 0.001, ARRAY_FILTER_USE_BOTH));
+        // Cambian las 2 entradas en 0 sobre el trazo y la de real_distance (calculada en 0); la ya calculada y la fuera del trazo, no.
+        $this->assertEqualsCanonicalizing([$this->e100, $this->e300, $this->eReal], $cambiadas);
+        $this->assertEquals(12.34, $despues[$this->eYaCalc]);
+        $this->assertEquals(55.5, (float) MapaRedLayerRoute::find($this->eReal)->real_distance);
+    }
+
+    public function test_candado_de_produccion_sigue_exigido_para_aplicar(): void
+    {
+        Artisan::call('list');
+        config(['mapared.aplicar_produccion.permitir' => false, 'mapared.aplicar_produccion.bitacora' => '']);
+        $this->app['env'] = 'production';
+        $antes = $this->calculadas();
+        $this->assertSame(1, Artisan::call('mapared:entradas-distancia-recalcular', ['--aplicar' => true]));
+        $salida = Artisan::output();
+        $this->assertStringContainsString('No se escribió nada: entorno protegido', $salida);
+        $this->assertStringContainsString('MAPARED_PERMITIR_APLICAR_PRODUCCION', $salida);
+        $this->assertStringContainsString('--confirmar-produccion', $salida);
+        $this->assertSame($antes, $this->calculadas());
+        // La simulación sigue permitida en entorno protegido.
+        $this->assertSame(0, Artisan::call('mapared:entradas-distancia-recalcular'));
+        $this->assertSame($antes, $this->calculadas());
     }
 }

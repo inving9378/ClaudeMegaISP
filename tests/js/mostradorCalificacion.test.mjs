@@ -35,3 +35,10 @@ test('la grabación abierta ocupa todas las columnas', () => {
     assert.equal((tabla.match(/<th scope="col"/g) || []).length, 6);
     assert.match(tabla, /<td colspan="6"/);
 });
+
+test('entrada vacía (null, objeto sin estado) y llamada ausente no revientan', () => {
+    assert.equal(vistaCalificacion(null).texto, 'No se califica');
+    assert.match(vistaCalificacion(null).ayuda, /Nadie la contestó/);
+    assert.equal(vistaCalificacion({}, contestada).texto, 'Aún no calificada');
+    assert.equal(vistaCalificacion({ estado: 'sin_calificar' }, contestada).nota, null);
+});

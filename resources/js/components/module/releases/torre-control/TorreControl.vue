@@ -55,6 +55,11 @@
         <!-- #1030 — acceso visible a Adjuntos: abre «Detalle técnico», despliega el panel y baja hasta él. -->
         <button v-if="hasPermission.data.canView('roadmap.adjuntos.view')" type="button" class="tc-logbtn" @click="abrirAdjuntar">📎 Adjuntar</button>
         <button class="tc-logbtn" :class="{ 'tc-logbtn-on': logOpen }" @click="toggleLog">{{ logOpen ? '✕ Ocultar log' : '👁 Ver log en vivo' }}</button>
+        <button v-if="canPausar" class="tc-logbtn" :class="{ 'tc-logbtn-on': modoRevisionActivo }" :disabled="togglingRevision"
+          :title="modoRevisionActivo ? 'Pruebas y compilaciones van de una en una. Clic para apagar.' : 'Mientras revisas en pantalla, pruebas y compilaciones van de una en una (30 min)'"
+          @click="toggleModoRevision">
+          {{ togglingRevision ? '…' : (modoRevisionActivo ? '🔍 Modo revisión: ON hasta ' + modoRevisionHora : '🔍 Modo revisión') }}
+        </button>
         <button class="tc-killbtn" :class="{ 'tc-resume': pausado }" :disabled="toggling" @click="toggle">
           {{ toggling ? '…' : (pausado ? '▶ Reanudar circuito' : '⏸ Pausar circuito') }}
         </button>
@@ -99,7 +104,7 @@
       <pre ref="logPre" class="tc-livelog-pre">{{ logTail || 'Sin salida todavía…' }}</pre>
     </div>
 
-    <div v-if="loading" class="tc-meta tc-loading">Cargando datos del circuito…</div>
+    <div v-if="loading && !generatedAt" class="tc-meta tc-loading">Cargando datos del circuito…</div>
 
     <template v-else>
      <div class="tc-layout">
@@ -140,6 +145,32 @@
 
       <div class="tc-main">
       <div class="tc-stack">
+        <!-- #4325 — buscador subido al inicio de Panorama (antes dentro de «Tu bandeja», fuera de la primera pantalla) -->
+        <div class="tc-card tc-busca-card">
+          <h2 class="tc-h2">🔎 Buscar item</h2>
+          <!-- #3116 — buscador por número o título; «Todos los items» cubre cualquier estado -->
+          <div class="tc-busca">
+            <input v-model="busca.q" type="search" class="tc-busca-in" placeholder="Buscar por número o título" @input="buscarItems(1)" @keydown.enter.prevent="buscarEnter" />
+            <label class="tc-busca-todos"><input type="checkbox" v-model="busca.todos" @change="buscarItems(1)" /> Todos los items</label>
+          </div>
+          <div v-if="busca.q.trim() || busca.todos" class="tc-busca-res">
+            <div v-if="busca.cargando" class="tc-meta">Buscando…</div>
+            <div v-else-if="!busca.items.length" class="tc-meta">No se encontró ningún item con ese número o título.</div>
+            <div v-for="r in busca.items" :key="'b' + r.id" class="tc-busca-fila">
+              <a :href="'/roadmap/item/' + r.id"><b>#{{ r.id }}</b></a>
+              <span class="tc-tag" :class="lvClass(r.nivel_riesgo)">{{ r.nivel_riesgo || '—' }}</span>
+              <span class="tc-busca-t">{{ r.title }}</span>
+              <span class="tc-meta">{{ r.estado_aprobacion }}<template v-if="r.worker_sid"> · {{ r.worker_sid }}</template></span>
+              <a :href="'/roadmap/item/' + r.id">Abrir detalle</a>
+            </div>
+            <div v-if="busca.ultima > 1" class="tc-meta">
+              <button type="button" class="tc-filtro-x" :disabled="busca.pagina <= 1" @click="buscarItems(busca.pagina - 1, true)">‹</button>
+              página {{ busca.pagina }} de {{ busca.ultima }}
+              <button type="button" class="tc-filtro-x" :disabled="busca.pagina >= busca.ultima" @click="buscarItems(busca.pagina + 1, true)">›</button>
+            </div>
+          </div>
+        </div>
+
         <!-- #1052 — «Esperan tu merge»: terminados que esperan tu merge, ordenados por cuántos frenados libera.
              Solo lectura. En vivo con cada recarga de la Torre (antes, foto diaria del digest). -->
         <div v-if="mergesTotal" class="tc-card tc-merge-card">
@@ -593,6 +624,7 @@
              'resumen_cola' (ya viene en la respuesta de torre() desde #9990906), tinte ámbar
              propio (tc-kpi-insumo) para no confundirse con "Requiere Irving". -->
         <div class="tc-kpi" title="Cuenta items de la bandeja que esperan un INSUMO material (credencial, hardware, sesión, autorización), no una decisión."><div class="tc-n tc-kpi-insumo">{{ kpi(resumenCola.espera_insumo, 'resumen_cola') }}</div><div class="tc-l">Esperan un insumo</div><div class="tc-bar tc-kpi-insumo-bar"></div></div>
+        <div class="tc-kpi" title="Items ya aprobados que esperan a que cierre otro item (depende_de abierto). No son de tu bandeja."><div class="tc-n tc-kpi-insumo">{{ kpi(resumenCola.espera_dependencia, 'resumen_cola') }}</div><div class="tc-l">Esperan dependencia</div><div class="tc-bar tc-kpi-insumo-bar"></div></div>
         <div class="tc-kpi" title="Cuenta estado_aprobacion = en_progreso (conteo crudo por estado). Incluye también los items con candado de desarrollo humano que tienen ese estado; hoy no hay un estado «en pausa» que los distinga."><div class="tc-n" style="color:var(--tc-info)">{{ kpi(est('en_progreso'), 'resumen') }}</div><div class="tc-l">En progreso<span v-if="pausado"> · en pausa</span></div><div class="tc-bar" style="background:var(--tc-info)"></div></div>
         <div class="tc-kpi" title="Cuenta estado_aprobacion = completado."><div class="tc-n" style="color:var(--tc-ok)">{{ kpi(est('completado'), 'resumen') }}</div><div class="tc-l">Completado</div><div class="tc-bar" style="background:var(--tc-ok)"></div></div>
         <!-- #9990622: estados que antes no tenían tarjeta (182 items invisibles) -->
@@ -812,6 +844,7 @@
 import { ref, reactive, computed, watch, onMounted, onUnmounted, nextTick } from 'vue';
 import axios from 'axios';
 import { pedirEstadoCircuito } from '../../../../hook/estadoCircuito.js';
+import { quitarTarjeta } from './helper/bandejaOptimista.js';
 import { darkMode } from '../../../../hook/appConfig.js';
 import { useEscuchar, verMas } from './torreEscuchar.js';
 import TorreTrabajandoAhora from './TorreTrabajandoAhora.vue';
@@ -839,9 +872,31 @@ export default {
         const pausadoInfo = ref(null);   // #343: {desde, por, horas, aviso_horas, olvidada} | null
         const generatedAt = ref(null);
         const resumen = ref({ total: 0, por_estado: {}, por_nivel: {} });
+        // #3116 — buscador de la bandeja (servidor, paginado, con retardo corto al teclear)
+        const busca = reactive({ q: '', todos: false, items: [], pagina: 1, ultima: 1, cargando: false });
+        let buscaTimer = null;
+        const buscarItems = (pagina = 1, ya = false) => {
+            clearTimeout(buscaTimer);
+            const run = async () => {
+                if (!busca.q.trim() && !busca.todos) { busca.items = []; busca.ultima = 1; return; }
+                busca.cargando = true;
+                try {
+                    const { data } = await axios.get('/api/roadmap/items/buscar', { params: { q: busca.q.trim(), todos: busca.todos ? 1 : 0, page: pagina } });
+                    busca.items = data.data || [];
+                    busca.pagina = data.current_page || 1;
+                    busca.ultima = data.last_page || 1;
+                } catch (e) { busca.items = []; } finally { busca.cargando = false; }
+            };
+            if (ya) run(); else buscaTimer = setTimeout(run, 250);
+        };
+        const buscarEnter = () => {
+            const n = busca.q.trim().replace(/^#/, '');
+            if (/^\d+$/.test(n)) window.location.href = '/roadmap/item/' + n;
+        };
+
         const cola = ref([]);
         const colaEjecutable = ref([]);   // #348: SOLO auto-ejecutables (A/B o aprobados por Irving)
-        const resumenCola = ref({ auto_ejecutables: 0, espera_decision: 0, espera_insumo: 0, sin_clasificar: 0 });
+        const resumenCola = ref({ auto_ejecutables: 0, espera_decision: 0, espera_insumo: 0, espera_dependencia: 0, sin_clasificar: 0 });
         // #9990906 (CIRC-03 Fase C) — la otra mitad de la bandeja: bloqueada por un insumo
         // material (credencial/hardware/sesión/autorización/frontera), no por una decisión.
         // Agrupada por motivo_espera, cada grupo con su acordeón propio (colapsado por default).
@@ -1425,6 +1480,8 @@ export default {
             ultimaAt.value = data.ultima_vuelta_at || null;
             if (data.circuito_intervalo_min) intervaloMin.value = data.circuito_intervalo_min;
             if (typeof data.can_disparar === 'boolean') canDisparar.value = data.can_disparar;
+            if (typeof data.can_pausar === 'boolean') canPausar.value = data.can_pausar;
+            if ('modo_revision_vence' in data) modoRevisionVence.value = data.modo_revision_vence;
             // Pool continuo (#334): latido del scheduler + auto-ejecutables en cola.
             cronVivo.value = data.cron_vivo !== false;
             schedulerBeatSecs.value = data.scheduler_beat_secs ?? null;
@@ -1532,7 +1589,7 @@ export default {
                 vozTts.value = data.voz_tts || null;   // #424: misma voz guardada que Integración
                 if (data.rate_tts) rateTts.value = Number(data.rate_tts);   // #424: misma velocidad
                 colaEjecutable.value = data.cola_ejecutable || [];
-                resumenCola.value = data.resumen_cola || { auto_ejecutables: 0, espera_decision: 0, espera_insumo: 0, sin_clasificar: 0 };
+                resumenCola.value = data.resumen_cola || { auto_ejecutables: 0, espera_decision: 0, espera_insumo: 0, espera_dependencia: 0, sin_clasificar: 0 };
                 colaEsperaInsumo.value = data.cola_espera_insumo || [];   // #9990906
                 agendados.value = data.agendados || { count: 0, items: [] };   // #958
                 actividad.value = data.actividad_reciente || [];
@@ -1584,6 +1641,24 @@ export default {
                 console.error('[Torre] fallo al cargar el panorama:', e);
             } finally {
                 loading.value = false;
+            }
+        }
+
+        // #3170: modo revisión (30 min). El servidor manda el vencimiento en el estado.
+        const modoRevisionVence = ref(null);
+        const canPausar = ref(false);
+        const togglingRevision = ref(false);
+        const modoRevisionActivo = computed(() => !!modoRevisionVence.value && modoRevisionVence.value * 1000 > nowMs.value);
+        const modoRevisionHora = computed(() => modoRevisionVence.value
+            ? new Date(modoRevisionVence.value * 1000).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' }) : '');
+        async function toggleModoRevision() {
+            if (togglingRevision.value) return;
+            togglingRevision.value = true;
+            try {
+                const { data } = await axios.post('/api/roadmap/circuito/modo-revision');
+                modoRevisionVence.value = data.modo_revision_vence || null;
+            } finally {
+                togglingRevision.value = false;
             }
         }
 
@@ -1685,6 +1760,9 @@ export default {
             }
             deciding.value = it.id;
             delete aviso[it.id];
+            // #3952 — actualización optimista: la tarjeta sale ya; si el servidor falla vuelve a su lugar.
+            const optimista = accion === 'comentar' ? null : quitarTarjeta(cola.value, it.id);
+            if (optimista) cola.value = optimista.lista;
             try {
                 await axios.post('/api/roadmap/circuito/decidir', {
                     id: it.id,
@@ -1697,8 +1775,9 @@ export default {
                 delete coment[it.id];
                 delete soloComentario[it.id];
                 if (accion === 'comentar') setAviso(it.id, 'ok', 'Comentario guardado.');
-                await load(); // refresca bandeja + panorama con el estado ya decidido
+                load(); // refresca en segundo plano, sin vaciar los paneles
             } catch (e) {
+                if (optimista) cola.value = optimista.restaurar(cola.value);
                 // #431: NUNCA fallar en silencio. Muestra el motivo (422 del guard, 403, etc.) y
                 //        CONSERVA la selección/comentario para reintentar.
                 const d = (e && e.response && e.response.data) || {};
@@ -1849,7 +1928,7 @@ export default {
             load();
             initVoces();
             // Polling en vivo del estado ligero + ticker local para el cronómetro/heartbeat.
-            estadoTimer = setInterval(() => pollEstado(true), 4000);
+            estadoTimer = setInterval(() => pollEstado(true), 15000);
             tickTimer = setInterval(() => { nowMs.value = Date.now(); }, 1000);
             // #9991140 — polling propio del watchdog de respuestas, cada 15s.
             watchdogTimer = setInterval(() => { if (!document.hidden) cargarWatchdogRespuestas(); }, 15000);
@@ -1864,6 +1943,7 @@ export default {
 
         return {
             hasPermission, // #9991164
+            busca, buscarItems, buscarEnter,
             loading, toggling, pausado, pausadoInfo, pausaOlvidada, pausaHorasTxt, pausaLimiteCuenta, pausaLimiteHoraTxt, generatedAt, total, est, nivel, niveles, barH,
             cola, colaEjecutable, resumenCola, agendados, agendadosOpen, fechaCorta, actividad, riesgos, auditItem, lvClass, sevLabel, sevClass, riskText,
             // #9990906 (CIRC-03 Fase C) — "Esperan un insumo tuyo"
@@ -1893,6 +1973,7 @@ export default {
             sesiones, resumenUltima, nowMs,
             logOpen, logTail, logPre, toggleLog,
             // Disparo manual + urgente (#337) · cola ejecutable + prioridad (#348)
+            modoRevisionActivo, modoRevisionHora, canPausar, togglingRevision, toggleModoRevision,
             canDisparar, disparando, urgiendo, disparoMsg, disparar, marcarUrgente, prioLabel,
             // #507 sub-paso 4 — autopilot, terminales en vivo, bombitas por módulo y paginación
             autopilot, terminalesActivas, terminalesLibres,
@@ -2341,4 +2422,12 @@ export default {
 .tc-dark .tc-prio-baja{background:rgba(96,165,250,.15);color:#60a5fa;} .tc-dark .tc-prio-none{background:rgba(148,163,184,.15);color:#94a3b8;}
 
 @media(max-width:820px){.tc-kpis{grid-template-columns:repeat(2,1fr)}.tc-grid{grid-template-columns:1fr}}
+
+.tc-busca { display:flex; gap:10px; align-items:center; margin:8px 0; flex-wrap:wrap; }
+.tc-busca-in { flex:1; min-width:200px; padding:6px 10px; border:1px solid #1E88E5; border-radius:6px; }
+.tc-busca-todos { font-size:13px; color:#1E88E5; display:flex; gap:4px; align-items:center; }
+.tc-busca-res { margin-bottom:8px; }
+.tc-busca-fila { display:flex; gap:8px; align-items:center; padding:4px 0; border-bottom:1px solid #e3f2fd; flex-wrap:wrap; }
+.tc-busca-fila a { color:#1E88E5; }
+.tc-busca-t { flex:1; min-width:160px; }
 </style>

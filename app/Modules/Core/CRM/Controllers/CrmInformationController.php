@@ -48,8 +48,11 @@ class CrmInformationController extends Controller
             return $crm;
         } catch (\Exception $e) {
             DB::rollBack();
+            if (request()->expectsJson()) {
+                return response()->json(['message' => $e->getMessage()], 422);
+            }
             return redirect()->back()
-                ->with('error', 'Error al eliminar el pago: ' . $e->getMessage());
+                ->with('error', 'No se pudo guardar el prospecto: ' . $e->getMessage());
         }
     }
 }

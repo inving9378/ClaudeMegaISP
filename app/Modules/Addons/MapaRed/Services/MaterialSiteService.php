@@ -2,6 +2,7 @@
 
 namespace App\Modules\Addons\MapaRed\Services;
 
+use App\Modules\Addons\MapaRed\Support\TipoConector;
 use App\Modules\Addons\MapaRed\Models\MapaRedCuarto;
 use App\Modules\Addons\MapaRed\Models\MapaRedDevice;
 use App\Modules\Addons\MapaRed\Models\MapaRedDevicePort;
@@ -60,7 +61,7 @@ class MaterialSiteService
                 }
             }
         }
-        $puertos = $idsPuertos ? MapaRedDevicePort::whereIn('id', array_unique($idsPuertos))->get(['id', 'device_id', 'conector_tipo', 'transceiver'])->keyBy('id') : collect();
+        $puertos = $idsPuertos ? MapaRedDevicePort::whereIn('id', array_unique($idsPuertos))->get(['id', 'device_id', 'conector_tipo', 'transceiver', 'type', 'transfer', 'name'])->keyBy('id') : collect();
 
         $buckets = ['comunes' => $this->vacio()];
         $porEquipo = [];
@@ -121,6 +122,17 @@ class MaterialSiteService
                     $b0['q'][$clave]++;
                     $b0['conectores']++;
                 } else {
+                    // #2721 (opción A): un puerto óptico sin dato hereda la forma (SC; LC en switch/router) y APC,
+                    // igual que el dibujo y TipoConector::aplicar. No escribe en BD; sigue contando como «sin tipo»
+                    // para que el estimado quede marcado incompleto y se invite a capturarlo.
+                    $tipoEq = $equipos->get($p->device_id)?->type;
+                    if (TipoConector::esOptico($tipoEq, $p->type, $p->transfer, (string) $p->name)) {
+                        $forma = in_array($tipoEq, ['switch', 'router'], true) ? 'LC/APC' : 'SC/APC';
+                        $clave = self::CONECTORES[$forma];
+                        $b0['q'][$clave]++;
+                        $b0['conectores']++;
+                        $b0['supuestos']++;
+                    }
                     $b0['sin_tipo']++;
                 }
                 if (! isset($conectados[$p->id]) && $this->tieneTransceiver($p->transceiver)) {
@@ -189,7 +201,7 @@ class MaterialSiteService
             foreach ($b['q'] as $k => $v) {
                 $total['q'][$k] += $v;
             }
-            foreach (['conexiones', 'conectores', 'sin_tipo'] as $k) {
+            foreach (['conexiones', 'conectores', 'sin_tipo', 'supuestos'] as $k) {
                 $total[$k] += $b[$k];
             }
         }
@@ -264,6 +276,7 @@ class MaterialSiteService
             'avisos' => [
                 'conexiones_sin_largo' => $sinLargo,
                 'puertos_sin_tipo_conector' => $total['sin_tipo'],
+                'puertos_tipo_supuesto' => $total['supuestos'],
                 'conceptos_sin_precio' => count(array_filter($lineas, fn ($l) => $l['sin_precio'] && $l['cantidad'] > 0)),
                 'sin_escala_cuarto' => $escala === null,
             ],
@@ -277,7 +290,7 @@ class MaterialSiteService
             $q[$clave] = 0;
         }
 
-        return ['q' => $q, 'conexiones' => 0, 'conectores' => 0, 'sin_tipo' => 0];
+        return ['q' => $q, 'conexiones' => 0, 'conectores' => 0, 'sin_tipo' => 0, 'supuestos' => 0];
     }
 
     private function importe(float|int $cantidad, ?object $precio): ?float

@@ -39,6 +39,13 @@ abstract class PortalTestCase extends TestCase
     {
         // Insertamos el cliente base (campos mínimos NOT NULL)
         // El id 1 no siempre existe en la base de pruebas: la FK de clients exige un usuario real.
+        if (! DB::table('users')->exists()) {
+            DB::table('users')->insert([
+                'name' => 'Base prueba', 'login_user' => 'base' . uniqid(),
+                'email' => 'base' . uniqid() . '@example.test', 'password' => 'x',
+                'created_at' => now(), 'updated_at' => now(),
+            ]);
+        }
         $usuarioBase = DB::table('users')->min('id');
         $clientId = DB::table('clients')->insertGetId([
             'created_by' => $usuarioBase,
@@ -142,6 +149,8 @@ abstract class PortalTestCase extends TestCase
      */
     protected function crearClabe(int $clientId, string $clabe = '646180111800000001'): int
     {
+        $usuarioBase = DB::table('users')->min('id');
+
         return DB::table('payment_clabes')->insertGetId([
             'client_id'  => $clientId,
             'clabe'      => $clabe,

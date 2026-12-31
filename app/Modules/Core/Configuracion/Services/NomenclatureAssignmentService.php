@@ -4,6 +4,8 @@ namespace App\Modules\Core\Configuracion\Services;
 
 use App\Models\Client;
 use App\Models\Nomenclature;
+use App\Modules\Core\Clientes\Services\BuscadorNomenclaturaService;
+use App\Modules\Core\Clientes\Services\PuertoNoDisponible;
 use App\Services\LogService;
 
 class NomenclatureAssignmentService
@@ -30,21 +32,19 @@ class NomenclatureAssignmentService
             ];
         }
 
-        $logService = new LogService();
         $client = Client::find($clientId);
-        $oldNomenclature = Nomenclature::where('client_id', $clientId)->first();
-        $aviso = null;
-        if ($oldNomenclature) {
-            Nomenclature::where('client_id', $client->id)->update(['client_id' => null]);
-            $aviso = app(\App\Modules\Addons\MapaRed\Services\PuertoClienteService::class)->alQuitarNomenclatura($oldNomenclature, (int) $client->id);
-            $logService->log($client, 'Nomenclatura cambiada de ' . $oldNomenclature->name . ' a ' . $nomenclature->name . ' por ' . auth()->user()->name . ' desde el NomenclatureAssignmentService::assignClient');
-        } else {
-            $logService->log($client, 'Nomenclatura Asignada ' . $nomenclature->name . ' por ' . auth()->user()->name . ' desde el NomenclatureAssignmentService::assignClient');
+        $buscador = app(BuscadorNomenclaturaService::class);
+        try {
+            $anterior = $buscador->asignarFila((int) $nomenclature->id, (int) $clientId);
+        } catch (PuertoNoDisponible $e) {
+            return ['success' => false, 'errors' => ['nomenclature_id' => [$e->getMessage()]]];
         }
 
-        $nomenclature->update([
-            'client_id' => $clientId,
-        ]);
+        (new LogService())->log($client, ($anterior
+            ? 'Nomenclatura cambiada de ' . $anterior->name . ' a ' . $nomenclature->name
+            : 'Nomenclatura Asignada ' . $nomenclature->name)
+            . ' por ' . auth()->user()->name . ' desde el NomenclatureAssignmentService::assignClient');
+        $aviso = $buscador->aviso;
 
         return ['success' => true, 'aviso' => $aviso];
     }

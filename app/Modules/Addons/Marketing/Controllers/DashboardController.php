@@ -31,4 +31,10 @@ class DashboardController extends Controller
     {
         return response()->json($this->servicio->campanasActivas((int) $this->contexto->id(), $request->limite()));
     }
+
+    /** GET /api/marketing/dashboard/por-origen?mes=AAAA-MM */
+    public function porOrigen(ResumenDashboardRequest $request): JsonResponse
+    {
+        return response()->json($this->servicio->porOrigen((int) $this->contexto->id(), $request->mes()));
+    }
 }

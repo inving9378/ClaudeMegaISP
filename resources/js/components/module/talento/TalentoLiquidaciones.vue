@@ -4,7 +4,7 @@
     <div class="tc-card">
       <div class="tc-cardhead d-flex flex-wrap align-items-center justify-content-between gap-2 p-3">
         <h5 class="tc-h1"><i class="fa fa-file-invoice-dollar me-2"></i>Liquidaciones Semanales</h5>
-        <button v-if="(!colaboradorId || puedeGestionar) && soloTotales === false" @click="openCalc" class="tc-btn tc-btn-ok">
+        <button v-if="(!colaboradorId || puedeGestionar) && soloTotales === false && puedeCalcular" @click="openCalc" class="tc-btn tc-btn-ok">
           <i class="fa fa-calculator me-1"></i> Calcular
         </button>
       </div>
@@ -357,6 +357,8 @@ export default {
       // Quien solo ve cuánto cobra cada quien (Mostrador): sin desglose, sin Calcular ni Ver.
       // null hasta la primera carga, para que el botón Calcular no aparezca y desaparezca.
       soloTotales: null,
+      // N2.3: el servidor dice si quien mira puede calcular (true por omisión = como antes).
+      puedeCalcular: true,
       loading: true,
       pagination: { current_page: 1, last_page: 1 },
       filters: { search: '', status: '', from: '', to: '', semana: '' },
@@ -388,6 +390,7 @@ export default {
         const { data } = await axios.get('/talento/api/liquidaciones', { params });
         this.liquidaciones = data?.data ?? [];
         this.soloTotales = data?.solo_totales === true;
+        this.puedeCalcular = data?.puede_calcular !== false;
         this.puedeComprobante = data?.puede_comprobante === true;
         if (this.soloTotales) {
           this.semanas = data?.semanas ?? [];

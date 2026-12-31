@@ -463,10 +463,31 @@ class HelperController extends Controller
                 }
             })->get();
 
-            $crm = collect($crm)->toArray();
-            $client = collect($client)->toArray();
+            // #3117: solo las columnas que pinta la tabla de coincidencias (lista permitida).
+            // Nunca el toArray() completo: traía contraseñas, hashes, CURP/RFC, saldos, coordenadas.
+            $permitidas = [
+                'name', 'father_last_name', 'mother_last_name', 'phone', 'phone2', 'email',
+                'nif_pasaport', 'street', 'external_number', 'internal_number',
+            ];
+            $recortar = function ($coleccion, $relacion, $llave) use ($permitidas) {
+                return $coleccion->map(function ($registro) use ($relacion, $llave, $permitidas) {
+                    $info = $registro->{$relacion};
+                    if (!$info) {
+                        return [$relacion => null];
+                    }
+                    $cols = $permitidas;
+                    if ($llave === 'client_id') {
+                        $cols[] = 'user';
+                    }
+                    $cols[] = $llave;
+                    return [$relacion => collect($info->toArray())->only($cols)->all()];
+                })->values()->all();
+            };
 
-            return array_merge($crm, $client);
+            return array_merge(
+                $recortar($crm, 'crm_main_information', 'crm_id'),
+                $recortar($client, 'client_main_information', 'client_id')
+            );
         }
         return null;
     }

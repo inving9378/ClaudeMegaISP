@@ -28,8 +28,15 @@
                 v-model:pagination="pagination"
                 binary-state-sort
                 :loading="loading"
-                no-data-label="No hay elementos para mostrar"
+                no-data-label="Sin resultados"
             >
+                <template v-slot:no-data="{ message }">
+                    <div v-if="errorCarga" class="w-100 text-center py-3 vend-estado-error">
+                        <div class="mb-2">No se pudo cargar la lista de vendedores.</div>
+                        <q-btn dense no-caps color="primary" icon="refresh" label="Reintentar" @click="getSellers" />
+                    </div>
+                    <div v-else class="w-100 text-center py-3 vend-estado-vacio">{{ message }}</div>
+                </template>
                 <template v-slot:top="props">
                     <div class="d-flex flex-wrap align-items-center gap-2 w-100">
                     <!-- Filtro de Estado (en el servidor). La estrella lo guarda como
@@ -312,6 +319,7 @@ const columns = ref([
 const data = ref([]);
 const rowPerPageOptions = ref([5, 10, 15, 25, 50, 100, 0]);
 const loading = ref(false);
+const errorCarga = ref(false);
 const filter = ref("");
 const showModal = ref(false);
 const tableIdentifier = ref("vendedores");
@@ -420,12 +428,17 @@ const getSellers = async () => {
     const peticion = ++ultimaPeticion;
     try {
         loading.value = true;
+        errorCarga.value = false;
         const filas = await getAll({ estado: estado.value });
         if (peticion !== ultimaPeticion) return;
         data.value = filas;
         loading.value = false;
     } catch (error) {
-        if (peticion === ultimaPeticion) loading.value = false;
+        if (peticion === ultimaPeticion) {
+            loading.value = false;
+            data.value = [];
+            errorCarga.value = true;
+        }
         console.log(error);
     }
 };
@@ -470,6 +483,8 @@ const visibleColumns = computed(() =>
 </script>
 
 <style scoped>
+.vend-estado-error { color: #b91c1c; }
+.vend-estado-vacio { color: #6b7280; }
 /* ── Sistema visual de la Torre (mismos tokens --tc-* que TorreControl) ── */
 .tc-wrap {
     --tc-surface: #ffffff;

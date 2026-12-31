@@ -110,8 +110,7 @@
                         </div>
                         <div class="alert alert-light border small mt-2 mb-0">
                             <i class="bi bi-info-circle me-1"></i>
-                            Las alertas de entrada/salida se aplicarán solo a los vehículos seleccionados
-                            (esta lógica se activa en Sub-fase 3.2).
+                            Las alertas de entrada y salida aplican solo a los vehículos seleccionados.
                         </div>
                     </div>
                 </div>
@@ -141,6 +140,7 @@
 </template>
 
 <script>
+import './flotas-oscuro.css';
 import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick } from 'vue';
 import axios from 'axios';
 import L from 'leaflet';

@@ -9,6 +9,7 @@ use App\Modules\Addons\WarRoom\Controllers\MeetingHistoryController;
 use App\Modules\Addons\WarRoom\Controllers\MeetingNoteController;
 use App\Modules\Addons\WarRoom\Controllers\InsightsController;
 use App\Modules\Addons\WarRoom\Controllers\KpiController;
+use App\Modules\Addons\WarRoom\Controllers\KpiHistorialController;
 use App\Modules\Addons\WarRoom\Controllers\MeetingController;
 use Illuminate\Support\Facades\Route;
 
@@ -24,7 +25,9 @@ Route::middleware(['web', 'auth'])->prefix('warroom')->group(function () {
             User::select('id', 'name', 'email', 'phone')->orderBy('name')->get()
         ));
 
-        // KPIs
+        // KPIs (el historial va antes: «historial» no es un período)
+        Route::get('/api/kpis/{view}/historial', [KpiHistorialController::class, 'show'])
+            ->where('view', 'resumen|finanzas|operaciones|ventas|red|marketing|talento');
         Route::get('/api/kpis/{view}/{period?}', [KpiController::class, 'show'])
             ->where('view', 'resumen|finanzas|operaciones|ventas|red|marketing|talento');
 

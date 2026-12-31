@@ -155,7 +155,7 @@ import {
 } from "../../../../hook/crudHook";
 import ComponentFormDefault from "../../../ComponentFormDefault";
 import { position, address } from "../../../../helpers/googleMapsVariables";
-import QColorPicker from "../../../../shared/QColorPicker.vue";
+import { QColorPicker } from "../../../../shared/camposDiferidos";
 import InputEditor from "../../../../shared/InputEditor.vue";
 import {
     clientMainInformationId,

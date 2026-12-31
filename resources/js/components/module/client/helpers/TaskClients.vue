@@ -43,7 +43,7 @@ import { onMounted, ref, watch, reactive } from "vue";
 import { clearError } from "../../../../hook/crudHook";
 import ComponentFormDefault from "../../../ComponentFormDefault";
 import { position, address } from "../../../../helpers/googleMapsVariables";
-import QColorPicker from "../../../../shared/QColorPicker.vue";
+import { QColorPicker } from "../../../../shared/camposDiferidos";
 import Form from "../../../../helpers/Form";
 import { requestFieldsByModule } from "../../../../helpers/Request";
 import {
